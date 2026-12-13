@@ -1,0 +1,115 @@
+{
+  "revision": "95e250a45e26d247056b33964ccea908bc3ac1cf",
+  "files": {
+    ".gitattributes": {
+      "size": 1519,
+      "sha256": null,
+      "git": "a6344aac8c09253b3b630fb776ae94478aa0275b"
+    },
+    "README.md": {
+      "size": 3417,
+      "sha256": null,
+      "git": "49c3978291260662be8cc5ab8d4b50d7c93bb82d"
+    },
+    "config.json": {
+      "size": 220766,
+      "sha256": null,
+      "git": "db628d59f86c11bf436f5a607d9471327636d3d6"
+    },
+    "encoding_qwen4.py": {
+      "size": 32745,
+      "sha256": null,
+      "git": "ab094b2bfaa3c499007664ae8722eeaac3740ed6"
+    },
+    "generation_config.json": {
+      "size": 201,
+      "sha256": null,
+      "git": "8fd7f7dbbded6006f8dd45e83fca0bafe48f4a04"
+    },
+    "model-00001-of-00007.safetensors": {
+      "size": 5000135784,
+      "sha256": "d749c002f404a445dbd02fcdd0de66b3511291c625665106d76769b2c1ed881a",
+      "git": "61468498cf068b90c2e24c1a3f978b3559b3a87b"
+    },
+    "model-00002-of-00007.safetensors": {
+      "size": 5000135846,
+      "sha256": "9c2b2d23c48f885b2bb222a4fffdb5ccd239e52582b7fd2ec815a3d6c2d545ec",
+      "git": "5498397b407c9fc656a5e9712082de4e915fbf53"
+    },
+    "model-00003-of-00007.safetensors": {
+      "size": 5006826041,
+      "sha256": "07ee530fda53dc4b268f68005438b9f1ce0aec0d898bc1c8c740fa2cf30183e9",
+      "git": "a0f7d0a1f0cdda2db8df1b55a241ffcf63374af6"
+    },
+    "model-00004-of-00007.safetensors": {
+      "size": 5060956511,
+      "sha256": "4896be157f17f4fd25e886c1ef2ccc72a20774af39c73ed513b3c6538d14ddd0",
+      "git": "4db2cc32ae30dc2c7446e40a9c13df4b1d05cb57"
+    },
+    "model-00005-of-00007.safetensors": {
+      "size": 5049960244,
+      "sha256": "5f405d27b1cb60e5f8ea4dfa2602331280ff482914a81055f9768f88418bcb19",
+      "git": "bf4e65dce04a1e2bc7bec88bf7d250d00c7bd528"
+    },
+    "model-00006-of-00007.safetensors": {
+      "size": 5049960230,
+      "sha256": "243e774c42931307641a87ca906c925d1d3da675649bdded8c06fbf79788e8b1",
+      "git": "fba84025fbbed27256391dfbf6abffd26cce18ab"
+    },
+    "model-00007-of-00007.safetensors": {
+      "size": 687867807,
+      "sha256": "8fa835e4d000d8df348720243982364a7fc80685bfecbe3da9e80e975bf4191d",
+      "git": "3ba69d2404483349284eb63d25a2af6e5e60238a"
+    },
+    "model.safetensors.index.json": {
+      "size": 351614,
+      "sha256": null,
+      "git": "804e50416b4da5c853def7b43f1881fd852d9e8c"
+    },
+    "oq_imatrix_report.json": {
+      "size": 57825,
+      "sha256": null,
+      "git": "28e3ae5e15b1e7d9151e32bc7e89e1d9ef881070"
+    },
+    "preprocessor_config.json": {
+      "size": 476,
+      "sha256": null,
+      "git": "5193406987c561d139035b002868f738fa857545"
+    },
+    "processing_qwen4.py": {
+      "size": 31336,
+      "sha256": null,
+      "git": "19d817396734e30033ec18022359490cedc1b7bb"
+    },
+    "processor_config.json": {
+      "size": 132,
+      "sha256": null,
+      "git": "dc4d03544015ebe91c93fe9c47d093045e9e6fa5"
+    },
+    "qwen4_detector.py": {
+      "size": 7781,
+      "sha256": null,
+      "git": "d8513248d12ac2913c5acd0a9f47e6dd1de9b3fe"
+    },
+    "tiktoken.model": {
+      "size": 4827458,
+      "sha256": "0962a705e31bbe4a227efd28017240ad97378a5aeb16ea0fa0b818048dda7315",
+      "git": "6a395406223c9ce71ea8c1866f5af005cc1da53c"
+    },
+    "tokenization_qwen4.py": {
+      "size": 14766,
+      "sha256": null,
+      "git": "b2dbd06411f0e0de33f78b4f2e3bd649dc60f638"
+    },
+    "tokenizer_config.json": {
+      "size": 7334,
+      "sha256": null,
+      "git": "2b41c8b4e2d42db09607c728785cb5e2bb47b60a"
+    },
+    "video_preprocessor_config.json": {
+      "size": 471,
+      "sha256": null,
+      "git": "99c30fc9460d75518770fbbb0f3804d77f671896"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+mkdir -p .dev/results/ab32 .dev/ab32 .dev/lib
+.dev/run clang -O2 -dynamiclib -framework IOKit -framework CoreFoundation local/m1max/power.c -o .dev/ab32/power.dylib
+.dev/run sh .dev/gpu/build.sh
+.dev/d31/run .dev/d28/build28.py
+.dev/d31/run .dev/d31/build31.py

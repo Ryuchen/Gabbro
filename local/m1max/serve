@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+host=$(pwd -P)
+app=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd -P)
+dev=$app/.dev
+if [ "$app" != "$host" ]; then
+    case "$app" in
+      "$host"/.dev/*) ;;
+      *) echo "Extract the local bundle under the oMLX project's .dev directory and start it from the project root." >&2; exit 1 ;;
+    esac
+    "$host/.dev/run" python "$app/local/m1max/link_view.py"
+fi
+exec "$host/.dev/run" env HOME="$dev/home" CFFIXED_USER_HOME="$dev/home" PYTHONPATH="$dev/d31:$dev/d30:$dev/d29:$dev/d28:$dev/d27:$dev/d25:$dev:$app" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$app/.venv/bin/python" -u "$app/local/m1max/serve.py" "$@"

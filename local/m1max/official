@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+ref=5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f
+dir=.dev/ab32/official
+mkdir -p .dev/ab32
+mkdir "$dir"
+git archive "$ref" | tar -xf - -C "$dir"
+.dev/run env PIP_NO_INDEX=1 OMLX_WITH_CUSTOM_KERNEL=1 /bin/sh -ec 'cd .dev/ab32/official; python setup.py build_ext --inplace --force'

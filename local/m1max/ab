@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec .dev/run env PYTHONPATH="$PWD/.dev/d31:$PWD/.dev/d30:$PWD/.dev/d29:$PWD/.dev/d28:$PWD/.dev/d27:$PWD/.dev/d25:$PWD/.dev" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -u local/m1max/ab.py "$@"
