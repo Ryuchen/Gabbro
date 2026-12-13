@@ -70,6 +70,7 @@ struct Vision {
         return result;
     }
     void image(const string& bytes,vector<int>& ids){
+        if(bytes.size()>server_options.image)throw invalid_argument("Image exceeds upload size");
         if(spans.size()>=4 || bytes.empty()) throw invalid_argument("Expected one to four valid images");
         auto data=CFDataCreate(nullptr,(const UInt8*)bytes.data(),bytes.size());
         auto source=CGImageSourceCreateWithData(data,nullptr);
@@ -92,6 +93,7 @@ struct Vision {
         double h=CGImageGetHeight(image),w=CGImageGetWidth(image);
         if(!w || !h || max(w/h,h/w)>32){throw invalid_argument("Invalid aspect ratio");}
         double scale=sqrt(clamp(w*h,65536.,second?262144.:1048576.)/(w*h));
+        if(server_options.side)scale=min(scale,double(server_options.side)/max(w,h));
         int height=32*max(1,int(round(h*scale/32))),width=32*max(1,int(round(w*scale/32)));
         auto render=[&](CGImageRef frame){
             vector<uint8_t> rgb(width*height*4,255);

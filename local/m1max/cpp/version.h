@@ -1,3 +1,3 @@
 #pragma once
 
-inline constexpr char native_version[] = "0.8.7";
+inline constexpr char native_version[] = "0.8.7r2";

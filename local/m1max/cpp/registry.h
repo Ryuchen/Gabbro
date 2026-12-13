@@ -11,6 +11,7 @@ struct Engine {
     unique_ptr<DraftProjection> projection;
     Engine(const string& path,AneMode mode,const string& adapter=""):tokenizer(path),weights(path){
         weights.apply_adapter(adapter);
+        prefix.configure(path,adapter,weights.dense?weights.blocks:40,int(mode));
         if(!weights.dense && mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
     }
     AneUsage usage() const {return projection?projection->usage:AneUsage{};}
@@ -123,6 +124,16 @@ struct Registry {
                 return true;
             }
             if(path=="/v1/models" || path=="/v1/models/status"){
+                if(server_options.official&&path=="/v1/models/status"){
+                    auto doc=own(json_tokener_parse(list().c_str()));
+                    auto items=get(doc.get(),"data");
+                    for(size_t i=0;i<length(items);i++){
+                        auto item=element(items,i);
+                        set_json(item,"model_type","\"llm\"");
+                        set_json(item,"max_context_window",to_string(num(item,"max_model_len")));
+                    }
+                    client.respond("{\"models\":"+dump(items)+"}");return true;
+                }
                 client.respond(list());return true;
             }
         }
@@ -139,6 +150,7 @@ struct Registry {
                 else if(current->projection) current->projection->prompt_only=requested==AneMode::prompt;
                 else current->projection=make_unique<DraftProjection>(current->weights,requested);
                 current->prefix=Prefix{};
+                current->prefix.configure(paths.at(active),adapters[active],40,int(requested));
             }
             mode=requested;
             client.respond(mode!=AneMode::off?"{\"enabled\":true}":"{\"enabled\":false}");
@@ -147,7 +159,7 @@ struct Registry {
         if((path=="/api/cache" && client.method=="DELETE") ||
            (path=="/admin/api/hot-cache/clear" && client.method=="POST")){
             if(current){
-                current->prefix=Prefix{};
+                current->prefix.clear_hot();
                 fill(current->weights.hot.begin(),current->weights.hot.end(),Weights::HotRow{});
             }
             mx::clear_cache();

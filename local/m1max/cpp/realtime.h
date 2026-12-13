@@ -39,7 +39,7 @@ struct WebSocket {
     string read(size_t n){
         string buf(n,'\0');
         for(size_t i=0;i<n;){
-            auto count=recv(client.fd,buf.data()+i,n-i,0);
+            auto count=client.receive(buf.data()+i,n-i,0);
             if(count<=0) throw Disconnected{};
             i+=count;
         }
@@ -49,7 +49,7 @@ struct WebSocket {
     // client must not hold up the decoder waiting for more socket data.
     bool ready(){
         unsigned char header[10];
-        auto n=recv(client.fd,header,sizeof header,MSG_PEEK|MSG_DONTWAIT);
+        auto n=client.receive(header,sizeof header,MSG_PEEK|MSG_DONTWAIT);
         if(n<0 && (errno==EAGAIN || errno==EINTR)) return false;
         if(n<=0) throw Disconnected{};
         if(n<2 || !(header[0]&128)) return false;
@@ -61,6 +61,7 @@ struct WebSocket {
             for(int i=0;i<ext;i++) len=(len<<8)|header[2+i];
         }
         int bytes=0;
+        if(client.tls)return len<=2097152 && uint64_t(SSL_pending(client.tls))>=6+ext+len;
         return len<=2097152 && !ioctl(client.fd,FIONREAD,&bytes) && uint64_t(bytes)>=6+ext+len;
     }
     int receive(bool single=false){

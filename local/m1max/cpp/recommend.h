@@ -9,7 +9,7 @@ struct Recommendations {
         int64_t params=0,bytes=0,downloads=0,context=0;
         string repo() const { return "mlx-community/Qwen3-"+name+"B-4bit"; }
         void load(){
-            auto info=Transfer::meta("https://huggingface.co/api/models/"+repo()+"?blobs=true");
+            auto info=Transfer::meta(server_options.hf+"/api/models/"+repo()+"?blobs=true");
             if(text_field(info.get(),"id")!=repo() || text_field(get(info.get(),"config"),"model_type")!="qwen3") return;
             params=Catalogue::number(get(info.get(),"safetensors"),"total");
             downloads=Catalogue::number(info.get(),"downloads");

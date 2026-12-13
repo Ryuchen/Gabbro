@@ -67,6 +67,10 @@ struct Stats {
 
 template<class Emit>
 Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr,DraftProjection* accelerator=nullptr){
+    auto check_memory=[]{
+        if(server_options.guard&&mx::get_active_memory()>=server_options.guard)
+            throw invalid_argument("Prefill memory guard exceeded");
+    };
     if(weights.dense){
         if(vision) throw invalid_argument("Text-only model");
         DenseSession dense(weights);
@@ -83,6 +87,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         for(int i=dense.offset;i<int(prompt.size());i+=options.chunk){
             if(options.poll) options.poll();
             int end=min(i+options.chunk,int(prompt.size()));
+            check_memory();
             tail=dense.forward({prompt.begin()+i,prompt.begin()+end});
             if(prefix && Prefix::checkpoint(end,int(prompt.size()),options.chunk)){
                 Prefix::Snapshot item;
@@ -151,6 +156,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
 
         if(options.poll) options.poll();
         int end=min(i+options.chunk,size),n=end-i;
+        check_memory();
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
         mx::eval(*hidden);
         if(prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);

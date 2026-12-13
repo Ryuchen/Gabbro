@@ -41,7 +41,7 @@ struct Catalogue {
         J records;
         if(hf){
             string sort=order=="created"?"createdAt":order=="updated"?"lastModified":order=="trending"?"trendingScore":"downloads";
-            string url="https://huggingface.co/api/models?limit=100&direction=-1&sort="+sort;
+            string url=server_options.hf+"/api/models?limit=100&direction=-1&sort="+sort;
             if(format!="all") url+="&filter="+format;
             if(!q.empty()) url+="&search="+encode_url(q);
             for(auto field:{"safetensors","downloads","likes","createdAt","lastModified","trendingScore","gguf"})
@@ -51,7 +51,7 @@ struct Catalogue {
         }else{
             Transfer api;
             string body="{\"PageSize\":100,\"Name\":"+json_quote(q)+(format=="mlx"?",\"Path\":\"mlx-community\"":"")+"}";
-            api.fetch("https://modelscope.cn/api/v1/models","",body);
+            api.fetch(server_options.ms+"/api/v1/models","",body);
             doc=own(json_tokener_parse(api.body.c_str()));
             auto data=get(doc.get(),"Data");
             records=get(data,"Models");

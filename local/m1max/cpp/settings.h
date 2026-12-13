@@ -126,7 +126,7 @@ struct NativeState {
             bool inference=c.path.starts_with("/v1/") || c.path=="/tokenize" || c.path=="/detokenize";
             if(inference && !c.path.starts_with("/v1/mcp/") &&
                !(c.path.starts_with("/v1/models/") && c.method!="GET") &&
-               get(get(data.get(),"subkeys"),c.credential)) return false;
+               (server_options.public_inference||get(get(data.get(),"subkeys"),c.credential))) return false;
             c.error("Authentication required","401 Unauthorized");return true;
         }
         if(c.path=="/admin/api/auth/api-key" && c.method=="POST"){
@@ -270,7 +270,9 @@ struct NativeState {
         r.paths=r.registered;
         r.primary=r.startup;
         r.available_adapters.clear();
-        if(dirs){
+        if(!server_options.dirs.empty()){
+            for(auto& dir:server_options.dirs)r.discover(dir);
+        }else if(dirs){
             for(size_t i=0;i<length(dirs);i++) r.discover(str(element(dirs,i)));
         }else r.discover(depot.root);
         r.discover(depot.root.parent_path()/"adapters");
@@ -310,6 +312,7 @@ struct NativeState {
                 commit(std::move(next));
             }catch(...){engine.weights.adapters=std::move(old);throw;}
             engine.prefix=Prefix{};
+            engine.prefix.configure(r.paths.at(id),adapter,engine.weights.dense?engine.weights.blocks:40,int(r.mode));
         }else commit(std::move(next));
         r.aliases=std::move(names);r.adapters[id]=adapter;
         c.respond(body);
