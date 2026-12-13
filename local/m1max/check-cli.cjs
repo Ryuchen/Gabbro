@@ -176,6 +176,27 @@ async function check(){
   assert.equal(reply.content[0].text,"hello")
   console.log("PASS HTTP + HTTPS/IPv4/IPv6, auth, headless, configuration precedence")
   if(fs.existsSync(localModel)){
+    const benchmark=async profile=>fetch(url+"/admin/api/bench/start",{
+      method:"POST",headers,body:JSON.stringify({model_id:"Qwen3-0.6B-4bit",context_profile:profile,
+        prompt_lengths:[64,128],generation_length:4,batch_sizes:[],external:null})
+    })
+    for(const profile of ["missing","../code_python"]){
+      assert.equal((await benchmark(profile)).status,400)
+    }
+    for(const profile of ["code_python","code_mixed","novel_en","novel_ja","novel_ko"]){
+      const response=await benchmark(profile)
+      const task=await response.json()
+      assert.equal(response.status,200,task.detail)
+      const endpoint=url+"/admin/api/bench/"+task.bench_id
+      const stream=await (await fetch(endpoint+"/stream",{headers})).text()
+      const events=stream.split("\n").filter(s=>s.startsWith("data: ")).map(s=>JSON.parse(s.slice(6)))
+      assert.equal(events.find(e=>e.type==="done").status,"completed")
+      assert.deepEqual(events.filter(e=>e.type==="result").map(e=>e.data.pp),[64,128])
+      const results=await (await fetch(endpoint+"/results",{headers})).json()
+      assert.equal(results.status,"completed")
+      assert.deepEqual(results.results.map(e=>e.pp),[64,128])
+    }
+    console.log("PASS throughput benchmark with five bundled corpora, SSE and separate state")
     const embeddings=await fetch(url+"/v1/embeddings",{method:"POST",headers,body:JSON.stringify({model:"Qwen3-0.6B-4bit",input:["a","b","c"]})})
     const encoded=await embeddings.json()
     assert.equal(encoded.data?.length,3,encoded.detail)

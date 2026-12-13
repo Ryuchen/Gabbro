@@ -102,7 +102,7 @@ struct Service {
     Sampling defaults;
     int64_t serial=0,log_count=0;
     Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services,const fs::path& directory,int port)
-        :state((server_options.official?server_options.state_root:directory)/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state),links(services),models(path,extra,mode,lazy),defaults(opts){
+        :state((server_options.official?server_options.state_root:directory)/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state,directory.parent_path().parent_path()/"omlx/admin/bench_corpora"),links(services),models(path,extra,mode,lazy),defaults(opts){
         accuracy.data=directory/"eval-data";
         activity.job_control=[this](Http& c){
             if(c.path=="/admin/api/stats" && c.method=="GET"){
