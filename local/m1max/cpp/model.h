@@ -29,7 +29,7 @@ struct Session {
     Cache draft_cache;
     int draft_offset=0;
     bool verifying=false;
-    vector<A> history;
+    vector<vector<A>> history;
     vector<A> windows;
     int offset=0,prev=248044,older=248044;
     explicit Session(const Weights& weights):w(weights){}
@@ -101,10 +101,9 @@ struct Session {
         auto decay=mx::exp(-mx::exp(fp32(w.at(p+"A_log")))*mx::logaddexp(a,halfval(0)));
         auto beta=mx::sigmoid(w.linear(p+"in_proj_b",x));
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
-        auto result=verifying?gdn_verify(q,k,v,decay,beta,*cache.state):
+        auto result=verifying?gdn_verify(q,k,v,decay,beta,*cache.state,history.emplace_back()):
             mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state);
         cache.state=result[1];
-        if(verifying) history.push_back(result[2]);
         auto& y=result[0];
         auto z=w.linear(p+"in_proj_z",x);
         return w.linear(p+"out_proj",gdn_output(y,z,w.at(p+"norm.weight")));
@@ -198,7 +197,7 @@ struct Session {
                     c.index=rows(*c.index,0,offset);
                 }else{
                     c.conv=mx::contiguous(rows(windows.at(window++),keep,keep+3));
-                    c.state=mx::slice(history.at(layer++),{keep-1,0,0,0},{keep,32,128,128});
+                    c.state=history.at(layer++).at(keep-1);
                 }
             }
         }
@@ -252,7 +251,7 @@ struct Session {
                     cache.state=out[2];
                     if(verifying){
                         windows.push_back(out[3]);
-                        history.push_back(out[4]);
+                        history.emplace_back(out.begin()+4,out.end());
                     }
                 }
                 replays++;
@@ -268,7 +267,7 @@ struct Session {
                 out.insert(out.end(),{*cache.conv,*cache.state});
                 if(verifying){
                     out.push_back(windows.back());
-                    out.push_back(history.back());
+                    out.insert(out.end(),history.back().begin(),history.back().end());
                 }
             }
             program=make_unique<replay::Graph>(args,out);

@@ -17,17 +17,25 @@ void check(string name,A a,A b){
     if(mismatch) errors++;
 }
 int main(){
+    // Start with a prompt, as the server does. MLX 0.32.5 can produce
+    // different single-step rounding when a short update runs first.
+    auto warm=mx::fast::gated_delta_update(
+        rnd({1,53,16,128},.1),rnd({1,53,16,128},.1),rnd({1,53,32,128}),
+        mx::sigmoid(fp32(rnd({1,53,32}))),mx::sigmoid(rnd({1,53,32})),
+        mx::zeros({1,32,128,128},mx::float32));
+    mx::eval(warm);
     for(int n:{2,3,4}){
         auto q=rnd({1,n,16,128},0.1),k=rnd({1,n,16,128},.1),v=rnd({1,n,32,128});
         auto decay=mx::sigmoid(fp32(rnd({n,32}))),beta=mx::sigmoid(rnd({n,32}));
         auto state=fp32(rnd({1,32,128,128}));
-        auto out=gdn_verify(q,k,v,decay,beta,state);
+        vector<A> checkpoints;
+        auto out=gdn_verify(q,k,v,decay,beta,state,checkpoints);
         vector<A> expected;
         for(int i=0;i<n;i++){
             auto row=[&](A t){auto end=t.shape();auto start=end;fill(start.begin(),start.end(),0);start[1]=i;end[1]=i+1;return mx::contiguous(mx::slice(t,start,end));};
             auto result=mx::fast::gated_delta_update(row(q),row(k),row(v),row(mx::expand_dims(decay,0)),row(mx::expand_dims(beta,0)),state);
             state=result[1];expected.push_back(result[0]);
-            check("state",state,i==n-1?out[1]:mx::slice(out[2],{i,0,0,0},{i+1,32,128,128}));
+            check("state",state,i==n-1?out[1]:checkpoints.at(i));
         }
         check("y",mx::concatenate(expected,1),out[0]);
     }
