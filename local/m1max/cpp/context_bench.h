@@ -66,18 +66,15 @@ struct ContextBench {
         auto start=Clock::now();
         r.progress("prepare",.02,"Loading "+r.model);
         auto& engine=models.load(r.model);
-        auto config=own(json_object_from_file((models.paths.at(r.model)+"/config.json").c_str()));
-        auto text=get(config.get(),"text_config");
-        int native=num(text?text:config.get(),"max_position_embeddings");
-        int cap=min(16384,native>0?native:16384);
         auto& w=engine.weights;
+        int cap=w.context;
         engine.prefix=Prefix{};
         mx::clear_cache();
         auto budget=mx::get_memory_limit();
         if(!budget) throw runtime_error("MLX memory limit unavailable");
         auto bytes=w.dense?4ULL*w.blocks*w.head_dim*w.kv_heads:4ULL*40*256*8;
         auto free=budget-min(budget,mx::get_active_memory());
-        int candidate=cap/2048*2048;
+        int candidate=min(cap,r.target)/2048*2048;
         while(candidate>0 && candidate*bytes>free/2) candidate-=2048;
         if(!candidate) throw runtime_error("Insufficient MLX memory for a guarded context probe");
         vector<int> unit;
@@ -102,7 +99,7 @@ struct ContextBench {
         set_json(object_at(get(next.get(),"models"),r.model),"max_context_window",to_string(candidate));
         a.state.commit(std::move(next));
         string count=to_string(candidate);
-        string cap_reason=candidate<cap/2048*2048?"memory":r.target<=cap?"target":"native";
+        string cap_reason=candidate<min(cap,r.target)/2048*2048?"memory":r.target<=cap?"target":"native";
         r.results.push_back("{\"model_id\":"+json_quote(r.model)+",\"target_tokens\":"+to_string(r.target)+
             ",\"native_context_length\":"+to_string(cap)+",\"measured_tokens\":"+count+",\"verified_tokens\":"+count+
             ",\"verified_prompt_tokens\":"+to_string(prompt.size())+",\"applied_tokens\":"+count+

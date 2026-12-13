@@ -60,7 +60,7 @@ struct Stats {
 
     int captures=0,replays=0,fused=0;
     int generated=0,drafted=0,accepted=0;
-    int lookup_drafted=0,lookup_accepted=0;
+    int lookup_drafted=0,lookup_accepted=0,radix_rows=0;
     double ttft=0,total=0;
     bool stopped=false;
 };
@@ -117,6 +117,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     auto start=Clock::now();
     auto send_token=[&](int id){
         stats.captures=s.captures;stats.replays=s.replays;stats.fused=s.fused;
+        stats.radix_rows=s.radix_rows;
         stats.hot_hits=s.hot_hits;stats.overlaps=s.overlaps;
         if(options.adjusted()) options.counts[id]++;
         stats.generated++;

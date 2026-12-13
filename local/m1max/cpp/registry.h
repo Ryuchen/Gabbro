@@ -75,9 +75,16 @@ struct Registry {
         last_used=Clock::now();
         return *current;
     }
+    int context_limit(const string& name) const {
+        auto id=aliases.contains(name)?aliases.at(name):name;
+        if(current && active==id) return current->weights.context;
+        if(!paths.contains(id)) return 16384;
+        auto config=own(json_object_from_file((paths.at(id)+"/config.json").c_str()));
+        return Weights::context_limit(config.get());
+    }
     string describe(const string& id) const {
         return "{\"id\":"+json_quote(id)+",\"object\":\"model\",\"created\":0,\"owned_by\":\"local\",\"loaded\":"+
-            ((id==active || (aliases.contains(id) && aliases.at(id)==active))?"true":"false")+",\"max_model_len\":16384}";
+            ((id==active || (aliases.contains(id) && aliases.at(id)==active))?"true":"false")+",\"max_model_len\":"+to_string(context_limit(id))+"}";
     }
     string list() const {
         string data;

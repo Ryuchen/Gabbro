@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+dir=$PWD/.dev/cpp
+mkdir -p "$dir"/home "$dir"/tmp
+export HOME=$dir/home CFFIXED_USER_HOME=$dir/home TMPDIR=$dir/tmp CLANG_MODULE_CACHE_PATH=$dir/cache
+/usr/bin/clang++ -O2 -std=c++20 -isystem "$dir/include" -Ilocal/m1max/cpp \
+    -Iomlx/custom_kernels/quant_matmul/csrc local/m1max/check-kernels.cpp \
+    -L"$dir/lib" -Wl,-rpath,"$dir/lib" -lmlx -ljson-c -o "$dir/check-kernels"
+exec "$dir/check-kernels"

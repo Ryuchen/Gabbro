@@ -110,8 +110,8 @@ struct Recipes {
                 add_json(skipped.get(),"{\"feature\":"+json_quote(k)+",\"reason\":\"Unavailable for native profiles\"}");
                 continue;
             }
-            if(k=="max_context_window" && json_object_get_int64(v)>16384){
-                add_json(skipped.get(),R"({"feature":"max_context_window","reason":"Native limit is 16384"})");
+            if(k=="max_context_window" && json_object_get_int64(v)>models.context_limit(id)){
+                add_json(skipped.get(),R"({"feature":"max_context_window","reason":"Exceeds the native model limit"})");
                 continue;
             }
             put(filtered.get(),k,v);
