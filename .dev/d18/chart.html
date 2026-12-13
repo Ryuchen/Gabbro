@@ -1,0 +1,32 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>M1 Max · 逐层数值复核</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f5f6;color:#102e41;font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1070px;margin:auto;padding:28px 18px}header{background:#102e41;padding:25px 30px;color:white;border-radius:16px}small{color:#92e0d1;letter-spacing:1px}h1{font-size:clamp(23px,3vw,31px);margin:7px 0}section{margin-top:16px;background:white;border:1px solid #dfe7ea;border-radius:16px;padding:20px}label,select{font-size:15px}select{border:1px solid #abc;border-radius:7px;background:white;padding:6px;color:#102e41}table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{text-align:right;border-bottom:1px solid #dae7ea;padding:7px}th:first-child,td:first-child{text-align:left}th{background:#f2f7fa}p{margin:9px 0;color:#435d70}h2{font-size:19px;margin:0 0 7px}.scroll{overflow:auto}svg{min-width:650px;width:100%;display:block}input{width:80%;vertical-align:middle;accent-color:#147568}b{color:#147568}strong{color:#a44925}text{font-size:13px;fill:#37596c}
+</style>
+<main><header><small>QWEN4 · M1 MAX · 40 层</small><h1>从第 0 层误差追到第 1 个生成 token</h1>两道 MMLU 长题均复现首 token 分叉。下图展示预填充阶段的差异如何随层数变化。</header>
+<section><label>题库源序号 <select id="which"><option>3317</option><option>3377</option></select></label>
+<p id="verdict"></p><div><b>● 完整隐状态</b>　<strong>● 预填充末行</strong>　纵轴为均方根误差，采用对数刻度。零值单列。</div>
+<div class="scroll"><svg id="plot" viewBox="0 0 950 302" aria-label="每层隐状态和末行的均方根误差"></svg></div>
+<label>选择层号 <input type="range" min="0" max="39" value="0" id="layer"></label> <b id="num"></b></section>
+<section><h2 id="title"></h2><div class="scroll"><table><thead><tr><th>位置</th><th>均方根误差</th><th>最大绝对误差</th><th>不相等比例</th><th>参考均方根</th></tr></thead><tbody id="grid"></tbody></table></div>
+<p>完整隐状态与末行包含前面各层的累计影响。其余行用同一份输入比较本层各分片与 GPU 参考值。只有 30 个 GDN 层包含分片测量。局部误差大小无法单独预测答案变化。</p></section>
+<section><h2>单独改变一项投影会怎样</h2><p>仅保留 CPU 的 FP16 QKV 分片时，两题均在首 token 分叉。仅保留分块 A/B 门时，3317 分叉。仅保留 ANE 的 Z 投影时，两题都输出基线答案。两题共享学科示例，不能据此推断其他内容的分叉概率。</p></section></main>
+<script>
+const data=DATA_HERE,sel=document.querySelector('#which'),slider=document.querySelector('#layer'),plot=document.querySelector('#plot');
+const labels={hidden:"完整隐状态",last:"预填充末行",cpu:"CPU · QKV 前 1,024 通道",gpu:"GPU · QKV 其余通道",ane:"ANE · Z 投影",gate_a:"A 门",gate_b:"B 门",tail_q:"GPU · QKV 余段",tail_z:"GPU · Z 余段"};
+function show(){
+const rows=data[sel.value],i=Number(slider.value),row=rows[i],x=n=>77+n*21.6,y=v=>v===0?265:14-34*Math.log10(v);
+document.querySelector('#verdict').textContent=sel.value==='3317'?'输入 3,172 token。基线首 token ID 为 32，三端为 760。官方评分由正确变为错误。':'输入 3,082 token。基线首 token ID 为 35，三端为 34。官方评分由错误变为正确。';
+let s='';
+for(let j=0;j<=7;j++){const v=j===7?0:10**(-j);s+='<path d="M75 '+y(v)+' H925" stroke="#e0e9ec"/><text x="64" text-anchor="end" y="'+(y(v)+4)+'">'+(v===0?'0':v.toExponential(0))+'</text>'}
+for(let j=0;j<=39;j++){if(j%5===0||j===39)s+='<text x="'+x(j)+'" y="291" text-anchor="middle">'+j+'</text>'}
+s+='<path d="M'+x(i)+' 10 V268" stroke="#789" stroke-dasharray="4 4"/>';
+for(const [field,color] of [['hidden','#147568'],['last','#a44925']]){
+s+='<polyline fill="none" stroke="'+color+'" stroke-width="2.5" points="'+rows.map((r,j)=>x(j)+','+y(r[field].rms)).join(' ')+'"/>';
+s+=rows.map((r,j)=>'<circle cx="'+x(j)+'" cy="'+y(r[field].rms)+'" r="'+(i===j?5:2.6)+'" fill="'+color+'"><title>第 '+j+' 层　'+r[field].rms.toPrecision(5)+'</title></circle>').join('')}
+plot.innerHTML=s;
+document.querySelector('#num').textContent=i;
+document.querySelector('#title').textContent='第 '+i+' 层 · '+row.kind;
+document.querySelector('#grid').innerHTML=Object.entries(labels).filter(([k])=>row[k]).map(([k,label])=>'<tr><td>'+label+'</td>'+['rms','max','fraction','ref_rms'].map(key=>'<td>'+(key==='fraction'?(100*row[k][key]).toFixed(3)+'%':row[k][key].toPrecision(5))+'</td>').join('')+'</tr>').join('')}
+slider.oninput=sel.onchange=show;plot.onclick=e=>{slider.value=Math.round(((e.clientX-plot.getBoundingClientRect().left)*950/plot.clientWidth-77)/21.6);show()};show();
+</script></html>

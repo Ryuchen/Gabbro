@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec .dev/run env PYTHONPATH="$PWD/.dev/d22:$PWD/.dev/d21:$PWD/.dev/d20:$PWD/.dev/d18:$PWD/.dev/d17:$PWD/.dev/d9:$PWD/.dev/d8:$PWD/.dev:$PWD" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -u "$@"

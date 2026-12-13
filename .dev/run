@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd -P)
+cd "$root"
+d=$root/.dev
+umask 077
+if [ ! -x "$root/.venv/bin/python" ] || ! grep -Fq "home = $d/python/" "$root/.venv/pyvenv.cfg"; then
+  echo 'Missing project-local Python. Refusing to fall back to the system Python.' >&2
+  exit 1
+fi
+mkdir -p "$d/home" "$d/cache" "$d/tmp" "$d/config" "$d/data" "$d/runtime/models" "$d/logs" "$d/results"
+if [ "$#" -eq 0 ]; then
+  echo 'Usage: .dev/run python -m pytest … | .dev/run omlx serve | .dev/run python .dev/prefill.py --help'
+  exit 0
+fi
+if [ "$1" = qwen4 ]; then
+  shift
+  set -- "$root/.venv/bin/python" "$d/serve_qwen4.py" "$@"
+fi
+if [ "$1" = omlx ] && [ "${2-}" = serve ]; then
+  shift 2
+  set -- "$root/.venv/bin/omlx" serve --host 127.0.0.1 --port 18080 --base-path "$d/runtime" --headless "$@"
+fi
+exec /usr/bin/env -i \
+  PATH="$root/.venv/bin:$d/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 HOME="$d/home" CFFIXED_USER_HOME="$d/home" TMPDIR="$d/tmp" \
+  XDG_CACHE_HOME="$d/cache" XDG_CONFIG_HOME="$d/config" XDG_DATA_HOME="$d/data" XDG_STATE_HOME="$d/state" \
+  VIRTUAL_ENV="$root/.venv" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 \
+  UV_CACHE_DIR="$d/cache/uv" UV_PYTHON_INSTALL_DIR="$d/python" UV_LINK_MODE=copy UV_SYSTEM_CERTS=true \
+  UV_NO_CONFIG=1 UV_PROJECT_ENVIRONMENT="$root/.venv" UV_PYTHON_BIN_DIR="$d/bin" \
+  PIP_CACHE_DIR="$d/cache/pip" PIP_CONFIG_FILE=/dev/null PIP_REQUIRE_VIRTUALENV=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+  HF_HOME="$d/cache/huggingface" HF_HUB_DISABLE_TELEMETRY=1 HF_HUB_DISABLE_UPDATE_CHECK=1 TORCH_HOME="$d/cache/torch" \
+  CLANG_MODULE_CACHE_PATH="$d/cache/clang" SWIFT_MODULECACHE_PATH="$d/cache/swift" \
+  RUFF_CACHE_DIR="$d/cache/ruff" MYPY_CACHE_DIR="$d/cache/mypy" BLACK_CACHE_DIR="$d/cache/black" \
+  OMLX_BASE_PATH="$d/runtime" PYTEST_ADDOPTS="-o cache_dir=.dev/cache/pytest" \
+  GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null "$@"

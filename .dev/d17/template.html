@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M1 Max · oMLX 官方题库对比</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f6;color:#122f40;font:15px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1110px;margin:auto;padding:32px 22px 60px}header{background:#102e41;color:white;border-radius:20px;padding:31px 34px}small,.hint{color:#536b7b}header small{letter-spacing:.13em;color:#9ad5cc;font-weight:650}h1{font-size:clamp(24px,3vw,34px);margin:7px 0 0;letter-spacing:-.02em}header p{color:#c6d6dd;margin:4px 0}section{margin-top:19px;border:1px solid #dfe7ea;border-radius:15px;padding:24px;background:white}h2{font-size:21px;margin:0 0 10px}p{margin:11px 0 0}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:14px}td,th{text-align:right;border-bottom:1px solid #e7ecee;padding:9px 10px}td:first-child,th:first-child{text-align:left}th{background:#f0f5f7;color:#496477;font-size:13px;font-weight:600}tbody tr:hover{background:#f4faf9}.sum{font-weight:650;background:#eef9f5}.win{color:#007361}.loss{color:#a24519}td.win,td.loss{font-weight:650}.note{font-size:14px;color:#516779}.box{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px;margin-top:18px}.box div{background:white;border:1px solid #dfe7ea;border-radius:13px;padding:15px 20px}.box b{display:block;font-size:clamp(19px,2.4vw,27px);line-height:1.55}.box span{font-size:14px;color:#516779}.filters{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:12px}select{font:inherit;border:1px solid #c0cfd6;border-radius:6px;padding:5px;background:white;color:#142f40}#items th{position:sticky;top:0}details{margin-top:15px}summary{cursor:pointer;color:#166557}code{font-size:13px;overflow-wrap:anywhere}ul{padding-left:20px}li{margin:6px 0}@media(max-width:670px){main{padding:10px}.box{grid-template-columns:1fr;gap:8px}section,header{padding:16px}.box div{padding:11px 15px}.box b{display:inline-block;margin:0 12px}}@media print{body{background:white}main{padding:0}section{break-inside:avoid}header{background:white;color:black;padding:0}header p,header small{color:#234}#review{display:none}td,th{padding:5px;font-size:11px}}
+</style>
+<main>
+<header>
+<small>APPLE M1 MAX　 /　 SINGLE REQUEST　 /　 2026.12.13</small>
+<h1>oMLX 官方题库与推理速度对比</h1>
+<p>Qwen4-35B-A3B-oQ3e-mtp　·　上游源码 5872dbca 与本地实验版　·　单请求</p>
+</header>
+<div class="box">@@cards@@</div>
+<section>
+<h2>答题质量</h2>
+<div class="scroll">@@accuracy@@</div>
+<p>@@explain@@</p>
+<p class="note">相同选项包含两边都未提取出选项的情况。相同文本按评分器收到的原始回复摘要比较。长题单独计分，不计入主样本。</p>
+</section>
+<section>
+<h2>单请求速度</h2>
+<p>@@insight@@</p>
+<p class="note">每格取三轮中位数。吞吐越高越好，延迟越低越好。末列显示相同输入下优化版更快的轮数。</p>
+<div class="scroll">@@speed@@</div>
+<p>@@speedsum@@</p>
+<p class="note">@@coverage@@</p>
+<details><summary>查看各轮数据与输出一致性</summary><div class="scroll">@@trials@@</div>
+<p class="note">代码与英文小说均为自由续写，输出文本不同会影响 MTP 接受情况。文本不一致不能直接判错。无论是否一致，测速结果都保留。</p></details>
+</section>
+<section>
+<h2>答题耗时与截断</h2>
+<div class="scroll">@@time@@</div>
+<p>@@repeat@@</p>
+<p class="note">按实际请求累计耗时，含分词与调度。输出长度、问题难度和运行顺序都会影响总耗时，应结合上面的定长测速判断单 token 性能。触及长度上限仍按官方评分器提取答案，未手动补分。</p>
+</section>
+<section id="review">
+<h2>逐题核对</h2>
+<div class="filters"><label>题库 <select id="group"><option value="">全部</option>@@options@@</select></label>
+<label>条件 <select id="flag"><option value="">全部</option><option value="changed">选项不同</option><option value="lost">对转错</option><option value="gained">错转对</option><option value="diff">文本不同</option><option value="cut">达到长度上限</option><option value="hybrid">三端协同</option></select></label><span id="tally"></span></div>
+<div class="scroll" style="max-height:490px">@@questions@@</div>
+<p class="note">题号按各组抽样顺序从 1 起计。源序号对应官方加载器的完整数据顺序。短横线表示未提取到选项，星号表示生成达到上限。</p>
+</section>
+<section>
+<h2>如何复核</h2>
+<ul>
+<li>基线由本地 main 导出，与本地 upstream/main 同指 <code>5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f</code>。使用本机已编译的基线 attention 扩展，其他原生依赖共用。两版题库及评分代码一致。</li>
+<li>实验版在 <code>feature/qwen4-m1-max-prefill</code> 工作区通过专用启动脚本加载。GDN 投影以 2,048 token 为一块，CPU 处理 QKV 前 1,024 个输出通道，GPU 处理剩余通道，ANE 处理 Z 投影。Decode 使用 C++ 验证循环、分段计算图以及 GDN、Hyper Connection、MoE Router 融合。</li>
+<li>两版使用同一份 Qwen4 权重，保留原始混合量化与 FP16 激活，未启用全链路 INT8。oMLX 0.8.6rc1，MLX 0.32.5，Python 3.11.18，PLE SSD 卸载，MTP 固定深度 1，预填充分块上限 4,096。</li>
+<li>CMMLU 与 MMLU 按学科分层抽样，分别覆盖 67 和 49 个学科，均含 5 个示例。ARC-Challenge 无示例。官方种子 42，温度 0，关闭思考，最多生成 128 token。主样本以题数加权。另在欧洲史和美国史各取 5 道未入主样本、按完整提示字符数最长的 MMLU 题。</li>
+<li>本机离线调用引擎，单请求串行，主样本先基线后优化，加测顺序相反。逐题核对题目、消息、标准答案和输入长度，测速核对完整输入 token 序列的 SHA-256。全部计分和测速请求均无前缀缓存命中。</li>
+<li>速度使用官方 <code>omlx/admin/benchmark.py</code> 的提示生成器及单请求计时器。排除每个进程的预热，三轮轮换场景顺序，固定同轮提示前缀并忽略 EOS，连续生成 128 token。首 token 延迟包含处理输入的时间。未测 HTTP、模型启动或并发。</li>
+<li>这是本机抽样对照。三轮测速受负载、温度和运行顺序影响，不能将微小差异认定为稳定收益。组合测试无法分离单个优化的贡献。</li>
+</ul>
+</section>
+</main>
+<script>
+const group=document.querySelector('#group'),flag=document.querySelector('#flag');
+function redraw(){let n=0;for(const tr of document.querySelectorAll('#items tbody tr')){
+tr.hidden=!!((group.value&&tr.dataset.group!==group.value)||(flag.value&&!tr.dataset.flags.split(' ').includes(flag.value)));
+if(!tr.hidden)n++}document.querySelector('#tally').textContent=n+' 道题'}
+group.onchange=flag.onchange=redraw;redraw()
+</script>
+</html>
