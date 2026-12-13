@@ -1,4 +1,4 @@
-# oMLX Native 0.8.7r2 · M1 Max 本地 C++ 推理服务
+# oMLX Native 0.8.7r3 · M1 Max 本地 C++ 推理服务
 
 这是 Ryuchen/omlx 的独立分支版本。预编译程序面向 Apple Silicon，最低部署版本为 macOS 27.2。已在 macOS 27.2.1 上验证。
 
@@ -6,7 +6,7 @@
 
 ## 官方命令行接口
 
-在仓库根目录使用 `./local/m1max/omlx`。这个入口只设置项目路径，参数解析、服务、诊断、启动器和集群检查由 `.dev/cpp/server` 运行。命令和参数以 [上游 5872dbca 的 CLI](https://github.com/jundot/omlx/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/omlx/cli.py) 为基准，版本号使用本分支的 0.8.7r2。仓库构建不会替换 Homebrew 安装。
+在仓库根目录使用 `./local/m1max/omlx`。这个入口只设置项目路径，参数解析、服务、诊断、启动器和集群检查由 `.dev/cpp/server` 运行。命令和参数以 [上游 5872dbca 的 CLI](https://github.com/jundot/omlx/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/omlx/cli.py) 为基准，版本号使用本分支的 0.8.7r3。仓库构建不会替换 Homebrew 安装。
 
 ```sh
 ./local/m1max/omlx --help

@@ -56,7 +56,8 @@ struct Activity {
     optional<Active> current;
     shared_ptr<Http> incoming;
     NativeState& state;
-    explicit Activity(NativeState& state):state(state){}
+    const fs::path corpora;
+    Activity(NativeState& state,fs::path corpora):state(state),corpora(std::move(corpora)){}
     string summary(){
         string items;
         if(current){
@@ -153,9 +154,9 @@ struct Activity {
         if(auto batch=get(req,"batch_sizes");batch && length(batch))
             throw invalid_argument("Only single-request benchmark supported");
         if(!component(profile)) throw invalid_argument("Invalid corpus");
-        auto path=state.directory.parent_path().parent_path().parent_path().parent_path()/"omlx/admin/bench_corpora"/(profile+".txt");
+        auto path=corpora/(profile+".txt");
         ifstream file(path);
-        if(!file) throw invalid_argument("Unknown corpus");
+        if(!file) throw invalid_argument("Benchmark corpus unavailable: "+profile);
         if(get(req,"external") || flag(req,"align_prompt_to_ane") || flag(req,"force_lm_engine"))
             throw invalid_argument("Unsupported benchmark option");
         int limit=integer(req,"generation_length",128,1,8192);
