@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 dir=$PWD/.dev/cpp
 src=local/m1max/cpp
+local/m1max/build-web
 mkdir -p "$dir"/home "$dir"/tmp "$dir"/lib "$dir"/include
 export HOME=$dir/home CFFIXED_USER_HOME=$dir/home TMPDIR=$dir/tmp CLANG_MODULE_CACHE_PATH=$dir/cache
 if [ ! -f "$dir/lib/mlx.metallib" ]; then
@@ -17,7 +18,7 @@ fi
 kernels=omlx/custom_kernels
 attn=$kernels/attention/csrc
 quant=$kernels/quant_matmul/csrc
-set -- -std=c++20 -O3 -Wall -Wextra -isystem "$dir/include" -isystem "$dir/include/metal_cpp" \
+set -- -isystem "$(/usr/bin/xcrun --show-sdk-path)/usr/include/libxml2" -std=c++20 -O3 -Wall -Wextra -isystem "$dir/include" -isystem "$dir/include/metal_cpp" \
     -I"$kernels/include" -I"$attn" -I"$quant" -D_METAL_ -DACCELERATE_NEW_LAPACK
 if [ -f .dev/lib/d28/omlx_attention_kernels.metallib ] && [ -f .dev/lib/d31/omlx_quant_matmul_kernels.metallib ]; then
     for file in .dev/lib/d28/omlx_attention_kernels.metallib .dev/lib/d31/omlx_quant_matmul_kernels.metallib; do
@@ -33,6 +34,6 @@ if [ -f "$dir/lib/libwhisper.a" ]; then
     set -- "$@" -DNATIVE_SPEECH -lwhisper -lggml -lggml-cpu -lggml-base
 fi
 /usr/bin/clang++ -std=c++20 -Wall -O3 -fobjc-arc -c "$src/media.mm" -o "$dir/media.o"
-/usr/bin/clang++ "$@" "$dir/media.o" -framework AVFoundation -framework CoreMedia -framework AudioToolbox "$quant/ane/ane_hybrid.mm" -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface  "$src/main.cpp" -L"$dir/lib" -lmlx -lsqlite3 -lcurl -lobjc -framework ImageIO -framework CoreGraphics -framework CoreFoundation -Wl,-rpath,@loader_path/lib \
+/usr/bin/clang++ "$@" "$dir/media.o" -framework AVFoundation -framework CoreMedia -framework AudioToolbox "$quant/ane/ane_hybrid.mm" -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface  "$src/main.cpp" -L"$dir/lib" -lmlx -lxml2 -lz -lsqlite3 -lcurl -lobjc -framework ImageIO -framework CoreGraphics -framework CoreFoundation -Wl,-rpath,@loader_path/lib \
     "$dir/lib/libjson-c.a" "$dir/lib/libpcre2-8.a" -o "$dir/server.new"
 mv "$dir/server.new" "$dir/server"

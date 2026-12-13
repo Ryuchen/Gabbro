@@ -2,7 +2,7 @@
 
 int main(int argc,char** argv){
     try{
-        string model,speech;
+        string model,speech,desktop_home;
         bool lazy=false;
         AneMode mode=AneMode::prompt;
         Integrations links;
@@ -14,10 +14,11 @@ int main(int argc,char** argv){
             if(key=="--lazy"){lazy=true;continue;}
             if(key=="--native-loop") continue;
             if(key=="--help"){
-                cout<<"serve [--version] [--model DIR] [--register ID=DIR] [--ane on|prompt|off] [--lazy] [--speech-model FILE] [--key-file FILE] [--peer MODEL=PORT] [--mcp NAME=PORT] [--searxng PORT] [--fetch-host DOMAIN] [--port 18092] [--depth 0..3] [--chunk 32..1024]\n";
+                cout<<"serve [--version] [--model DIR] [--register ID=DIR] [--ane on|prompt|off] [--lazy] [--speech-model FILE] [--desktop-home DIR] [--key-file FILE] [--peer MODEL=PORT] [--mcp NAME=PORT] [--searxng PORT] [--fetch-host DOMAIN] [--port 18092] [--depth 0..3] [--chunk 32..1024]\n";
                 return 0;
             }
             if(++i==argc) throw invalid_argument("Missing value for "+key);
+            if(key=="--desktop-home"){desktop_home=fs::canonical(argv[i]).string();continue;}
             if(key=="--speech-model"){speech=argv[i];continue;}
             if(key=="--model"){model=argv[i];continue;}
             string value=argv[i];
@@ -71,11 +72,15 @@ int main(int argc,char** argv){
         for(auto& [name,server]:links.tools) if(server.port==port) throw invalid_argument("MCP port conflicts with server");
         for(auto& [name,worker]:links.peers) if(worker==port) throw invalid_argument("Peer port conflicts with server");
         Service service(model,options,extra,mode,lazy,links,filesystem::canonical(argv[0]).parent_path(),port);
+        service.maintenance.args=argv;
+        service.desktop.home=desktop_home;
         service.speech.path=speech;
         cerr<<"C++/MLX ready at http://127.0.0.1:"<<port<<"/v1\n";
         thread acceptor([&]{service.activity.inbox.read(listener);});
         while(true){
-            auto connection=service.activity.inbox.next(false);
+            auto connection=service.activity.inbox.next(false,service.state.expiry(service.models));
+            if(!connection){service.models.unload();continue;}
+            auto last=service.models.last_used;
             auto& client=*connection;
             service.activity.incoming=connection;
             try{
@@ -87,6 +92,7 @@ int main(int argc,char** argv){
                 catch(const invalid_argument& e){client.error(e.what(),"400 Bad Request");}
                 catch(const exception& e){cerr<<e.what()<<endl;client.error("Inference failed","500 Internal Server Error");}
             }catch(const Disconnected&){}
+            if(service.models.last_used!=last) service.models.last_used=Clock::now();
             service.activity.incoming.reset();
             service.activity.current.reset();
         }

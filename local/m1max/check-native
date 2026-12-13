@@ -16,6 +16,13 @@ check(){
 /usr/bin/curl -q --noproxy '*' -fsS "$address/v1/models" | check 'Qwen4-35B-A3B-oQ3e-mtp'
 /usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check '"version":"0.8.7"'
 echo "PASS health and models"
+for page in dashboard chat; do
+    html=$(/usr/bin/curl -q --noproxy '*' -fsS "$address/admin/$page")
+    printf '%s' "$html" | check '/admin/static/'
+    printf '%s' "$html" | check 'x-data='
+done
+/usr/bin/curl -q --noproxy '*' -fsS "$address/admin/static/js/native.js" | check 'openNativeOptions'
+echo "PASS WebUI pages and assets"
 
 answer=$(request v1/chat/completions <<'JSON'
 {"messages":[{"role":"user","content":"请用 Python 写一个函数，接收整数列表，去重并按升序排列。只输出带有类型标注的完整函数，不要解释。"}],"max_tokens":96,"temperature":0,"chat_template_kwargs":{"enable_thinking":false}}
@@ -33,6 +40,9 @@ JSON
 printf '%s' "$stream" | check '你好'
 printf '%s' "$stream" | check '世界'
 printf '%s' "$stream" | check '"usage"'
+printf '%s' "$stream" | check '"prompt_tokens_per_second":'
+printf '%s' "$stream" | check '"generation_tokens_per_second":'
+printf '%s' "$stream" | check '"time_to_first_token":'
 printf '%s' "$stream" | check 'data: [DONE]'
 echo "PASS UTF-8 SSE and usage"
 
@@ -149,6 +159,11 @@ admin_read 'usage?range=7d&model=no-such-model' | check '"requests":0'
 admin_read 'logs?lines=1' | check '"log_file":"inference"'
 admin_read activity | check '"total_active_requests":0'
 admin_read bench/active | check '"queue":'
+admin_read bench/context/active | check '"running":'
+admin_read bench/accuracy/queue/status | check '"queue":'
+admin_read bench/accuracy/results | check '"results":'
+admin_read upload/tasks | check '"tasks":'
+admin_read cluster/deployments | check '"deployments":'
 echo 'PASS device, usage history, logs and activity'
 admin_read models | check '"settings":'
 admin_read models/Qwen4-35B-A3B-oQ3e-mtp/profiles | check '"profiles":'

@@ -18,6 +18,9 @@ struct Engine {
 struct Registry {
     map<string,string> paths,adapters,available_adapters,aliases;
     string primary,active;
+    map<string,string> registered;
+    string startup;
+    Clock::time_point last_used=Clock::now();
     unique_ptr<Engine> current;
     int64_t requests=0,generated=0;
     AneMode mode;
@@ -33,6 +36,7 @@ struct Registry {
                 throw invalid_argument("Invalid registered model "+id);
         }
         if(primary.empty() && !paths.empty()) primary=paths.begin()->first;
+        registered=paths;startup=primary;
 
     }
     void discover(const filesystem::path& directory){
@@ -68,6 +72,7 @@ struct Registry {
             current=make_unique<Engine>(it->second,mode,adapters[id]);
             active=id;
         }
+        last_used=Clock::now();
         return *current;
     }
     string describe(const string& id) const {
@@ -83,7 +88,14 @@ struct Registry {
     }
     bool route(Http& client){
         auto path=client.path;
-        if(path=="/admin/api/stats" || path=="/admin/api/server-info") path="/api/status";
+        if(path=="/admin/api/cluster/deployments" && client.method=="GET"){
+            auto deployments=own(json_object_new_array());
+            for(auto& [id,port]:peers){
+                add_json(deployments.get(),"{\"deployment_id\":"+json_quote(id)+",\"model\":"+json_quote(id)+
+                    ",\"mode\":\"loopback\",\"port\":"+to_string(port)+"}");
+            }
+            client.respond("{\"deployments\":"+dump(deployments.get())+"}");return true;
+        }
         if(path=="/admin/api/cluster/runtime" && client.method=="GET"){
             string data;
             for(auto& [id,port]:peers) data+=(data.empty()?"":",")+string("{\"model\":")+json_quote(id)+",\"port\":"+to_string(port)+"}";

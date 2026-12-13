@@ -10,6 +10,15 @@
 
 inline string dump(J obj){return json_object_to_json_string_ext(obj,JSON_C_TO_STRING_PLAIN);}
 inline string json_quote(const string& s){return dump(own(json_object_new_string_len(s.data(),int(s.size()))).get());}
+inline void add_json(J array,const string& body){
+    auto item=own(json_tokener_parse(body.c_str()));
+    json_object_array_add(array,item.release());
+}
+inline void set_json(J obj,const char* key,const string& body){
+    auto item=own(json_tokener_parse(body.c_str()));
+    json_object_object_add(obj,key,item.release());
+}
+
 struct Disconnected {};
 struct Http {
     int fd;
@@ -143,7 +152,7 @@ struct Http {
     }
     void event(const string& payload){send_all("data: "+payload+"\n\n");}
     void error(const string& message,const string& status){
-        auto payload="{\"error\":{\"message\":"+json_quote(message)+",\"type\":\""+
+        auto payload="{\"detail\":"+json_quote(message)+",\"error\":{\"message\":"+json_quote(message)+",\"type\":\""+
             (status.starts_with("5")?"server_error":"invalid_request_error")+"\"}}";
         if(started) event(payload);
         else respond(payload,status);
