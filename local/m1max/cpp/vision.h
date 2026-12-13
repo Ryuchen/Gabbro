@@ -1,5 +1,6 @@
 #pragma once
 #include "weights.h"
+#include "media.h"
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
 #include <array>
@@ -18,7 +19,7 @@ struct Vision {
     int next=0;
     explicit Vision(const Weights& weights):weights(weights){}
 
-    A encode(const vector<uint8_t>& rgb,int height,int width) const {
+    A encode(const vector<uint8_t>& rgb,int height,int width,const vector<uint8_t>& second) const {
         int h=height/16,w=width/16,n=h*w;
         string root="vision_tower.";
         auto param=[&](string name){return weights.at(root+name);};
@@ -31,12 +32,10 @@ struct Vision {
         vector<float> pixels(n*1536),angles(n*36),coeff(n*4);
         vector<int> corners(n*4);
         for(int i=0;i<n;i++){
-            // Adjacent 2x2 patches feed one language token. Repeat a still frame
-            // twice along the temporal dimension of the 3-D convolution.
             int y=(i/4/(w/2))*2+i%4/2,x=(i/4%(w/2))*2+i%2;
             for(int j=0;j<1536;j++){
                 int yy=y*16+j/48%16,xx=x*16+j/3%16;
-                pixels[i*1536+j]=rgb[(yy*width+xx)*4+j%3]/127.5f-1.f;
+                pixels[i*1536+j]= (j>=768?second:rgb)[(yy*width+xx)*4+j%3]/127.5f-1.f;
             }
             float fy=47.f*y/(h-1),fx=47.f*x/(w-1);
             for(int j=0;j<4;j++){
@@ -85,21 +84,31 @@ struct Vision {
         auto image=CGImageSourceCreateThumbnailAtIndex(source,0,options);
         CFRelease(number);CFRelease(options);CFRelease(source);
         if(!image) throw invalid_argument("Invalid image data");
+        unique_ptr<CGImage,decltype(&CGImageRelease)> owner(image,CGImageRelease);
+        append(image,nullptr,ids);
+    }
+    void append(CGImageRef image,CGImageRef second,vector<int>& ids){
+        if(spans.size()>=8) throw invalid_argument("Too many visual inputs");
         double h=CGImageGetHeight(image),w=CGImageGetWidth(image);
-        if(!w || !h || max(w/h,h/w)>32){CGImageRelease(image);throw invalid_argument("Invalid aspect ratio");}
-        double scale=sqrt(clamp(w*h,65536.,1048576.)/(w*h));
+        if(!w || !h || max(w/h,h/w)>32){throw invalid_argument("Invalid aspect ratio");}
+        double scale=sqrt(clamp(w*h,65536.,second?262144.:1048576.)/(w*h));
         int height=32*max(1,int(round(h*scale/32))),width=32*max(1,int(round(w*scale/32)));
-        vector<uint8_t> rgb(width*height*4,255);
-        auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-        auto ctx=CGBitmapContextCreate(rgb.data(),width,height,8,width*4,space,kCGImageAlphaNoneSkipLast);
-        CGColorSpaceRelease(space);
-        if(!ctx){CGImageRelease(image);throw runtime_error("Cannot allocate bitmap");}
-        CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
-        CGContextDrawImage(ctx,CGRectMake(0,0,width,height),image);
-        CGContextRelease(ctx);CGImageRelease(image);
+        auto render=[&](CGImageRef frame){
+            vector<uint8_t> rgb(width*height*4,255);
+            auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            auto ctx=CGBitmapContextCreate(rgb.data(),width,height,8,width*4,space,kCGImageAlphaNoneSkipLast);
+            CGColorSpaceRelease(space);
+            if(!ctx) throw runtime_error("Cannot allocate bitmap");
+            CGContextSetInterpolationQuality(ctx,kCGInterpolationHigh);
+            CGContextDrawImage(ctx,CGRectMake(0,0,width,height),frame);
+            CGContextRelease(ctx);
+            return rgb;
+        };
+        auto rgb=render(image);
+        auto other=second?render(second):vector<uint8_t>{};
         ids.push_back(248053);
-        spans.push_back({int(ids.size()),height/32,width/32,encode(rgb,height,width)});
-        ids.insert(ids.end(),height*width/1024,248056);
+        spans.push_back({int(ids.size()),height/32,width/32,encode(rgb,height,width,second?other:rgb)});
+        ids.insert(ids.end(),height*width/1024,second?248057:248056);
         ids.push_back(248054);
     }
     void prepare(int size){

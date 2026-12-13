@@ -101,3 +101,39 @@ JSON
 printf '%s' "$answer" | check '红'
 printf '%s' "$answer" | check '蓝'
 echo 'PASS vision'
+
+answer=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":"Respond with JSON."}],"response_format":{"type":"json_schema","json_schema":{"name":"check","strict":true,"schema":{"type":"object","properties":{"a":{"const":7}},"required":["a"],"additionalProperties":false}}},"max_tokens":24}
+JSON
+)
+printf '%s' "$answer" | tr -d ' ' | check '\"a\":7'
+printf '%s' "$answer" | check '"finish_reason":"stop"'
+echo 'PASS JSON schema'
+
+answer=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":"Answer with a single digit. What is 2+2?"}],"logprobs":true,"top_logprobs":2,"max_tokens":4}
+JSON
+)
+printf '%s' "$answer" | check '"token":"4","bytes":[52]'
+printf '%s' "$answer" | check '"top_logprobs":[{'
+echo 'PASS token log probabilities'
+
+state=$(/usr/bin/curl -q --noproxy '*' -fsS "$address/api/status")
+answer=$(request v1/completions <<'JSON'
+{"prompt":"1, 2, 3, 4,","cache_prompt":false,"max_tokens":12,"mtp_depth":2,"adaptive_mtp":false}
+JSON
+)
+case "$state" in
+    *'"ane_mode":"off"'*) printf '%s' "$answer" | check '"ane_calls":0' ;;
+    *'"ane_mode":"prompt"'*)
+        printf '%s' "$answer" | grep -Eq '"ane_prompt_rows":[1-9]'
+        printf '%s' "$answer" | check '"ane_decode_rows":0' ;;
+    *'"ane_mode":"on"'*)
+        printf '%s' "$answer" | grep -Eq '"ane_prompt_rows":[1-9]'
+        printf '%s' "$answer" | grep -Eq '"ane_decode_rows":[1-9]' ;;
+    *) exit 1 ;;
+esac
+echo 'PASS ANE routing'
+
+/usr/bin/curl -q --noproxy '*' -fsS "$address/admin/api/usage" | check '"process_energy_nj"'
+echo 'PASS usage'

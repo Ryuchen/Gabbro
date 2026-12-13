@@ -18,7 +18,7 @@ struct Tokenizer {
         for(char ch:text){
             if(ch=='=') break;
             auto v=alphabet.find(ch);
-            if(v==string::npos) throw runtime_error("Invalid vocabulary");
+            if(v==string::npos) throw invalid_argument("Invalid base64");
             acc=(acc<<6)|v;
             bits+=6;
             if(bits>=8){bits-=8; bytes.push_back(char(acc>>bits));}
@@ -129,6 +129,21 @@ struct Tokenizer {
                 for(size_t j=0;j<json_object_array_length(body);j++){
                     J part=json_object_array_get_idx(body,j);
                     auto type=str(get(part,"type"));
+                    if(type=="video_url" && media){
+                        J video=get(part,type);
+                        string url=str(get(video,"url")?get(video,"url"):video);
+                        size_t comma=url.find(',');
+                        if(!url.starts_with("data:video/") || comma==string::npos ||
+                           !url.substr(0,comma).ends_with(";base64"))
+                            throw invalid_argument("Expected inline video");
+                        video_frames(unbase64(url.substr(comma+1)),[&](double t,CGImageRef a,CGImageRef b){
+                            char stamp[48];
+                            snprintf(stamp,sizeof(stamp),"<%.1f seconds>",t);
+                            encode(stamp,out);
+                            media->append(a,b,out);
+                        });
+                        continue;
+                    }
                     if(type=="image_url" && media){
                         J image=get(part,"image_url");
                         string url=str(get(image,"url")?get(image,"url"):image);

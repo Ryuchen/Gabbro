@@ -9,10 +9,13 @@ struct Sampling {
     unordered_map<int,double> bias;
     bool adjusted() const {return presence || frequency || repetition!=1 || !bias.empty();}
 
+    function<int(const float*,int)> constrain;
+    function<void(const float*,int,int)> report;
+    bool adaptive=true;
     int top_k=0,depth=3,limit=128,chunk=1024;
     mt19937 rng{random_device{}()};
     int sample(const A& logits){
-        if(!temperature && !adjusted()) return mx::argmax(logits).item<int>();
+        if(!temperature && !adjusted() && !constrain && !report) return mx::argmax(logits).item<int>();
         auto x=mx::contiguous(mx::reshape(fp32(logits),{-1}));
         mx::eval(x);
         const auto* ptr=x.data<float>();
@@ -27,7 +30,12 @@ struct Sampling {
             }
             ptr=adjusted_scores.data();
         }
-        if(!temperature) return int(max_element(ptr,ptr+x.size())-ptr);
+        auto finish=[&](int id){
+            if(report) report(ptr,int(x.size()),id);
+            return id;
+        };
+        if(constrain) return finish(constrain(ptr,int(x.size())));
+        if(!temperature) return finish(int(max_element(ptr,ptr+x.size())-ptr));
 
         vector<int> idx(x.size());
         iota(idx.begin(),idx.end(),0);
@@ -40,7 +48,7 @@ struct Sampling {
         double cutoff=accumulate(prob.begin(),prob.end(),0.)*top_p;
         int n=0;
         do{cutoff-=prob[n++];}while(n<k && cutoff>0);
-        return idx[discrete_distribution<int>(prob.begin(),prob.begin()+n)(rng)];
+        return finish(idx[discrete_distribution<int>(prob.begin(),prob.begin()+n)(rng)]);
     }
 };
 struct Prefix {
@@ -79,8 +87,10 @@ struct Stats {
 };
 
 template<class Emit>
-Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr){
+Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr,DraftProjection* accelerator=nullptr){
     Session s(weights);
+    s.accelerator=accelerator;
+    s.prompt_length=int(prompt.size());
     s.vision=vision;
     Stats stats;
     DraftHead head(prompt);
@@ -94,7 +104,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         stats.stopped=id==248046 || id==248044 || !emit(id);
         return !stats.stopped && stats.generated<options.limit;
     };
-    int size=int(prompt.size()),depth=(options.temperature || options.adjusted())?0:options.depth;
+    int size=int(prompt.size()),depth=(options.temperature || options.adjusted() || options.constrain)?0:options.depth;
     int current=-1;
     optional<A> hidden;
     vector<int> next;
@@ -138,7 +148,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     DepthPolicy policy(depth);
     while(stats.generated<options.limit){
         auto cycle=Clock::now();
-        int count=min(policy.choose(),options.limit-stats.generated-1);
+        int count=min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 
         vector<int> input{current};
         if(depth){
@@ -163,8 +173,15 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             auto ids=mx::argmax(logits,1);
             mx::eval(ids);
             auto predictions=ids.data<uint32_t>();
+            optional<A> scores;
+            if(options.report){
+                scores=mx::contiguous(fp32(logits));
+                mx::eval(*scores);
+            }
             for(size_t j=0;j<input.size();j++){
                 next.push_back(int(predictions[j]));
+                if(scores && stats.generated+int(j)<options.limit)
+                    options.report(scores->data<float>()+j*logits.shape(-1),logits.shape(-1),next.back());
                 if(j+1==input.size() || next.back()!=input[j+1]) break;
             }
             head.observe(next,int(input.size())-1);

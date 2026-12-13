@@ -1,5 +1,5 @@
 #pragma once
-#include "weights.h"
+#include "ane.h"
 #include "gdn.h"
 #include "verify.h"
 #include "graph.h"
@@ -22,6 +22,8 @@ struct Session {
     int captures=0,replays=0,fused=0,hot_hits=0,overlaps=0;
 
     optional<A> ple_state;
+    DraftProjection* accelerator=nullptr;
+    int prompt_length=0;
     Cache draft_cache;
     int draft_offset=0;
     bool verifying=false;
@@ -202,7 +204,10 @@ struct Session {
         return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first);
     }
     A draft(const vector<int>& next,const A& hidden,Cache& cache,int start){
-        auto emb=w.linear("mtp.fc_embedding",norm("mtp.pre_fc_norm_embedding",w.embed(next)));
+        auto input=norm("mtp.pre_fc_norm_embedding",w.embed(next));
+        bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
+        auto emb=offload?accelerator->run(input,accelerator->usage,start<prompt_length)
+                            :w.linear(DraftProjection::name,input);
         auto streams=mx::reshape(norm("mtp.pre_fc_norm_hidden",hidden),{-1,4,2048});
         auto h=mx::reshape(mx::expand_dims(emb,1)+w.linear("mtp.fc_hidden",streams),{-1,8192});
         string p="mtp.layers.0.";

@@ -85,18 +85,92 @@ struct Resources {
 
 #include "console.h"
 #include "features.h"
-#include "protocols.h"
+#include "integrations.h"
+#include "realtime.h"
+#include "structured.h"
 
 struct Service {
+    Speech speech;
+    Integrations& links;
+    deque<string> recent;
     StoredResponses store;
     Registry models;
     Sampling defaults;
     int64_t serial=0;
-    Service(const string& path,Sampling opts,const map<string,string>& extra):models(path,extra),defaults(opts){}
+    Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services)
+        :links(services),models(path,extra,mode,lazy),defaults(opts){
+        for(auto& [id,port]:links.peers) if(models.paths.contains(id)) throw invalid_argument("Duplicate worker model");
+        models.peers=links.peers;
+    }
     void serve(Http& client){
         client.read_request();
         if(client.method=="GET" && (client.path=="/" || client.path=="/admin" || client.path=="/admin/")){
             console_page(client);
+            return;
+        }
+#ifdef NATIVE_SPEECH
+        bool transcription=client.path=="/v1/audio/transcriptions/realtime";
+        if(client.method=="GET" && (transcription || client.path=="/v1/realtime" || client.path.starts_with("/v1/realtime?model="))){
+            if(!transcription && !links.key.empty() && client.credential!=links.key){
+                client.error("Authentication required","401 Unauthorized");return;
+            }
+            if(!filesystem::is_regular_file(speech.path)){client.error("No speech model","503 Service Unavailable");return;}
+            WebSocket socket(client);
+            try{
+                if(transcription) transcribe_socket(socket,speech,links.key);
+                else voice_socket(socket,speech,models,defaults);
+            }catch(const exception& e){
+                socket.send("{\"type\":\"error\",\"detail\":"+json_quote(e.what())+"}");
+                socket.send(string("\x03\xf3",2),8);
+            }
+            return;
+        }
+#endif
+        if(!links.key.empty() && client.credential!=links.key){
+            client.error("Authentication required","401 Unauthorized");return;
+        }
+        if(client.method=="GET" && (client.path=="/v1/mcp/tools" || client.path=="/v1/mcp/servers")){
+            links.catalogue(client,client.path.ends_with("/servers"));return;
+        }
+        if(client.method=="POST" && client.path=="/v1/mcp/execute"){
+            links.execute(client,client.parse().get());return;
+        }
+        if(client.method=="POST" && (client.path=="/v1/web/search" || client.path=="/v1/web/fetch")){
+            links.web(client,client.parse().get());return;
+        }
+        if(client.path=="/admin/api/usage" && client.method=="GET"){
+            string list;
+            for(auto& entry:recent) list+=(list.empty()?"":",")+entry;
+            client.respond("{\"entries\":["+list+"]}");return;
+        }
+        if(client.path=="/admin/api/stats/clear" && client.method=="POST"){
+            recent.clear();
+            models.requests=models.generated=0;
+            client.respond("{\"cleared\":true}");return;
+        }
+        if(client.path=="/admin/api/global-settings"){
+            if(client.method=="POST"){
+                auto root=client.parse();
+                auto value=defaults;
+                value.chunk=integer(root.get(),"chunk",value.chunk,32,1024);
+                value.depth=integer(root.get(),"mtp_depth",value.depth,0,3);
+                value.adaptive=flag(root.get(),"adaptive_mtp",value.adaptive);
+                defaults=value;
+            }else if(client.method!="GET") throw invalid_argument("Expected GET or POST");
+            client.respond("{\"chunk\":"+to_string(defaults.chunk)+",\"mtp_depth\":"+to_string(defaults.depth)+
+                           ",\"adaptive_mtp\":"+(defaults.adaptive?"true":"false")+"}");
+            return;
+        }
+        if(client.method=="POST" && (client.path=="/v1/audio/transcriptions" || client.path=="/v1/audio/process")){
+            speech.route(client);return;
+        }
+        if(client.method=="GET" && client.path=="/v1/audio/voices"){
+            string voices;
+            for(auto& v:system_voices()){
+                if(!voices.empty()) voices+=",";
+                voices+="{\"id\":"+json_quote(v.id)+",\"name\":"+json_quote(v.name)+",\"language\":"+json_quote(v.language)+"}";
+            }
+            client.respond("{\"voices\":["+voices+"]}");
             return;
         }
         if(models.route(client) || store.route(client)) return;
@@ -105,16 +179,23 @@ struct Service {
         bool chat=wire.alternate() || client.path=="/v1/chat/completions";
         bool tokenize=client.path=="/v1/tokenize" || client.path=="/tokenize";
         bool detokenize=client.path=="/v1/detokenize" || client.path=="/detokenize";
-        if(client.method!="POST" || (!decision && !chat && !tokenize && !detokenize && client.path!="/v1/completions" &&
+        if(client.method!="POST" || (client.path!="/v1/audio/speech" && !decision && !chat && !tokenize && !detokenize && client.path!="/v1/completions" &&
            client.path!="/v1/embeddings" && client.path!="/v1/rerank")){
             client.error("Unsupported endpoint","404 Not Found");return;
         }
-        unique_ptr<json_tokener,decltype(&json_tokener_free)> parser(json_tokener_new(),json_tokener_free);
-        json_tokener_set_flags(parser.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
-        auto root=own(json_tokener_parse_ex(parser.get(),client.body.data(),int(client.body.size())));
+        auto root=client.parse();
         J req=root.get();
-        if(!json_object_is_type(req,json_type_object)) throw invalid_argument("Expected JSON object");
+        if(client.path=="/v1/audio/speech"){
+            string format=get(req,"response_format")?str(get(req,"response_format")):"wav";
+            if(format!="wav" && format!="pcm") throw invalid_argument("Expected wav or pcm");
+            auto data=synthesize(str(get(req,"input")),get(req,"voice")?str(get(req,"voice")):"",
+                                 get(req,"language")?str(get(req,"language")):"zh-CN",
+                                 real_option(req,"speed",1,.25,4),format=="wav");
+            client.binary(data,"audio/"+format);
+            return;
+        }
         string model_id=get(req,"model")?str(get(req,"model")):models.primary;
+        if(links.peers.contains(model_id)){forward_request(client,links.peers.at(model_id));return;}
         if(!models.paths.contains(model_id)){client.error("Unknown model","404 Not Found");return;}
         if(wire.alternate()) wire.prepare(req,model_id);
         auto& engine=models.load(model_id);
@@ -149,11 +230,13 @@ struct Service {
             client.respond("{\"prompt\":"+json_quote(decoded.output)+"}");
             return;
         }
-        for(auto field:{"functions","response_format","suffix","best_of"})
+        for(auto field:{"functions","suffix","best_of"})
             if(get(req,field)) throw invalid_argument(string("Unsupported option ")+field);
-        if(flag(req,"logprobs")) throw invalid_argument("Unsupported option logprobs");
+
         integer(req,"n",1,1,1);
         Sampling opts=defaults;
+        opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
+        opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
         opts.temperature=real_option(req,"temperature",0,0,2);
         opts.top_p=real_option(req,"top_p",1,1e-10,1);
@@ -177,9 +260,43 @@ struct Service {
         else opts.rng.seed(random_device{}());
         bool stream=flag(req,"stream");
         bool include_usage=flag(get(req,"stream_options"),"include_usage");
+        optional<JsonOutput> grammar;
+        auto format=get(req,"response_format");
+        if(format && str(get(format,"type"))!="text"){
+            if(tools || opts.temperature || get(req,"stop") || flag(req,"enable_thinking") ||
+               flag(get(req,"chat_template_kwargs"),"enable_thinking"))
+                throw invalid_argument("Structured output requires greedy generation without tools, thinking or stop");
+            grammar.emplace(tokenizer,format);
+            opts.constrain=[&](const float* p,int n){return grammar->choose(p,n);};
+        }
+        Logprobs probs{tokenizer,integer(req,"top_logprobs",0,0,20),{}};
+        if(flag(req,"logprobs")){
+            if(stream || !chat || wire.alternate() || tools || get(req,"stop"))
+                throw invalid_argument("Logprobs require non-streaming chat without tools or stop");
+            opts.report=[&](const float* p,int n,int id){probs.add(p,n,id);};
+        }
         Vision media(weights);
         vector<int> ids;
         if(chat || (tokenize && get(req,"messages"))){
+#ifdef NATIVE_SPEECH
+            auto messages=get(req,"messages");
+            for(size_t i=0;i<length(messages);i++){
+                auto parts=get(element(messages,i),"content");
+                if(!json_object_is_type(parts,json_type_array)) continue;
+                for(size_t k=0;k<length(parts);k++){
+                    auto part=element(parts,k);
+                    if(str(get(part,"type"))!="input_audio") continue;
+                    if(!filesystem::is_regular_file(speech.path)) throw invalid_argument("No speech model");
+                    auto audio=get(part,"input_audio");
+                    auto bytes=Tokenizer::unbase64(str(get(audio,"data")));
+                    auto lang=get(audio,"language");
+                    auto text=speech.recognize(read_audio(bytes),lang?str(lang):"auto","");
+                    set_json(part,"type","\"text\"");
+                    set_json(part,"text",json_quote(text));
+                    json_object_object_del(part,"input_audio");
+                }
+            }
+#endif
             auto kwargs=get(req,"chat_template_kwargs");
             bool thinking=flag(kwargs,"enable_thinking",flag(req,"enable_thinking"));
             ids=tokenizer.chat(get(req,"messages"),thinking,&media,tools,flag(req,"add_generation_prompt",true));
@@ -238,6 +355,7 @@ struct Service {
             to_string(time(nullptr))+",\"model\":"+json_quote(model_id)+",\"choices\":[";
         auto choice=[&](string content,string finish){
             string item=chat?(stream?"\"delta\":" : "\"message\":")+content:"\"text\":"+content;
+            if(opts.report) item+=",\"logprobs\":{\"content\":["+probs.entries+"]}";
             return head+"{\"index\":0,"+item+",\"finish_reason\":"+finish+"}]";
         };
         if(wire.alternate()) wire.begin(id,int(ids.size()));
@@ -251,12 +369,13 @@ struct Service {
         };
         mx::reset_peak_memory();
         Resources before;
+        auto before_ane=engine.usage();
         auto stats=generate(weights,ids,opts,[&](int token){
             if(return_ids) token_list+=(token_list.empty()?"":",")+to_string(token);
             text.pending+=tokenizer.tokens.at(token);
 
             return text.flush();
-        },media.spans.empty()?nullptr:&media,flag(req,"cache_prompt",true)?&engine.prefix:nullptr);
+        },media.spans.empty()?nullptr:&media,flag(req,"cache_prompt",true)?&engine.prefix:nullptr,engine.projection.get());
         models.requests++;
         models.generated+=stats.generated;
 
@@ -270,6 +389,7 @@ struct Service {
             to_string(stats.generated)+",\"total_tokens\":"+to_string(ids.size()+stats.generated)+"}";
         double rate=stats.generated>1?(stats.generated-1)/(stats.total-stats.ttft):0;
         string metrics="\"metrics\":{\"ttft_s\":"+to_string(stats.ttft)+",\"elapsed_s\":"+to_string(stats.total)+
+            ","+engine.usage().fields(before_ane)+
             ",\"cached_tokens\":"+to_string(stats.cached)+
             ",\"ple_hot_rows\":"+to_string(stats.hot_hits)+",\"ple_prefetches\":"+to_string(stats.overlaps)+
             ",\"graph_captures\":"+to_string(stats.captures)+",\"graph_replays\":"+to_string(stats.replays)+
@@ -279,6 +399,8 @@ struct Service {
             ",\"footprint_end_bytes\":"+to_string(after.r.ri_phys_footprint)+
             ",\"cpu_ns\":"+to_string(after.cpu_ns-before.cpu_ns)+
             ",\"process_energy_nj\":"+(before.available && after.available && after.r.ri_energy_nj>=before.r.ri_energy_nj?to_string(after.r.ri_energy_nj-before.r.ri_energy_nj):"null")+"}";
+        recent.push_back("{\"model\":"+json_quote(model_id)+",\"created\":"+to_string(time(nullptr))+","+usage+","+metrics+"}");
+        if(recent.size()>128) recent.pop_front();
         cerr<<"{"<<usage<<","<<metrics<<"}\n";
         if(wire.alternate()){
             if(tools) wire.piece(text.output);

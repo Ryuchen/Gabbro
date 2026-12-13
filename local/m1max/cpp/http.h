@@ -11,7 +11,9 @@ inline string json_quote(const string& s){return dump(own(json_object_new_string
 struct Disconnected {};
 struct Http {
     int fd;
-    bool started=false;
+    bool started=false,forwarded=false;
+    bool upgrade=false;
+    string credential,content_type,ws_key,ws_version;
     string method,path,body;
     explicit Http(int socket):fd(socket){
         timeval timeout{30,0};
@@ -27,6 +29,13 @@ struct Http {
             if(n<=0) throw Disconnected{};
             pos+=n;
         }
+    }
+    Json parse() const {
+        unique_ptr<json_tokener,decltype(&json_tokener_free)> parser(json_tokener_new(),json_tokener_free);
+        json_tokener_set_flags(parser.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
+        auto root=own(json_tokener_parse_ex(parser.get(),body.data(),int(body.size())));
+        if(!json_object_is_type(root.get(),json_type_object)) throw invalid_argument("Expected JSON object");
+        return root;
     }
     void read_request(){
         auto read_more=[&](string& buffer){
@@ -58,6 +67,16 @@ struct Http {
             for(char& c:key) c=tolower((unsigned char)c);
             size_t start=line.find_first_not_of(" \t",pos+1);
             string value=start==string::npos?"":line.substr(start);
+            if(key=="authorization" || key=="x-api-key"){
+                if(!credential.empty()) throw invalid_argument("Duplicate key");
+                if(key=="authorization" && value.starts_with("Bearer ")) credential=value.substr(7);
+                else if(key=="x-api-key") credential=value;
+            }
+            if(key=="x-omlx-forwarded") forwarded=true;
+            if(key=="upgrade") upgrade=!strcasecmp(value.c_str(),"websocket");
+            if(key=="sec-websocket-key") ws_key=value;
+            if(key=="sec-websocket-version") ws_version=value;
+            if(key=="content-type") content_type=value;
             if(key=="transfer-encoding") throw invalid_argument("Use Content-Length");
             if(key=="origin"){
                 if(!origin.empty()) throw invalid_argument("Duplicate Origin");
@@ -91,6 +110,12 @@ struct Http {
         started=true;
         send_all("HTTP/1.1 "+status+"\r\nContent-Type: application/json; charset=utf-8\r\nConnection: close\r\nContent-Length: "+
                  to_string(text.size())+"\r\n\r\n"+text);
+    }
+    void binary(const string& data,const string& mime){
+        started=true;
+        send_all("HTTP/1.1 200 OK\r\nContent-Type: "+mime+
+                 "\r\nConnection: close\r\nContent-Length: "+to_string(data.size())+"\r\n\r\n");
+        send_all(data);
     }
     void stream(){
         started=true;

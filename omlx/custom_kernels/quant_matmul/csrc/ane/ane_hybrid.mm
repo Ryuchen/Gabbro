@@ -1301,6 +1301,43 @@ void AneLinearModel::wait(AneLinearModel::Ticket ticket) {
 void AneLinearModel::cancel_ticket(AneLinearModel::Ticket ticket) {
   impl_->cancel_ticket(ticket);
 }
+void AneLinearModel::project_rows(const void *src, void *dst, int rows) {
+  const int width = sequence_length();
+  if (!src || !dst || rows <= 0 || rows > width ||
+      impl_->shared_program_) {
+    throw std::invalid_argument("Expected non-shared ANE projection rows.");
+  }
+  // An IOSurface-backed private Metal buffer need not expose contents().
+  auto transfer = [&](IOSurfaceRef surface, int channels, bool input) {
+    IOSurfaceLockOptions flags = input ? IOSurfaceLockOptions(0) : kIOSurfaceLockReadOnly;
+    if (IOSurfaceLock(surface, flags, nullptr) != kIOReturnSuccess) {
+      throw std::runtime_error("Cannot lock ANE surface.");
+    }
+    auto *data = static_cast<uint16_t *>(IOSurfaceGetBaseAddress(surface));
+    if (data) {
+      for (int j = 0; j < rows; ++j) {
+        for (int k = 0; k < channels; ++k) {
+          if (input) {
+            data[k * width + j] =
+                static_cast<const uint16_t *>(src)[j * channels + k];
+          } else {
+            static_cast<uint16_t *>(dst)[j * channels + k] =
+                data[k * width + j];
+          }
+        }
+      }
+    }
+    if (IOSurfaceUnlock(surface, flags, nullptr) != kIOReturnSuccess || !data) {
+      throw std::runtime_error("Cannot transfer ANE surface.");
+    }
+  };
+  transfer(impl_->input_surface_, input_dim(), true);
+  auto ticket = begin(nullptr);
+  execute(ticket);
+  wait(ticket);
+  transfer(impl_->output_surface_, output_dim(), false);
+}
+
 void AneLinearModel::warmup() {
   @autoreleasepool {
     impl_->warmup();
