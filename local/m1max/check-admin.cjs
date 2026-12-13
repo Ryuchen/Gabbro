@@ -152,6 +152,12 @@ async function run(temp) {
         assert.equal(usage2.prompt_tokens_details.cached_tokens,repeat.metrics.cached_tokens)
         const computed=usage2.prompt_tokens-usage2.prompt_tokens_details.cached_tokens
         assert.ok(Math.abs(computed-usage2.prompt_tokens_per_second*usage2.prompt_eval_duration)<0.1)
+        assert.equal(usage2.prompt_tokens_details.cached_tokens,usage2.prompt_tokens)
+        await request('/v1/chat/completions',{...prompt,messages:[{role:'user',content:'Other'}]})
+        assert.equal((await request('/v1/chat/completions',prompt)).metrics.cached_tokens,usage2.prompt_tokens)
+        await request('/api/cache',undefined,'DELETE')
+        assert.equal((await request('/v1/chat/completions',prompt)).metrics.cached_tokens,0)
+        console.log('PASS branch reuse and explicit prefix eviction')
         const usage=(await request('usage?range=7d')).totals
         const count=(await request('stats')).total_requests
         assert.ok(count>0)

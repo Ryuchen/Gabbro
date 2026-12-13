@@ -226,11 +226,11 @@ struct Service {
             auto tokens=engine.tokenizer.chat(get(doc.get(),"messages"),flag(doc.get(),"enable_thinking"),
                                               nullptr,get(doc.get(),"tools"));
             auto& cache=engine.prefix;
-            size_t hot=cache.hidden && tokens.size()>=cache.tokens.size() &&
-                equal(cache.tokens.begin(),cache.tokens.end(),tokens.begin())?cache.tokens.size():0;
-            // This runtime stores one whole prompt in RAM, with no SSD KV tier.
+            bool mtp=!engine.weights.dense && integer(doc.get(),"mtp_depth",defaults.depth,0,3)>0;
+            size_t hot=cache.probe(tokens,mtp);
             client.respond(head+",\"model_loaded\":true,\"total_tokens\":"+to_string(tokens.size())+
                 ",\"block_size\":1,\"total_blocks\":"+to_string(tokens.size())+
+                ",\"ram_snapshots\":"+to_string(cache.lru.size())+",\"ram_snapshot_bytes\":"+to_string(cache.bytes)+
                 ",\"blocks_ssd_hot\":0,\"blocks_ssd_disk\":0,\"ssd_hit_tokens\":0,\"ram_prefix_tokens\":"+to_string(hot)+
                 ",\"blocks_cold\":"+to_string(tokens.size()-hot)+",\"cold_tokens\":"+to_string(tokens.size()-hot)+"}");
             return;
