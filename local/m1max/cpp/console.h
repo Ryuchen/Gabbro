@@ -159,6 +159,7 @@ el('bench').onsubmit=e=>{
 async function refresh(){
  const s=await api('/api/status')
  el('login').hidden=true
+ el('address').textContent=location.origin+'/v1 · '+s.version
  el('ane').value=s.ane_mode
  el('aneinfo').textContent=s.ane_enabled?'已执行 '+s.ane_calls+' 次 · 提示词 '+s.ane_prompt_rows+' 行 · 解码 '+s.ane_decode_rows+' 行':'未运行'
  const p=await api('/admin/api/global-settings')

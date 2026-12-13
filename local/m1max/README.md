@@ -1,16 +1,19 @@
-# M1 Max 本地 C++ 推理服务
+# oMLX Native 0.8.7 · M1 Max 本地 C++ 推理服务
+
+这是 Ryuchen/omlx 的独立分支版本。预编译程序面向 Apple Silicon，最低部署版本为 macOS 27.2。已在 macOS 27.2.1 上验证。
 
 当前服务面向本机 Mac Studio 的 Apple M1 Max、10 核 CPU、24 核 GPU 和 64 GiB 统一内存。已实测 Qwen4-35B-A3B-oQ3e-mtp 和 Qwen3-0.6B-4bit。每次处理一个请求，单进程只保留一个活跃模型。启动、分词、视觉编码、预填充、解码和接口处理都不调用 Python。
 
 ## 启动与检查
 
-在仓库根目录或独立包的 Qwen4-Native 目录运行以下命令。模型默认位于 /Volumes/T1000/models/mlx-community/Qwen4-35B-A3B-oQ3e-mtp 。启动时只读已有权重，不会执行模型附带的代码。独立包不含语言模型权重。如果默认目录不存在，使用 local/m1max/serve --lazy 打开控制台，然后下载或注册兼容模型。
+在仓库根目录或独立包的 Qwen4-Native 目录运行以下命令。默认模型目录为 .dev/cpp/models/Qwen4-35B-A3B-oQ3e-mtp。可以传入 --model 指定外部目录，也可以将绝对路径写入 .dev/cpp/default-model 的第一行。启动时只读已有权重，不会执行模型附带的代码。独立包不含语言模型权重。如果默认目录不存在，使用 local/m1max/serve --lazy 打开控制台，然后下载或注册兼容模型。
 
 ~~~sh
-local/m1max/serve
+local/m1max/serve --version
+local/m1max/serve --lazy
 ~~~
 
-本地控制台位于 http://127.0.0.1:18092/admin ，支持查看资源、管理模型、清空前缀和 PLE 热点缓存、测试文字或图片。客户端 API 地址为 http://127.0.0.1:18092/v1 。默认 Qwen4、无密钥、启用用量历史时可在另一终端执行以下检查。
+本地控制台位于 http://127.0.0.1:18092/admin ，支持查看资源、管理模型、清空前缀和 PLE 热点缓存、测试文字或图片。客户端 API 地址为 http://127.0.0.1:18092/v1 。加载默认 Qwen4 后，在无密钥、启用用量历史时可在另一终端执行以下检查。
 
 ~~~sh
 local/m1max/check-native

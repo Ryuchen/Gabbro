@@ -10,10 +10,11 @@ int main(int argc,char** argv){
         Sampling options; map<string,string> extra;
         for(int i=1;i<argc;i++){
             string key=argv[i];
+            if(key=="--version"){cout<<"oMLX Native "<<native_version<<"\n";return 0;}
             if(key=="--lazy"){lazy=true;continue;}
             if(key=="--native-loop") continue;
             if(key=="--help"){
-                cout<<"serve [--model DIR] [--register ID=DIR] [--ane on|prompt|off] [--lazy] [--speech-model FILE] [--key-file FILE] [--peer MODEL=PORT] [--mcp NAME=PORT] [--searxng PORT] [--fetch-host DOMAIN] [--port 18092] [--depth 0..3] [--chunk 32..1024]\n";
+                cout<<"serve [--version] [--model DIR] [--register ID=DIR] [--ane on|prompt|off] [--lazy] [--speech-model FILE] [--key-file FILE] [--peer MODEL=PORT] [--mcp NAME=PORT] [--searxng PORT] [--fetch-host DOMAIN] [--port 18092] [--depth 0..3] [--chunk 32..1024]\n";
                 return 0;
             }
             if(++i==argc) throw invalid_argument("Missing value for "+key);

@@ -3,7 +3,10 @@ set -eu
 umask 077
 app=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd -P)
 dir=$app/.dev/cpp
-model=/Volumes/T1000/models/mlx-community/Qwen4-35B-A3B-oQ3e-mtp
+model="$dir/models/Qwen4-35B-A3B-oQ3e-mtp"
+if [ -f "$dir/default-model" ]; then
+    IFS= read -r model < "$dir/default-model" || [ -n "$model" ]
+fi
 if [ ! -x "$dir/server" ]; then
     echo "Missing native binary. Run local/m1max/build first." >&2
     exit 1

@@ -1,4 +1,5 @@
 #pragma once
+#include "version.h"
 #include "decode.h"
 #include "tokenizer.h"
 #include <map>
@@ -91,7 +92,7 @@ struct Registry {
         }
         if(client.method=="GET"){
             if(path=="/health" || path=="/api/status"){
-                client.respond(string("{\"status\":\"ok\",\"runtime\":\"C++/MLX\",\"ready\":")+
+                client.respond(string("{\"status\":\"ok\",\"runtime\":\"C++/MLX\",\"version\":")+json_quote(native_version)+",\"ready\":"+
                     (current?"true":"false")+",\"active_model\":"+json_quote(active)+
                     ",\"requests\":"+to_string(requests)+",\"generated_tokens\":"+to_string(generated)+
                     ",\"ane_enabled\":"+(current && current->projection?"true":"false")+
