@@ -36,7 +36,10 @@ def create():
         archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2
     ) as z:
         for p in files:
-            assert p.suffix not in (".safetensors", ".gguf", ".sqlite3", ".env")
+            if p.suffix == ".safetensors":
+                assert p.is_relative_to("tests/fixtures/prefill_contract")
+                assert p.read_bytes() == git("show", f"{upstream}:{p}")
+            assert p.suffix not in (".gguf", ".sqlite3", ".env")
             assert not p.is_symlink(), p
             z.write(p, p)
             meta["sha256"][str(p)] = hashlib.sha256(p.read_bytes()).hexdigest()
