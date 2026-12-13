@@ -72,6 +72,7 @@ struct Resources {
 #include "maintenance.h"
 #include "desktop.h"
 #include "recommend.h"
+#include "nodes.h"
 #include "recipes.h"
 #include "search.h"
 #include "upload.h"
@@ -84,6 +85,7 @@ struct Service {
     Maintenance maintenance;
     Uploads uploads;
     Desktop desktop;
+    NativeNodes nodes;
     Converter converter;
     NativeState state;
     Console console;
@@ -145,6 +147,7 @@ struct Service {
         }
 #endif
         if(state.auth(client)){links.key=state.key();return;}
+        if(nodes.route(client,state,models,maintenance,activity.incoming)) return;
         if(desktop.route(client,state)) return;
         if(client.path.starts_with("/admin/api/hf/") || client.path.starts_with("/admin/api/upload/")){
             if(client.hf_token.empty() && !state.key().empty())

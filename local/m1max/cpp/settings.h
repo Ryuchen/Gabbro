@@ -72,8 +72,35 @@ struct NativeState {
            !all_of(value.begin(),value.end(),[](unsigned char c){return c>=33 && c<=126;}))
             throw invalid_argument("Expected printable ASCII key of 4 to 1024 characters");
     }
+    void issue_session(Http& c,int lifetime){
+        string id=uid()+uid();
+        erase_if(sessions,[](auto& entry){return entry.second<=time(nullptr);});
+        if(sessions.size()>=256) sessions.erase(sessions.begin());
+        sessions[id]=time(nullptr)+(lifetime?lifetime:43200);
+        c.set_cookie="Set-Cookie: omlx_session="+id+"; Path=/; HttpOnly; SameSite=Strict"+
+            (lifetime?"; Max-Age="+to_string(lifetime):"")+"\r\n";
+    }
+    deque<Clock::time_point> failed_redirects;
     bool auth(Http& c){
         auto master=key();
+        if(c.method=="GET" && c.path=="/admin/auto-login"){
+            auto target=c.params.contains("redirect")?c.params.at("redirect"):"/admin/dashboard";
+            auto route=target.substr(0,target.find_first_of("?#"));
+            if((route!="/admin" && route!="/admin/dashboard" && route!="/admin/chat") ||
+               !all_of(target.begin(),target.end(),[](unsigned char ch){return ch>=33 && ch<127 && ch!='\\';}))
+                throw invalid_argument("Invalid admin redirect");
+            auto now=Clock::now();
+            while(!failed_redirects.empty() && now-failed_redirects.front()>chrono::minutes(1))
+                failed_redirects.pop_front();
+            if(failed_redirects.size()>=10 || master.empty() || c.params["key"]!=master){
+                if(failed_redirects.size()<10) failed_redirects.push_back(now);
+                target="/admin";
+            }else issue_session(c,86400);
+            c.started=true;
+            c.send_all("HTTP/1.1 302 Found\r\nLocation: "+target+"\r\n"+c.set_cookie+
+                "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return true;
+        }
         bool setup=c.path=="/admin/api/setup-api-key";
         if((setup || c.path=="/admin/api/login") && c.method=="POST"){
             auto doc=c.parse();
@@ -87,13 +114,7 @@ struct NativeState {
             }else if(master.empty() || candidate!=master){
                 c.error("Invalid API key","401 Unauthorized");return true;
             }
-            bool remember=flag(doc.get(),"remember");
-            string id=uid()+uid();
-            erase_if(sessions,[](auto& entry){return entry.second<=time(nullptr);});
-            if(sessions.size()>=256) sessions.erase(sessions.begin());
-            sessions[id]=time(nullptr)+(remember?2592000:43200);
-            c.set_cookie="Set-Cookie: omlx_session="+id+"; Path=/; HttpOnly; SameSite=Strict"+
-                (remember?"; Max-Age=2592000":"")+"\r\n";
+            issue_session(c,flag(doc.get(),"remember")?2592000:0);
             c.respond("{\"success\":true}");return true;
         }
         if(c.path=="/admin/api/logout" && c.method=="POST"){

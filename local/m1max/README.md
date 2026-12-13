@@ -98,6 +98,8 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 - 评测。单请求准确率队列使用包内 13 个非代码数据集，支持进度、取消和逐题结果。HumanEval、MBPP、LiveCodeBench 需要独立的代码执行沙箱，当前未启用。上下文验证会实际预填充并生成一个 token，成功后写入模型设置，受原生 16,384 token 上限约束。
 - ANE。加载 Qwen4 并启用 MTP 后，从 #native 比较关闭、仅预填充和全程使用 ANE 投影。默认输入 1,024 token，最多生成 32 token。每种模式预热一次，正反序各测一次。按总耗时从输出与 GPU 一致的选项中推荐，需手动保存。峰值为 MLX 分配器统计，能量为进程归因值，整机功耗需另测。
 - 回归检查。用 Node.js 运行 `node local/m1max/check-admin.cjs /path/to/Qwen3-0.6B-4bit`，测试在 .dev/cpp/tmp 下创建临时服务、独立密钥和桌面目录，结束时清理。每个数据集只抽一题检查执行链路，结果不用于衡量模型质量。
+- 菜单栏登录。/admin/auto-login 只接受主密钥，成功后跳转到控制台或聊天页，临时会话有效期一天。兼容入口会从查询参数读取密钥，可能在浏览器历史中留下记录。日常登录建议使用表单。
+- 节点。/api/cluster/devices 展示本机与最近一分钟内探测成功的工作进程。手动验证只接受 --peer 已配置的回环端口，且不会转发密钥。开启认证的工作进程不会匿名提供身份信息。多播和 mDNS 关闭。/admin/api/cluster 下的 node-roles、node-budgets 和 models 支持本机，内存按当前 MLX 上限及角色预留估算。同一台 Mac 上的多个进程共用物理内存。
 - 安全与状态。可用 --key-file，也可通过 POST /admin/api/setup-api-key 提交相同的 api_key 和 api_key_confirm。登录、退出使用 /admin/api/login 和 /admin/api/logout。子密钥通过 /admin/api/sub-keys 添加或撤销。会话限本进程。设置文件 .dev/cpp/state/端口/settings.json 的权限为 0600，包含从后台创建的明文主密钥和子密钥，不要共享。外部密钥文件内容不写入该文件。
 - 配置。/admin/api/global-settings 支持 chunk、mtp_depth、adaptive_mtp、usage_history。按端口持久化，保存的参数在启动时覆盖命令行默认值。模型设置用 PUT /admin/api/models/{id}/settings，支持温度、采样、长度、model_alias、is_default 和 lora_adapter 等字段。/profiles 和 /profile-templates 支持各自的增删改与应用。公开配置用 model:api_name 请求。请求参数优先。
 - 适配器。将 adapter_config.json 与 adapters.safetensors 或 adapter_model.safetensors 放入 .dev/cpp/adapters/名称/，刷新模型列表后选择。仅支持普通 MLX 或 PEFT LoRA 的受支持二维线性层，不支持专家矩阵与变体。Qwen3 使用两套合成低秩权重验证输出变化、错误回滚及卸载恢复，未验证真实微调质量。
@@ -136,6 +138,6 @@ local/m1max/build
 
 语音识别使用 whisper.cpp v1.9.6 静态库。包内已附库、头文件、MIT 许可和 77,691,713 字节的多语种 ggml-tiny.bin。原始仓库首次配置可将已有 whisper.cpp 源目录传给 local/m1max/build-speech，再运行 local/m1max/build。将 [Whisper Tiny 权重](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin) 放入 .dev/cpp/models，SHA-256 为 be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21。构建脚本不下载模型。
 
-服务使用 C++20，调用 Apple 系统框架的桥接部分使用 Objective-C++。上游 Python 源码保留在仓库，独立包不含 Python。原生服务与上游仍有差异。参见同目录 routes.csv，基准为 jundot/omlx 的 5872dbca。清单按 9 个源文件中的 192 条显式路由声明统计，包括可选集群接口。138 条有对应操作或子集，54 条尚未迁移。空语法解析器列表计入未迁移。统计不衡量功能完成率，不涵盖动态挂载的网页和非 HTTP 功能，也不代表每条路由经过端到端测试。
+服务使用 C++20，调用 Apple 系统框架的桥接部分使用 Objective-C++。上游 Python 源码保留在仓库，独立包不含 Python。原生服务与上游仍有差异。参见同目录 routes.csv，基准为 jundot/omlx 的 5872dbca。清单按 9 个源文件中的 192 条显式路由声明统计，包括可选集群接口。147 条有对应操作或子集，45 条尚未迁移。空语法解析器列表计入未迁移。统计不衡量功能完成率，不涵盖动态挂载的网页和非 HTTP 功能，也不代表每条路由经过端到端测试。
 
-未迁移的 54 条中，42 条属于跨机部署、配对、发现及 Prefill 辅助，12 条属于自动登录、语法解析、专家卸载估算、MTPLX 导入、Transformers 环境、SSD 缓存和远程量化辅助。部分已接入路由仍缺少官方的多模型架构、连续批处理、分层 SSD KV、Qwen3.5 和 K2 的分层调优、完整客户端集成等能力。官方 Transformers 运行时管理本身依赖 Python，与纯原生运行要求存在冲突。不要将此包当作完全兼容替换。
+未迁移的 45 条中，34 条属于跨机部署、配对、SSH 用户设置及 Prefill 辅助，11 条属于语法解析、专家卸载估算、MTPLX 导入、Transformers 环境、SSD 缓存和远程量化辅助。部分已接入路由仍缺少官方的多模型架构、连续批处理、分层 SSD KV、Qwen3.5 和 K2 的分层调优、完整客户端集成等能力。官方 Transformers 运行时管理本身依赖 Python，与纯原生运行要求存在冲突。不要将此包当作完全兼容替换。

@@ -3,7 +3,7 @@
 5872dbca,omlx/admin/routes.py,2152,POST,/admin/api/setup-api-key,部分覆盖,端口级密钥、子密钥和进程内会话
 5872dbca,omlx/admin/routes.py,2229,POST,/admin/api/auth/api-key,部分覆盖,端口级密钥、子密钥和进程内会话
 5872dbca,omlx/admin/routes.py,2238,POST,/admin/api/logout,部分覆盖,端口级密钥、子密钥和进程内会话
-5872dbca,omlx/admin/routes.py,2253,GET,/admin/auto-login,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,2253,GET,/admin/auto-login,部分覆盖,仅限主密钥和本机管理页面，登录失败限流
 5872dbca,omlx/admin/routes.py,2308,POST,/admin/api/sub-keys,部分覆盖,端口级密钥、子密钥和进程内会话
 5872dbca,omlx/admin/routes.py,2364,DELETE,/admin/api/sub-keys,部分覆盖,端口级密钥、子密钥和进程内会话
 5872dbca,omlx/admin/routes.py,2476,GET,/admin/api/grammar/parsers,未迁移,仅返回空列表，未提供官方语法解析器
@@ -125,12 +125,12 @@
 5872dbca,omlx/api/mcp_routes.py,86,POST,/v1/mcp/execute,部分覆盖,仅已登记的本机 HTTP 工具端
 5872dbca,omlx/api/websearch_routes.py,54,POST,/v1/web/search,部分覆盖,DuckDuckGo、Brave 和本机 SearXNG
 5872dbca,omlx/api/websearch_routes.py,65,POST,/v1/web/fetch,部分覆盖,仅已配置的本机 SearXNG 和受限域名
-5872dbca,omlx/cluster/discovery_routes.py,81,GET,/api/cluster/node_id,未迁移,暂无对应原生实现
-5872dbca,omlx/cluster/discovery_routes.py,111,GET,/api/cluster/discovery/health,未迁移,暂无对应原生实现
-5872dbca,omlx/cluster/discovery_routes.py,138,GET,/api/cluster/discovery/health/detail,未迁移,暂无对应原生实现
-5872dbca,omlx/cluster/discovery_routes.py,156,POST,/api/cluster/devices/manual,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/discovery_routes.py,81,GET,/api/cluster/node_id,部分覆盖,按端口持久化标识，启用密钥后仅管理员可见
+5872dbca,omlx/cluster/discovery_routes.py,111,GET,/api/cluster/discovery/health,部分覆盖,报告多播与 mDNS 禁用，限本机手动探测
+5872dbca,omlx/cluster/discovery_routes.py,138,GET,/api/cluster/discovery/health/detail,部分覆盖,本机回环探测时间与失败次数
+5872dbca,omlx/cluster/discovery_routes.py,156,POST,/api/cluster/devices/manual,部分覆盖,仅验证 --peer 注册的本机端口，不转发认证信息
 5872dbca,omlx/cluster/discovery_routes.py,287,PUT,/api/cluster/devices/{node_id}/ssh-user,未迁移,暂无对应原生实现
-5872dbca,omlx/cluster/discovery_routes.py,304,GET,/api/cluster/devices,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/discovery_routes.py,304,GET,/api/cluster/devices,部分覆盖,本机身份与最近已验证的回环工作进程，未支持配对
 5872dbca,omlx/cluster/pairing_routes.py,101,POST,/api/cluster/pair/join,未迁移,暂无对应原生实现
 5872dbca,omlx/cluster/pairing_routes.py,114,GET,/api/cluster/pair/join,未迁移,暂无对应原生实现
 5872dbca,omlx/cluster/pairing_routes.py,120,POST,/api/cluster/pair/join/cancel,未迁移,暂无对应原生实现
@@ -149,9 +149,9 @@
 5872dbca,omlx/cluster/routes.py,1699,GET,/admin/api/cluster/stage/{job_id},未迁移,暂无对应原生实现
 5872dbca,omlx/cluster/routes.py,1761,GET,/admin/api/cluster/runtime,部分覆盖,仅本机转发信息
 5872dbca,omlx/cluster/routes.py,1778,POST,/admin/api/cluster/peer-probe,未迁移,暂无对应原生实现
-5872dbca,omlx/cluster/routes.py,2111,GET,/admin/api/cluster/node-roles,未迁移,暂无对应原生实现
-5872dbca,omlx/cluster/routes.py,2133,POST,/admin/api/cluster/node-budgets,未迁移,暂无对应原生实现
-5872dbca,omlx/cluster/routes.py,2192,POST,/admin/api/cluster/models,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,2111,GET,/admin/api/cluster/node-roles,部分覆盖,工作站与专用服务器两种角色
+5872dbca,omlx/cluster/routes.py,2133,POST,/admin/api/cluster/node-budgets,部分覆盖,单机 MLX 内存上限与角色预留估算
+5872dbca,omlx/cluster/routes.py,2192,POST,/admin/api/cluster/models,部分覆盖,单机模型权重大小、路径及加载状态
 5872dbca,omlx/cluster/routes.py,2359,POST,/admin/api/cluster/catalogue,未迁移,暂无对应原生实现
 5872dbca,omlx/cluster/routes.py,2411,GET,/admin/api/cluster/deployments,部分覆盖,只列本机已配置的转发节点
 5872dbca,omlx/cluster/routes.py,2688,POST,/admin/api/cluster/deployments,未迁移,暂无对应原生实现

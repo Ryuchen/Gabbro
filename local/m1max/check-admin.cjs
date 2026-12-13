@@ -25,8 +25,17 @@ async function run(temp) {
     listener.close()
     await once(listener,'close')
     const home = path.join(temp,'home')
+    let probes=0
+    const worker=require('node:http').createServer((req,res)=>{
+        if(req.url!=='/api/cluster/node_id' || req.headers.authorization) return res.writeHead(400).end()
+        probes++
+        res.end(JSON.stringify({version:'0.8.7',node_id:'test-worker'}))
+    })
+    worker.listen(0,'127.0.0.1')
+    await once(worker,'listening')
+    const peer=worker.address().port
     const child = spawn(path.join(temp,'server'),['--model',model,'--port',String(port),
-        '--desktop-home',home,'--key-file',path.join(temp,'key')],{
+        '--peer','worker='+peer,'--desktop-home',home,'--key-file',path.join(temp,'key')],{
         cwd:temp,env:{HOME:home,CFFIXED_USER_HOME:home,TMPDIR:path.join(temp,'tmp'),PATH:'/usr/bin:/bin'}
     })
     let logs=''
@@ -49,6 +58,37 @@ async function run(temp) {
             if(child.exitCode!==null || Date.now()>deadline) throw Error('Startup failed '+logs)
             await wait(100)
         }
+        const login=(candidate,target)=>fetch(base+'/admin/auto-login?'+new URLSearchParams({
+            key:candidate,redirect:target
+        }),{redirect:'manual'})
+        assert.equal((await login(key,'https://example.com/')).status,400)
+        assert.equal((await login(key,'/admin/chat?x=1\r\nX-Test: injection')).status,400)
+        const rejected=await login('different','/admin/chat')
+        assert.equal(rejected.headers.get('location'),'/admin')
+        assert.equal(rejected.headers.get('set-cookie'),null)
+        const accepted=await login(key,'/admin/chat')
+        assert.equal(accepted.status,302)
+        assert.equal(accepted.headers.get('location'),'/admin/chat')
+        const cookie=accepted.headers.get('set-cookie').split(';')[0]
+        assert.equal((await fetch(base+'/admin/api/models',{headers:{cookie}})).status,200)
+        const node=await request('/api/cluster/node_id')
+        const devices=()=>request('/api/cluster/devices')
+        assert.equal((await devices()).self.node_id,node.node_id)
+        await request('/api/cluster/devices/manual',{ip:'192.0.2.1',port:peer},'POST',400)
+        const check=await request('/api/cluster/devices/manual',{ip:'127.0.0.1',port:peer})
+        assert.ok(check.verified)
+        assert.equal(probes,1)
+        assert.equal((await devices()).discovered[0].node_id,'test-worker')
+        assert.equal((await request('/api/cluster/discovery/health/detail')).configured_routes,1)
+        const hosts=[{node_id:node.node_id,ssh:'127.0.0.1'}]
+        const inventory=await request('cluster/models',{hosts})
+        assert.ok(inventory.models.some(m=>m.id===model_id && m.loaded))
+        for(const role of (await request('cluster/node-roles')).roles){
+            const budget=(await request('cluster/node-budgets',{hosts,roles:{[node.node_id]:role.key}})).nodes[0]
+            assert.equal(budget.usable_bytes+budget.reserve_bytes,budget.capacity_bytes)
+            assert.ok(budget.reserve_bytes>0)
+        }
+        console.log('PASS menu login, redirect checks, worker identity, inventory and budgets')
         const settings=await request('global-settings')
         const dir=path.join(temp,'other-models')
         fs.mkdirSync(path.join(dir,'sample'),{recursive:true})
@@ -112,6 +152,7 @@ async function run(temp) {
         assert.deepEqual((await request('usage?range=7d')).totals,usage)
         console.log('PASS independent session, lifetime and usage counters')
     } finally {
+        worker.close()
         child.kill()
         await exit
     }
