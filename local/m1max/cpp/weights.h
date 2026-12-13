@@ -1,5 +1,6 @@
 #pragma once
 #include "metal.h"
+#include <future>
 
 // Keep PLE on disk. Each token touches 16 rows across 128 quantized tables.
 struct Mapping {
@@ -30,6 +31,21 @@ struct Weights {
     unordered_map<string,pair<const char*,size_t>> tables;
     vector<int64_t> mult,offsets,sizes;
     vector<size_t> ends;
+    // One CPU producer per session. The inference thread waits for the result
+    // before consuming a block and before starting another read on this model.
+    struct HotRow {
+        uint64_t key=UINT64_MAX;
+        uint32_t weights[16];
+        uint16_t scales[4],biases[4];
+    };
+    struct Packed {
+        vector<uint32_t> w;
+        vector<uint16_t> s,b;
+        int prev,older,hits=0;
+        Packed(int n,int p,int o):w(n*16),s(n*4),b(n*4),prev(p),older(o){}
+    };
+    mutable vector<HotRow> hot=vector<HotRow>(131072);
+
 
     const A& at(const string& name) const {
         auto it=arrays.find(name);
@@ -68,7 +84,7 @@ struct Weights {
             auto shard=mx::load_safetensors(file);
             vector<A> batch;
             for(auto& [key,v]:shard.first){
-                if((!key.starts_with("language_model.") && !key.starts_with("mtp.")) || key.find(".shards.")!=string::npos ||
+                if((!key.starts_with("vision_tower.") && !key.starts_with("language_model.") && !key.starts_with("mtp.")) || key.find(".shards.")!=string::npos ||
                    key.find(".mtp.")!=string::npos) continue;
                 if(key.ends_with(".linear_attn.conv1d.weight") && v.shape()!=mx::Shape{8192,4,1})
                     throw runtime_error("Unexpected GDN convolution layout");
@@ -169,26 +185,40 @@ struct Weights {
         auto take=[&](string k){return mx::take(at(p+k),idx,0);};
         return mx::dequantize(take(".weight"),take(".scales"),take(".biases"),gs,bits);
     }
-    A lookup(const vector<int>& ids,int& prev,int& older) const {
-        int n=int(ids.size())*16;
-        vector<uint32_t> w(n*16);
-        vector<uint16_t> s(n*4),b(n*4);
+    Packed read_rows(const vector<int>& ids,int prev,int older) const {
+        Packed packed(int(ids.size())*16,prev,older);
+
         int r=0;
         for(uint64_t id:ids){
             auto hash=id*mult[0] ^ uint64_t(prev)*mult[1];
             for(int j=0;j<16;j++,r++){
                 if(j==8) hash^=uint64_t(older)*mult[2];
                 size_t index=offsets[j]+hash%sizes[j];
-                auto part=upper_bound(ends.begin(),ends.end(),index)-ends.begin();
-                auto row=index-(part?ends[part-1]:0);
-                auto base=ple+"ngram_embedding.shards."+to_string(part);
-                memcpy(w.data()+16*r,tables.at(base+".weight").first+64*row,64);
-                memcpy(s.data()+4*r,tables.at(base+".scales").first+8*row,8);
-                memcpy(b.data()+4*r,tables.at(base+".biases").first+8*row,8);
+                auto& slot=hot[(uint64_t(index)*0x9e3779b97f4a7c15ULL)>>47];
+                if(slot.key!=index){
+                    auto part=upper_bound(ends.begin(),ends.end(),index)-ends.begin();
+                    auto row=index-(part?ends[part-1]:0);
+                    auto base=ple+"ngram_embedding.shards."+to_string(part);
+                    memcpy(slot.weights,tables.at(base+".weight").first+64*row,64);
+                    memcpy(slot.scales,tables.at(base+".scales").first+8*row,8);
+                    memcpy(slot.biases,tables.at(base+".biases").first+8*row,8);
+                    slot.key=index;
+                }else packed.hits++;
+                memcpy(packed.w.data()+16*r,slot.weights,64);
+                memcpy(packed.s.data()+4*r,slot.scales,8);
+                memcpy(packed.b.data()+4*r,slot.biases,8);
             }
             older=id==248044?248044:prev;
             prev=id;
         }
+        packed.prev=prev;packed.older=older;
+        return packed;
+    }
+    A unpack(Packed& packed) const {
+        auto& w=packed.w;
+        auto& s=packed.s;
+        auto& b=packed.b;
+        int n=int(w.size()/16);
         auto bf=[&](auto& v){ return fp16(mx::view(A(v.begin(),{n,4},mx::uint16),mx::bfloat16)); };
         auto values=mx::dequantize(A(w.begin(),{n,16},mx::uint32),bf(s),bf(b),32,4);
         return mx::reshape(values*at(ple+"ngram_embedding.weight_scale"),{-1,2048});

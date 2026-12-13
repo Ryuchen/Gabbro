@@ -1,5 +1,6 @@
 #pragma once
-#include "base.h"
+#include "vision.h"
+#include "tools.h"
 #define PCRE2_CODE_UNIT_WIDTH 8
 #include <pcre2.h>
 #include <queue>
@@ -85,7 +86,7 @@ struct Tokenizer {
             pos=end;
         }
     }
-    vector<int> chat(J messages,bool thinking=false) const {
+    vector<int> chat(J messages,bool thinking=false,Vision* media=nullptr,J tools=nullptr,bool generation=true) const {
         if(!json_object_is_type(messages,json_type_array) || !json_object_array_length(messages))
             throw invalid_argument("Expected nonempty messages");
         vector<int> out;
@@ -97,24 +98,68 @@ struct Tokenizer {
         encode(thinking?"Reasoning effort is set to high.":"Reasoning effort is set to off.",out);
         out.push_back(248046);
         encode("\n",out);
+        if(tools && length(tools)){
+            role("system");
+            encode("# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
+                   "You are provided with function signatures within <tools></tools> XML tags:\n<tools>\n",out);
+            for(size_t i=0;i<length(tools);i++){
+                auto tool=element(tools,i);
+                auto fn=get(tool,"function")?get(tool,"function"):tool;
+                if(str(get(fn,"name")).empty()) throw invalid_argument("Empty tool name");
+                encode("{\"type\":\"function\",\"function\":"+dump(fn)+"}",out);
+                encode("\n",out);
+            }
+            encode("</tools>\n\nIf you choose to call a function, use exactly this format:\n",out);
+            out.push_back(248058);
+            encode("\n",out);
+            encode("<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n",out);
+            out.insert(out.end(),{248059,248046});
+            encode("\n",out);
+        }
         for(size_t i=0;i<json_object_array_length(messages);i++){
+
 
             J msg=json_object_array_get_idx(messages,i);
             string r=str(get(msg,"role"));
-            if(r!="user" && r!="system" && r!="assistant") throw invalid_argument("Unsupported role");
+            if(r!="tool" && r!="user" && r!="system" && r!="assistant") throw invalid_argument("Unsupported role");
             role(r);
             if(r=="assistant") out.insert(out.end(),{248068,248069});
             J body=get(msg,"content");
             if(json_object_is_type(body,json_type_array)){
                 for(size_t j=0;j<json_object_array_length(body);j++){
                     J part=json_object_array_get_idx(body,j);
-                    if(str(get(part,"type"))!="text") throw invalid_argument("Text inputs only");
+                    auto type=str(get(part,"type"));
+                    if(type=="image_url" && media){
+                        J image=get(part,"image_url");
+                        string url=str(get(image,"url")?get(image,"url"):image);
+                        size_t comma=url.find(',');
+                        if(!url.starts_with("data:image/") || comma==string::npos ||
+                           !url.substr(0,comma).ends_with(";base64"))
+                            throw invalid_argument("Use a base64 image data URL");
+                        media->image(unbase64(url.substr(comma+1)),out);
+                        continue;
+                    }
+                    if(type!="text") throw invalid_argument("Unknown content type");
+
                     encode(str(get(part,"text")),out);
                 }
-            }else encode(str(body),out);
+            }else if(body) encode(str(body),out);
+            else if(!get(msg,"tool_calls")) throw invalid_argument("Missing message content");
+            if(r=="assistant" && get(msg,"tool_calls")){
+                J calls=get(msg,"tool_calls");
+                for(size_t j=0;j<length(calls);j++){
+                    out.push_back(248058);
+                    encode("\n",out);
+                    encode(call_body(element(calls,j)),out);
+                    out.push_back(248059);
+                }
+            }
+            if(r=="tool") encode("\n",out);
+
             out.push_back(248046);
             encode("\n",out);
         }
+        if(!generation) return out;
         role("assistant");
         out.push_back(248068);
         if(!thinking) out.push_back(248069);

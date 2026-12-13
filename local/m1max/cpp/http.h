@@ -48,6 +48,7 @@ struct Http {
             throw invalid_argument("Expected HTTP/1.x");
         getline(input,line);
         size_t length=0;
+        string host,origin;
         bool seen=false;
         while(getline(input,line)){
             if(!line.empty() && line.back()=='\r') line.pop_back();
@@ -58,15 +59,30 @@ struct Http {
             size_t start=line.find_first_not_of(" \t",pos+1);
             string value=start==string::npos?"":line.substr(start);
             if(key=="transfer-encoding") throw invalid_argument("Use Content-Length");
-            if(key=="origin") throw invalid_argument("Browser origins are disabled");
+            if(key=="origin"){
+                if(!origin.empty()) throw invalid_argument("Duplicate Origin");
+                origin=value;
+            }
+            if(key=="host"){
+                if(!host.empty()) throw invalid_argument("Duplicate Host");
+                host=value;
+            }
             if(key=="host" && value.substr(0,value.find(':'))!="127.0.0.1" &&
                value.substr(0,value.find(':'))!="localhost") throw invalid_argument("Local hosts only");
             if(key=="content-length"){
                 auto res=from_chars(value.data(),value.data()+value.size(),length);
-                if(seen || res.ec!=errc{} || res.ptr!=value.data()+value.size() || length>2097152)
+                if(seen || res.ec!=errc{} || res.ptr!=value.data()+value.size() || length>12582912)
                     throw invalid_argument("Invalid or oversized request");
                 seen=true;
             }
+        }
+        if(!origin.empty()){
+            sockaddr_in local{};
+            socklen_t len=sizeof(local);
+            if(getsockname(fd,(sockaddr*)&local,&len)) throw runtime_error("Socket address unavailable");
+            auto port=to_string(ntohs(local.sin_port));
+            if((host!="127.0.0.1:"+port && host!="localhost:"+port) || origin!="http://"+host)
+                throw invalid_argument("Cross-origin requests are disabled");
         }
         while(body.size()<length) read_more(body);
         body.resize(length);

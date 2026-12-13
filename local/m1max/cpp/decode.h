@@ -4,53 +4,124 @@
 #include <numeric>
 
 struct Sampling {
-    double temperature=0,top_p=1;
+    double temperature=0,top_p=1,min_p=0,presence=0,frequency=0,repetition=1;
+    unordered_map<int,int> counts;
+    unordered_map<int,double> bias;
+    bool adjusted() const {return presence || frequency || repetition!=1 || !bias.empty();}
+
     int top_k=0,depth=3,limit=128,chunk=1024;
     mt19937 rng{random_device{}()};
     int sample(const A& logits){
-        if(!temperature) return mx::argmax(logits).item<int>();
+        if(!temperature && !adjusted()) return mx::argmax(logits).item<int>();
         auto x=mx::contiguous(mx::reshape(fp32(logits),{-1}));
         mx::eval(x);
-        auto ptr=x.data<float>();
+        const auto* ptr=x.data<float>();
+        vector<float> adjusted_scores;
+        if(adjusted()){
+            adjusted_scores.assign(ptr,ptr+x.size());
+            for(auto [token,weight]:bias) adjusted_scores.at(token)+=weight;
+            for(auto [token,count]:counts){
+                auto& value=adjusted_scores.at(token);
+                value=value<0?value*repetition:value/repetition;
+                value-=presence+count*frequency;
+            }
+            ptr=adjusted_scores.data();
+        }
+        if(!temperature) return int(max_element(ptr,ptr+x.size())-ptr);
+
         vector<int> idx(x.size());
         iota(idx.begin(),idx.end(),0);
         int k=top_k?top_k:int(x.size());
         partial_sort(idx.begin(),idx.begin()+k,idx.end(),[&](int a,int b){return ptr[a]>ptr[b];});
         vector<double> prob(k);
         for(int i=0;i<k;i++) prob[i]=exp((ptr[idx[i]]-ptr[idx[0]])/temperature);
+        if(min_p>0) while(k>1 && prob[k-1]<min_p) k--;
+        prob.resize(k);
         double cutoff=accumulate(prob.begin(),prob.end(),0.)*top_p;
         int n=0;
         do{cutoff-=prob[n++];}while(n<k && cutoff>0);
         return idx[discrete_distribution<int>(prob.begin(),prob.begin()+n)(rng)];
     }
 };
+struct Prefix {
+    vector<int> tokens;
+    Cache layers[40],draft;
+    optional<A> ple,hidden;
+    int prev=0,older=0,draft_offset=0;
+    bool speculative=false;
+    void save(const Session& s,const vector<int>& ids,const A& tail,bool mtp){
+        tokens=ids;
+        copy_n(s.layers,40,layers);
+        prev=s.prev;older=s.older;ple=s.ple_state;
+        draft=s.draft_cache;
+        draft_offset=s.draft_offset;
+        hidden=tail;
+        speculative=mtp;
+    }
+    bool restore(Session& s,const vector<int>& ids,bool mtp) const {
+        if(!hidden || mtp!=speculative || ids.size()<tokens.size() ||
+           !equal(tokens.begin(),tokens.end(),ids.begin())) return false;
+        copy_n(layers,40,s.layers);
+        s.prev=prev;s.older=older;s.ple_state=ple;
+        s.draft_cache=draft;
+        s.draft_offset=draft_offset;
+        s.offset=int(tokens.size());
+        return true;
+    }
+};
 struct Stats {
+    int cached=0,hot_hits=0,overlaps=0;
+
+    int captures=0,replays=0,fused=0;
     int generated=0,drafted=0,accepted=0;
     double ttft=0,total=0;
     bool stopped=false;
 };
 
 template<class Emit>
-Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit){
+Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr){
     Session s(weights);
+    s.vision=vision;
     Stats stats;
     DraftHead head(prompt);
     auto start=Clock::now();
     auto send_token=[&](int id){
+        stats.captures=s.captures;stats.replays=s.replays;stats.fused=s.fused;
+        stats.hot_hits=s.hot_hits;stats.overlaps=s.overlaps;
+        if(options.adjusted()) options.counts[id]++;
         stats.generated++;
         if(stats.generated==1) stats.ttft=seconds(start);
         stats.stopped=id==248046 || id==248044 || !emit(id);
         return !stats.stopped && stats.generated<options.limit;
     };
-    int size=int(prompt.size()),depth=options.temperature?0:options.depth;
+    int size=int(prompt.size()),depth=(options.temperature || options.adjusted())?0:options.depth;
     int current=-1;
     optional<A> hidden;
     vector<int> next;
-    for(int i=0;i<size;i+=options.chunk){
+    if(prefix && !vision && prefix->restore(s,prompt,depth>0)){
+        stats.cached=s.offset;
+        hidden=prefix->hidden;
+        if(size==s.offset){
+            int n=hidden->shape(0);
+            current=options.sample(s.predict(rows(*hidden,n-1,n),weights.root));
+            if(!send_token(current)){stats.total=seconds(start);return stats;}
+        }
+        if(depth){
+            next.assign(prompt.begin()+s.draft_offset+1,prompt.begin()+min(size,s.offset+1));
+            if(size==s.offset) next.push_back(current);
+            else{
+                mx::eval(s.draft(next,*hidden,s.draft_cache,s.draft_offset));
+                s.draft_offset=s.offset;
+            }
+        }
+    }
+    for(int i=s.offset;i<size;i+=options.chunk){
+
         int end=min(i+options.chunk,size),n=end-i;
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
         mx::eval(*hidden);
         if(end==size){
+            if(prefix && !vision) prefix->save(s,prompt,*hidden,depth>0);
             current=options.sample(s.predict(rows(*hidden,n-1,n),weights.root));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }

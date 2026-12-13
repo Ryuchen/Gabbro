@@ -60,3 +60,44 @@ answer=$(awk 'BEGIN{
 printf '%s' "$answer" | check '"prompt_tokens":3057'
 printf '%s' "$answer" | check '"content":"VIOLET-7294"'
 echo "PASS 3057-token QSA retrieval"
+
+answer=$(request v1/completions <<'JSON'
+{"prompt":"Hello!","logit_bias":{"123":100},"max_tokens":3,"return_token_ids":true,"cache_prompt":false}
+JSON
+)
+printf '%s' "$answer" | check '"token_ids":[123,123,123]'
+echo "PASS C++ logit bias"
+
+answer=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":"Please call get_weather to get the weather for Beijing."}],"tools":[{"type":"function","function":{"name":"get_weather","description":"Get weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}],"tool_choice":{"type":"function","function":{"name":"get_weather"}},"max_tokens":100}
+JSON
+)
+printf '%s' "$answer" | check '"finish_reason":"tool_calls"'
+printf '%s' "$answer" | check '"name":"get_weather"'
+printf '%s' "$answer" | check 'Beijing'
+echo "PASS structured tool call"
+
+answer=$(request v1/messages <<'JSON'
+{"messages":[{"role":"user","content":"只输出数字42"}],"max_tokens":16,"stream":true}
+JSON
+)
+printf '%s' "$answer" | check 'event: message_stop'
+printf '%s' "$answer" | check 'event: content_block_delta'
+echo "PASS Messages SSE"
+
+answer=$(request v1/responses <<'JSON'
+{"input":"Say OK.","stream":true,"store":false,"max_output_tokens":16}
+JSON
+)
+printf '%s' "$answer" | check 'event: response.completed'
+printf '%s' "$answer" | check 'event: response.output_text.delta'
+echo "PASS Responses SSE"
+
+# Generated geometric test pattern, red on the left and blue on the right.
+answer=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAAE2klEQVR4nO3NMQ0AMBADsfAn/YXh4Sp59277IP3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9F/3AEpbDvJtu/+hAAAAAElFTkSuQmCC"}},{"type":"text","text":"左边和右边分别是什么颜色？只回答两个颜色的名字。"}]}],"max_tokens":28}
+JSON
+)
+printf '%s' "$answer" | check '红'
+printf '%s' "$answer" | check '蓝'
+echo 'PASS vision'

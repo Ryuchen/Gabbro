@@ -1,16 +1,16 @@
 # M1 Max 本地 C++ 推理服务
 
-适用于本机 Mac Studio 的 Apple M1 Max、10 核 CPU、24 核 GPU 和 64 GiB 统一内存。只支持已校验的 Qwen4-35B-A3B-oQ3e-mtp 文本权重。每次处理一个请求。进程只监听本机，关闭终端服务可按 Ctrl-C。
+当前服务面向本机 Mac Studio 的 Apple M1 Max、10 核 CPU、24 核 GPU 和 64 GiB 统一内存。已实测 Qwen4-35B-A3B-oQ3e-mtp。每次处理一个请求，单进程只保留一个活跃模型。启动、分词、视觉编码、预填充、解码和接口处理都不调用 Python。
 
-## 启动与验证
+## 启动与检查
 
-在项目根目录运行以下命令。独立运行包解压后也可以在解压目录执行。
+在仓库根目录或独立包的 Qwen4-Native 目录运行以下命令。模型默认位于 /Volumes/T1000/models/mlx-community/Qwen4-35B-A3B-oQ3e-mtp 。程序只读已有文件，不会下载权重或执行模型附带的代码。
 
 ~~~sh
 local/m1max/serve
 ~~~
 
-默认地址为 http://127.0.0.1:18092/v1 。另开终端可以运行接口测试。
+本地控制台位于 http://127.0.0.1:18092/admin ，支持查看资源、管理模型、清空前缀和 PLE 热点缓存、测试文字或图片。客户端 API 地址为 http://127.0.0.1:18092/v1 。另开终端可执行以下检查。
 
 ~~~sh
 local/m1max/check-native
@@ -19,24 +19,58 @@ curl -sS http://127.0.0.1:18092/v1/chat/completions \
   -d '{"model":"Qwen4-35B-A3B-oQ3e-mtp","messages":[{"role":"user","content":"用一句话介绍杭州。"}],"max_tokens":64,"temperature":0}'
 ~~~
 
-启动器直接执行 .dev/cpp/server。默认模型路径为 /Volumes/T1000/models/mlx-community/Qwen4-35B-A3B-oQ3e-mtp 。可以用 --model DIR 指定同一份模型的其他位置。程序直接读取 JSON、tiktoken.model 和七个 safetensors 分片，不执行模型附带的代码。--port 可指定本机端口。--chunk 指定预填充分块，默认 1024。--depth 指定 MTP 深度上限，默认 3，设为 0 使用单步解码。旧参数 --native-loop 仍可传入，所有请求都走 C++。
+按 Ctrl-C 结束前台进程。服务只绑定 IPv4 回环地址，不配置系统常驻任务。服务未配置身份认证，只适用于可信单用户本机，不要把端口代理到共享网络。控制台允许同源请求。
 
-## 接口与限制
+## 模型与参数
 
-支持 GET /health、GET /v1/models、POST /v1/chat/completions 和 POST /v1/completions。支持纯文本、原始 token ID 输入、SSE、停止字符串、temperature、top_p、top_k、seed 和 max_tokens。聊天默认关闭思考，chat_template_kwargs.enable_thinking 可开启。非流式请求加 return_token_ids 可以检查未含终止符的生成 ID。stream_options.include_usage 可要求在流结束前发送用量。输入加请求的输出上限最多 16384 token。此上限是本地服务设置，当前长文本回归覆盖 3057 token。
+| 参数 | 行为 |
+|---|---|
+| --model DIR | 指向同一架构、量化布局和文件命名的权重，目录名作为默认模型 ID |
+| --register ID=DIR | 可重复指定。按请求中的 model 切换，先卸载再加载，注册路径只能由启动者提供 |
+| --port N | 默认 18092 |
+| --chunk N | 预填充分块 32 到 1024，默认 1024 |
+| --depth N | MTP 深度上限 0 到 3，默认 3。设为 0 使用单步解码 |
+| --native-loop | 兼容旧启动命令，始终进入 C++ |
 
-服务无鉴权，拒绝携带 Origin 的跨域浏览器请求。仅用于可信本地客户端。未迁移官方管理界面、多模型路由、图像和音频、工具调用、嵌入、重排、联网功能或跨请求前缀缓存。只使用 CPU 与 GPU。原项目通用服务、历史实验和基准工具仍在仓库，独立服务不会调用它们。旧版启动器及复现实验说明可从 edb450e9 查看。
+模型加载器要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区、3-bit 路由专家、4-bit MTP 路由专家和 6-bit 输出投影。注册功能以同一份权重的两个名称验证。机器上没有第二套完整的兼容权重。尚未支持其他模型家族或官方跨机调度。
 
-## 原生实现
+## 接口范围
 
-C++20 负责 HTTP、BPE、聊天模板、模型加载、40 层前向、采样与生成。MLX C++ 和 Metal 执行计算。PLE 通过只读映射按行访问，保留量化权重和 FP16 激活。每个请求独立持有 GDN 状态、卷积窗口、KV 和 QSA 索引。M1 Max 构建包含 QSA 72、排序路由的预填充 GEMM 31，以及 GDN r8/h16。路由投影合并 Gate 和 Up，短序列用 MLX gather_qmm。此前的 D30 自定义验证内核和 Python 扩展中的计算图回放没有直接复用。
+下表覆盖当前仓库 omlx/server.py 直接声明的推理路由。不同接口的可选参数和协议事件只覆盖下面的本机需求。
 
-贪心生成可使用 MTP。草稿端根据接受率在完整词表和含近期 token 的候选词表间切换。目标端始终以完整词表验证。拒绝草稿时按接受长度回滚 GDN、PLE、卷积、KV 和索引。原生调度器按最近各深度耗时与条件接受率选择 0 到 3 个草稿。非零温度走 C++ 单步采样。不同批宽的计算和原累计版可能产生不同的 token 序列。尚未证明数值等价。
+| 入口 | 本机实现 |
+|---|---|
+| GET /health、/api/status | 进程、活跃模型、内存、前缀和生成计数 |
+| GET /v1/models、/v1/models/status、/v1/models/{id} | 注册列表、加载状态和单模型信息 |
+| POST /v1/models/{id}/load、/v1/models/{id}/unload | 加载和释放模型 |
+| POST /v1/chat/completions、/v1/completions | 文本、ID 输入、流式输出、工具选择与结果回传 |
+| POST /v1/messages、/v1/messages/count_tokens | Messages 消息、流式事件和 token 统计 |
+| POST /v1/responses | 单轮生成、流式事件和 previous_response_id 续接 |
+| GET、DELETE /v1/responses/{id} | 查询和删除当前进程中保存的响应 |
+| POST /tokenize、/v1/tokenize、/detokenize、/v1/detokenize | 文本与聊天分词、ID 解码 |
+| POST /v1/embeddings | Qwen4 末位置的 2048 维归一化隐藏向量，未针对向量检索训练 |
+| POST /v1/rerank | 根据 Qwen4 对 yes 和 no 的条件概率排序 |
+| POST /v1/decisions、/v1/systemone | 文字谓词、选择和评分读出，使用单 token 标签 |
+| DELETE /api/cache | 清空当前模型的前缀和热点行缓存，不删除已保存的 Responses |
 
-metrics 的 ttft_s 从进入模型推理算到第一个 token，decode_tps 以其余 token 数除以后续耗时。流式写出等待也会影响计时。mlx_peak_bytes 是请求期间的 MLX 分配峰值，footprint_end_bytes 是请求结束时的进程内存占用，cpu_ns 是进程 CPU 时间。process_energy_nj 是 macOS 进程能耗计数器增量，无法表示 GPU 或整机总能耗。
+支持 temperature、top_p、top_k、min_p、seed、logit_bias、presence_penalty、frequency_penalty、repetition_penalty、max_tokens、stop。非零温度或分数调整走单步采样。聊天默认关闭思考。chat_template_kwargs.enable_thinking 可开启。工具支持 auto、none、required 和指定函数，强制工具模式需关闭思考。工具调用由客户端执行。声明工具时，服务先收集结果再发送结构化调用。
 
-## 项目内构建
+图片通过 chat 的 image_url 或 Responses 的 input_image 传入 base64 data URL，Messages 支持 base64 image。每条请求最多 4 张，HTTP 请求体上限 12 MiB。图像使用 ImageIO 解码为 sRGB，并经过 27 层视觉编码、空间合并及多维旋转位置编码。不读取任意本机文件，也不自动下载远程 URL。没有接入视频或音频推理。
 
-已有本地 SDK 时在仓库根执行 local/m1max/build。首次构建可传入 MLX 0.32.5 原生 SDK 根目录，需有 include/mlx、include/metal_cpp 和 lib 下的 libmlx.dylib、libjaccl.dylib、mlx.metallib。本机使用已存在的原生文件，复制到 .dev/cpp 后独立链接。静态 json-c 和 PCRE2 及其头文件也缓存于 .dev/cpp。首次缺少它们时读取 /opt/homebrew 中已有文件。脚本不安装依赖，不写全局配置。构建需 Apple Clang 和 macOS SDK。
+单次请求最多 16384 个输入与输出 token，单次输出最多 8192。cache_prompt=false 绕过前缀缓存。只保留最近一次文本预填充的完整状态，按相同前缀和生成模式恢复，图片不参与前缀复用。Responses 默认存于进程内，最多 32 条且合计不超过 32 MiB，store=false 关闭当次保存。退出进程后清除。
 
-本机已有 .dev/lib/d28 和 .dev/lib/d31 中的原生 Metal 库时，脚本会针对当前仓库的 C++ 源文件应用两个小补丁到构建目录，链接专用实现。缺少任一专用库时使用 MLX 的注意力和量化矩阵算子。独立运行包已经包含两个专用库和 MLX 运行库，不含模型、解释器或开发头文件。源码补丁以 edb450e9 为基准。
+## 内核与数值
+
+C++ 直接加载 MLX 和 Metal。PLE 从映射文件按行访问，预填充时由 CPU 异步取行，与首层计算重叠。直接映射缓存最多 131072 行。GDN 使用 r8/h16，长文本使用 QSA 72 和排序路由 GEMM 31。D30 vec/prevec 将 3-bit 路由专家解包、Gate/Up、SwiGLU、共享专家及 Down 合并为两次 Metal 调度。D8 图回放按请求、层号和窗口宽度隔离，位置相关注意力和 PLE 数据保持动态。根据验证成本和接受率调度 0 至 3 个草稿，候选词表只用于草稿，目标模型保留完整词表验证。
+
+metrics 包括模型内首 token 时间、Decode 速度、图捕获与回放次数、融合层数、缓存与预取计数、MLX 分配峰值、进程结束时的内存占用、进程 CPU 时间、macOS 进程归因能耗。计时从语言模型推理起算，不含连接、分词和视觉编码。进程归因能耗不代表整机电量。return_token_ids=true 可查看非流式输出的 token ID。浮点路径与旧累计版仍存在分叉，不保证逐 token 等价。
+
+## 构建和边界
+
+~~~sh
+local/m1max/build
+~~~
+
+独立开发包已带 MLX 0.32.5 原生 SDK、json-c 和 PCRE2 的头文件与静态库、两份专用 Metal 库以及构建所需的 oMLX C++ 源文件。需要 Apple Clang 和 macOS SDK。构建缓存、临时文件和程序放在包内 .dev/cpp。缺少原生依赖的仓库副本首次构建可传入 MLX SDK 根目录。首次缺少 json-c 或 PCRE2 时从 /opt/homebrew 复制已有文件。脚本不安装全局包。缺少专用预编译 Metal 库时仅用 MLX 标准算子替代 QSA 72 和 GEMM 31。
+
+此包针对本机 Qwen4 服务。管理页是独立的本地控制台。官方完整后台、账号、模型下载、全量推理参数与错误协议、专用嵌入及重排模型、音频、视频、MCP、联网搜索、集群以及其他模型架构未完整移植。执行使用 CPU 和 GPU，没有启用 ANE。仓库原有通用服务和历史 A/B 工具仍保留，运行本服务无需启动它们。

@@ -1,6 +1,9 @@
 #pragma once
 #include "weights.h"
 #include "gdn.h"
+#include "verify.h"
+#include "graph.h"
+#include "vision.h"
 
 struct Cache {
     optional<A> conv, state, keys, values, index;
@@ -13,7 +16,11 @@ struct Cache {
 // All recurrent, PLE and attention state belongs to one generation.
 struct Session {
     const Weights& w;
+    const Vision* vision=nullptr;
     Cache layers[40];
+    unique_ptr<replay::Graph> graphs[40][4];
+    int captures=0,replays=0,fused=0,hot_hits=0,overlaps=0;
+
     optional<A> ple_state;
     Cache draft_cache;
     int draft_offset=0;
@@ -53,8 +60,10 @@ struct Session {
         auto result=mx::conv1d(mx::expand_dims(seq,0),w.at(p+"conv1d.weight"),1,0,dilation,8192);
         return silu(mx::squeeze(result,0));
     }
-    A ple(const string& p,const A& h,const vector<int>& ids){
-        auto emb=w.lookup(ids,prev,older);
+    A ple(const string& p,const A& h,Weights::Packed packed){
+        prev=packed.prev;older=packed.older;hot_hits+=packed.hits;
+        auto emb=w.unpack(packed);
+
         auto keys=grouped(p+"norm_key",w.linear(p+"key_proj",emb));
         auto q=grouped(p+"norm_query",h);
         auto gate=mx::sum(keys*q,-1,true)*halfval(1.f/sqrtf(2048));
@@ -102,6 +111,7 @@ struct Session {
         return mx::transpose(mx::reshape(x,{1,-1,count,width}),{0,2,1,3});
     }
     A rotate(const A& x) const {
+        if(vision) return vision->rotate(x,offset);
         return mx::fast::rope(x,64,false,1e7f,1.f,offset);
     }
     optional<A> selection(const string& p,const A& x,Cache& cache){
@@ -113,7 +123,8 @@ struct Session {
         auto pool=mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1);
         auto keys=norm(p+"k_layernorm",fp16(pool));
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
-        keys=mx::fast::rope(mx::reshape(keys,{1,1,blocks,128}),64,false,1e7f,4.f,0);
+        keys=mx::reshape(keys,{1,1,blocks,128});
+        keys=vision?vision->rotate(keys,0,4):mx::fast::rope(keys,64,false,1e7f,4.f,0);
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
         score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
         auto ends=mx::reshape(mx::arange(offset+1,len+1),{n,1});
@@ -154,6 +165,7 @@ struct Session {
         auto idx=mx::slice(mx::argpartition(scores,248,1),{0,248},{n,256});
         scores=mx::take_along_axis(scores,idx,1);
         scores=scores/mx::sum(scores,1,true);
+        if(n<=4 && p.starts_with(w.root)) return verify::window(w,p,x,idx,scores);
         auto y=w.routed(p+"switch_mlp.",x,idx);
         auto routed=mx::sum(y*mx::expand_dims(scores,2),1);
         auto name=p+"shared_expert.";
@@ -203,19 +215,78 @@ struct Session {
         auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
         return write(h,moe(p+"mlp.",in),gate);
     }
+    // Attention positions and PLE depend on this invocation. Only trace the
+    // fixed-shape portion of a layer. State and rollback windows are outputs.
+    A layer(const string& p,int i,A h){
+        auto& cache=layers[i];
+        bool linear=i%4!=3;
+        auto attend=[&]{
+            auto [x,scale]=mix(p+"attn_hyper_connection.",h);
+            auto branch=linear?recurrent(p+"linear_attn.",x,cache):
+                               attention(p+"self_attn.",x,cache);
+            h=write(h,branch,scale);
+        };
+        if(!linear) attend();
+        int n=h.shape(0);
+        bool trace=n<=4 && offset>0 && (n==1 || verifying);
+        auto& program=graphs[i][trace?n-1:0];
+        vector<A> args;
+        if(trace){
+            args.push_back(h);
+            if(linear) args.insert(args.end(),{*cache.conv,*cache.state});
+            if(program){
+                auto out=program->run(args);
+                if(linear){
+                    cache.conv=out[1];
+                    cache.state=out[2];
+                    if(verifying){
+                        windows.push_back(out[3]);
+                        history.emplace_back(out.begin()+4,out.end());
+                    }
+                }
+                replays++;
+                return out.front();
+            }
+        }
+        if(linear) attend();
+        auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
+        h=write(h,moe(p+"mlp.",in),gate);
+        if(trace){
+            vector<A> out{h};
+            if(linear){
+                out.insert(out.end(),{*cache.conv,*cache.state});
+                if(verifying){
+                    out.push_back(windows.back());
+                    out.insert(out.end(),history.back().begin(),history.back().end());
+                }
+            }
+            program=make_unique<replay::Graph>(args,out);
+            captures++;
+        }
+        return h;
+    }
     A forward(const vector<int>& ids,bool verify=false){
+
         verifying=verify;
 
-        auto h=mx::tile(w.embed(ids),vector<int>{1,4});
+        future<Weights::Packed> pending;
+        if(ids.size()>=32){
+            pending=async(launch::async,[this,&ids,p=prev,o=older]{return w.read_rows(ids,p,o);});
+            overlaps++;
+        }
+        auto embeddings=w.embed(ids);
+
+        if(vision) embeddings=vision->embed(embeddings,offset);
+        auto h=mx::tile(embeddings,vector<int>{1,4});
         for(int i=0;i<40;i++){
             auto p=w.root+"layers."+to_string(i)+".";
-            if(i==1) h=ple(p+"ple.",h,ids);
-            auto [x,scale]=mix(p+"attn_hyper_connection.",h);
-            auto branch=i%4==3?attention(p+"self_attn.",x,layers[i]):
-                                recurrent(p+"linear_attn.",x,layers[i]);
-            h=write(h,branch,scale);
-            auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
-            h=write(h,moe(p+"mlp.",in),gate);
+            if(i==1){
+                if(pending.valid()) mx::async_eval({h});
+                h=ple(p+"ple.",h,pending.valid()?pending.get():w.read_rows(ids,prev,older));
+            }
+
+            h=layer(p,i,h);
+            if(ids.size()<=4) fused++;
             if(ids.size()>1 && i%4==3) mx::async_eval({h});
         }
         offset+=ids.size();

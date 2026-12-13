@@ -29,6 +29,6 @@ if [ -f .dev/lib/d28/omlx_attention_kernels.metallib ] && [ -f .dev/lib/d31/omlx
     /usr/bin/patch -s -o "$dir/gemm.cpp" "$quant/gather_qmm.cpp" < "$src/gemm.diff"
     set -- "$@" -DM1_KERNELS -Wno-unused-parameter "$dir/attention.cpp" "$dir/gemm.cpp"
 fi
-/usr/bin/clang++ "$@" "$src/main.cpp" -L"$dir/lib" -lmlx -lobjc -Wl,-rpath,@loader_path/lib \
+/usr/bin/clang++ "$@" "$src/main.cpp" -L"$dir/lib" -lmlx -lobjc -framework ImageIO -framework CoreGraphics -framework CoreFoundation -Wl,-rpath,@loader_path/lib \
     "$dir/lib/libjson-c.a" "$dir/lib/libpcre2-8.a" -o "$dir/server.new"
 mv "$dir/server.new" "$dir/server"
