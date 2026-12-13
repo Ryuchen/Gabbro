@@ -87,6 +87,7 @@ struct Stats {
 
     int captures=0,replays=0,fused=0;
     int generated=0,drafted=0,accepted=0;
+    int lookup_drafted=0,lookup_accepted=0;
     double ttft=0,total=0;
     bool stopped=false;
 };
@@ -134,6 +135,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     s.vision=vision;
     Stats stats;
     DraftHead head(prompt);
+    PromptLookup lookup(prompt);
     auto start=Clock::now();
     auto send_token=[&](int id){
         stats.captures=s.captures;stats.replays=s.replays;stats.fused=s.fused;
@@ -141,6 +143,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         if(options.adjusted()) options.counts[id]++;
         stats.generated++;
         if(stats.generated==1) stats.ttft=seconds(start);
+        lookup.append(id);
         stats.stopped=id==248046 || id==248044 || !emit(id);
         return !stats.stopped && stats.generated<options.limit;
     };
@@ -193,10 +196,15 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         int count=min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 
         vector<int> input{current};
+        int proposed=depth && !vision?lookup.propose(input,min(depth,options.limit-stats.generated-1)):0;
         if(depth){
             // Only confirmed target states enter the persistent draft cache.
             auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset);
             s.draft_offset+=int(next.size());
+            if(proposed){
+                mx::async_eval({d});
+                count=0;
+            }
             Cache tentative=s.draft_cache;
             for(int j=0;j<count;j++){
                 auto tail=rows(d,d.shape(0)-1,d.shape(0));
@@ -226,12 +234,15 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                     options.report(scores->data<float>()+j*logits.shape(-1),logits.shape(-1),next.back());
                 if(j+1==input.size() || next.back()!=input[j+1]) break;
             }
-            head.observe(next,int(input.size())-1);
+            if(proposed){
+                stats.lookup_drafted+=proposed;
+                stats.lookup_accepted+=int(next.size())-1;
+            }else head.observe(next,int(input.size())-1);
             stats.drafted+=input.size()-1;
             stats.accepted+=next.size()-1;
             s.settle(input,int(next.size()),prev,older);
         }
-        policy.record(int(input.size())-1,int(next.size())-1,seconds(cycle));
+        if(!proposed) policy.record(int(input.size())-1,int(next.size())-1,seconds(cycle));
         hidden=rows(target,0,int(next.size()));
         for(int id:next){
             current=id;

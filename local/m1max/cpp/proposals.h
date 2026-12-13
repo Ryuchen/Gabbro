@@ -76,3 +76,42 @@ struct DepthPolicy {
         }
     }
 };
+
+// Hashes only narrow the search. Check every token before proposing a
+// continuation, then let the target decide how much of it to commit.
+class PromptLookup {
+    static constexpr int minimum=16,maximum=64;
+    const vector<int>& source;
+    unordered_map<uint64_t,vector<int>> ends;
+    vector<int> emitted;
+    static uint64_t key(const vector<int>& tokens,int end){
+        uint64_t code=0;
+        for(int i=end-minimum;i<end;i++) code=code*1000003+tokens[i];
+        return code;
+    }
+public:
+    explicit PromptLookup(const vector<int>& prompt):source(prompt){}
+    void append(int token){emitted.push_back(token);}
+    int propose(vector<int>& window,int limit){
+        int n=int(emitted.size());
+        if(!limit || n<minimum || source.size()<=minimum) return 0;
+        if(ends.empty())
+            for(int i=minimum;i<int(source.size());i++) ends[key(source,i)].push_back(i);
+        auto it=ends.find(key(emitted,n));
+        if(it==ends.end()) return 0;
+        int best=minimum-1,end=0;
+        for(auto pos=it->second.rbegin();pos!=it->second.rend();++pos){
+            int length=0;
+            while(length<min({maximum,n,*pos}) && emitted[n-1-length]==source[*pos-1-length]) length++;
+            if(length>best){best=length;end=*pos;}
+            if(best==min(n,maximum)) break;
+        }
+        if(!end) return 0;
+        for(int i=0;i<limit && end+i<int(source.size());i++){
+            int candidate=source[end+i];
+            if(candidate==248046 || candidate==248044) break;
+            window.push_back(candidate);
+        }
+        return int(window.size())-1;
+    }
+};

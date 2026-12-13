@@ -676,6 +676,7 @@ struct Service {
             ",\"cached_tokens\":"+to_string(stats.cached)+
             ",\"ple_hot_rows\":"+to_string(stats.hot_hits)+",\"ple_prefetches\":"+to_string(stats.overlaps)+
             ",\"graph_captures\":"+to_string(stats.captures)+",\"graph_replays\":"+to_string(stats.replays)+
+            ",\"lookup_drafted\":"+to_string(stats.lookup_drafted)+",\"lookup_accepted\":"+to_string(stats.lookup_accepted)+
             ",\"fused_moe_layers\":"+to_string(stats.fused)+
             ",\"decode_tps\":"+to_string(rate)+",\"drafted\":"+to_string(stats.drafted)+
             ",\"accepted\":"+to_string(stats.accepted)+",\"mlx_peak_bytes\":"+to_string(mx::get_peak_memory())+
