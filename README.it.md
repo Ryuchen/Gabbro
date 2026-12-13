@@ -1,3 +1,5 @@
+> Questa guida descrive la versione Python del progetto originale. Per il server C++ su M1 Max, consulta la [panoramica del fork](README.md) e i [risultati dei test](README.zh.md).
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/icon-rounded-dark.svg" width="140">

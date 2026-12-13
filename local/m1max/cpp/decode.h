@@ -62,6 +62,14 @@ struct Stats {
     int generated=0,drafted=0,accepted=0;
     int lookup_drafted=0,lookup_accepted=0,radix_rows=0;
     double ttft=0,total=0;
+    int rounds[4]={};
+    double draft_s=0,verify_s=0;
+    string timing_fields() const {
+        return "\"drafted\":"+to_string(drafted)+",\"accepted\":"+to_string(accepted)+
+            ",\"draft_wall_ms\":"+to_string(draft_s*1000)+",\"verify_wall_ms\":"+to_string(verify_s*1000)+
+            ",\"depth_counts\":["+to_string(rounds[0])+","+to_string(rounds[1])+","+
+            to_string(rounds[2])+","+to_string(rounds[3])+"]";
+    }
     bool stopped=false;
 };
 
@@ -199,6 +207,8 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                 if(j+1<count) d=s.draft({guess},tail,tentative,s.draft_offset+j);
             }
         }
+        double draft_time=seconds(cycle);
+        stats.rounds[input.size()-1]++;
         int prev=s.prev,older=s.older;
         auto target=s.forward(input,input.size()>1);
         auto logits=s.predict(target,weights.root);
@@ -227,7 +237,10 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             stats.accepted+=next.size()-1;
             s.settle(input,int(next.size()),prev,older);
         }
-        if(!proposed) policy.record(int(input.size())-1,int(next.size())-1,seconds(cycle));
+        double elapsed=seconds(cycle);
+        stats.draft_s+=draft_time;
+        stats.verify_s+=elapsed-draft_time;
+        if(!proposed) policy.record(int(input.size())-1,int(next.size())-1,elapsed);
         hidden=rows(target,0,int(next.size()));
         for(int id:next){
             current=id;

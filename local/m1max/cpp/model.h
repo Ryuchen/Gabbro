@@ -13,6 +13,20 @@ struct Cache {
         slot=slot?mx::concatenate({*slot,x},axis):x;
         return *slot;
     }
+    static A extend(optional<A>& slot,const A& x,int axis,int offset,bool reserve){
+        if(!slot || (!reserve && slot->shape(axis)==offset)) return append(slot,x,axis);
+        auto end=x.shape();
+        end[axis]+=offset;
+        if(slot->shape(axis)<end[axis]){
+            auto extra=x.shape();
+            extra[axis]=((end[axis]+127)/128)*128-slot->shape(axis);
+            slot=mx::concatenate({*slot,mx::zeros(extra,x.dtype())},axis);
+        }
+        mx::Shape start(end.size(),0);
+        start[axis]=offset;
+        slot=mx::slice_update(*slot,x,start,end);
+        return mx::slice(*slot,mx::Shape(end.size(),0),end);
+    }
 };
 
 // All recurrent, PLE and attention state belongs to one generation.
@@ -35,11 +49,14 @@ struct Session {
     explicit Session(const Weights& weights):w(weights){}
 
     A norm(const string& p,const A& x) const {
-        return fp16(mx::fast::rms_norm(x,fp32(w.at(p+".weight"))+A(1.f),1e-6));
+        return fp16(mx::fast::rms_norm(x,w.prepared.at(p+".weight"),1e-6));
     }
     A grouped(const string& p,const A& x) const {
+        auto scale=mx::reshape(w.prepared.at(p+".weight"),{4,2048});
+#ifdef M1_KERNELS
+        if(m1max() && x.dtype()==mx::float16) return hc::grouped_norm(x,scale);
+#endif
         auto groups=mx::reshape(fp32(x),{-1,4,2048});
-        auto scale=mx::reshape(fp32(w.at(p+".weight"))+A(1.f),{4,2048});
         return fp16(mx::fast::rms_norm(groups,nullopt,1e-6)*scale);
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
@@ -98,10 +115,15 @@ struct Session {
         auto q=parts[0],k=parts[1],v=parts[2];
         cache.conv=parts[3];
         auto a=w.linear(p+"in_proj_a",x)+w.at(p+"dt_bias");
-        auto decay=mx::exp(-mx::exp(fp32(w.at(p+"A_log")))*mx::logaddexp(a,halfval(0)));
+        auto decay=mx::exp(w.prepared.at(p+"A_log")*mx::logaddexp(a,halfval(0)));
         auto beta=mx::sigmoid(w.linear(p+"in_proj_b",x));
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
-        auto result=verifying?gdn_verify(q,k,v,decay,beta,*cache.state,history.emplace_back()):
+        auto verify_fn=&gdn_verify;
+#ifdef M1_KERNELS
+        if(verifying && m1max() && q.shape(1)>=2 && q.shape(1)<=4 && gdn_steps_compatible())
+            verify_fn=&gdn_steps;
+#endif
+        auto result=verifying?verify_fn(q,k,v,decay,beta,*cache.state,history.emplace_back()):
             mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state);
         cache.state=result[1];
         auto& y=result[0];
@@ -111,16 +133,16 @@ struct Session {
     A heads(const A& x,int count,int width) const {
         return mx::transpose(mx::reshape(x,{1,-1,count,width}),{0,2,1,3});
     }
-    A rotate(const A& x) const {
+    A rotate(const A& x,int offset) const {
         if(vision) return vision->rotate(x,offset);
         return mx::fast::rope(x,64,false,1e7f,1.f,offset);
     }
-    optional<A> selection(const string& p,const A& x,Cache& cache){
+    optional<A> selection(const string& p,const A& x,Cache& cache,int offset,bool reserve){
         int n=x.shape(0),len=offset+n,blocks=len/4;
         auto proj=mx::split(w.linear(p+"index_qk_proj",x),mx::Shape{512},1);
-        auto raw=Cache::append(cache.index,proj[1],0);
+        auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve);
         if(blocks<=512) return nullopt;
-        auto q=rotate(norm(p+"q_layernorm",heads(proj[0],4,128)));
+        auto q=rotate(norm(p+"q_layernorm",heads(proj[0],4,128)),offset);
         auto pool=mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1);
         auto keys=norm(p+"k_layernorm",fp16(pool));
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
@@ -151,13 +173,31 @@ struct Session {
         return mx::reshape(mask,{1,1,n,len});
     }
     A attention(const string& p,const A& x,Cache& cache){
+        int n=x.shape(0);
+        // Bound attention scratch space independently of the MoE batch.
+        if(n<=1024) return attend_range(p,x,cache,offset);
+        vector<A> parts;
+        for(int i=0;i<n;){
+            int start=offset+i;
+            int width=start<2048?2048-start:(start<8192?4096:1024);
+            int end=min(n,i+width);
+            parts.push_back(attend_range(p,rows(x,i,end),cache,start));
+            i=end;
+        }
+        return mx::concatenate(parts,0);
+    }
+    A attend_range(const string& p,const A& x,Cache& cache,int offset){
         auto parts=mx::split(mx::reshape(w.linear(p+"q_proj",x),{-1,16,512}),2,2);
-        auto q=rotate(norm(p+"q_norm",heads(parts[0],16,256)));
-        auto k=rotate(norm(p+"k_norm",heads(w.linear(p+"k_proj",x),2,256)));
+        auto q=rotate(norm(p+"q_norm",heads(parts[0],16,256)),offset);
+        auto k=rotate(norm(p+"k_norm",heads(w.linear(p+"k_proj",x),2,256)),offset);
         auto v=heads(w.linear(p+"v_proj",x),2,256);
-        k=Cache::append(cache.keys,k,2);
-        v=Cache::append(cache.values,v,2);
-        auto mask=selection(p+"indexer.",x,cache);
+        bool reserve=false;
+#ifdef M1_KERNELS
+        reserve=verifying && offset>=16384 && m1max();
+#endif
+        k=Cache::extend(cache.keys,k,2,offset,reserve);
+        v=Cache::extend(cache.values,v,2,offset,reserve);
+        auto mask=selection(p+"indexer.",x,cache,offset,reserve);
         auto y=
 #ifdef M1_KERNELS
             mask && mask->dtype()==mx::uint32 ?
@@ -173,7 +213,13 @@ struct Session {
         auto idx=mx::slice(mx::argpartition(scores,248,1),{0,248},{n,256});
         scores=mx::take_along_axis(scores,idx,1);
         scores=scores/mx::sum(scores,1,true);
-        if(n<=4 && p.starts_with(w.root)) return verify::window(w,p,x,idx,scores);
+        if(n<=4 && p.starts_with(w.root)){
+            bool share=false;
+#ifdef M1_KERNELS
+            share=verifying && n>=2 && m1max();
+#endif
+            return verify::window(w,p,x,idx,scores,share);
+        }
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
         auto shared=w.linear(name+"down_proj",silu(w.linear(name+"gate_proj",x))*w.linear(name+"up_proj",x));
@@ -192,6 +238,8 @@ struct Session {
                 auto& c=layers[i];
                 if(i==1) ple_state=mx::contiguous(rows(windows.at(window++),keep,keep+9));
                 if(i%4==3){
+                    // Reserved storage is addressed by logical offset, including after rejection.
+                    if(c.keys->shape(2)>offset+n-keep) continue;
                     c.keys=mx::slice(*c.keys,{0,0,0,0},{1,2,offset,256});
                     c.values=mx::slice(*c.values,{0,0,0,0},{1,2,offset,256});
                     c.index=rows(*c.index,0,offset);

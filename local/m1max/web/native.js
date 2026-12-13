@@ -98,7 +98,7 @@
       <form class="p-6 space-y-4 text-sm">
         <h2 class="font-semibold text-lg" id="native-title">oMLX Native · M1 Max</h2>
         <label class="flex items-center justify-between">${label('预填充分块','Prefill chunk')}
-          <input required class="border rounded-lg px-3 py-2" type="number" min="32" max="1024" name="chunk"></label>
+          <input required class="border rounded-lg px-3 py-2" type="number" min="32" max="8192" name="chunk"></label>
         <label class="flex items-center justify-between">${label('MTP 验证深度','MTP depth')}
           <input required class="border rounded-lg px-3 py-2" type="number" min="0" max="3" name="mtp_depth"></label>
         <label class="flex items-center justify-between">${label('自适应 MTP','Adaptive MTP')}

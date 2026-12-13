@@ -49,7 +49,7 @@ int main(int argc,char** argv){
             if(key=="--lazy"){lazy=true;continue;}
             if(key=="--native-loop") continue;
             if(key=="--help"){
-                cout<<"serve [--version] [--model DIR] [--register ID=DIR] [--ane on|prompt|off] [--lazy] [--speech-model FILE] [--desktop-home DIR] [--key-file FILE] [--peer MODEL=PORT] [--mcp NAME=PORT] [--searxng PORT] [--fetch-host DOMAIN] [--port 18092] [--depth 0..3] [--chunk 32..1024]\n";
+                cout<<"serve [--version] [--model DIR] [--register ID=DIR] [--ane on|prompt|off] [--lazy] [--speech-model FILE] [--desktop-home DIR] [--key-file FILE] [--peer MODEL=PORT] [--mcp NAME=PORT] [--searxng PORT] [--fetch-host DOMAIN] [--port 18092] [--depth 0..3] [--chunk 32..8192]\n";
                 return 0;
             }
             if(++i==argc) throw invalid_argument("Missing value for "+key);
@@ -98,7 +98,7 @@ int main(int argc,char** argv){
             else if(key=="--mcp" && n>=1024 && n<=65535) links.tools[name].port=n;
             else if(key=="--peer" && n>=1024 && n<=65535) links.peers[name]=n;
             else if(key=="--depth" && n>=0 && n<=3) options.depth=n;
-            else if(key=="--chunk" && n>=32 && n<=1024) options.chunk=n;
+            else if(key=="--chunk" && n>=32 && n<=8192) options.chunk=n;
             else throw invalid_argument("Invalid option or value "+key);
         }
         if(legacy&&model.empty()) throw invalid_argument("Expected --model DIR");

@@ -1,3 +1,5 @@
+> 아래 문서는 업스트림 Python 버전을 설명합니다. M1 Max용 C++ 버전의 설치 방법과 지원 범위는 [프로젝트 소개](README.md)와 [측정 결과](README.zh.md)를 참고하세요.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/icon-rounded-dark.svg" width="140">
