@@ -52,7 +52,10 @@ struct Session {
         }
         auto down=p+"input_mix_weight_down",gate=p+"block_inject_weight";
         auto projections=[&]() -> pair<A,A>{
-            if(w.formats.contains(p+"packed_hc") && !w.adapters.contains(down) && !w.adapters.contains(gate)){
+            // The 260-output QMM rounds differently from 256 + 4 on prompt
+            // matrices. Only co-project the validated 1–4 row decode windows.
+            if(x.shape(0)<=4 && w.formats.contains(p+"packed_hc") &&
+               !w.adapters.contains(down) && !w.adapters.contains(gate)){
                 auto proj=mx::split(w.linear(p+"packed_hc",x),mx::Shape{w.at(down+".weight").shape(0)},1);
                 return {proj[0],proj[1]};
             }

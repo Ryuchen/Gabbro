@@ -126,7 +126,7 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 ## 原生执行路径
 
 - 贪心 MTP 请求在输出末尾找到 16 到 64 个与输入相同的 token 后，可从原文提议后续 token。候选数仍受 MTP 深度限制。目标模型逐位验收，响应 metrics 中的 lookup_drafted 和 lookup_accepted 分别记录提议数和接受数。
-- 验证时每个 GDN 层使用一次 Metal 递推，保留中间 FP32 状态供部分接受时回滚。MoE 预填充按 256 个专家计数分组，逆序映射与 top-8 归约融合。HC 按原来的 5-bit 或 6-bit 格式合并兼容的投影。
+- 验证时每个 GDN 层使用一次 Metal 递推，保留中间 FP32 状态供部分接受时回滚。MoE 预填充按 256 个专家计数分组，逆序映射与 top-8 归约融合。HC 仅在 1 至 4 行的小窗口内合并兼容的 5-bit 或 6-bit 投影。更大的输入保留 256 行和 4 行两次独立投影，以保持与 0.8.7 相同的量化矩阵乘法舍入结果。
 - M1 Max 从 16,384 的起始位置启用长块 QSA 基数选择，qsa_radix_rows 按层累计处理的查询行数。短块沿用常规选择。
 - 设计参考 [Rapid-MLX 的 Qwen4 实现](https://github.com/raullenchai/Rapid-MLX/tree/8436db3c8b20c6d539cf8516c5e9948df52086e3/rapid_mlx)。本地 C++ 与 Metal 实现不依赖 Rapid-MLX 运行时。
 

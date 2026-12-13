@@ -33,6 +33,13 @@ printf '%s' "$answer" | check 'def '
 printf '%s' "$answer" | check 'sorted'
 echo "PASS chat and template"
 
+# Qwen4 oQ3e on M1 Max, greedy 0.8.7 reference. A packed HC prefill
+# projection first changed the thirteenth token from 97898 to 271.
+request v1/chat/completions <<'JSON' | check '"token_ids":[2,220,101756,100026,101962,5205,98496,95999,95869,99507,104942,96987,97898]'
+{"messages":[{"role":"user","content":"用中文为大学生写一篇两千字的教程，说明数据库的事务隔离、锁和多版本并发控制，附完整SQL示例。从第一章直接开始。"}],"max_tokens":13,"temperature":0,"mtp_depth":0,"adaptive_mtp":false,"cache_prompt":false,"return_token_ids":true}
+JSON
+echo "PASS Qwen4 HC prefill token parity"
+
 stream=$(request v1/chat/completions <<'JSON'
 {"messages":[{"role":"user","content":"只输出你好世界四个字"}],"stream":true,"max_tokens":12,"stream_options":{"include_usage":true}}
 JSON
