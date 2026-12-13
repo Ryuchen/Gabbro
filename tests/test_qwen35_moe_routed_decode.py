@@ -370,6 +370,31 @@ def test_top8_routing_folded_into_gate_up_is_bit_identical(dtype, quantized_shar
     assert routed._PROVEN and not routed._DISABLED
 
 
+def test_m1_max_three_bit_window_selects_experts_once(monkeypatch):
+    monkeypatch.setattr(routed, "get_mlx_device_name", lambda: "Apple M1 Max")
+    block = _block(2048, 512, top_k=8, experts=256, bits=3, dtype=mx.float16)
+    x = mx.random.normal((1, 2, 2048)).astype(mx.float16)
+    plan = routed.routed_decode_plan(block, x[:, :1])
+    assert not routed._topk_folds(plan, block.gate(x))
+    ref = mx.concatenate([_pair(block, x[:, i : i + 1])[0] for i in range(2)], axis=1)
+    out = routed.routed_verify_window(block, x)
+    assert _same_bits(ref[0], out)
+
+
+def test_m1_max_three_bit_window_matches_single_rows_with_shared_experts(monkeypatch):
+    monkeypatch.setattr(routed, "get_mlx_device_name", lambda: "Apple M1 Max")
+    block = _block(2048, 512, top_k=8, experts=256, bits=3, dtype=mx.float16)
+    x = mx.random.normal((3, 2048)).astype(mx.float16)
+    ids = mx.arange(248, 256, dtype=mx.uint32)
+    indices = mx.stack([ids, ids[::-1], ids - 4])
+    scores = mx.softmax(mx.random.normal((3, 8)), axis=-1).astype(mx.float16)
+    plan = routed.routed_decode_plan(block, x[:1])
+    expected = mx.stack([
+        routed.routed_decode(plan, x[i], indices[i], scores[i]) for i in range(3)
+    ])
+    assert _same_bits(routed.routed_window(plan, x, indices, scores), expected)
+
+
 def test_mismatched_dtypes_keep_the_composed_body():
     block = _block(1024, 512, top_k=8, dtype=mx.float16)
     x = mx.zeros((1, 1, 1024), mx.float16)

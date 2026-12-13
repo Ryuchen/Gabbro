@@ -124,7 +124,7 @@ from .utils.fatal import (
     is_command_buffer_error,
 )
 from .utils.generation_config import load_generation_config_token_ids
-from .utils.hardware import format_bytes
+from .utils.hardware import format_bytes, get_mlx_device_name
 from .utils.metal_sync import (
     _default_generation_stream,
     _mx_buffer_access_lock,
@@ -2609,6 +2609,13 @@ class Scheduler:
             self.config.moe_offload_active or not self._qwen4_ple_gathers_ahead()
         )
 
+        self._qwen4_coalesce_first = (
+            self._qwen35_prefill_floor == 4096
+            and not self._qwen4_wide_prefill_step
+            and not self.config.paged_ssd_cache_dir
+            and getattr(model, "model_type", None) in ("qwen4_moe", "qwen4_moe_text")
+            and get_mlx_device_name() == "Apple M1 Max"
+        )
         self._align_paged_cache_block_size()
 
         # TurboQuant KV cache (set by engine if model_settings has it enabled)
@@ -7130,6 +7137,15 @@ class Scheduler:
             floor = getattr(self, "_qwen35_prefill_floor", 0)
             if floor and size < floor:
                 size = floor
+            # Keep the narrow grid when more than one narrow chunk
+            # would remain after the first wide forward.
+            if (
+                processed_tokens == 0
+                and size == floor
+                and size < remaining_tokens <= _QWEN4_WIDE_PREFILL_STEP + size
+                and getattr(self, "_qwen4_coalesce_first", False)
+            ):
+                return _QWEN4_WIDE_PREFILL_STEP
             wide = getattr(self, "_qwen4_wide_prefill_step", 0)
             if wide and (
                 processed_tokens > 0 or getattr(self, "_qwen4_wide_first_chunk", False)

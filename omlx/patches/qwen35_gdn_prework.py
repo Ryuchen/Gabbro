@@ -271,7 +271,11 @@ _QWEN4_DECODE_HEADER = """
         if constexpr (metal::is_same_v<T, half>) {
             return T(float(positive) + omlx_log1p(float(metal::exp(neg_abs))));
         } else {
+#ifdef OMLX_M1_SOFTPLUS
+            const T exp_term = T(metal::exp(float(neg_abs)));
+#else
             const T exp_term = T(metal::precise::exp(float(neg_abs)));
+#endif
             const T log_term = T(omlx_log1p(float(exp_term)));
             return T(float(positive) + float(log_term));
         }
@@ -900,7 +904,7 @@ def _qwen4_decode_kernel():
                 "g_out",
                 "beta_out",
             ],
-            header=_QWEN4_DECODE_HEADER,
+            header=qwen35_gdn_verify_fused._decay_header(_QWEN4_DECODE_HEADER),
             source=_QWEN4_DECODE_SOURCE,
         )
     return _QWEN4_DECODE_KERNEL
@@ -1054,14 +1058,17 @@ def _qwen4_prefill_eligible(module, inputs, mask, cache) -> bool:
     return _qwen4_gdn_geometry_ok(module) and module.conv1d.weight.dtype == inputs.dtype
 
 
-def _qwen4_prefill(module, inputs, cache):
+def _qwen4_prefill(module, inputs, cache, projections=None):
     """Stock Qwen4 GDN prefill with the conv/L2 prework and norm-gate fused."""
     from mlx_vlm.models.qwen3_5 import language as q35
 
     length = inputs.shape[1]
-    mixed_qkv = module.in_proj_qkv(inputs)
-    z = module.in_proj_z(inputs)
-    b, a = module._project_gates(inputs)
+    if projections is None:
+        mixed_qkv = module.in_proj_qkv(inputs)
+        z = module.in_proj_z(inputs)
+        b, a = module._project_gates(inputs)
+    else:
+        mixed_qkv, z, b, a = projections
     conv_state = cache[0]
     if conv_state is None:
         conv_state = mx.zeros((1, 3, module.conv_dim), dtype=inputs.dtype)
@@ -1186,7 +1193,7 @@ def _qwen4_decode_step_kernel():
                 "eps",
             ],
             output_names=["conv_out", "state_out", "out"],
-            header=_QWEN4_DECODE_HEADER,
+            header=qwen35_gdn_verify_fused._decay_header(_QWEN4_DECODE_HEADER),
             source=_QWEN4_DECODE_STEP_SOURCE,
         )
     return _QWEN4_DECODE_STEP_KERNEL
@@ -1271,7 +1278,7 @@ def qwen4_batch_decode_step_fused(
                 "A_log", "dt_bias", "state_in", "norm_w", "eps",
             ],
             output_names=["conv_out", "state_out", "out"],
-            header=_QWEN4_DECODE_HEADER,
+            header=qwen35_gdn_verify_fused._decay_header(_QWEN4_DECODE_HEADER),
             source=_QWEN4_BATCH_DECODE_STEP_SOURCE,
         )
     batch = qkv.shape[0]
@@ -1322,7 +1329,7 @@ def _qwen4_proj_kernel(
         name=name + ("_parts" if parts else ""),
         input_names=(["qkv", "zin", "ba"] if parts else ["proj"]) + input_names,
         output_names=output_names,
-        header=_QWEN4_DECODE_HEADER,
+        header=qwen35_gdn_verify_fused._decay_header(_QWEN4_DECODE_HEADER),
         source=reads(source),
     )
     if live_source is None:

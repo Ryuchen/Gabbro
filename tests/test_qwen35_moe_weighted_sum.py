@@ -198,3 +198,39 @@ def test_qwen3_moe_patch_matches_stock_and_skips_decode(monkeypatch, top_k):
     y_decode = block(x[:, :1])
     mx.eval(y_decode)
     assert calls["count"] == 0
+
+
+def test_m1_max_sorted_affine_prefill_matches_gather(monkeypatch):
+    from mlx_vlm.models.switch_layers import QuantizedSwitchLinear
+
+    from omlx.custom_kernels.nax import is_nax_available
+    from omlx.patches import qwen35_moe_weighted_sum as moe
+
+    if is_nax_available() or not moe.quant_fast.has_symbol("affine_gather_qmm_blocks"):
+        pytest.skip("requires native pre-NAX affine gather")
+
+    def projection(width, outputs):
+        proj = QuantizedSwitchLinear(64, 32, 1, bias=False, bits=3)
+        w = mx.random.normal((1, outputs, width), dtype=mx.float16)
+        packed, scales, biases = mx.quantize(w, group_size=64, bits=3)
+        proj.weight = mx.contiguous(mx.broadcast_to(packed, (256, *packed.shape[1:])))
+        proj.scales = mx.contiguous(mx.broadcast_to(scales, (256, *scales.shape[1:])))
+        offset = mx.arange(256, dtype=mx.float16)[:, None, None] / 256
+        proj.biases = biases + offset
+        return proj
+
+    gate = projection(2048, 1024)
+    down = projection(512, 2048)
+    idx = mx.sort(mx.random.randint(0, 256, (8192,)))
+    x = mx.random.normal((8192, 1, 2048), dtype=mx.float16)
+    monkeypatch.setattr(moe, "get_mlx_device_name", lambda: "Apple M1 Max")
+    blocks = moe._affine_blocks(gate, down, x, idx)
+    assert blocks is not None
+    for proj in (gate, down):
+        rows = mx.contiguous(x[..., : proj.input_dims])
+        ref = proj(rows, idx, sorted_indices=True)
+        got = moe._project_sorted(proj, rows, idx, blocks)
+        assert mx.array_equal(got, ref).item()
+
+    down.bias = mx.ones((256, 2048), dtype=mx.float16)
+    assert moe._affine_blocks(gate, down, x, idx) is None

@@ -133,3 +133,6 @@ tq_batch_memory.md
 .claude/
 issues.md
 clusterPlan.md
+
+# Local native SDKs, model data and private runtime state
+/.dev/

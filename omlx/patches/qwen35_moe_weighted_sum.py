@@ -16,7 +16,11 @@ from collections.abc import Callable
 from typing import Any
 
 import mlx.core as mx
+from mlx_vlm.models.switch_layers import QuantizedSwitchLinear
 
+from ..custom_kernels.quant_matmul import fast as quant_fast
+from ..utils.hardware import get_mlx_device_name
+from .deepseek_v4.switch_layers import _block_config, _build_mxfp4_blocks
 from .m5_gather_qmm import fused_gate_up_activation
 from .m5_gather_qmm_a8 import try_routed_a8
 from .moe_routes import sort_routes
@@ -72,6 +76,45 @@ def _should_route(self: Any, x: mx.array, target_verify: bool, min_tokens: int) 
     )
 
 
+def _affine_blocks(gate_up, down, x, idx):
+    if x.dtype != mx.float16 or idx.size < 8192:
+        return None
+    for proj in (gate_up, down):
+        if (
+            type(proj) is not QuantizedSwitchLinear
+            or proj.mode != "affine"
+            or proj.bits != 3
+            or proj.group_size != 64
+            or proj.num_experts != 256
+            or "bias" in proj
+            or proj.scales.dtype != x.dtype
+            or proj.biases.dtype != x.dtype
+        ):
+            return None
+    if (
+        gate_up.input_dims != 2048
+        or gate_up.output_dims != 1024
+        or down.input_dims != 512
+        or down.output_dims != 2048
+        or get_mlx_device_name() != "Apple M1 Max"
+        or not quant_fast.has_symbol("affine_gather_qmm_blocks")
+    ):
+        return None
+    bm, variant = _block_config(idx.size, "affine")
+    meta, count = _build_mxfp4_blocks(idx, gate_up.num_experts, bm)
+    return meta, count, variant
+
+
+def _project_sorted(proj, x, idx, blocks):
+    if blocks is None:
+        return proj(x, idx, sorted_indices=True)
+    meta, count, variant = blocks
+    return quant_fast.affine_gather_qmm_blocks(
+        mx.contiguous(x), proj.weight, proj.scales, proj.biases,
+        meta, count, proj.group_size, proj.bits, variant,
+    )
+
+
 def _native_switch_weighted_sum(
     switch_mlp: Any,
     x: mx.array,
@@ -110,6 +153,7 @@ def _native_switch_weighted_sum(
 
     gate_up = getattr(switch_mlp, "gate_up_proj", None)
     x_act = None
+    blocks = None
     if gate_up is not None:
         if not switch_mlp.training:
             # M5: the activation in the [gate; up] matmul's epilogue, rows
@@ -123,18 +167,16 @@ def _native_switch_weighted_sum(
                 token_rows=(x_tok, row_map),
             )
         if x_act is None:
-            x_gate_up = gate_up(x_sorted, idx, sorted_indices=True)
+            if not switch_mlp.training:
+                blocks = _affine_blocks(gate_up, switch_mlp.down_proj, x_sorted, idx)
+            x_gate_up = _project_sorted(gate_up, x_sorted, idx, blocks)
             x_gate, x_up = mx.split(x_gate_up, 2, axis=-1)
     else:
         x_up = switch_mlp.up_proj(x_sorted, idx, sorted_indices=True)
         x_gate = switch_mlp.gate_proj(x_sorted, idx, sorted_indices=True)
     if x_act is None:
         x_act = switch_mlp.activation(x_up, x_gate)
-    x_sorted = switch_mlp.down_proj(
-        x_act,
-        idx,
-        sorted_indices=True,
-    )
+    x_sorted = _project_sorted(switch_mlp.down_proj, x_act, idx, blocks)
     return weighted_sum(
         mx.contiguous(x_sorted),
         mx.contiguous(inv_order.astype(mx.uint32)),

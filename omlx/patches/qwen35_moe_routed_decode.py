@@ -86,6 +86,8 @@ import mlx.core as mx
 import mlx.nn as nn
 import numpy as np
 
+from omlx.utils.hardware import get_mlx_device_name
+
 from . import live_rows
 from .module_cache import cached_per_module
 from .moe_verify_gather import _GROUP_SIZES, qmv_fast_layout
@@ -140,6 +142,7 @@ class _Format(NamedTuple):
     group_size: int
     fast: bool
     mode: str = "affine"
+    word_loads: bool = False
 
 
 # MXFP8 (E4M3 weights, E8M0 group-32 scales) rows matching MLX 0.32.5
@@ -354,6 +357,38 @@ METAL_FUNC void qmv_rows(
 """
 
 
+_QDOT3_WORDS = r"""
+// Each lane reads two three-byte packs at an even offset. Keep qdot_n's
+// split terms in order. A high-byte mask scales its input by 1/256.
+inline float qdot3_words(
+    const device uint8_t* w, const thread float* x, float scale, float bias, float sum) {
+  const device ushort* us = (const device ushort*)w;
+  float accum = 0;
+  accum += half(ushort(us[0] & 0x0007u)) * x[0];
+  accum += half(ushort(us[0] & 0x0038u)) * x[1];
+  accum += half(ushort(us[0] & 0x00c0u)) * x[2];
+  accum += half(ushort(us[0] & 0x0100u)) * x[2];
+  accum += half(ushort(us[0] & 0x0e00u)) * (x[3] / 256.0f);
+  accum += half(ushort(us[0] & 0x7000u)) * (x[4] / 256.0f);
+  accum += half(ushort(us[0] & 0x8000u)) * (x[5] / 256.0f);
+  accum += half(ushort(us[1] & 0x0003u)) * (x[5] * 256.0f);
+  accum += half(ushort(us[1] & 0x001cu)) * x[6];
+  accum += half(ushort(us[1] & 0x00e0u)) * x[7];
+  accum += half(ushort(us[1] & 0x0700u)) * (x[8] / 256.0f);
+  accum += half(ushort(us[1] & 0x3800u)) * (x[9] / 256.0f);
+  accum += half(ushort(us[1] & 0xc000u)) * (x[10] / 256.0f);
+  accum += half(ushort(us[2] & 0x0001u)) * (x[10] * 256.0f);
+  accum += half(ushort(us[2] & 0x000eu)) * x[11];
+  accum += half(ushort(us[2] & 0x0070u)) * x[12];
+  accum += half(ushort(us[2] & 0x0080u)) * x[13];
+  accum += half(ushort(us[2] & 0x0300u)) * x[13];
+  accum += half(ushort(us[2] & 0x1c00u)) * (x[14] / 256.0f);
+  accum += half(ushort(us[2] & 0xe000u)) * (x[15] / 256.0f);
+  return scale * accum + sum * bias;
+}
+"""
+
+
 # Rows of one mat-vec, per format namespace: MLX's qmv_fast (FAST) or qmv
 # traversal (full K blocks, then the guarded tail) of one input vector. Rows
 # [0, NA) are rows row_a.. of (wa, sa, ba), rows [NA, NA + NB) rows row_b..
@@ -397,7 +432,7 @@ METAL_FUNC void qmv_rows(
       const device uint8_t* wl = (a ? wa : wb) + r * in_vec_size_w;
       float s = (a ? sa : sb)[r * in_vec_size_g];
       float b = (a ? ba : bb)[r * in_vec_size_g];
-      result[row] += qdot_n(wl, x_thread, s, b, sum, VALUES_PER_THREAD);
+      result[row] += __FULL_DOT__;
     }
     wa += BLOCK_SIZE * BYTES_PER_PACK / PACK_FACTOR;
     wb += BLOCK_SIZE * BYTES_PER_PACK / PACK_FACTOR;
@@ -670,7 +705,12 @@ def _format_header(namespace: str, fmt: _Format) -> str:
         .replace("__GS__", str(fmt.group_size))
         .replace("__FAST__", "1" if fmt.fast else "0")
     )
-    return f"namespace {namespace} {{\n{header}\n{_ROWS}\n}}  // namespace {namespace}\n"
+    dot = "qdot_n(wl, x_thread, s, b, sum, VALUES_PER_THREAD)"
+    if fmt.word_loads:
+        header += _QDOT3_WORDS
+        dot = "qdot3_words(wl, x_thread, s, b, sum)"
+    rows = _ROWS.replace("__FULL_DOT__", dot)
+    return f"namespace {namespace} {{\n{header}\n{rows}\n}}  // namespace {namespace}\n"
 
 
 def _name(fmt: _Format) -> str:
@@ -678,7 +718,8 @@ def _name(fmt: _Format) -> str:
         return f"mxfp8_b{fmt.bits}g{fmt.group_size}{'f' if fmt.fast else 's'}"
     if fmt.mode in ("dense", "dense_split8"):
         return fmt.mode
-    return f"b{fmt.bits}g{fmt.group_size}{'f' if fmt.fast else 's'}"
+    suffix = "_words" if fmt.word_loads else ""
+    return f"b{fmt.bits}g{fmt.group_size}{'f' if fmt.fast else 's'}{suffix}"
 
 
 @cache
@@ -1078,6 +1119,20 @@ def _build_plan(block) -> _Plan | None:
             topk_width=top_k * inter,
         )
     width, sgu_fmt, sd_fmt, g_fmt, shared_gate_up, shared_down = shared
+    # On M1 Max, selecting from 256 logits again in every 3-bit
+    # gate/up simdgroup costs more than one separate top-k launch.
+    m1_max_q3 = (
+        dtype == mx.float16
+        and gu_fmt.bits == 3
+        and gu_fmt.group_size == 64
+        and top_k == 8
+        and gate_up["weight"].shape[0] == 256
+        and (hidden, inter) == (2048, 512)
+        and get_mlx_device_name() == "Apple M1 Max"
+    )
+    window_gu, window_down = gu_fmt, d_fmt
+    if m1_max_q3 and gu_fmt == d_fmt:
+        window_gu = window_down = gu_fmt._replace(word_loads=True)
     return _Plan(
         hidden=hidden,
         dtype=dtype,
@@ -1099,9 +1154,9 @@ def _build_plan(block) -> _Plan | None:
         down_threadgroup=(32, top_k + 1, 1),
         shared_gate_up_operands=shared_gate_up,
         shared_down_operands=shared_down,
-        window_gate_up_kernel=_gate_up_window_kernel(gu_fmt, sgu_fmt, g_fmt),
-        window_down_kernel=_down_window_kernel(d_fmt, sd_fmt),
-        topk_kernel=_gate_up_topk_kernel(gu_fmt, sgu_fmt, g_fmt),
+        window_gate_up_kernel=_gate_up_window_kernel(window_gu, sgu_fmt, g_fmt),
+        window_down_kernel=_down_window_kernel(window_down, sd_fmt),
+        topk_kernel=None if m1_max_q3 else _gate_up_topk_kernel(gu_fmt, sgu_fmt, g_fmt),
         topk_blocks=1 + width // rows + top_k * inter // rows,
         topk_width=top_k * inter + width + 1,
     )

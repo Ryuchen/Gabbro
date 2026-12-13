@@ -53,6 +53,7 @@ public:
   // load time instead of inside the first user request. Input contents are
   // irrelevant; the output is discarded.
   void warmup();
+  void project_rows(const void *src, void *dst, int rows);
   void end(MTL::CommandBuffer *command_buffer, Ticket ticket);
 
 private:

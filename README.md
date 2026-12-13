@@ -4,7 +4,13 @@
 
 oMLX 将 Mac 上的模型目录变成可供多个客户端使用的本机推理服务。文本生成、视觉语言、Embedding 和重排模型按目录发现。这个 Fork 便于在同一台 Mac 上比对模型加载、长提示处理和缓存行为。
 
-## 先确认一轮请求
+## 0.8.7 · M1 Max 原生服务
+
+[下载独立包](https://github.com/Ryuchen/omlx/releases/tag/0.8.7) · [原生版使用指南](local/m1max/README.md) · [功能差异](local/m1max/routes.csv)
+
+此版本来自 Ryuchen/omlx。解压后进入 Qwen4-Native，运行 local/m1max/serve --lazy，访问 [本机控制台](http://127.0.0.1:18092/admin)。预编译包需要 Apple Silicon 和 macOS 27.2 或更新版本。运行时使用 C++、MLX 和 Apple 系统框架，无需 Python。包内含 Whisper Tiny，语言模型需另行提供。M1 Max 上验证过 Qwen4-35B-A3B-oQ3e-mtp 与 Qwen3-0.6B-4bit。原生服务仍有功能限制。
+
+## 通用 Python 版
 
 使用 Apple Silicon、macOS 15+。只想使用应用时，可下载[上游 macOS 安装包](https://github.com/jundot/omlx/releases)。已有服务时先确认端口和模型目录，避免启动第二个实例。
 
