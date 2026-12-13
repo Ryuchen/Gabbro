@@ -8,7 +8,7 @@ inline vector<int> input_tokens(const Tokenizer& tokenizer,J input){
         for(size_t i=0;i<length(input);i++){
             auto id=element(input,i);
             if(!json_object_is_type(id,json_type_int) || json_object_get_int64(id)<0 ||
-               json_object_get_int64(id)>=248320) throw invalid_argument("Invalid token ID");
+               json_object_get_int64(id)>=int64_t(tokenizer.tokens.size())) throw invalid_argument("Invalid token ID");
             ids.push_back(json_object_get_int(id));
         }
     }
@@ -21,6 +21,13 @@ struct Readout {
     A hidden(const vector<int>& ids){
         if(ids.empty() || ids.size()>16384) throw invalid_argument("Invalid input length");
         used+=int(ids.size());
+        if(engine.weights.dense){
+            DenseSession s(engine.weights);
+            optional<A> tail;
+            for(int i=0;i<int(ids.size());i+=1024)
+                tail=s.forward({ids.begin()+i,ids.begin()+min(i+1024,int(ids.size()))});
+            return *tail;
+        }
         Session session(engine.weights);
         optional<A> tail;
         for(int i=0;i<int(ids.size());i+=1024){
@@ -33,12 +40,12 @@ struct Readout {
     }
     A representation(J input){
         auto h=fp32(hidden(input_tokens(engine.tokenizer,input)));
-        return mx::reshape(h*mx::rsqrt(mx::sum(mx::square(h))+A(1e-12f)),{2048});
+        return mx::reshape(h*mx::rsqrt(mx::sum(mx::square(h))+A(1e-12f)),{engine.weights.width});
     }
     void embeddings(Http& client,J req,const string& model){
         if(get(req,"encoding_format") && str(get(req,"encoding_format"))!="float")
             throw invalid_argument("Expected float encoding");
-        integer(req,"dimensions",2048,2048,2048);
+        integer(req,"dimensions",engine.weights.width,engine.weights.width,engine.weights.width);
         J input=get(req,"input");
         bool multiple=json_object_is_type(input,json_type_array) && length(input) &&
             !json_object_is_type(element(input,0),json_type_int);
@@ -49,7 +56,7 @@ struct Readout {
             A v=mx::contiguous(representation(multiple?element(input,i):input));
             mx::eval(v);
             auto vec=own(json_object_new_array());
-            for(int j=0;j<2048;j++) json_object_array_add(vec.get(),json_object_new_double(v.data<float>()[j]));
+            for(int j=0;j<engine.weights.width;j++) json_object_array_add(vec.get(),json_object_new_double(v.data<float>()[j]));
             if(i) items+=",";
             items+="{\"object\":\"embedding\",\"index\":"+to_string(i)+",\"embedding\":"+dump(vec.get())+"}";
         }
@@ -60,7 +67,7 @@ struct Readout {
     vector<float> probabilities(const string& prompt,const vector<string>& labels){
         auto messages=own(json_tokener_parse(("[{\"role\":\"user\",\"content\":"+json_quote(prompt)+"}]").c_str()));
         auto x=hidden(engine.tokenizer.chat(messages.get()));
-        auto logits=engine.weights.linear("language_model.lm_head",x);
+        auto logits=engine.weights.linear(engine.weights.head,x);
         vector<int> ids;
         for(auto& label:labels){
             vector<int> token;

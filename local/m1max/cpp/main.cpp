@@ -69,18 +69,25 @@ int main(int argc,char** argv){
         if(links.search==port) throw invalid_argument("Search port conflicts with server");
         for(auto& [name,server]:links.tools) if(server.port==port) throw invalid_argument("MCP port conflicts with server");
         for(auto& [name,worker]:links.peers) if(worker==port) throw invalid_argument("Peer port conflicts with server");
-        Service service(model,options,extra,mode,lazy,links);
+        Service service(model,options,extra,mode,lazy,links,filesystem::canonical(argv[0]).parent_path(),port);
         service.speech.path=speech;
         cerr<<"C++/MLX ready at http://127.0.0.1:"<<port<<"/v1\n";
+        thread acceptor([&]{service.activity.inbox.read(listener);});
         while(true){
-            int fd=accept(listener,nullptr,nullptr);
-            if(fd<0){if(errno==EINTR) continue;throw runtime_error("accept failed");}
-            Http client(fd);
+            auto connection=service.activity.inbox.next(false);
+            auto& client=*connection;
+            service.activity.incoming=connection;
             try{
                 try{service.serve(client);}
+                catch(const Cancelled&){
+                    if(client.started){client.event("{\"error\":{\"message\":\"Request aborted\"}}");client.event("[DONE]");}
+                    else client.error("Request aborted","409 Conflict");
+                }
                 catch(const invalid_argument& e){client.error(e.what(),"400 Bad Request");}
                 catch(const exception& e){cerr<<e.what()<<endl;client.error("Inference failed","500 Internal Server Error");}
             }catch(const Disconnected&){}
+            service.activity.incoming.reset();
+            service.activity.current.reset();
         }
     }catch(const exception& e){cerr<<e.what()<<endl;return 1;}
 }

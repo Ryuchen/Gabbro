@@ -1,9 +1,13 @@
 #pragma once
 #include "proposals.h"
+#include "dense.h"
 #include <random>
 #include <numeric>
 
+struct Cancelled {};
+
 struct Sampling {
+    function<void()> poll;
     double temperature=0,top_p=1,min_p=0,presence=0,frequency=0,repetition=1;
     unordered_map<int,int> counts;
     unordered_map<int,double> bias;
@@ -54,6 +58,7 @@ struct Sampling {
 struct Prefix {
     vector<int> tokens;
     Cache layers[40],draft;
+    vector<Cache> dense;
     optional<A> ple,hidden;
     int prev=0,older=0,draft_offset=0;
     bool speculative=false;
@@ -88,6 +93,41 @@ struct Stats {
 
 template<class Emit>
 Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr,DraftProjection* accelerator=nullptr){
+    if(weights.dense){
+        if(vision) throw invalid_argument("Text-only model");
+        DenseSession dense(weights);
+        Stats stats;
+        auto start=Clock::now();
+        optional<A> tail;
+        if(prefix && prefix->hidden && prefix->tokens.size()<=prompt.size() &&
+           equal(prefix->tokens.begin(),prefix->tokens.end(),prompt.begin())){
+            stats.cached=dense.offset=int(prefix->tokens.size());
+            dense.layers=prefix->dense;
+            tail=prefix->hidden;
+        }
+        for(int i=dense.offset;i<int(prompt.size());i+=options.chunk){
+            if(options.poll) options.poll();
+            int end=min(i+options.chunk,int(prompt.size()));
+            tail=dense.forward({prompt.begin()+i,prompt.begin()+end});
+        }
+        if(prefix){
+            prefix->tokens=prompt;prefix->hidden=tail;prefix->dense=dense.layers;
+        }
+        for(int i=0;i<options.limit;i++){
+            if(options.poll) options.poll();
+            auto logits=weights.linear(weights.head,*tail);
+            int id=options.sample(logits);
+            if(i==0) stats.ttft=seconds(start);
+            stats.generated++;
+            if(id==weights.end_id || id==weights.stop_id || id==151645 || !emit(id)){
+                stats.stopped=true;break;
+            }
+            if(options.adjusted()) options.counts[id]++;
+            if(i+1<options.limit) tail=dense.forward({id});
+        }
+        stats.total=seconds(start);
+        return stats;
+    }
     Session s(weights);
     s.accelerator=accelerator;
     s.prompt_length=int(prompt.size());
@@ -127,6 +167,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     }
     for(int i=s.offset;i<size;i+=options.chunk){
 
+        if(options.poll) options.poll();
         int end=min(i+options.chunk,size),n=end-i;
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
         mx::eval(*hidden);
@@ -147,6 +188,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     }
     DepthPolicy policy(depth);
     while(stats.generated<options.limit){
+        if(options.poll) options.poll();
         auto cycle=Clock::now();
         int count=min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 

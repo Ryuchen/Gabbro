@@ -23,7 +23,7 @@ struct Mapping {
     Mapping(const Mapping&)=delete;
 };
 struct Weights {
-    const string root="language_model.model.";
+    string root="language_model.model.";
     const string ple=root+"layers.1.ple.ple_embedding.";
     unordered_map<string,A> arrays;
     unordered_map<string,pair<int,int>> formats;
@@ -68,8 +68,111 @@ struct Weights {
             tables.emplace(k,make_pair(f.data+8+len+lo,hi-lo));
         }
     }
+    bool dense=false;
+    int width=2048,heads=0,kv_heads=0,head_dim=0,blocks=0,end_id=248046,stop_id=248044;
+    float epsilon=0,theta=0;
+    string head="language_model.lm_head";
+    unordered_map<string,pair<A,A>> adapters;
+
+    void load_dense(const string& path,J cfg){
+        dense=true;
+        root="model.";
+        width=num(cfg,"hidden_size");
+        heads=num(cfg,"num_attention_heads");
+        kv_heads=num(cfg,"num_key_value_heads");
+        blocks=num(cfg,"num_hidden_layers");
+        if(width<=0 || heads<=0 || kv_heads<=0 || heads%kv_heads || blocks<=0 || blocks>256 ||
+           get(cfg,"rope_scaling") || json_object_get_boolean(get(cfg,"use_sliding_window")))
+            throw invalid_argument("Unsupported dense architecture");
+        head_dim=get(cfg,"head_dim")?num(cfg,"head_dim"):width/heads;
+        theta=json_object_get_double(get(cfg,"rope_theta"));
+        epsilon=json_object_get_double(get(cfg,"rms_norm_eps"));
+        end_id=num(cfg,"eos_token_id");stop_id=num(cfg,"bos_token_id");
+        if(head_dim<=0 || theta<=0 || epsilon<=0 || !end_id) throw invalid_argument("Invalid attention configuration");
+        auto quant=get(cfg,"quantization");
+        for(auto& f:filesystem::directory_iterator(path)){
+            auto name=f.path().filename().string();
+            if(!f.is_regular_file() || !(name=="model.safetensors" ||
+               (name.starts_with("model-") && name.ends_with(".safetensors")))) continue;
+            auto shard=mx::load_safetensors(f.path().string());
+            vector<A> values;
+            for(auto& [key,v]:shard.first){
+                if(key.ends_with(".scales")){
+                    string prefix=key.substr(0,key.size()-7);
+                    auto q=get(quant,prefix);
+                    if(!q) q=quant;
+                    if(!q || (get(q,"mode") && str(get(q,"mode"))!="affine") ||
+                       num(q,"bits")<2 || num(q,"bits")>8 || num(q,"group_size")<=0)
+                        throw invalid_argument("Unsupported dense quantization");
+                    formats.emplace(prefix,make_pair(num(q,"group_size"),num(q,"bits")));
+                }
+                if(!arrays.emplace(key,v).second) throw invalid_argument("Duplicate tensor");
+                values.push_back(v);
+            }
+            if(!values.empty()) mx::eval(values);
+        }
+        head=arrays.contains("lm_head.weight")?"lm_head":"model.embed_tokens";
+        if(at("model.embed_tokens.weight").shape(0)!=num(cfg,"vocab_size") ||
+           at("model.norm.weight").size()!=size_t(width)) throw invalid_argument("Invalid dense dimensions");
+        for(int i=0;i<blocks;i++){
+            string p="model.layers."+to_string(i)+".";
+            for(auto name:{"self_attn.q_proj","self_attn.k_proj","self_attn.v_proj","self_attn.o_proj",
+                           "mlp.up_proj","mlp.gate_proj","mlp.down_proj"}) at(p+name+".weight");
+        }
+    }
+
+    void apply_adapter(const string& path){
+        if(path.empty()) return;
+        auto config=own(json_object_from_file((path+"/adapter_config.json").c_str()));
+        J cfg=config.get();
+        bool peft=get(cfg,"peft_type");
+        if(peft){
+            if(str(get(cfg,"peft_type"))!="LORA" || (get(cfg,"bias") && str(get(cfg,"bias"))!="none"))
+                throw invalid_argument("Expected plain LoRA");
+            for(auto field:{"use_dora","use_rslora","fan_in_fan_out","lora_bias"})
+                if(json_object_get_boolean(get(cfg,field))) throw invalid_argument("Unsupported LoRA variant");
+            for(auto field:{"alpha_pattern","rank_pattern","modules_to_save"})
+                if(get(cfg,field) && string(json_object_to_json_string_ext(get(cfg,field),JSON_C_TO_STRING_PLAIN))!="{}" && string(json_object_to_json_string_ext(get(cfg,field),JSON_C_TO_STRING_PLAIN))!="[]")
+                    throw invalid_argument("Per-layer LoRA options unsupported");
+        }else if(get(cfg,"fine_tune_type") && str(get(cfg,"fine_tune_type"))!="lora")
+            throw invalid_argument("Unsupported adapter type");
+        auto tensors=mx::load_safetensors(path+(peft?"/adapter_model.safetensors":"/adapters.safetensors")).first;
+        string left=peft?".lora_A.weight":".lora_a",right=peft?".lora_B.weight":".lora_b";
+        for(auto& [key,a]:tensors){
+            if(!key.ends_with(left)) continue;
+            string name=key.substr(0,key.size()-left.size());
+            if(!tensors.contains(name+right)) throw invalid_argument("Missing LoRA B");
+            auto b=tensors.at(name+right);
+            if(name.starts_with("base_model.model.")) name.erase(0,17);
+            if(!dense && name.starts_with("model.")) name="language_model."+name;
+            if(!arrays.contains(name+".weight") || name.ends_with("embed_tokens") || name.starts_with("mtp.") ||
+               name.find(".switch_mlp.")!=string::npos) throw invalid_argument("Unsupported adapter target "+name);
+            auto& base=at(name+".weight");
+            if(base.ndim()!=2 || a.ndim()!=2 || b.ndim()!=2) throw invalid_argument("Expected linear adapter");
+            int input=base.shape(1);
+            if(formats.contains(name)) input=at(name+".scales").shape(1)*formats.at(name).first;
+            A x=peft?mx::transpose(a):a,y=peft?mx::transpose(b):b;
+            int rank=x.shape(1);
+            if(rank<=0 || x.shape(0)!=input || y.shape(0)!=rank || y.shape(1)!=base.shape(0))
+                throw invalid_argument("Adapter dimensions do not match "+name);
+            auto scale=peft?json_object_get_double(get(cfg,"lora_alpha"))/rank:
+                json_object_get_double(get(get(cfg,"lora_parameters"),"scale"));
+            if(!isfinite(scale) || !scale) throw invalid_argument("Invalid LoRA scale");
+            x=mx::contiguous(x);
+            y=mx::contiguous(y*A(float(scale)));
+            mx::eval(x,y);
+            adapters.emplace(name,make_pair(x,y));
+        }
+        if(adapters.empty() || adapters.size()*2!=tensors.size()) throw invalid_argument("Incomplete LoRA tensor pairs");
+    }
+
     explicit Weights(const string& path) {
         auto config=own(json_object_from_file((path+"/config.json").c_str()));
+        auto type=get(config.get(),"model_type");
+        if(type && (str(type)=="qwen2" || str(type)=="qwen3")){
+            load_dense(path,config.get());
+            return;
+        }
         auto text=get(config.get(),"text_config"), quant=get(config.get(),"quantization");
         if(num(text,"hidden_size")!=2048 || num(text,"num_hidden_layers")!=40 ||
            num(text,"vocab_size")!=248320 || num(text,"split_ngram_parts")!=128 || !quant)
@@ -142,6 +245,16 @@ struct Weights {
             uint64_t(offsets[i])+sizes[i]>end) throw runtime_error("Invalid PLE dimensions");
     }
     A linear(const string& p,const A& x,optional<A> experts={}) const {
+        auto y=base_linear(p,x,experts);
+        if(!adapters.empty()){
+            if(auto it=adapters.find(p);it!=adapters.end()){
+                auto& [a,b]=it->second;
+                y=y+mx::astype(mx::matmul(mx::matmul(x,a),b),y.dtype());
+            }
+        }
+        return y;
+    }
+    A base_linear(const string& p,const A& x,optional<A> experts={}) const {
         auto& w=at(p+".weight");
         if(w.dtype()!=mx::uint32) return mx::matmul(x,mx::transpose(w));
         auto [gs,bits]=formats.at(p);
@@ -180,8 +293,9 @@ struct Weights {
     }
     A embed(const vector<int>& ids) const {
         auto p=root+"embed_tokens";
-        auto [gs,bits]=formats.at(p);
         A idx(ids.begin(),{int(ids.size())},mx::int32);
+        if(!formats.contains(p)) return mx::take(at(p+".weight"),idx,0);
+        auto [gs,bits]=formats.at(p);
         auto take=[&](string k){return mx::take(at(p+k),idx,0);};
         return mx::dequantize(take(".weight"),take(".scales"),take(".biases"),gs,bits);
     }

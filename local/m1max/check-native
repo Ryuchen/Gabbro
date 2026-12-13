@@ -137,3 +137,26 @@ echo 'PASS ANE routing'
 
 /usr/bin/curl -q --noproxy '*' -fsS "$address/admin/api/usage" | check '"process_energy_nj"'
 echo 'PASS usage'
+
+admin_read(){
+    /usr/bin/curl -q --noproxy '*' -fsS --max-time 30 "$address/admin/api/$1"
+}
+admin_read device-info | check '"gpu_cores":'
+admin_read global-settings/defaults | check '"usage_history":true'
+admin_read 'usage?range=7d&include_details=true' | check '"heatmap":'
+admin_read 'usage?range=7d&model=no-such-model' | check '"requests":0'
+admin_read 'logs?lines=1' | check '"log_file":"inference"'
+admin_read activity | check '"total_active_requests":0'
+admin_read bench/active | check '"queue":'
+echo 'PASS device, usage history, logs and activity'
+admin_read models | check '"settings":'
+admin_read models/Qwen4-35B-A3B-oQ3e-mtp/profiles | check '"profiles":'
+admin_read models/Qwen4-35B-A3B-oQ3e-mtp/lora-adapters | check '"adapters":'
+admin_read profile-templates | check '"templates":'
+admin_read hf/tasks | check '"tasks":'
+admin_read oq/tasks | check '"tasks":'
+echo 'PASS native model and task management'
+request admin/api/cache/probe <<'JSON' | check '"model_loaded":true'
+{"model_id":"Qwen4-35B-A3B-oQ3e-mtp","messages":[{"role":"user","content":"Hello"}]}
+JSON
+echo 'PASS prefix inspection'

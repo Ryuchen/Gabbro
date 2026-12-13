@@ -1,5 +1,6 @@
 #pragma once
 #include "speech.h"
+#include <sys/ioctl.h>
 #include <CommonCrypto/CommonDigest.h>
 
 inline string base64_bytes(const string& raw){
@@ -44,7 +45,25 @@ struct WebSocket {
         }
         return buf;
     }
-    int receive(){
+    // Only read complete frames during generation. A split frame or an idle
+    // client must not hold up the decoder waiting for more socket data.
+    bool ready(){
+        unsigned char header[10];
+        auto n=recv(client.fd,header,sizeof header,MSG_PEEK|MSG_DONTWAIT);
+        if(n<0 && (errno==EAGAIN || errno==EINTR)) return false;
+        if(n<=0) throw Disconnected{};
+        if(n<2 || !(header[0]&128)) return false;
+        uint64_t len=header[1]&127;
+        int ext=len<126?0:len==126?2:8;
+        if(n<2+ext) return false;
+        if(ext){
+            len=0;
+            for(int i=0;i<ext;i++) len=(len<<8)|header[2+i];
+        }
+        int bytes=0;
+        return len<=2097152 && !ioctl(client.fd,FIONREAD,&bytes) && uint64_t(bytes)>=6+ext+len;
+    }
+    int receive(bool single=false){
         client.body.clear();
         int type=0;
         for(;;){
@@ -62,8 +81,8 @@ struct WebSocket {
             auto mask=read(4),data=read(n);
             for(size_t i=0;i<n;i++) data[i]^=mask[i%4];
             if(op==8){send("",8);throw Disconnected{};}
-            if(op==9){send(data,10);continue;}
-            if(op==10) continue;
+            if(op==9) send(data,10);
+            if(op==9 || op==10){if(single) return 0;continue;}
             if((!type && op!=1 && op!=2) || (type && op)) throw invalid_argument("Bad frame type");
             if(op) type=op;
             client.body+=data;
@@ -123,7 +142,16 @@ inline void voice_socket(WebSocket& ws,Speech& speech,Registry& models,Sampling 
     session("created");
     options.limit=128;
     int serial=0;
-    while(ws.receive()==1){
+    deque<string> deferred;
+    size_t pending=0;
+    for(;;){
+        if(deferred.empty()){
+            if(ws.receive()!=1) break;
+        }else{
+            ws.client.body=std::move(deferred.front());
+            deferred.pop_front();
+            pending-=ws.client.body.size();
+        }
         auto event=ws.client.parse();
         auto type=str(get(event.get(),"type"));
         if(type=="session.update"){
@@ -158,31 +186,60 @@ inline void voice_socket(WebSocket& ws,Speech& speech,Registry& models,Sampling 
             string rid="resp_"+to_string(++serial);
             string ids=",\"response_id\":"+json_quote(rid)+",\"item_id\":"+json_quote("audio_"+rid)+",\"output_index\":0,\"content_index\":0";
             ws.send("{\"type\":\"response.created\",\"response\":{\"id\":"+json_quote(rid)+",\"status\":\"in_progress\"}}");
-            Text text;
-            text.emit=[&](const string& delta){
-                ws.send("{\"type\":\"response.output_audio_transcript.delta\""+ids+",\"delta\":"+json_quote(delta)+"}");
+            struct Cancelled {};
+            Sampling turn=options;
+            turn.poll=[&]{
+                for(int i=0;i<8 && ws.ready();i++){
+                    int op=ws.receive(true);
+                    if(!op) continue;
+                    if(op!=1) throw invalid_argument("Expected text event");
+                    auto next=ws.client.parse();
+                    if(str(get(next.get(),"type"))=="response.cancel"){
+                        if(!get(next.get(),"response_id") || str(get(next.get(),"response_id"))==rid)
+                            throw Cancelled{};
+                        ws.send(R"({"type":"error","detail":"Unknown response_id"})");
+                        continue;
+                    }
+                    pending+=ws.client.body.size();
+                    if(deferred.size()>=64 || pending>4194304) throw invalid_argument("Too many pending events");
+                    deferred.push_back(std::move(ws.client.body));
+                }
             };
-            auto stats=generate(engine.weights,tokens,options,[&](int token){
-                text.pending+=engine.tokenizer.tokens.at(token);
-                return text.flush();
-            },nullptr,nullptr,engine.projection.get());
-            models.requests++;
-            models.generated+=stats.generated;
-            text.flush(true);
-            auto content=json_quote(text.output);
-            add_json(history.get(),"{\"role\":\"assistant\",\"content\":"+content+"}");
-            transcript.clear();
-            auto wav=synthesize(text.output,voice,language=="en"?"en-US":"zh-CN",1,true);
-            uint32_t rate;
-            memcpy(&rate,wav.data()+24,4);
-            string audio;
-            for(size_t i=0;i*rate/24000<(wav.size()-44)/2;i++)
-                audio.append(wav,44+2*(i*rate/24000),2);
-            for(size_t i=0;i<audio.size();i+=12000)
-                ws.send("{\"type\":\"response.output_audio.delta\""+ids+",\"delta\":"+json_quote(base64_bytes(audio.substr(i,12000)))+"}");
-            ws.send("{\"type\":\"response.output_audio.done\""+ids+"}");
-            ws.send("{\"type\":\"response.output_audio_transcript.done\""+ids+",\"transcript\":"+content+"}");
-            ws.send("{\"type\":\"response.done\",\"response\":{\"id\":"+json_quote(rid)+",\"status\":\"completed\"}}");
+            try{
+                turn.poll();
+                Text text;
+                text.emit=[&](const string& delta){
+                    ws.send("{\"type\":\"response.output_audio_transcript.delta\""+ids+",\"delta\":"+json_quote(delta)+"}");
+                };
+                auto stats=generate(engine.weights,tokens,turn,[&](int token){
+                    text.pending+=engine.tokenizer.tokens.at(token);
+                    return text.flush();
+                },nullptr,nullptr,engine.projection.get());
+                models.requests++;
+                models.generated+=stats.generated;
+                text.flush(true);
+                auto content=json_quote(text.output);
+                turn.poll();
+                auto wav=synthesize(text.output,voice,language=="en"?"en-US":"zh-CN",1,true);
+                uint32_t rate;
+                memcpy(&rate,wav.data()+24,4);
+                string audio;
+                for(size_t i=0;i*rate/24000<(wav.size()-44)/2;i++)
+                    audio.append(wav,44+2*(i*rate/24000),2);
+                for(size_t i=0;i<audio.size();i+=12000){
+                    turn.poll();
+                    ws.send("{\"type\":\"response.output_audio.delta\""+ids+",\"delta\":"+json_quote(base64_bytes(audio.substr(i,12000)))+"}");
+                }
+                add_json(history.get(),"{\"role\":\"assistant\",\"content\":"+content+"}");
+                transcript.clear();
+                ws.send("{\"type\":\"response.output_audio.done\""+ids+"}");
+                ws.send("{\"type\":\"response.output_audio_transcript.done\""+ids+",\"transcript\":"+content+"}");
+                ws.send("{\"type\":\"response.done\",\"response\":{\"id\":"+json_quote(rid)+",\"status\":\"completed\"}}");
+            }catch(const Cancelled&){
+                ws.send("{\"type\":\"response.done\",\"response\":{\"id\":"+json_quote(rid)+",\"status\":\"cancelled\"}}");
+            }
+        }else if(type=="response.cancel"){
+            ws.send(R"({"type":"error","detail":"No active response"})");
         }else throw invalid_argument("Unsupported voice event or missing committed audio");
     }
 }

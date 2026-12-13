@@ -7,29 +7,6 @@
 
 
 
-inline int integer(J obj,const string& name,int fallback,int lo,int hi){
-    auto item=get(obj,name);
-    if(!item) return fallback;
-    auto n=json_object_get_int64(item);
-    if(!json_object_is_type(item,json_type_int) || n<lo || n>hi)
-        throw invalid_argument("Invalid "+name);
-    return int(n);
-}
-inline double real_option(J obj,const string& name,double fallback,double lo,double hi){
-    auto item=get(obj,name);
-    if(!item) return fallback;
-    auto n=json_object_get_double(item);
-    if((!json_object_is_type(item,json_type_double) && !json_object_is_type(item,json_type_int)) ||
-       !isfinite(n) || n<lo || n>hi) throw invalid_argument("Invalid "+name);
-    return n;
-}
-inline bool flag(J obj,const string& name,bool fallback=false){
-    auto item=get(obj,name);
-    if(!item) return fallback;
-    if(!json_object_is_type(item,json_type_boolean)) throw invalid_argument("Invalid "+name);
-    return json_object_get_boolean(item);
-}
-
 // Buffer partial UTF-8 characters and any suffix that could begin a stop string.
 struct Text {
     vector<string> stops;
@@ -88,8 +65,16 @@ struct Resources {
 #include "integrations.h"
 #include "realtime.h"
 #include "structured.h"
+#include "convert.h"
+#include "usage.h"
+#include "device.h"
 
 struct Service {
+    Depot depot;
+    Converter converter;
+    NativeState state;
+    History history;
+    Activity activity;
     Speech speech;
     Integrations& links;
     deque<string> recent;
@@ -97,13 +82,24 @@ struct Service {
     Registry models;
     Sampling defaults;
     int64_t serial=0;
-    Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services)
-        :links(services),models(path,extra,mode,lazy),defaults(opts){
+    Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services,const fs::path& directory,int port)
+        :state(directory/"state"/to_string(port),port,services.key),history(state.directory),activity(state),links(services),models(path,extra,mode,lazy),defaults(opts){
+        activity.job_control=[this](Http& c){return converter.control(c);};
+        depot.root=directory/"models";
+        models.discover(depot.root);
+        models.discover(directory/"adapters");
+        links.key=state.key();
+        auto config=get(state.data.get(),"global");
+        history.enabled=flag(config,"usage_history",true);
+        defaults.depth=integer(config,"mtp_depth",defaults.depth,0,3);
+        defaults.chunk=integer(config,"chunk",defaults.chunk,32,1024);
+        defaults.adaptive=flag(config,"adaptive_mtp",defaults.adaptive);
         for(auto& [id,port]:links.peers) if(models.paths.contains(id)) throw invalid_argument("Duplicate worker model");
         models.peers=links.peers;
+        state.refresh(models);
+        if(!lazy) models.load(state.primary(models));
     }
     void serve(Http& client){
-        client.read_request();
         if(client.method=="GET" && (client.path=="/" || client.path=="/admin" || client.path=="/admin/")){
             console_page(client);
             return;
@@ -111,7 +107,7 @@ struct Service {
 #ifdef NATIVE_SPEECH
         bool transcription=client.path=="/v1/audio/transcriptions/realtime";
         if(client.method=="GET" && (transcription || client.path=="/v1/realtime" || client.path.starts_with("/v1/realtime?model="))){
-            if(!transcription && !links.key.empty() && client.credential!=links.key){
+            if(!transcription && !state.is_admin(client) && !get(get(state.data.get(),"subkeys"),client.credential)){
                 client.error("Authentication required","401 Unauthorized");return;
             }
             if(!filesystem::is_regular_file(speech.path)){client.error("No speech model","503 Service Unavailable");return;}
@@ -126,9 +122,18 @@ struct Service {
             return;
         }
 #endif
-        if(!links.key.empty() && client.credential!=links.key){
-            client.error("Authentication required","401 Unauthorized");return;
+        if(state.auth(client)){links.key=state.key();return;}
+        if(client.path=="/v1/models" || client.path=="/admin/api/models" || client.path=="/admin/api/hf/models"){
+            models.discover(depot.root);
+            models.discover(depot.root.parent_path()/"adapters");
+            state.refresh(models);
         }
+        if(converter.route(client,models,depot,activity)) return;
+        if(client.path=="/admin/api/bench/start" && client.method=="POST"){
+            activity.benchmark(client,models,defaults);return;
+        }
+        if(activity.route(client)) return;
+        if(state.route(client,models,depot) || depot.route(client)) return;
         if(client.method=="GET" && (client.path=="/v1/mcp/tools" || client.path=="/v1/mcp/servers")){
             links.catalogue(client,client.path.ends_with("/servers"));return;
         }
@@ -138,15 +143,58 @@ struct Service {
         if(client.method=="POST" && (client.path=="/v1/web/search" || client.path=="/v1/web/fetch")){
             links.web(client,client.parse().get());return;
         }
+        if(client.path=="/admin/api/device-info" && client.method=="GET"){
+            client.respond(device_info_json());return;
+        }
+        if(client.path=="/admin/api/cache/probe" && client.method=="POST"){
+            auto doc=client.parse();
+            auto id=str(get(doc.get(),"model_id"));
+            if(models.aliases.contains(id)) id=models.aliases.at(id);
+            if(!models.paths.contains(id)){client.error("Unknown model","404 Not Found");return;}
+            auto head="{\"model_id\":"+json_quote(id);
+            if(models.active!=id){client.respond(head+",\"model_loaded\":false}");return;}
+            auto& engine=*models.current;
+            auto tokens=engine.tokenizer.chat(get(doc.get(),"messages"),flag(doc.get(),"enable_thinking"),
+                                              nullptr,get(doc.get(),"tools"));
+            auto& cache=engine.prefix;
+            size_t hot=cache.hidden && tokens.size()>=cache.tokens.size() &&
+                equal(cache.tokens.begin(),cache.tokens.end(),tokens.begin())?cache.tokens.size():0;
+            // This runtime stores one whole prompt in RAM, with no SSD KV tier.
+            client.respond(head+",\"model_loaded\":true,\"total_tokens\":"+to_string(tokens.size())+
+                ",\"block_size\":1,\"total_blocks\":"+to_string(tokens.size())+
+                ",\"blocks_ssd_hot\":0,\"blocks_ssd_disk\":0,\"ssd_hit_tokens\":0,\"ram_prefix_tokens\":"+to_string(hot)+
+                ",\"blocks_cold\":"+to_string(tokens.size()-hot)+",\"cold_tokens\":"+to_string(tokens.size()-hot)+"}");
+            return;
+        }
         if(client.path=="/admin/api/usage" && client.method=="GET"){
-            string list;
-            for(auto& entry:recent) list+=(list.empty()?"":",")+entry;
-            client.respond("{\"entries\":["+list+"]}");return;
+            history.query(client,recent);return;
         }
         if(client.path=="/admin/api/stats/clear" && client.method=="POST"){
             recent.clear();
             models.requests=models.generated=0;
             client.respond("{\"cleared\":true}");return;
+        }
+        if(client.path=="/admin/api/logs" && client.method=="GET"){
+            if(!client.params["file"].empty() && client.params["file"]!="inference")
+                throw invalid_argument("Only the recent inference log is available");
+            auto limit=client.params["lines"];
+            size_t count=100;
+            if(!limit.empty()){
+                auto result=from_chars(limit.data(),limit.data()+limit.size(),count);
+                if(result.ec!=errc{} || result.ptr!=limit.data()+limit.size() || count>10000)
+                    throw invalid_argument("Invalid line count");
+            }
+            string logs;
+            for(size_t i=recent.size()-min(recent.size(),count);i<recent.size();i++) logs+=recent[i]+"\n";
+            client.respond("{\"log_file\":\"inference\",\"available_files\":[\"inference\"],\"total_lines\":"+
+                           to_string(recent.size())+",\"logs\":"+json_quote(logs)+"}");
+            return;
+        }
+        if(client.path=="/admin/api/global-settings/defaults" && client.method=="GET"){
+            Sampling values;
+            client.respond("{\"chunk\":"+to_string(values.chunk)+",\"mtp_depth\":"+to_string(values.depth)+
+                           ",\"adaptive_mtp\":"+(values.adaptive?"true":"false")+",\"usage\":{\"usage_history\":true}}");
+            return;
         }
         if(client.path=="/admin/api/global-settings"){
             if(client.method=="POST"){
@@ -155,9 +203,19 @@ struct Service {
                 value.chunk=integer(root.get(),"chunk",value.chunk,32,1024);
                 value.depth=integer(root.get(),"mtp_depth",value.depth,0,3);
                 value.adaptive=flag(root.get(),"adaptive_mtp",value.adaptive);
+                auto next=copy_json(state.data.get());
+                auto updated=get(next.get(),"global");
+                set_json(updated,"chunk",to_string(value.chunk));
+                set_json(updated,"mtp_depth",to_string(value.depth));
+                set_json(updated,"adaptive_mtp",value.adaptive?"true":"false");
+                auto enabled=flag(root.get(),"usage_history",flag(get(root.get(),"usage"),"usage_history",history.enabled));
+                set_json(updated,"usage_history",enabled?"true":"false");
+                state.commit(std::move(next));
+                history.enabled=enabled;
+                if(!enabled) recent.clear();
                 defaults=value;
             }else if(client.method!="GET") throw invalid_argument("Expected GET or POST");
-            client.respond("{\"chunk\":"+to_string(defaults.chunk)+",\"mtp_depth\":"+to_string(defaults.depth)+
+            client.respond(string("{\"success\":true,\"usage\":{\"usage_history\":")+(history.enabled?"true":"false")+"},\"chunk\":"+to_string(defaults.chunk)+",\"mtp_depth\":"+to_string(defaults.depth)+
                            ",\"adaptive_mtp\":"+(defaults.adaptive?"true":"false")+"}");
             return;
         }
@@ -194,11 +252,12 @@ struct Service {
             client.binary(data,"audio/"+format);
             return;
         }
-        string model_id=get(req,"model")?str(get(req,"model")):models.primary;
+        string model_id=get(req,"model")?str(get(req,"model")):state.primary(models);
         if(links.peers.contains(model_id)){forward_request(client,links.peers.at(model_id));return;}
-        if(!models.paths.contains(model_id)){client.error("Unknown model","404 Not Found");return;}
+        auto base_id=state.resolve(models,model_id,req);
+        if(!models.paths.contains(base_id)){client.error("Unknown model","404 Not Found");return;}
         if(wire.alternate()) wire.prepare(req,model_id);
-        auto& engine=models.load(model_id);
+        auto& engine=models.load(base_id);
         auto& tokenizer=engine.tokenizer;
         auto& weights=engine.weights;
         if(decision){Readout{engine}.decisions(client,req,model_id,client.path=="/v1/systemone");return;}
@@ -250,12 +309,12 @@ struct Service {
                 int token;
                 auto end=key+strlen(key);
                 auto parsed=from_chars(key,end,token);
-                if(parsed.ec!=errc{} || parsed.ptr!=end || token<0 || token>=248320 || !value)
+                if(parsed.ec!=errc{} || parsed.ptr!=end || token<0 || token>=int(tokenizer.tokens.size()) || !value)
                     throw invalid_argument("Invalid logit_bias token");
                 opts.bias.emplace(token,real_option(bias,key,0,-100,100));
             }
         }
-        opts.top_k=integer(req,"top_k",0,0,248320);
+        opts.top_k=integer(req,"top_k",0,0,int(tokenizer.tokens.size()));
         if(get(req,"seed")) opts.rng.seed(integer(req,"seed",0,0,INT_MAX));
         else opts.rng.seed(random_device{}());
         bool stream=flag(req,"stream");
@@ -302,7 +361,7 @@ struct Service {
             ids=tokenizer.chat(get(req,"messages"),thinking,&media,tools,flag(req,"add_generation_prompt",true));
             if(required){
                 if(thinking) throw invalid_argument("Forced tools require thinking off");
-                ids.push_back(248058);
+                ids.push_back(tokenizer.tool_begin);
                 tokenizer.encode("\n",ids);
                 tool_prefix="<tool_call>\n";
                 if(!forced.empty()){
@@ -336,7 +395,8 @@ struct Service {
                 "]"+(names?",\"token_strs\":["+strings+"]":"")+"}");
             return;
         }
-        if(ids.empty() || ids.size()+opts.limit>16384) throw invalid_argument("Expected 1 to 16384 total tokens");
+        auto context=integer(state.settings(base_id),"max_context_window",16384,1,16384);
+        if(ids.empty() || ids.size()+opts.limit>size_t(context)) throw invalid_argument("Expected 1 to 16384 total tokens");
         bool return_ids=flag(req,"return_token_ids");
         if(return_ids && stream) throw invalid_argument("return_token_ids requires non-streaming output");
         string token_list;
@@ -350,6 +410,8 @@ struct Service {
         }else if(stop) text.stops.push_back(str(stop));
         for(auto& s:text.stops) if(s.empty() || s.size()>256) throw invalid_argument("Invalid stop string");
         string id=(chat?"chatcmpl-":"cmpl-")+to_string(getpid())+"-"+to_string(++serial);
+        activity.current=Activity::Active{model_id,id,ids.size()};
+        opts.poll=[&]{activity.pump();};
         string kind=chat?(stream?"chat.completion.chunk":"chat.completion"):"text_completion";
         string head="{\"id\":"+json_quote(id)+",\"object\":"+json_quote(kind)+",\"created\":"+
             to_string(time(nullptr))+",\"model\":"+json_quote(model_id)+",\"choices\":[";
@@ -371,6 +433,7 @@ struct Service {
         Resources before;
         auto before_ane=engine.usage();
         auto stats=generate(weights,ids,opts,[&](int token){
+            activity.current->generated++;
             if(return_ids) token_list+=(token_list.empty()?"":",")+to_string(token);
             text.pending+=tokenizer.tokens.at(token);
 
@@ -399,8 +462,13 @@ struct Service {
             ",\"footprint_end_bytes\":"+to_string(after.r.ri_phys_footprint)+
             ",\"cpu_ns\":"+to_string(after.cpu_ns-before.cpu_ns)+
             ",\"process_energy_nj\":"+(before.available && after.available && after.r.ri_energy_nj>=before.r.ri_energy_nj?to_string(after.r.ri_energy_nj-before.r.ri_energy_nj):"null")+"}";
-        recent.push_back("{\"model\":"+json_quote(model_id)+",\"created\":"+to_string(time(nullptr))+","+usage+","+metrics+"}");
-        if(recent.size()>128) recent.pop_front();
+        if(history.enabled){
+            bool measured=before.available && after.available && after.r.ri_energy_nj>=before.r.ri_energy_nj;
+            history.record(base_id,ids.size(),stats,measured?(after.r.ri_energy_nj-before.r.ri_energy_nj)/1e9:-1,
+                           (after.cpu_ns-before.cpu_ns)/1e9);
+            recent.push_back("{\"model\":"+json_quote(base_id)+",\"created\":"+to_string(time(nullptr))+","+usage+","+metrics+"}");
+            if(recent.size()>128) recent.pop_front();
+        }
         cerr<<"{"<<usage<<","<<metrics<<"}\n";
         if(wire.alternate()){
             if(tools) wire.piece(text.output);

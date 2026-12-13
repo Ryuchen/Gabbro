@@ -3,6 +3,8 @@
 #include <arpa/inet.h>
 #include <charconv>
 #include <sstream>
+#include <map>
+#include <curl/curl.h>
 #include <sys/socket.h>
 #include <signal.h>
 
@@ -14,7 +16,8 @@ struct Http {
     bool started=false,forwarded=false;
     bool upgrade=false;
     string credential,content_type,ws_key,ws_version;
-    string method,path,body;
+    string method,path,body,hf_token,cookie,set_cookie;
+    map<string,string> params;
     explicit Http(int socket):fd(socket){
         timeval timeout{30,0};
         setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
@@ -55,6 +58,21 @@ struct Http {
         string version,line;
         if(!(input>>method>>path>>version) || !version.starts_with("HTTP/1."))
             throw invalid_argument("Expected HTTP/1.x");
+        if(auto pos=path.find('?');pos!=string::npos && !path.starts_with("/v1/realtime?")){
+            auto decode=[](string value){
+                replace(value.begin(),value.end(),'+',' ');
+                int n;
+                unique_ptr<char,decltype(&curl_free)> decoded(curl_easy_unescape(nullptr,value.c_str(),int(value.size()),&n),curl_free);
+                if(!decoded || size_t(n)!=strlen(decoded.get())) throw invalid_argument("Invalid query");
+                return string(decoded.get());
+            };
+            istringstream query(path.substr(pos+1));
+            path.resize(pos);
+            while(getline(query,line,'&')){
+                auto sep=line.find('=');
+                if(sep!=string::npos) params[decode(line.substr(0,sep))]=decode(line.substr(sep+1));
+            }
+        }
         getline(input,line);
         size_t length=0;
         string host,origin;
@@ -73,6 +91,8 @@ struct Http {
                 else if(key=="x-api-key") credential=value;
             }
             if(key=="x-omlx-forwarded") forwarded=true;
+            if(key=="cookie") cookie=value;
+            if(key=="x-hf-token") hf_token=value;
             if(key=="upgrade") upgrade=!strcasecmp(value.c_str(),"websocket");
             if(key=="sec-websocket-key") ws_key=value;
             if(key=="sec-websocket-version") ws_version=value;
@@ -108,7 +128,7 @@ struct Http {
     }
     void respond(const string& text,string status="200 OK"){
         started=true;
-        send_all("HTTP/1.1 "+status+"\r\nContent-Type: application/json; charset=utf-8\r\nConnection: close\r\nContent-Length: "+
+        send_all("HTTP/1.1 "+status+"\r\n"+set_cookie+"Content-Type: application/json; charset=utf-8\r\nConnection: close\r\nContent-Length: "+
                  to_string(text.size())+"\r\n\r\n"+text);
     }
     void binary(const string& data,const string& mime){
@@ -140,4 +160,27 @@ inline int listen_local(int port){
     if(::bind(fd,(sockaddr*)&local,sizeof(local)) || listen(fd,8))
         throw runtime_error("Cannot listen on 127.0.0.1 port "+to_string(port));
     return fd;
+}
+
+inline int integer(J obj,const string& name,int fallback,int lo,int hi){
+    auto item=get(obj,name);
+    if(!item) return fallback;
+    auto n=json_object_get_int64(item);
+    if(!json_object_is_type(item,json_type_int) || n<lo || n>hi)
+        throw invalid_argument("Invalid "+name);
+    return int(n);
+}
+inline double real_option(J obj,const string& name,double fallback,double lo,double hi){
+    auto item=get(obj,name);
+    if(!item) return fallback;
+    auto n=json_object_get_double(item);
+    if((!json_object_is_type(item,json_type_double) && !json_object_is_type(item,json_type_int)) ||
+       !isfinite(n) || n<lo || n>hi) throw invalid_argument("Invalid "+name);
+    return n;
+}
+inline bool flag(J obj,const string& name,bool fallback=false){
+    auto item=get(obj,name);
+    if(!item) return fallback;
+    if(!json_object_is_type(item,json_type_boolean)) throw invalid_argument("Invalid "+name);
+    return json_object_get_boolean(item);
 }

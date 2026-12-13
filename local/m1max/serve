@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+umask 077
 app=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd -P)
 dir=$app/.dev/cpp
 model=/Volumes/T1000/models/mlx-community/Qwen4-35B-A3B-oQ3e-mtp

@@ -85,7 +85,7 @@ struct JsonOutput {
         if(!match) throw runtime_error("Cannot allocate JSON matcher");
     }
     int choose(const float* scores,int size){
-        if(complete) return 248046;
+        if(complete) return tokenizer.end_id;
         vector<int> order(size);
         iota(order.begin(),order.end(),0);
         // Iterate highest-score tokens first, stopping at the first viable prefix.
@@ -96,7 +96,7 @@ struct JsonOutput {
             pop_heap(order.begin(),order.end(),lower);
             order.pop_back();
             auto& piece=tokenizer.tokens.at(id);
-            if(piece.empty() || id>=248044) continue;
+            if(piece.empty() || id>=tokenizer.first_special) continue;
             prefix+=piece;
             int rc=pcre2_match(code.get(),(PCRE2_SPTR)prefix.data(),prefix.size(),0,PCRE2_PARTIAL_SOFT,match.get(),nullptr);
             if(rc>=0 || rc==PCRE2_ERROR_PARTIAL){
@@ -122,7 +122,7 @@ struct Logprobs {
         return json_quote(text.output);
     }
     void add(const float* scores,int size,int selected){
-        if(selected==248046 || selected==248044) return;
+        if(selected==tokenizer.end_id || selected==tokenizer.first_special) return;
         vector<int> order(size);
         iota(order.begin(),order.end(),0);
         partial_sort(order.begin(),order.begin()+max(1,count),order.end(),[&](int a,int b){return scores[a]>scores[b];});

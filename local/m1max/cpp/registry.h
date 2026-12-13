@@ -8,13 +8,14 @@ struct Engine {
     Weights weights;
     Prefix prefix;
     unique_ptr<DraftProjection> projection;
-    Engine(const string& path,AneMode mode):tokenizer(path),weights(path){
-        if(mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
+    Engine(const string& path,AneMode mode,const string& adapter=""):tokenizer(path),weights(path){
+        weights.apply_adapter(adapter);
+        if(!weights.dense && mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
     }
     AneUsage usage() const {return projection?projection->usage:AneUsage{};}
 };
 struct Registry {
-    map<string,string> paths;
+    map<string,string> paths,adapters,available_adapters,aliases;
     string primary,active;
     unique_ptr<Engine> current;
     int64_t requests=0,generated=0;
@@ -23,13 +24,35 @@ struct Registry {
     explicit Registry(const string& primary_path,const map<string,string>& extra,AneMode mode,bool lazy):paths(extra),mode(mode){
         primary=filesystem::path(primary_path).lexically_normal().filename().string();
         if(primary.empty()) primary=filesystem::path(primary_path).parent_path().filename().string();
-        if(!paths.emplace(primary,primary_path).second) throw invalid_argument("Duplicate model ID");
+        if(lazy && !filesystem::is_regular_file(primary_path+"/config.json")) primary.clear();
+        else if(!paths.emplace(primary,primary_path).second) throw invalid_argument("Duplicate model ID");
         for(auto& [id,path]:paths){
             if(id.empty() || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=string::npos ||
                !filesystem::is_regular_file(path+"/config.json"))
                 throw invalid_argument("Invalid registered model "+id);
         }
-        if(!lazy) load(primary);
+        if(primary.empty() && !paths.empty()) primary=paths.begin()->first;
+
+    }
+    void discover(const filesystem::path& directory){
+        if(!filesystem::is_directory(directory)) return;
+        for(auto& entry:filesystem::directory_iterator(directory)){
+            auto id=entry.path().filename().string();
+            if(entry.is_symlink() || !entry.is_directory() || id.starts_with(".") ||
+               id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=string::npos) continue;
+            if(filesystem::is_regular_file(entry.path()/"adapter_config.json")){
+                available_adapters.emplace(id,entry.path().string());
+                continue;
+            }
+            if(!filesystem::is_regular_file(entry.path()/"config.json")) continue;
+            auto config=own(json_object_from_file((entry.path()/"config.json").c_str()));
+            J type=get(config.get(),"model_type");
+            if(type && (str(type)=="qwen2" || str(type)=="qwen3" || str(type).starts_with("qwen4")))
+            {
+                paths.emplace(id,entry.path().string());
+                if(primary.empty()) primary=id;
+            }
+        }
     }
     void unload(){
         current.reset();
@@ -41,24 +64,24 @@ struct Registry {
         if(it==paths.end()) throw invalid_argument("Model not registered");
         if(active!=id){
             unload();
-            current=make_unique<Engine>(it->second,mode);
+            current=make_unique<Engine>(it->second,mode,adapters[id]);
             active=id;
         }
         return *current;
     }
     string describe(const string& id) const {
         return "{\"id\":"+json_quote(id)+",\"object\":\"model\",\"created\":0,\"owned_by\":\"local\",\"loaded\":"+
-            (id==active?"true":"false")+",\"max_model_len\":16384}";
+            ((id==active || (aliases.contains(id) && aliases.at(id)==active))?"true":"false")+",\"max_model_len\":16384}";
     }
     string list() const {
         string data;
         for(auto& [id,path]:paths) data+=(data.empty()?"":",")+describe(id);
-        for(auto& [id,port]:peers) data+=","+describe(id);
+        for(auto& [id,source]:aliases) data+=(data.empty()?"":",")+describe(id);
+        for(auto& [id,port]:peers) data+=(data.empty()?"":",")+describe(id);
         return "{\"object\":\"list\",\"data\":["+data+"]}";
     }
     bool route(Http& client){
         auto path=client.path;
-        if(path.starts_with("/admin/api/models")) path="/v1/"+path.substr(11);
         if(path=="/admin/api/stats" || path=="/admin/api/server-info") path="/api/status";
         if(path=="/admin/api/cluster/runtime" && client.method=="GET"){
             string data;
@@ -91,7 +114,7 @@ struct Registry {
             if(prompt && !json_object_is_type(prompt,json_type_boolean)) throw invalid_argument("Invalid prompt_only");
             auto requested=!json_object_get_boolean(value)?AneMode::off:
                            json_object_get_boolean(prompt)?AneMode::prompt:AneMode::on;
-            if(current && mode!=requested){
+            if(current && !current->weights.dense && mode!=requested){
                 if(requested==AneMode::off) current->projection.reset();
                 else if(current->projection) current->projection->prompt_only=requested==AneMode::prompt;
                 else current->projection=make_unique<DraftProjection>(current->weights,requested);
@@ -101,7 +124,8 @@ struct Registry {
             client.respond(mode!=AneMode::off?"{\"enabled\":true}":"{\"enabled\":false}");
             return true;
         }
-        if(path=="/api/cache" && client.method=="DELETE"){
+        if((path=="/api/cache" && client.method=="DELETE") ||
+           (path=="/admin/api/hot-cache/clear" && client.method=="POST")){
             if(current){
                 current->prefix=Prefix{};
                 fill(current->weights.hot.begin(),current->weights.hot.end(),Weights::HotRow{});
@@ -113,6 +137,7 @@ struct Registry {
         string name=path.substr(11);
         auto pos=name.find('/');
         string id=name.substr(0,pos);
+        if(aliases.contains(id) && pos==string::npos && client.method=="GET"){client.respond(describe(id));return true;}
         if(!paths.contains(id)){client.error("Unknown model","404 Not Found");return true;}
         if(pos==string::npos && client.method=="GET") client.respond(describe(id));
         else if(pos!=string::npos && client.method=="POST"){
