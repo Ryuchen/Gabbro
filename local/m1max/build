@@ -3,6 +3,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 dir=$PWD/.dev/cpp
 src=local/m1max/cpp
+local/m1max/build-web
 mkdir -p "$dir"/home "$dir"/tmp "$dir"/lib "$dir"/include
 export HOME=$dir/home CFFIXED_USER_HOME=$dir/home TMPDIR=$dir/tmp CLANG_MODULE_CACHE_PATH=$dir/cache
 if [ ! -f "$dir/lib/mlx.metallib" ]; then

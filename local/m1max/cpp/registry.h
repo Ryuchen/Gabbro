@@ -83,7 +83,7 @@ struct Registry {
     }
     bool route(Http& client){
         auto path=client.path;
-        if(path=="/admin/api/stats" || path=="/admin/api/server-info") path="/api/status";
+        if(path=="/admin/api/server-info") path="/api/status";
         if(path=="/admin/api/cluster/runtime" && client.method=="GET"){
             string data;
             for(auto& [id,port]:peers) data+=(data.empty()?"":",")+string("{\"model\":")+json_quote(id)+",\"port\":"+to_string(port)+"}";

@@ -23,6 +23,26 @@ struct History {
             throw runtime_error("Usage history unavailable");
         return unique_ptr<sqlite3_stmt,decltype(&sqlite3_finalize)>(stmt,sqlite3_finalize);
     }
+    map<string,Row> session;
+    void count(const string& model,size_t prompt,const Stats& stats){
+        auto& row=session[model];
+        row[0]++;row[1]+=prompt;row[2]+=stats.generated;row[3]+=stats.cached;
+        row[4]+=stats.ttft;row[5]+=stats.total-stats.ttft;
+    }
+    Row totals(const string& model,bool all){
+        Row result{};
+        if(!all){
+            for(auto& [key,row]:session) if(model.empty() || key==model)
+                for(int i=0;i<6;i++) result[i]+=row[i];
+        }else if(enabled && database){
+            auto stmt=prepare("SELECT sum(requests),sum(prompt),sum(completion),sum(cached),sum(prefill),sum(decode) "
+                              "FROM hourly WHERE (?='' OR model=?)");
+            for(int i:{1,2}) sqlite3_bind_text(stmt.get(),i,model.c_str(),-1,SQLITE_TRANSIENT);
+            if(sqlite3_step(stmt.get())==SQLITE_ROW)
+                for(int i=0;i<6;i++) result[i]=sqlite3_column_double(stmt.get(),i);
+        }
+        return result;
+    }
     static string local(time_t value,const char* format){
         tm date{};
         localtime_r(&value,&date);

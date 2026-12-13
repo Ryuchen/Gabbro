@@ -23,6 +23,8 @@ struct Activity {
         void finish(string state,string detail=""){
             status=state;error=detail;
             publish("{\"type\":\"done\",\"status\":"+json_quote(state)+",\"error\":"+json_quote(detail)+"}");
+            if(state=="failed") publish("{\"type\":\"error\",\"message\":"+json_quote(detail)+"}");
+            else publish(R"({"type":"upload_skipped","reason":"native"})");
             streams.clear();
         }
     };
@@ -206,7 +208,9 @@ struct Activity {
             }
             for(int size:sizes){
                 pump();
-                run.publish("{\"type\":\"progress\",\"prompt_length\":"+to_string(size)+"}");
+                run.publish("{\"type\":\"progress\",\"phase\":\"single\",\"message\":\"PP"+to_string(size)+
+                    "\",\"current\":"+to_string(run.results.size()+1)+",\"total\":"+to_string(sizes.size())+
+                    ",\"prompt_length\":"+to_string(size)+"}");
                 mx::reset_peak_memory();
                 auto before=engine.usage();
                 Resources start;
@@ -218,6 +222,10 @@ struct Activity {
                     to_string(end.r.ri_energy_nj-start.r.ri_energy_nj):"null";
                 auto row="{\"prompt_length\":"+to_string(size)+",\"prompt_tokens\":"+to_string(size)+
                     ",\"generation_tokens\":"+to_string(result.generated)+",\"ttft_ms\":"+to_string(result.ttft*1000)+
+                    ",\"test_type\":\"single\",\"pp\":"+to_string(size)+",\"tg\":"+to_string(result.generated)+
+                    ",\"tpot_ms\":"+to_string(rate>0?1000/rate:0)+",\"e2e_latency_s\":"+to_string(result.total)+
+                    ",\"total_throughput\":"+to_string((size+result.generated)/result.total)+
+                    ",\"peak_memory_bytes\":"+to_string(mx::get_peak_memory())+
                     ",\"processing_tps\":"+to_string(size/result.ttft)+",\"gen_tps\":"+to_string(rate)+
                     ",\"pp_tps\":"+to_string(size/result.ttft)+",\"tg_tps\":"+to_string(rate)+
                     ",\"peak_memory_gb\":"+to_string(mx::get_peak_memory()/1073741824.)+

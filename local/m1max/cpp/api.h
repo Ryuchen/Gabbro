@@ -60,7 +60,7 @@ struct Resources {
 
 };
 
-#include "console.h"
+
 #include "features.h"
 #include "integrations.h"
 #include "realtime.h"
@@ -68,11 +68,13 @@ struct Resources {
 #include "convert.h"
 #include "usage.h"
 #include "device.h"
+#include "console.h"
 
 struct Service {
     Depot depot;
     Converter converter;
     NativeState state;
+    Console console;
     History history;
     Activity activity;
     Speech speech;
@@ -83,8 +85,13 @@ struct Service {
     Sampling defaults;
     int64_t serial=0;
     Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services,const fs::path& directory,int port)
-        :state(directory/"state"/to_string(port),port,services.key),history(state.directory),activity(state),links(services),models(path,extra,mode,lazy),defaults(opts){
-        activity.job_control=[this](Http& c){return converter.control(c);};
+        :state(directory/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state),links(services),models(path,extra,mode,lazy),defaults(opts){
+        activity.job_control=[this](Http& c){
+            if(c.path=="/admin/api/stats" && c.method=="GET"){
+                console.stats(c,state,history,models,activity);return true;
+            }
+            return converter.control(c);
+        };
         depot.root=directory/"models";
         models.discover(depot.root);
         models.discover(directory/"adapters");
@@ -100,10 +107,7 @@ struct Service {
         if(!lazy) models.load(state.primary(models));
     }
     void serve(Http& client){
-        if(client.method=="GET" && (client.path=="/" || client.path=="/admin" || client.path=="/admin/")){
-            console_page(client);
-            return;
-        }
+        if(console.route(client,state)) return;
 #ifdef NATIVE_SPEECH
         bool transcription=client.path=="/v1/audio/transcriptions/realtime";
         if(client.method=="GET" && (transcription || client.path=="/v1/realtime" || client.path.starts_with("/v1/realtime?model="))){
@@ -113,7 +117,7 @@ struct Service {
             if(!filesystem::is_regular_file(speech.path)){client.error("No speech model","503 Service Unavailable");return;}
             WebSocket socket(client);
             try{
-                if(transcription) transcribe_socket(socket,speech,links.key);
+                if(transcription) transcribe_socket(socket,speech,state.is_admin(client)?string{}:links.key);
                 else voice_socket(socket,speech,models,defaults);
             }catch(const exception& e){
                 socket.send("{\"type\":\"error\",\"detail\":"+json_quote(e.what())+"}");
@@ -143,6 +147,10 @@ struct Service {
         if(client.method=="POST" && (client.path=="/v1/web/search" || client.path=="/v1/web/fetch")){
             links.web(client,client.parse().get());return;
         }
+        if(client.path=="/admin/api/grammar/parsers" && client.method=="GET"){
+            // No selectable external reasoning parsers in the native engine.
+            client.respond("[]");return;
+        }
         if(client.path=="/admin/api/device-info" && client.method=="GET"){
             client.respond(device_info_json());return;
         }
@@ -170,6 +178,7 @@ struct Service {
             history.query(client,recent);return;
         }
         if(client.path=="/admin/api/stats/clear" && client.method=="POST"){
+            history.session.clear();
             recent.clear();
             models.requests=models.generated=0;
             client.respond("{\"cleared\":true}");return;
@@ -210,13 +219,62 @@ struct Service {
                 set_json(updated,"adaptive_mtp",value.adaptive?"true":"false");
                 auto enabled=flag(root.get(),"usage_history",flag(get(root.get(),"usage"),"usage_history",history.enabled));
                 set_json(updated,"usage_history",enabled?"true":"false");
+                auto lang=text_field(root.get(),"ui_language",Console::locale(state));
+                if(!Console::language(lang)) throw invalid_argument("Unsupported language");
+                set_json(updated,"language",json_quote(lang));
+                for(auto name:{"dashboard_layout","custom_theme"}){
+                    J field=nullptr;
+                    if(!json_object_object_get_ex(root.get(),(string("ui_")+name).c_str(),&field)) continue;
+                    if(field && (!json_object_is_type(field,json_type_object) || dump(field).size()>65536))
+                        throw invalid_argument("Expected UI preferences object");
+                    if(field) put(updated,name,field);
+                    else json_object_object_del(updated,name);
+                }
+                auto sample=object_at(updated,"sampling");
+                for(auto k:{"max_tokens","temperature","top_p","top_k","repetition_penalty","max_context_window"}){
+                    if(auto field=get(root.get(),string("sampling_")+k)) put(sample,k,field);
+                }
+                NativeState::validate(sample);
+                bool change_key=get(root.get(),"api_key");
+                if(change_key){
+                    if(!state.external_key.empty()) throw invalid_argument("Key managed by --key-file");
+                    auto key=str(get(root.get(),"api_key"));
+                    NativeState::validate_key(key);
+                    if(get(get(next.get(),"subkeys"),key)) throw invalid_argument("Duplicate key");
+                    put(next.get(),"api_key",get(root.get(),"api_key"));
+                }
                 state.commit(std::move(next));
+                if(change_key){state.sessions.clear();links.key=state.key();}
                 history.enabled=enabled;
                 if(!enabled) recent.clear();
                 defaults=value;
             }else if(client.method!="GET") throw invalid_argument("Expected GET or POST");
-            client.respond(string("{\"success\":true,\"usage\":{\"usage_history\":")+(history.enabled?"true":"false")+"},\"chunk\":"+to_string(defaults.chunk)+",\"mtp_depth\":"+to_string(defaults.depth)+
-                           ",\"adaptive_mtp\":"+(defaults.adaptive?"true":"false")+"}");
+            auto config=get(state.data.get(),"global");
+            auto settings=own(json_object_new_object());
+            auto ui=object_at(settings.get(),"ui");
+            set_json(ui,"language",json_quote(Console::locale(state)));
+            for(auto k:{"dashboard_layout","custom_theme"}) if(get(config,k)) put(ui,k,get(config,k));
+            auto server=object_at(settings.get(),"server");
+            set_json(server,"host",json_quote("127.0.0.1"));
+            set_json(server,"port",to_string(state.port));
+            set_json(server,"max_audio_upload_size","12");
+            auto auth=object_at(settings.get(),"auth");
+            set_json(auth,"api_key_set",state.key().empty()?"false":"true");
+            set_json(auth,"sub_keys",NativeState::list(get(state.data.get(),"subkeys")));
+            auto model=object_at(settings.get(),"model");
+            set_json(model,"model_dirs","["+json_quote(depot.root.string())+"]");
+            auto sampling=object_at(settings.get(),"sampling");
+            for(auto [k,v]:map<string,string>{{"max_tokens","128"},{"max_context_window","16384"},
+                    {"temperature","0"},{"top_p","1"},{"top_k","0"},{"repetition_penalty","1"}}){
+                auto field=get(get(config,"sampling"),k);
+                set_json(sampling,k.c_str(),field?dump(field):v);
+            }
+            set_json(settings.get(),"success","true");
+            set_json(settings.get(),"chunk",to_string(defaults.chunk));
+            set_json(settings.get(),"mtp_depth",to_string(defaults.depth));
+            set_json(settings.get(),"adaptive_mtp",defaults.adaptive?"true":"false");
+            set_json(object_at(settings.get(),"usage"),"usage_history",history.enabled?"true":"false");
+            client.respond(dump(settings.get()));
             return;
         }
         if(client.method=="POST" && (client.path=="/v1/audio/transcriptions" || client.path=="/v1/audio/process")){
@@ -395,7 +453,8 @@ struct Service {
                 "]"+(names?",\"token_strs\":["+strings+"]":"")+"}");
             return;
         }
-        auto context=integer(state.settings(base_id),"max_context_window",16384,1,16384);
+        auto context=integer(state.settings(base_id),"max_context_window",
+            integer(get(get(state.data.get(),"global"),"sampling"),"max_context_window",16384,1,16384),1,16384);
         if(ids.empty() || ids.size()+opts.limit>size_t(context)) throw invalid_argument("Expected 1 to 16384 total tokens");
         bool return_ids=flag(req,"return_token_ids");
         if(return_ids && stream) throw invalid_argument("return_token_ids requires non-streaming output");
@@ -441,6 +500,7 @@ struct Service {
         },media.spans.empty()?nullptr:&media,flag(req,"cache_prompt",true)?&engine.prefix:nullptr,engine.projection.get());
         models.requests++;
         models.generated+=stats.generated;
+        history.count(base_id,ids.size(),stats);
 
         text.flush(true);
         Resources after;

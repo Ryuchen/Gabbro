@@ -16,6 +16,13 @@ check(){
 /usr/bin/curl -q --noproxy '*' -fsS "$address/v1/models" | check 'Qwen4-35B-A3B-oQ3e-mtp'
 /usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check '"version":"0.8.7"'
 echo "PASS health and models"
+for page in dashboard chat; do
+    html=$(/usr/bin/curl -q --noproxy '*' -fsS "$address/admin/$page")
+    printf '%s' "$html" | check '/admin/static/'
+    printf '%s' "$html" | check 'x-data='
+done
+/usr/bin/curl -q --noproxy '*' -fsS "$address/admin/static/js/native.js" | check 'openNativeOptions'
+echo "PASS WebUI pages and assets"
 
 answer=$(request v1/chat/completions <<'JSON'
 {"messages":[{"role":"user","content":"请用 Python 写一个函数，接收整数列表，去重并按升序排列。只输出带有类型标注的完整函数，不要解释。"}],"max_tokens":96,"temperature":0,"chat_template_kwargs":{"enable_thinking":false}}

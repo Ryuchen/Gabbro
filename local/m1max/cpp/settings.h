@@ -167,6 +167,7 @@ struct NativeState {
         json_object_object_foreach(src,name,value){
             string k=name;
             if(profile && (k=="model_alias" || k=="is_default" || k=="is_pinned" || k=="lora_adapter")) continue;
+            if(k=="mtp_fixed_depth" && !value) continue;
             if(!allowed.contains(k)) throw invalid_argument("Unsupported setting "+k);
             if(value) put(dest,k,value);else json_object_object_del(dest,name);
         }
@@ -206,6 +207,7 @@ struct NativeState {
             }
         }
         apply(settings(id));
+        apply(get(get(data.get(),"global"),"sampling"));
         return id;
     }
     static map<string,string> aliases(const Registry& r,J root){
@@ -364,6 +366,11 @@ struct NativeState {
                 set_json(model.get(),"model_type",vlm?"\"vlm\"":"\"llm\"");
                 set_json(model.get(),"name",json_quote(id));
                 set_json(model.get(),"size",to_string(size));
+                set_json(model.get(),"estimated_size",to_string(size));
+                char label[48];
+                snprintf(label,sizeof label,"%.2f GiB",size/1073741824.);
+                for(auto key:{"size_formatted","estimated_size_formatted"})
+                    set_json(model.get(),key,json_quote(label));
                 set_json(model.get(),"pinned",flag(settings(id),"is_pinned")?"true":"false");
                 set_json(model.get(),"is_default",primary(r)==id?"true":"false");
                 set_json(model.get(),"settings",settings(id)?dump(settings(id)):"{}");

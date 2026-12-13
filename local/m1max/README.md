@@ -22,7 +22,15 @@ curl -sS http://127.0.0.1:18092/v1/chat/completions \
   -d '{"model":"Qwen4-35B-A3B-oQ3e-mtp","messages":[{"role":"user","content":"用一句话介绍杭州。"}],"max_tokens":64,"temperature":0}'
 ~~~
 
-按 Ctrl-C 结束前台进程。服务只绑定 IPv4 回环地址，不配置系统常驻任务。默认无密钥，只适用于可信单用户本机，不要把端口代理到共享网络。可通过 --key-file FILE 读取 16 至 1024 字符的密钥首行，API 使用 Bearer 或 x-api-key，控制台只在当前页内存中保存密钥。控制台允许同源请求。
+按 Ctrl-C 结束前台进程。服务只绑定 IPv4 回环地址，不配置系统常驻任务。默认无密钥，只适用于可信单用户本机，不要把端口代理到共享网络。可通过 --key-file FILE 读取 16 至 1024 字符的密钥首行，API 使用 Bearer 或 x-api-key。登录后控制台和聊天页共用 HttpOnly、SameSite=Strict 会话。服务重启后需要重新登录。
+
+## WebUI
+
+Homebrew 服务入口为 http://127.0.0.1:8000/admin 。控制台和聊天页使用本仓库 apps/omlx-web 的模板、字体、图标、样式和脚本，支持 12 种语言。点击控制台底部引擎版本区的 oMLX Native 版本号，或在登录后打开 /admin/dashboard#native，可调整分块、MTP、当前进程的 ANE 模式及清空缓存。
+
+界面保留上游的布局和菜单。功能受下文原生接口范围限制，部分上游操作会提示不支持或不可用。性能测试只支持单请求，选择批量测试时需要确认取消批量选项。原生版本不向上游上传成绩。语言和主题偏好、用量历史开关、常用采样设置可通过面板调整。部分服务器、缓存和网络设置只能按原生引擎支持的方式配置。
+
+从完整仓库执行 local/m1max/build 会先运行 local/m1max/build-web。首次生成页面需要 Node.js 和 npm，锁定的构建依赖和缓存均保存在 .dev/cpp/web-tools 下。独立包包含 .dev/cpp/web 下已生成的页面和静态文件。运行服务以及从独立包重新编译 C++ 均无需 Node.js 或 Python。
 
 ## 模型与参数
 

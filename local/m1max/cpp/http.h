@@ -143,7 +143,7 @@ struct Http {
     }
     void event(const string& payload){send_all("data: "+payload+"\n\n");}
     void error(const string& message,const string& status){
-        auto payload="{\"error\":{\"message\":"+json_quote(message)+",\"type\":\""+
+        auto payload="{\"detail\":"+json_quote(message)+",\"error\":{\"message\":"+json_quote(message)+",\"type\":\""+
             (status.starts_with("5")?"server_error":"invalid_request_error")+"\"}}";
         if(started) event(payload);
         else respond(payload,status);
