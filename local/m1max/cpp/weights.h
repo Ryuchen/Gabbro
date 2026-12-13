@@ -25,7 +25,7 @@ struct Mapping {
 struct Weights {
     string root="language_model.model.";
     const string ple=root+"layers.1.ple.ple_embedding.";
-    unordered_map<string,A> arrays;
+    unordered_map<string,A> arrays,prepared;
     unordered_map<string,pair<int,int>> formats;
     vector<unique_ptr<Mapping>> files;
     unordered_map<string,pair<const char*,size_t>> tables;
@@ -254,6 +254,18 @@ struct Weights {
             }
             formats.emplace(both,formats.at(down));
         }
+        // Keep constant FP32 operations outside the per-token replay graph.
+        vector<A> values;
+        for(auto& [key,v]:arrays){
+            bool norm=key.ends_with(".weight") && key.find("norm")!=string::npos &&
+                      !key.starts_with("vision_tower.") && v.size()<=8192 &&
+                      (v.dtype()==mx::float16 || v.dtype()==mx::float32);
+            if(!norm && !key.ends_with(".A_log")) continue;
+            auto value=norm?fp32(v)+A(1.f):-mx::exp(fp32(v));
+            prepared.emplace(key,value);
+            values.push_back(value);
+        }
+        mx::eval(values);
         auto read64=[&](string key,int n){
             auto& a=at(ple+key);
             if(a.dtype()!=mx::int64 || a.size()!=size_t(n)) throw runtime_error("Invalid PLE metadata");

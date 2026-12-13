@@ -176,6 +176,12 @@ async function check(){
   assert.equal(reply.content[0].text,"hello")
   console.log("PASS HTTP + HTTPS/IPv4/IPv6, auth, headless, configuration precedence")
   if(fs.existsSync(localModel)){
+    const updateChunk=chunk=>fetch(url+"/admin/api/global-settings",{
+      method:"POST",headers,body:JSON.stringify({chunk})
+    })
+    for(const chunk of [2048,4096,8192]) assert.equal((await updateChunk(chunk)).status,200)
+    assert.equal((await updateChunk(8193)).status,400)
+    assert.equal((await updateChunk(1024)).status,200)
     const benchmark=async profile=>fetch(url+"/admin/api/bench/start",{
       method:"POST",headers,body:JSON.stringify({model_id:"Qwen3-0.6B-4bit",context_profile:profile,
         prompt_lengths:[64,128],generation_length:4,batch_sizes:[],external:null})
@@ -195,6 +201,12 @@ async function check(){
       const results=await (await fetch(endpoint+"/results",{headers})).json()
       assert.equal(results.status,"completed")
       assert.deepEqual(results.results.map(e=>e.pp),[64,128])
+      for(const row of results.results){
+        assert.equal(row.chunk,1024)
+        assert.deepEqual(row.depth_counts,[0,0,0,0])
+        assert.equal(row.drafted,0)
+        assert.equal(row.accepted,0)
+      }
     }
     console.log("PASS throughput benchmark with five bundled corpora, SSE and separate state")
     const embeddings=await fetch(url+"/v1/embeddings",{method:"POST",headers,body:JSON.stringify({model:"Qwen3-0.6B-4bit",input:["a","b","c"]})})

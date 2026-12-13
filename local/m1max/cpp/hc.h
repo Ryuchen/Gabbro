@@ -9,6 +9,36 @@ inline half hc_gate(half x){
 }
 )msl";
 
+// Match MLX's 2048-wide FP32 reduction tree before rounding once to half.
+inline A grouped_norm(const A& x,const A& scale){
+    static auto run=mx::fast::metal_kernel("m1_group_norm",{"x","scale"},{"out"},R"metal(
+        uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
+        uint start=row*2048,base=lane*STEP;
+        float sum=0.f;
+        for(uint j=0;j<STEP;j++){
+            float a=float(x[start+base+j]);
+            sum+=a*a;
+        }
+        threadgroup float tmp[32];
+        sum=simd_sum(sum);
+        if(lane%32==0) tmp[lane/32]=sum;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if(lane<32){
+            float total=simd_sum(lane<N/32?tmp[lane]:0.f);
+            if(!lane) tmp[0]=metal::precise::rsqrt(total/2048.f+1e-6f);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint j=0;j<STEP;j++){
+            uint col=base+j;
+            out[start+col]=half((float(x[start+col])*tmp[0])*scale[(row%4)*2048+col]);
+        }
+    )metal");
+    constexpr int threads=512,step=4;
+    int n=int(x.size()/2048);
+    return run({x,scale},{{n/4,4,2048}},{mx::float16},{threads,n,1},{threads,1,1},
+               {{"N",threads},{"STEP",step}},nullopt,false,{})[0];
+}
+
 inline A activate(const A& down){
     static auto run=mx::fast::metal_kernel("m1_hc_activate",{"down"},{"activated"},R"msl(
         uint i=thread_position_in_grid.x;

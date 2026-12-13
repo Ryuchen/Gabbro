@@ -209,7 +209,7 @@ struct Activity {
             };
             if(task.warmup){
                 auto warm=options;warm.limit=4;
-                decode(min(32,maximum),warm);
+                decode(min(options.chunk,maximum),warm);
             }
             for(int size:sizes){
                 pump();
@@ -235,7 +235,8 @@ struct Activity {
                     ",\"pp_tps\":"+to_string(size/result.ttft)+",\"tg_tps\":"+to_string(rate)+
                     ",\"peak_memory_gb\":"+to_string(mx::get_peak_memory()/1073741824.)+
                     ",\"process_energy_nj\":"+energy+",\"cpu_ns\":"+to_string(end.cpu_ns-start.cpu_ns)+
-                    ","+engine.usage().fields(before)+"}";
+                    end.disk_fields(start)+",\"chunk\":"+to_string(options.chunk)+","+
+                    result.timing_fields()+","+engine.usage().fields(before)+"}";
                 run.results.push_back(row);
                 run.publish("{\"type\":\"result\",\"data\":"+row+"}");
             }
