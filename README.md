@@ -1,18 +1,18 @@
 # oMLX Native · 在 M1 Max 上运行本地大模型
 
-[下载 v0.8.7r3](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r3) · [累计改动与实测](README.zh.md) · [原生服务手册](local/m1max/README.md) · [接口覆盖表](local/m1max/routes.csv) · [上游 oMLX](https://github.com/jundot/omlx)
+[下载 v0.8.7r4](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r4) · [累计改动与实测](README.zh.md) · [原生服务手册](local/m1max/README.md) · [接口覆盖表](local/m1max/routes.csv) · [上游 oMLX](https://github.com/jundot/omlx)
 
 这是 [Ryuchen/omlx](https://github.com/Ryuchen/omlx) 的原生推理分支。它把 Qwen4 的模型加载、分词、预填充、逐 token 生成、缓存和 HTTP 服务放在同一个 C++20 进程中，用 MLX 和 Metal 执行模型计算。你可以直接在浏览器里聊天，也可以把现有客户端指向本机的 OpenAI 兼容接口。
 
 项目围绕一台 **Mac Studio · M1 Max · 64 GiB 统一内存** 开发，优先解决单个请求的两个问题。输入很长时，用户要等多久才能看到第一个 token？开始回答后，每秒能稳定生成多少 token？为此，基准同时记录 CPU 时间、内存、磁盘读写和进程能耗，并逐个比较生成的 token ID。
 
-> **版本说明**　发布包 `v0.8.7r3` 可以直接运行。`develop` 在该版本上继续改进了验证内核、缓存和性能统计。源码仍沿用 r3 的版本字符串，复现实验时请同时记录提交号。下载 r3 不会自动获得后续源码改动。
+> **版本说明**　发布包 `v0.8.7r4` 包含 [PR #3](https://github.com/Ryuchen/omlx/pull/3) 的验证内核、缓存和性能统计更新。执行 `./local/m1max/omlx --version` 可检查版本，包内的 `REVISION` 记录了对应的源码提交。
 
 ## 选一个入口
 
 | 目标 | 入口 | 适用范围 |
 |---|---|---|
-| 在本机运行原生服务 | [独立包](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r3) | Apple Silicon，预编译包要求 macOS 27.2 或更新版本。运行时无需 Python |
+| 在本机运行原生服务 | [独立包](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r4) | Apple Silicon，预编译包要求 macOS 27.2 或更新版本。运行时无需 Python |
 | 研究单请求推理、修改 Metal 内核 | [原生源码](local/m1max/) 和 [构建说明](README.zh.md#从源码构建) | 重点验证 Qwen4-35B-A3B-oQ3e-mtp。专用优化按设备和权重布局启用 |
 | 使用更多模型架构、连续批处理或通用服务器 | [保留的 Python 实现](omlx/) 和 [上游中文指南](https://github.com/Ryuchen/omlx/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md) | 使用独立的 Python 环境。它与原生服务有不同的命令入口、模型覆盖和调度方式 |
 
@@ -20,13 +20,13 @@
 
 ## 从独立包开始
 
-1. 下载同一 Release 中的 `omlx-native-0.8.7r3-macos-arm64.zip` 和同名 `.sha256` 文件，在新目录校验并解压，避免覆盖已有配置。该包本地签名，未经 Apple 公证。
+1. 下载同一 Release 中的 `omlx-native-0.8.7r4-macos-arm64.zip` 和同名 `.sha256` 文件，在新目录校验并解压，避免覆盖已有配置。该包本地签名，未经 Apple 公证。
 2. 准备 MLX 格式的模型。把各个模型单独放进一个子目录，例如 `~/models/Qwen3-0.6B-4bit/`。压缩包不含语言模型权重。
 3. 在解压出的 `Qwen4-Native` 目录启动前台服务。下面的 `--model-dir` 指向所有模型的父目录。
 
 ```sh
-shasum -a 256 -c omlx-native-0.8.7r3-macos-arm64.zip.sha256
-unzip omlx-native-0.8.7r3-macos-arm64.zip
+shasum -a 256 -c omlx-native-0.8.7r4-macos-arm64.zip.sha256
+unzip omlx-native-0.8.7r4-macos-arm64.zip
 cd Qwen4-Native
 ./local/m1max/omlx serve --model-dir "$HOME/models" --port 18092
 ```
