@@ -1,6 +1,7 @@
 #pragma once
 #include "ane.h"
 #include "gdn.h"
+#include "hc.h"
 #include "verify.h"
 #include "graph.h"
 #include "vision.h"
@@ -43,15 +44,25 @@ struct Session {
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
         auto streams=grouped(p+"hc_norm",h);
         auto x=mx::reshape(streams,{-1,8192});
-        auto low=silu(w.linear(p+"input_mix_weight_down",x)*halfval(.25f));
-        auto gates=mx::sigmoid(w.linear(p+"input_mix_weight_up",low));
-        auto mixed=mx::mean(mx::reshape(gates,streams.shape())*streams,1);
-        if(!inject) return {mixed,halfval(0)};
-        auto scales=mx::sigmoid(w.linear(p+"block_inject_weight",x)*halfval(.25f))*halfval(2);
-        return {mixed,mx::expand_dims(scales,2)};
+        if(!inject){
+            auto low=silu(w.linear(p+"input_mix_weight_down",x)*halfval(.25f));
+            auto gates=mx::sigmoid(w.linear(p+"input_mix_weight_up",low));
+            return {mx::mean(mx::reshape(gates,streams.shape())*streams,1),halfval(0)};
+        }
+        auto down=p+"input_mix_weight_down",gate=p+"block_inject_weight";
+        auto projections=[&]() -> pair<A,A>{
+            if(w.formats.contains(p+"packed_hc") && !w.adapters.contains(down) && !w.adapters.contains(gate)){
+                auto proj=mx::split(w.linear(p+"packed_hc",x),mx::Shape{w.at(down+".weight").shape(0)},1);
+                return {proj[0],proj[1]};
+            }
+            return {w.linear(down,x),w.linear(gate,x)};
+        };
+        auto [low,scales]=projections();
+        auto up=w.linear(p+"input_mix_weight_up",hc::activate(low));
+        return hc::combine(x,up,scales);
     }
     static A write(const A& h,const A& branch,const A& scale){
-        return h+mx::reshape(mx::expand_dims(branch,1)*scale,h.shape());
+        return hc::residual(h,branch,scale);
     }
     A convolution(const string& p,const A& x,optional<A>& state,int dilation){
         int history=3*dilation,n=x.shape(0);
