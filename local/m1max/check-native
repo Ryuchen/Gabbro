@@ -1,0 +1,185 @@
+#!/bin/sh
+set -eu
+if [ "$#" = 0 ]; then set -- 18092; fi
+case "$1" in *[!0-9]*|"") exit 2 ;; esac
+address="http://127.0.0.1:$1"
+request(){
+    /usr/bin/curl -q --noproxy '*' -fsS --max-time 180 -H 'Content-Type: application/json' "$address/$1" -d @-
+}
+check(){
+    if ! grep -Fq "$1"; then
+        echo "Missing expected response fragment $1" >&2
+        exit 1
+    fi
+}
+/usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check 'C++/MLX'
+/usr/bin/curl -q --noproxy '*' -fsS "$address/v1/models" | check 'Qwen4-35B-A3B-oQ3e-mtp'
+/usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check '"version":"0.8.7r2"'
+echo "PASS health and models"
+for page in dashboard chat; do
+    html=$(/usr/bin/curl -q --noproxy '*' -fsS "$address/admin/$page")
+    printf '%s' "$html" | check '/admin/static/'
+    printf '%s' "$html" | check 'x-data='
+done
+/usr/bin/curl -q --noproxy '*' -fsS "$address/admin/static/js/native.js" | check 'openNativeOptions'
+echo "PASS WebUI pages and assets"
+
+answer=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":"请用 Python 写一个函数，接收整数列表，去重并按升序排列。只输出带有类型标注的完整函数，不要解释。"}],"max_tokens":96,"temperature":0,"chat_template_kwargs":{"enable_thinking":false}}
+JSON
+)
+printf '%s' "$answer" | check '"prompt_tokens":53'
+printf '%s' "$answer" | check 'def '
+printf '%s' "$answer" | check 'sorted'
+echo "PASS chat and template"
+
+# Qwen4 oQ3e on M1 Max, greedy 0.8.7 reference. A packed HC prefill
+# projection first changed the thirteenth token from 97898 to 271.
+request v1/chat/completions <<'JSON' | check '"token_ids":[2,220,101756,100026,101962,5205,98496,95999,95869,99507,104942,96987,97898]'
+{"messages":[{"role":"user","content":"用中文为大学生写一篇两千字的教程，说明数据库的事务隔离、锁和多版本并发控制，附完整SQL示例。从第一章直接开始。"}],"max_tokens":13,"temperature":0,"mtp_depth":0,"adaptive_mtp":false,"cache_prompt":false,"return_token_ids":true}
+JSON
+echo "PASS Qwen4 HC prefill token parity"
+
+stream=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":"只输出你好世界四个字"}],"stream":true,"max_tokens":12,"stream_options":{"include_usage":true}}
+JSON
+)
+printf '%s' "$stream" | check '你好'
+printf '%s' "$stream" | check '世界'
+printf '%s' "$stream" | check '"usage"'
+printf '%s' "$stream" | check '"prompt_tokens_per_second":'
+printf '%s' "$stream" | check '"generation_tokens_per_second":'
+printf '%s' "$stream" | check '"time_to_first_token":'
+printf '%s' "$stream" | check 'data: [DONE]'
+echo "PASS UTF-8 SSE and usage"
+
+sample(){
+    request v1/completions <<'JSON' | sed 's/.*"token_ids"://'
+{"prompt":"Hello!","seed":25,"max_tokens":8,"temperature":0.7,"top_k":10,"return_token_ids":true}
+JSON
+}
+a=$(sample)
+[ -n "$a" ] && [ "$a" = "$(sample)" ] || exit 1
+echo "PASS seeded sampling"
+
+status=$(/usr/bin/curl -q --noproxy '*' -sS -o /dev/null -w '%{http_code}' \
+    -d '{"messages":[]}' "$address/v1/chat/completions")
+[ "$status" = 400 ]
+status=$(/usr/bin/curl -q --noproxy '*' -sS -o /dev/null -w '%{http_code}' \
+    -d '{"model":"missing","prompt":"hi"}' "$address/v1/completions")
+[ "$status" = 404 ]
+echo "PASS malformed request and unknown model"
+
+answer=$(awk 'BEGIN{
+    printf "{\"messages\":[{\"role\":\"user\",\"content\":\"The secret code is VIOLET-7294.\\n"
+    for(i=0;i<170;i++) printf "Record %d has a green folder and a label numbered %d.\\n",i,i
+    print "\\nReturn only the secret code from the first line.\"}],\"max_tokens\":32,\"temperature\":0}"
+}' | request v1/chat/completions)
+printf '%s' "$answer" | check '"prompt_tokens":3057'
+printf '%s' "$answer" | check '"content":"VIOLET-7294"'
+echo "PASS 3057-token QSA retrieval"
+
+answer=$(request v1/completions <<'JSON'
+{"prompt":"Hello!","logit_bias":{"123":100},"max_tokens":3,"return_token_ids":true,"cache_prompt":false}
+JSON
+)
+printf '%s' "$answer" | check '"token_ids":[123,123,123]'
+echo "PASS C++ logit bias"
+
+answer=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":"Please call get_weather to get the weather for Beijing."}],"tools":[{"type":"function","function":{"name":"get_weather","description":"Get weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}],"tool_choice":{"type":"function","function":{"name":"get_weather"}},"max_tokens":100}
+JSON
+)
+printf '%s' "$answer" | check '"finish_reason":"tool_calls"'
+printf '%s' "$answer" | check '"name":"get_weather"'
+printf '%s' "$answer" | check 'Beijing'
+echo "PASS structured tool call"
+
+answer=$(request v1/messages <<'JSON'
+{"messages":[{"role":"user","content":"只输出数字42"}],"max_tokens":16,"stream":true}
+JSON
+)
+printf '%s' "$answer" | check 'event: message_stop'
+printf '%s' "$answer" | check 'event: content_block_delta'
+echo "PASS Messages SSE"
+
+answer=$(request v1/responses <<'JSON'
+{"input":"Say OK.","stream":true,"store":false,"max_output_tokens":16}
+JSON
+)
+printf '%s' "$answer" | check 'event: response.completed'
+printf '%s' "$answer" | check 'event: response.output_text.delta'
+echo "PASS Responses SSE"
+
+# Generated geometric test pattern, red on the left and blue on the right.
+answer=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAAAAEACAIAAADTED8xAAAE2klEQVR4nO3NMQ0AMBADsfAn/YXh4Sp59277IP3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9J+n/zr95+m/Tv95+q/Tf57+6/Sfp/86/efpv07/efqv03+e/uv0n6f/Ov3n6b9O/3n6r9N/nv7r9F/3AEpbDvJtu/+hAAAAAElFTkSuQmCC"}},{"type":"text","text":"左边和右边分别是什么颜色？只回答两个颜色的名字。"}]}],"max_tokens":28}
+JSON
+)
+printf '%s' "$answer" | check '红'
+printf '%s' "$answer" | check '蓝'
+echo 'PASS vision'
+
+answer=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":"Respond with JSON."}],"response_format":{"type":"json_schema","json_schema":{"name":"check","strict":true,"schema":{"type":"object","properties":{"a":{"const":7}},"required":["a"],"additionalProperties":false}}},"max_tokens":24}
+JSON
+)
+printf '%s' "$answer" | tr -d ' ' | check '\"a\":7'
+printf '%s' "$answer" | check '"finish_reason":"stop"'
+echo 'PASS JSON schema'
+
+answer=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":"Answer with a single digit. What is 2+2?"}],"logprobs":true,"top_logprobs":2,"max_tokens":4}
+JSON
+)
+printf '%s' "$answer" | check '"token":"4","bytes":[52]'
+printf '%s' "$answer" | check '"top_logprobs":[{'
+echo 'PASS token log probabilities'
+
+state=$(/usr/bin/curl -q --noproxy '*' -fsS "$address/api/status")
+answer=$(request v1/completions <<'JSON'
+{"prompt":"1, 2, 3, 4,","cache_prompt":false,"max_tokens":12,"mtp_depth":2,"adaptive_mtp":false}
+JSON
+)
+case "$state" in
+    *'"ane_mode":"off"'*) printf '%s' "$answer" | check '"ane_calls":0' ;;
+    *'"ane_mode":"prompt"'*)
+        printf '%s' "$answer" | grep -Eq '"ane_prompt_rows":[1-9]'
+        printf '%s' "$answer" | check '"ane_decode_rows":0' ;;
+    *'"ane_mode":"on"'*)
+        printf '%s' "$answer" | grep -Eq '"ane_prompt_rows":[1-9]'
+        printf '%s' "$answer" | grep -Eq '"ane_decode_rows":[1-9]' ;;
+    *) exit 1 ;;
+esac
+echo 'PASS ANE routing'
+
+/usr/bin/curl -q --noproxy '*' -fsS "$address/admin/api/usage" | check '"process_energy_nj"'
+echo 'PASS usage'
+
+admin_read(){
+    /usr/bin/curl -q --noproxy '*' -fsS --max-time 30 "$address/admin/api/$1"
+}
+admin_read device-info | check '"gpu_cores":'
+admin_read global-settings/defaults | check '"usage_history":true'
+admin_read 'usage?range=7d&include_details=true' | check '"heatmap":'
+admin_read 'usage?range=7d&model=no-such-model' | check '"requests":0'
+admin_read 'logs?lines=1' | check '"log_file":"inference"'
+admin_read activity | check '"total_active_requests":0'
+admin_read bench/active | check '"queue":'
+admin_read bench/context/active | check '"running":'
+admin_read bench/accuracy/queue/status | check '"queue":'
+admin_read bench/accuracy/results | check '"results":'
+admin_read upload/tasks | check '"tasks":'
+admin_read cluster/deployments | check '"deployments":'
+echo 'PASS device, usage history, logs and activity'
+admin_read models | check '"settings":'
+admin_read models/Qwen4-35B-A3B-oQ3e-mtp/profiles | check '"profiles":'
+admin_read models/Qwen4-35B-A3B-oQ3e-mtp/lora-adapters | check '"adapters":'
+admin_read profile-templates | check '"templates":'
+admin_read hf/tasks | check '"tasks":'
+admin_read oq/tasks | check '"tasks":'
+echo 'PASS native model and task management'
+request admin/api/cache/probe <<'JSON' | check '"model_loaded":true'
+{"model_id":"Qwen4-35B-A3B-oQ3e-mtp","messages":[{"role":"user","content":"Hello"}]}
+JSON
+echo 'PASS prefix inspection'

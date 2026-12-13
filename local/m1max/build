@@ -1,0 +1,52 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+dir=$PWD/.dev/cpp
+src=local/m1max/cpp
+local/m1max/build-web
+mkdir -p "$dir"/home "$dir"/tmp "$dir"/lib "$dir"/include
+export HOME=$dir/home CFFIXED_USER_HOME=$dir/home TMPDIR=$dir/tmp CLANG_MODULE_CACHE_PATH=$dir/cache
+if [ ! -f "$dir/lib/mlx.metallib" ]; then
+    sdk=${1:?Provide the native MLX SDK directory containing include and lib}
+    cp -RL "$sdk/include/mlx" "$sdk/include/metal_cpp" "$dir/include/"
+    cp -L "$sdk/lib/libmlx.dylib" "$sdk/lib/libjaccl.dylib" "$sdk/lib/mlx.metallib" "$dir/lib/"
+fi
+if [ ! -f "$dir/lib/libjson-c.a" ]; then
+    cp -RL /opt/homebrew/include/json-c /opt/homebrew/include/pcre2.h "$dir/include/"
+    cp -L /opt/homebrew/lib/libjson-c.a /opt/homebrew/lib/libpcre2-8.a "$dir/lib/"
+fi
+if [ ! -f "$dir/lib/libssl.a" ]; then
+    ssl=${OPENSSL_ROOT:-/opt/homebrew/opt/openssl@3}
+    cp -RL "$ssl/include/openssl" "$dir/include/"
+    cp -L "$ssl/lib/libssl.a" "$ssl/lib/libcrypto.a" "$dir/lib/"
+fi
+if [ ! -f "$dir/lib/libyaml-cpp.0.8.dylib" ]; then
+    yaml=${YAML_CPP_ROOT:-/opt/homebrew/opt/yaml-cpp}
+    if [ ! -d "$yaml" ]; then yaml=/opt/homebrew/Caskroom/miniconda/base; fi
+    cp -RL "$yaml/include/yaml-cpp" "$dir/include/"
+    cp -L "$yaml/lib/libyaml-cpp.0.8.dylib" "$dir/lib/"
+    install_name_tool -change @rpath/libc++.1.dylib /usr/lib/libc++.1.dylib -id @rpath/libyaml-cpp.0.8.dylib "$dir/lib/libyaml-cpp.0.8.dylib"
+    codesign -fs - "$dir/lib/libyaml-cpp.0.8.dylib"
+fi
+kernels=omlx/custom_kernels
+attn=$kernels/attention/csrc
+quant=$kernels/quant_matmul/csrc
+set -- -isystem "$(/usr/bin/xcrun --show-sdk-path)/usr/include/libxml2" -std=c++20 -O3 -Wall -Wextra -isystem "$dir/include" -isystem "$dir/include/metal_cpp" \
+    -I"$kernels/include" -I"$attn" -I"$quant" -D_METAL_ -DACCELERATE_NEW_LAPACK
+if [ -f .dev/lib/d28/omlx_attention_kernels.metallib ] && [ -f .dev/lib/d31/omlx_quant_matmul_kernels.metallib ]; then
+    for file in .dev/lib/d28/omlx_attention_kernels.metallib .dev/lib/d31/omlx_quant_matmul_kernels.metallib; do
+        cp "$file" "$dir/kernel.new"
+        mv "$dir/kernel.new" "$dir/$(basename "$file")"
+    done
+
+    /usr/bin/patch -s -o "$dir/attention.cpp" "$attn/sparse_gqa_attention.cpp" < "$src/attention.diff"
+    /usr/bin/patch -s -o "$dir/gemm.cpp" "$quant/gather_qmm.cpp" < "$src/gemm.diff"
+    set -- "$@" -DM1_KERNELS -Wno-unused-parameter "$dir/attention.cpp" "$dir/gemm.cpp"
+fi
+if [ -f "$dir/lib/libwhisper.a" ]; then
+    set -- "$@" -DNATIVE_SPEECH -lwhisper -lggml -lggml-cpu -lggml-base
+fi
+/usr/bin/clang++ -std=c++20 -Wall -O3 -fobjc-arc -c "$src/media.mm" -o "$dir/media.o"
+/usr/bin/clang++ "$@" "$dir/media.o" -framework AVFoundation -framework CoreMedia -framework AudioToolbox "$quant/ane/ane_hybrid.mm" -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface  "$src/main.cpp" -L"$dir/lib" -lmlx -lssl -lcrypto -lyaml-cpp.0.8 -lxml2 -lz -lsqlite3 -lcurl -lobjc -framework ImageIO -framework CoreGraphics -framework CoreFoundation -Wl,-rpath,@loader_path/lib \
+    "$dir/lib/libjson-c.a" "$dir/lib/libpcre2-8.a" -o "$dir/server.new"
+mv "$dir/server.new" "$dir/server"

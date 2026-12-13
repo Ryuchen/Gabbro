@@ -6710,6 +6710,10 @@ def _batched_decode_spy(monkeypatch, nax=False, bits=4, out=288):
     monkeypatch.setattr(nn.QuantizedLinear, "__call__", _stock_quantized_linear_call)
     monkeypatch.setattr(batched_decode_qmm, "_PATCHED", False)
     monkeypatch.setattr(qwen35_verify_qmm, "is_nax_available", lambda: nax)
+    if nax:
+        # A simulated NAX device cannot also expose the host's M1 kernels.
+        monkeypatch.setattr(qwen35_verify_qmm.m1_verify_mma, "enabled", lambda: False)
+        monkeypatch.setattr(qwen35_verify_qmm.m1_verify_qmv, "enabled", lambda: False)
     monkeypatch.setattr(qwen35_verify_qmm, "_MIN_ROUTE_N", 256)
     monkeypatch.setattr(qwen35_verify_qmm, "_MIN_SG8_ROUTE_N", 256)
     monkeypatch.setattr(qwen35_verify_qmm, "_MIN_MMA_ROUTE_N", 256)

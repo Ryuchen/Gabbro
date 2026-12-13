@@ -29,6 +29,8 @@ from functools import cache
 import mlx.core as mx
 import mlx.nn as nn
 
+from omlx.utils.hardware import get_mlx_device_name
+
 from . import live_rows
 from .moe_verify_gather import _GROUP_SIZES, _HEADER, qmv_fast_layout
 
@@ -519,6 +521,23 @@ class _Plan:
         group_size = int(linear.group_size)
         fast = qmv_fast_layout(k, n, bits)
         rows_per_group, rps = _launch_geometry(bits, fast, n, rows, k)
+        if (
+            fast
+            and rows in (2, 3, 4, 8, 16)
+            and x.dtype == mx.float16
+            and group_size == 64
+            and (bits, k, n) in (
+                (5, 2048, 8192),
+                (6, 2048, 8192),
+                (8, 2048, 4096),
+                (8, 4096, 2048),
+            )
+            and get_mlx_device_name() == "Apple M1 Max"
+        ):
+            # Split long context-copy windows into four-row tiles. At five
+            # bits a lane holds 16 inputs per row, so use pairs when possible.
+            rows_per_group = 2 if bits == 5 and rows != 3 else min(rows, 4)
+            rps = 2 if bits == 5 and rows == 3 else _RPS
         self.padding = -rows % rows_per_group
         padded_rows = rows + self.padding
         self.kernel = _kernel(bits, group_size, fast)

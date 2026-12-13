@@ -4787,6 +4787,7 @@ class TestSchedulerArraysCacheBlockAlignment:
         try:
             assert scheduler._qwen35_prefill_floor == 4096
             assert scheduler._prefill_step_size_for_progress(0, 4096) == 4096
+            assert scheduler._prefill_step_size_for_progress(0, 8191) == 4096
             assert scheduler.config.paged_cache_block_size == 4096
         finally:
             scheduler.shutdown()
@@ -4874,6 +4875,39 @@ class TestSchedulerArraysCacheBlockAlignment:
             assert scheduler._qwen35_prefill_floor == 0
             assert scheduler._prefill_step_size_for_progress(0, 4096) == 2048
             assert scheduler.config.paged_cache_block_size == 2048
+        finally:
+            scheduler.shutdown()
+
+    @pytest.mark.parametrize(
+        ("device", "model_type", "expected"),
+        [
+            ("Apple M1 Max", "qwen4_moe", 8192),
+            ("Apple M1 Max", "qwen3_5_moe", 4096),
+            ("Apple M2 Max", "qwen4_moe", 4096),
+        ],
+    )
+    def test_qwen4_m1_max_first_prefill_step(
+        self, mock_tokenizer, device, model_type, expected
+    ):
+        with (
+            patch("omlx.settings.get_system_memory", return_value=64 * 1024**3),
+            patch("omlx.scheduler.get_mlx_device_name", return_value=device),
+            patch("omlx.custom_kernels.nax.is_nax_available", return_value=False),
+            patch("omlx.custom_kernels.attention.fast.is_native_available", return_value=True),
+            patch("omlx.custom_kernels.attention.fast.has_symbol", return_value=True),
+        ):
+            scheduler = Scheduler(
+                model=self._hybrid_model(model_type=model_type),
+                tokenizer=mock_tokenizer,
+            )
+        try:
+            step = scheduler._prefill_step_size_for_progress
+            assert step(0, 4096) == 4096
+            assert step(0, 8191) == expected
+            assert step(0, 12288) == expected
+            assert step(0, 12289) == 4096
+            assert step(0, 16383) == 4096
+            assert step(4096, 8191) == 4096
         finally:
             scheduler.shutdown()
 

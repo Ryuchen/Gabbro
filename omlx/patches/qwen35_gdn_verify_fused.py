@@ -19,10 +19,10 @@ read. Any other reader of the slot evaluates the lazy replay normally.
 
 The arithmetic follows the stock chain: the per-row reduction order of
 ``gated_delta_update``, the bf16 or fp16 rounding points of ``compute_g`` and
-``sigmoid``, MLX ``rms_norm`` and ``_precise_swiglu``. The decay helpers use
-precise transcendentals, and the SiLU gate follows the installed MLX build. The result is bit-exact on M3 and
-later GPUs. On M1/M2 MLX's own softplus rounds very small values differently,
-so the decay of such rows can differ by one ulp.
+``sigmoid``, MLX ``rms_norm`` and ``_precise_swiglu``. The SiLU gate follows the
+installed MLX build. On M1 the fp16 and bf16 decays follow MLX softplus
+rounding so a partial commit preserves the decode state.
+M2 can still differ by one ulp for small softplus values.
 """
 
 from __future__ import annotations
@@ -57,7 +57,11 @@ inline float gdn_decay(InT a, InT dt, float neg_a) {
                || hi == metal::numeric_limits<InT>::infinity()) {
         sp = hi;
     } else {
+#ifdef OMLX_M1_SOFTPLUS
+        InT e = static_cast<InT>(metal::exp(static_cast<float>(lo - hi)));
+#else
         InT e = static_cast<InT>(metal::precise::exp(static_cast<float>(lo - hi)));
+#endif
         float xp1 = 1.0f + static_cast<float>(e);
         InT l1p;
         if (xp1 == metal::numeric_limits<float>::max()) {
@@ -65,7 +69,11 @@ inline float gdn_decay(InT a, InT dt, float neg_a) {
         } else if (xp1 == 1.0f) {
             l1p = e;
         } else {
+#ifdef OMLX_M1_SOFTPLUS
+            l1p = static_cast<InT>(e * (metal::log(xp1) / (xp1 - 1.0f)));
+#else
             l1p = static_cast<InT>(e * (metal::precise::log(xp1) / (xp1 - 1.0f)));
+#endif
         }
         sp = hi + l1p;
     }
@@ -97,7 +105,11 @@ inline float gdn_decay(half a, half dt, float neg_a) {
         sp = hi;
     } else {
         half d = gdn_h(static_cast<float>(lo) - static_cast<float>(hi));
+#ifdef OMLX_M1_SOFTPLUS
+        float e = static_cast<float>(metal::exp(d));
+#else
         float e = static_cast<float>(gdn_h(metal::precise::exp(static_cast<float>(d))));
+#endif
         // MLX's float log1p on the half exp; the sum rounds once.
         float xp1 = 1.0f + e;
         float l1p;
@@ -106,7 +118,11 @@ inline float gdn_decay(half a, half dt, float neg_a) {
         } else if (xp1 == 1.0f) {
             l1p = e;
         } else {
+#ifdef OMLX_M1_SOFTPLUS
+            l1p = e * (metal::log(xp1) / (xp1 - 1.0f));
+#else
             l1p = e * metal::precise::divide(metal::precise::log(xp1), xp1 - 1.0f);
+#endif
         }
         sp = gdn_h(static_cast<float>(hi) + l1p);
     }
@@ -227,6 +243,14 @@ _NORM_GATE = """
 """
 
 
+def _decay_header(header: str | None = None) -> str:
+    if header is None:
+        header = _HELPERS
+    if get_apple_gpu_generation() == 13:
+        return "#define OMLX_M1_SOFTPLUS 1\n" + header
+    return header
+
+
 def _kernel(main: bool, replay: bool):
     key = (main, replay)
     kernel = _KERNELS.get(key)
@@ -249,7 +273,7 @@ def _kernel(main: bool, replay: bool):
         input_names=inputs,
         output_names=outputs,
         source=body,
-        header=_HELPERS,
+        header=_decay_header(),
     )
     _KERNELS[key] = kernel
     return kernel
@@ -525,7 +549,7 @@ def _mega_kernel(replay: bool, eps: float):
         input_names=inputs,
         output_names=outputs,
         source=body,
-        header=_HELPERS,
+        header=_decay_header(),
     )
     _KERNELS[key] = kernel
     return kernel

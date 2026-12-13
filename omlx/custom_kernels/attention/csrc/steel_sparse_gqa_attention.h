@@ -77,12 +77,10 @@ qwen4_qsa_sparse_gqa_attention(
 
   constexpr short kFragSize = 8;
   constexpr short padQ = 16 / sizeof(T);
-  constexpr short padK = 16 / sizeof(T);
-  constexpr short padV = 16 / sizeof(T);
+  constexpr short padKV = 16 / sizeof(T);
 
   constexpr short LDQ = DC + padQ;
-  constexpr short LDK = BK + padK;
-  constexpr short LDV = DC + padV;
+  constexpr short LD = DC + padKV;
 
   constexpr int kNWarps = WM;
   constexpr int TQ = H_PAD / (kNWarps * kFragSize);
@@ -105,7 +103,7 @@ qwen4_qsa_sparse_gqa_attention(
   const int b = int(tid.z);
 
   threadgroup T Qs[H_PAD * LDQ];
-  threadgroup T KVs[(BK * LDV > DC * LDK) ? BK * LDV : DC * LDK];
+  threadgroup T KVs[BK * LD];
   threadgroup int selected[BK];
 
   using MMAFragAcc = BaseMMAFrag<AccumType, kFragSize, kFragSize>;
@@ -121,8 +119,9 @@ qwen4_qsa_sparse_gqa_attention(
   const short sn = simd_coord.x;
   const short tm = kFragSize * TQ * simd_group_id;
   const short Qs_offset = (tm + sm) * LDQ + sn;
-  const short Ks_offset = sm * LDK + sn;
-  const short Vs_offset = sm * LDV + sn;
+  // Stage K and V in the same row-major layout. MMA reads K transposed.
+  const short Ks_offset = sn * LD + sm;
+  const short Vs_offset = sm * LD + sn;
 
   const AccumType scale = AccumType(params->scale * M_LOG2E_F);
   constexpr short rows_per_thread = decltype(Stile)::kRowsPerThread;
@@ -150,10 +149,13 @@ qwen4_qsa_sparse_gqa_attention(
   const int selected_tokens = params->topk * kCompressRatio + kTail;
   const int complete_blocks = (q_abs + 1) / kCompressRatio;
   const int valid_blocks = metal::min(params->topk, complete_blocks);
-  const int n_tiles = (selected_tokens + BK - 1) / BK;
+  // The causal tail keeps its own tile so skipping masked tiles preserves
+  // the online softmax reduction order.
+  const int block_tiles = (valid_blocks * kCompressRatio + BK - 1) / BK;
+  const int n_tiles = block_tiles + ((q_abs + 1) % kCompressRatio != 0);
 
   for (int ktile = 0; ktile < n_tiles; ++ktile) {
-    const int topk_off = ktile * BK;
+    const int topk_off = ktile < block_tiles ? ktile * BK : params->topk * kCompressRatio;
     for (int k = lane; k < BK; k += tgp_size) {
       const int slot = topk_off + k;
       int k_pos = -1;
@@ -205,20 +207,15 @@ qwen4_qsa_sparse_gqa_attention(
                                           dbase) +
                    d8);
         }
-        thread T *values = (thread T *)&word;
-        const int d = d8 * 8;
-        STEEL_PRAGMA_UNROLL
-        for (short e = 0; e < 8; ++e) {
-          KVs[k + (d + e) * LDK] = values[e];
-        }
+        *((threadgroup uint4 *)(KVs + k * LD) + d8) = word;
       }
       threadgroup_barrier(mem_flags::mem_threadgroup);
       STEEL_PRAGMA_UNROLL
       for (short dd = 0; dd < TDC; ++dd) {
         simdgroup_barrier(mem_flags::mem_none);
         Qtile.template load<T, 1, 1, LDQ, 1>(&Qs[Qs_offset + dd * kFragSize]);
-        Ktile.template load<T, 1, 1, LDK, 1>(
-            &KVs[Ks_offset + dd * kFragSize * LDK]);
+        Ktile.template load<T, 1, 1, 1, LD>(
+            &KVs[Ks_offset + dd * kFragSize]);
         simdgroup_barrier(mem_flags::mem_none);
         tile_matmad(Stile, Qtile, Ktile, Stile);
       }
@@ -232,10 +229,8 @@ qwen4_qsa_sparse_gqa_attention(
     {
       using stile_t = decltype(Stile);
       using selem_t = typename stile_t::elem_type;
-      // Early first-chunk rows can have no complete block, so entire leading
-      // tiles are invalid before the causal tail in the final tile. True
-      // -INFINITY makes those tiles contribute exp2(-inf - finite_max) == 0;
-      // finite_min would incorrectly add one to the softmax denominator.
+      // A fully masked tile must contribute zero to the denominator even
+      // when the running maximum is still finite_min.
       constexpr auto neg_inf = selem_t(-INFINITY);
       STEEL_PRAGMA_UNROLL
       for (short i = 0; i < stile_t::kTileRows; ++i) {
@@ -287,7 +282,7 @@ qwen4_qsa_sparse_gqa_attention(
                                           dbase) +
                    d8);
         }
-        *((threadgroup uint4 *)(KVs + k * LDV) + d8) = word;
+        *((threadgroup uint4 *)(KVs + k * LD) + d8) = word;
       }
       threadgroup_barrier(mem_flags::mem_threadgroup);
       STEEL_PRAGMA_UNROLL
@@ -298,8 +293,8 @@ qwen4_qsa_sparse_gqa_attention(
           for (short ik = 0; ik < TK; ++ik) {
             const short kk = ik * kFragSize;
             const short dd = id * kFragSize;
-            Vtile.template load<T, 1, 1, LDV, 1>(
-                &KVs[Vs_offset + kk * LDV + dd]);
+            Vtile.template load<T, 1, 1, LD, 1>(
+                &KVs[Vs_offset + kk * LD + dd]);
             MMAFragAcc::mma(Otile.frag_at(iq, vchunk * TDC + id),
                             Stile.frag_at(iq, ik), Vtile.frag_at(0, 0),
                             Otile.frag_at(iq, vchunk * TDC + id));

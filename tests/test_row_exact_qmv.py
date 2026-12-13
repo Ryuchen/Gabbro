@@ -77,6 +77,28 @@ def test_rows_equal_one_row_quantized_matmul(rows, k, n, bits, group_size):
     assert _bit_equal(row_exact_qmv.quantized_linear(linear, x), _serial(linear, x))
 
 
+@pytest.mark.parametrize(
+    "bits,k,n,rows",
+    [
+        (5, 2048, 8192, 3),
+        (5, 2048, 8192, 4),
+        (5, 2048, 8192, 8),
+        (6, 2048, 8192, 2),
+        (6, 2048, 8192, 16),
+        (8, 2048, 4096, 4),
+        (8, 2048, 4096, 16),
+        (8, 4096, 2048, 3),
+        (8, 4096, 2048, 8),
+    ],
+)
+def test_m1_max_shared_verify_rows_match_serial(monkeypatch, bits, k, n, rows):
+    monkeypatch.setattr(row_exact_qmv, "get_mlx_device_name", lambda: "Apple M1 Max")
+    linear = _linear(k, n, bits, 64, seed=k + n + rows)
+    linear.set_dtype(mx.float16)
+    x = mx.random.normal((1, rows, k)).astype(mx.float16)
+    assert _bit_equal(row_exact_qmv.quantized_linear(linear, x), _serial(linear, x))
+
+
 # Inkling 2 dense projections: in_proj (N >= 4096), k_proj, o_proj (K = 3072)
 # and a partial last column tile (N % 4).
 @pytest.mark.parametrize(

@@ -1,0 +1,193 @@
+上游版本,文件,行号,方法,路由,本机实现,适用范围
+5872dbca,omlx/admin/routes.py,2099,POST,/admin/api/login,部分覆盖,端口级密钥、子密钥和进程内会话
+5872dbca,omlx/admin/routes.py,2152,POST,/admin/api/setup-api-key,部分覆盖,端口级密钥、子密钥和进程内会话
+5872dbca,omlx/admin/routes.py,2229,POST,/admin/api/auth/api-key,部分覆盖,端口级密钥、子密钥和进程内会话
+5872dbca,omlx/admin/routes.py,2238,POST,/admin/api/logout,部分覆盖,端口级密钥、子密钥和进程内会话
+5872dbca,omlx/admin/routes.py,2253,GET,/admin/auto-login,部分覆盖,仅限主密钥和本机管理页面，登录失败限流
+5872dbca,omlx/admin/routes.py,2308,POST,/admin/api/sub-keys,部分覆盖,端口级密钥、子密钥和进程内会话
+5872dbca,omlx/admin/routes.py,2364,DELETE,/admin/api/sub-keys,部分覆盖,端口级密钥、子密钥和进程内会话
+5872dbca,omlx/admin/routes.py,2476,GET,/admin/api/grammar/parsers,未迁移,仅返回空列表，未提供官方语法解析器
+5872dbca,omlx/admin/routes.py,2573,GET,/admin/api/models,部分覆盖,本机模型扫描和配置子集，支持目录切换与空闲卸载
+5872dbca,omlx/admin/routes.py,2867,GET,/admin/api/models/{model_id}/lora-adapters,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,2912,POST,/admin/api/models/{model_id}/unload,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,2946,POST,/admin/api/models/{model_id}/requests/{request_id}/abort,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,3009,POST,/admin/api/models/{model_id}/load,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,3051,GET,/admin/api/models/{model_id}/moe-offload-fit,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,3087,POST,/admin/api/models/{model_id}/import-mtplx,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,3113,POST,/admin/api/reload,部分覆盖,本机注册和配置子集
+5872dbca,omlx/admin/routes.py,3133,PUT,/admin/api/models/{model_id}/settings,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,4084,GET,/admin/api/models/{model_id}/profiles,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,4094,POST,/admin/api/models/{model_id}/profiles,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,4150,PUT,/admin/api/models/{model_id}/profiles/{name},部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,4212,DELETE,/admin/api/models/{model_id}/profiles/{name},部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,4225,POST,/admin/api/models/{model_id}/profiles/{name}/apply,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,4263,POST,/admin/api/models/{model_id}/profile-templates/{name}/apply,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,4577,POST,/admin/api/models/{model_id}/settings/reset,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,4587,POST,/admin/api/models/{model_id}/settings/recipe,部分覆盖,解压并校验配方，应用原生引擎支持的字段
+5872dbca,omlx/admin/routes.py,4602,GET,/admin/api/models/{model_id}/settings/optimal,部分覆盖,按本机硬件查询 PP 和 TG 配置，按字段应用
+5872dbca,omlx/admin/routes.py,4660,POST,/admin/api/models/{model_id}/settings/optimal,部分覆盖,按本机硬件查询 PP 和 TG 配置，按字段应用
+5872dbca,omlx/admin/routes.py,4682,GET,/admin/api/profile-fields,部分覆盖,本机注册和配置子集
+5872dbca,omlx/admin/routes.py,4695,GET,/admin/api/profile-templates,部分覆盖,本机注册和配置子集
+5872dbca,omlx/admin/routes.py,4701,POST,/admin/api/profile-templates,部分覆盖,本机注册和配置子集
+5872dbca,omlx/admin/routes.py,4723,PUT,/admin/api/profile-templates/{name},部分覆盖,本机注册和配置子集
+5872dbca,omlx/admin/routes.py,4749,DELETE,/admin/api/profile-templates/{name},部分覆盖,本机注册和配置子集
+5872dbca,omlx/admin/routes.py,4765,POST,/admin/api/presets/refresh,部分覆盖,通过 omlx.ai 刷新预设
+5872dbca,omlx/admin/routes.py,4792,GET,/admin/api/models/{model_id}/generation_config,部分覆盖,本机模型及受支持的参数和适配器
+5872dbca,omlx/admin/routes.py,4871,GET,/admin/api/server-info,部分覆盖,本机字段子集，近期日志限生成指标
+5872dbca,omlx/admin/routes.py,4926,POST,/admin/api/server/restart,部分覆盖,使用原参数原地重启，活动传输期间拒绝重启
+5872dbca,omlx/admin/routes.py,4965,GET,/admin/api/global-settings,部分覆盖,目录、空闲超时、部分集成和采样字段，原生 MTP 与分块
+5872dbca,omlx/admin/routes.py,4991,GET,/admin/api/global-settings/defaults,部分覆盖,目录、空闲超时、部分集成和采样字段，原生 MTP 与分块
+5872dbca,omlx/admin/routes.py,5069,GET,/admin/api/transformers-runtime,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,5075,POST,/admin/api/transformers-runtime/download,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,5083,DELETE,/admin/api/transformers-runtime,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,5113,GET,/admin/api/transformers-runtime/latest/pypi,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,5123,POST,/admin/api/transformers-runtime/latest/download,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,5141,DELETE,/admin/api/transformers-runtime/latest,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,5390,POST,/admin/api/global-settings,部分覆盖,目录、空闲超时、部分集成和采样字段，原生 MTP 与分块
+5872dbca,omlx/admin/routes.py,6748,GET,/admin/api/claude-desktop/status,部分覆盖,显式指定桌面目录后可配置或恢复，客户端需自行重启
+5872dbca,omlx/admin/routes.py,6761,POST,/admin/api/claude-desktop/configure,部分覆盖,显式指定桌面目录后可配置或恢复，客户端需自行重启
+5872dbca,omlx/admin/routes.py,6795,POST,/admin/api/claude-desktop/restore,部分覆盖,显式指定桌面目录后可配置或恢复，客户端需自行重启
+5872dbca,omlx/admin/routes.py,6839,POST,/admin/api/web-search/test,部分覆盖,DuckDuckGo、Brave 和本机 SearXNG
+5872dbca,omlx/admin/routes.py,6917,GET,/admin/api/logs,部分覆盖,近期生成指标，非完整系统日志
+5872dbca,omlx/admin/routes.py,7554,GET,/admin/api/usage,部分覆盖,本机 SQLite 按小时、日期和模型聚合
+5872dbca,omlx/admin/routes.py,7574,GET,/admin/api/stats,部分覆盖,会话与累计计数独立清零，累计初始值来自本机保留历史
+5872dbca,omlx/admin/routes.py,7624,GET,/admin/api/activity,部分覆盖,本机字段子集，近期日志限生成指标
+5872dbca,omlx/admin/routes.py,8013,POST,/admin/api/stats/clear,部分覆盖,会话与累计计数独立清零，累计初始值来自本机保留历史
+5872dbca,omlx/admin/routes.py,8022,POST,/admin/api/stats/clear-alltime,部分覆盖,会话与累计计数独立清零，累计初始值来自本机保留历史
+5872dbca,omlx/admin/routes.py,8082,POST,/admin/api/ssd-cache/clear,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,8209,POST,/admin/api/hot-cache/clear,部分覆盖,单前缀内存缓存，无分层 SSD KV
+5872dbca,omlx/admin/routes.py,8399,POST,/admin/api/cache/probe,部分覆盖,单前缀内存缓存，无分层 SSD KV
+5872dbca,omlx/admin/routes.py,8591,POST,/admin/api/hf/download,部分覆盖,本机下载和任务管理子集，更新检测按本地记录
+5872dbca,omlx/admin/routes.py,8609,GET,/admin/api/hf/tasks,部分覆盖,本机下载和任务管理子集，更新检测按本地记录
+5872dbca,omlx/admin/routes.py,8618,POST,/admin/api/hf/cancel/{task_id},部分覆盖,本机下载和任务管理子集，更新检测按本地记录
+5872dbca,omlx/admin/routes.py,8633,POST,/admin/api/hf/retry/{task_id},部分覆盖,本机下载和任务管理子集，更新检测按本地记录
+5872dbca,omlx/admin/routes.py,8650,DELETE,/admin/api/hf/task/{task_id},部分覆盖,本机下载和任务管理子集，更新检测按本地记录
+5872dbca,omlx/admin/routes.py,8677,GET,/admin/api/hf/recommended,部分覆盖,提供方元数据、有限排序及筛选，部分量化文件大小未知
+5872dbca,omlx/admin/routes.py,8720,GET,/admin/api/hf/recommendations,部分覆盖,M1 Max 上为六个 Qwen3 4-bit 版本估算容量和速度，未覆盖全部家族
+5872dbca,omlx/admin/routes.py,8749,GET,/admin/api/hf/search,部分覆盖,提供方元数据、有限排序及筛选，部分量化文件大小未知
+5872dbca,omlx/admin/routes.py,8810,GET,/admin/api/hf/model-info,部分覆盖,本机下载和任务管理子集，更新检测按本地记录
+5872dbca,omlx/admin/routes.py,8858,POST,/admin/api/hf/updates,部分覆盖,本机下载和任务管理子集，更新检测按本地记录
+5872dbca,omlx/admin/routes.py,8870,GET,/admin/api/hf/models,部分覆盖,本机下载和任务管理子集，更新检测按本地记录
+5872dbca,omlx/admin/routes.py,9036,DELETE,/admin/api/hf/models/{model_name},部分覆盖,仅允许移除托管目录中已卸载且未锁定的非默认模型
+5872dbca,omlx/admin/routes.py,9281,GET,/admin/api/ms/status,部分覆盖,ModelScope 原生路径，未实测下载
+5872dbca,omlx/admin/routes.py,9287,POST,/admin/api/ms/download,部分覆盖,ModelScope 原生路径，未实测下载
+5872dbca,omlx/admin/routes.py,9307,GET,/admin/api/ms/tasks,部分覆盖,ModelScope 原生路径，未实测下载
+5872dbca,omlx/admin/routes.py,9318,POST,/admin/api/ms/cancel/{task_id},部分覆盖,ModelScope 原生路径，未实测下载
+5872dbca,omlx/admin/routes.py,9335,POST,/admin/api/ms/retry/{task_id},部分覆盖,ModelScope 原生路径，未实测下载
+5872dbca,omlx/admin/routes.py,9354,DELETE,/admin/api/ms/task/{task_id},部分覆盖,ModelScope 原生路径，未实测下载
+5872dbca,omlx/admin/routes.py,9371,GET,/admin/api/ms/recommended,部分覆盖,提供方元数据、有限排序及筛选，部分量化文件大小未知
+5872dbca,omlx/admin/routes.py,9401,GET,/admin/api/ms/search,部分覆盖,提供方元数据、有限排序及筛选，部分量化文件大小未知
+5872dbca,omlx/admin/routes.py,9432,GET,/admin/api/ms/model-info,部分覆盖,ModelScope 原生路径，未实测下载
+5872dbca,omlx/admin/routes.py,9477,POST,/admin/api/bench/accuracy/queue/add,部分覆盖,13 个非代码题库，单请求，支持排队、进度、取消和逐题结果
+5872dbca,omlx/admin/routes.py,9553,GET,/admin/api/bench/accuracy/queue/status,部分覆盖,13 个非代码题库，单请求，支持排队、进度、取消和逐题结果
+5872dbca,omlx/admin/routes.py,9563,DELETE,/admin/api/bench/accuracy/queue/{idx},部分覆盖,13 个非代码题库，单请求，支持排队、进度、取消和逐题结果
+5872dbca,omlx/admin/routes.py,9577,GET,/admin/api/bench/accuracy/results,部分覆盖,13 个非代码题库，单请求，支持排队、进度、取消和逐题结果
+5872dbca,omlx/admin/routes.py,9593,POST,/admin/api/bench/accuracy/results/reset,部分覆盖,13 个非代码题库，单请求，支持排队、进度、取消和逐题结果
+5872dbca,omlx/admin/routes.py,9604,POST,/admin/api/bench/accuracy/cancel,部分覆盖,13 个非代码题库，单请求，支持排队、进度、取消和逐题结果
+5872dbca,omlx/admin/routes.py,9615,GET,/admin/api/bench/accuracy/{bench_id}/stream,部分覆盖,13 个非代码题库，单请求，支持排队、进度、取消和逐题结果
+5872dbca,omlx/admin/routes.py,9679,POST,/admin/api/bench/ane-tune/start,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用，不含 Qwen3.5 或 K2 分层搜索
+5872dbca,omlx/admin/routes.py,9763,GET,/admin/api/bench/ane-tune/{tuning_id}/results,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用，不含 Qwen3.5 或 K2 分层搜索
+5872dbca,omlx/admin/routes.py,9776,POST,/admin/api/bench/ane-tune/{tuning_id}/cancel,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用，不含 Qwen3.5 或 K2 分层搜索
+5872dbca,omlx/admin/routes.py,9802,GET,/admin/api/bench/context/active,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token，稠密模型最多 16384
+5872dbca,omlx/admin/routes.py,9818,POST,/admin/api/bench/context/start,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token，稠密模型最多 16384
+5872dbca,omlx/admin/routes.py,9947,GET,/admin/api/bench/context/{bench_id}/stream,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token，稠密模型最多 16384
+5872dbca,omlx/admin/routes.py,10004,POST,/admin/api/bench/context/{bench_id}/cancel,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token，稠密模型最多 16384
+5872dbca,omlx/admin/routes.py,10030,GET,/admin/api/bench/context/{bench_id}/results,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token，稠密模型最多 16384
+5872dbca,omlx/admin/routes.py,10060,GET,/admin/api/bench/active,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
+5872dbca,omlx/admin/routes.py,10095,POST,/admin/api/bench/start,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
+5872dbca,omlx/admin/routes.py,10207,DELETE,/admin/api/bench/queue/{queue_id},部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
+5872dbca,omlx/admin/routes.py,10222,GET,/admin/api/bench/{bench_id}/stream,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
+5872dbca,omlx/admin/routes.py,10279,POST,/admin/api/bench/{bench_id}/cancel,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
+5872dbca,omlx/admin/routes.py,10309,GET,/admin/api/bench/{bench_id}/results,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
+5872dbca,omlx/admin/routes.py,10342,GET,/admin/api/device-info,部分覆盖,本机字段子集，近期日志限生成指标
+5872dbca,omlx/admin/routes.py,10378,GET,/admin/api/update-check,部分覆盖,GitHub 稳定版检查和进程内缓存
+5872dbca,omlx/admin/routes.py,10465,GET,/admin/api/oq/models,部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
+5872dbca,omlx/admin/routes.py,10474,GET,/admin/api/oq/estimate,部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
+5872dbca,omlx/admin/routes.py,10504,POST,/admin/api/oq/start,部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
+5872dbca,omlx/admin/routes.py,10578,GET,/admin/api/oq/search-helpers,未迁移,暂无对应原生实现
+5872dbca,omlx/admin/routes.py,10584,GET,/admin/api/oq/tasks,部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
+5872dbca,omlx/admin/routes.py,10592,POST,/admin/api/oq/cancel/{task_id},部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
+5872dbca,omlx/admin/routes.py,10603,DELETE,/admin/api/oq/task/{task_id},部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
+5872dbca,omlx/admin/routes.py,10619,POST,/admin/api/upload/validate-token,部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
+5872dbca,omlx/admin/routes.py,10634,GET,/admin/api/upload/oq-models,部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
+5872dbca,omlx/admin/routes.py,10644,POST,/admin/api/upload/start,部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
+5872dbca,omlx/admin/routes.py,10667,GET,/admin/api/upload/tasks,部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
+5872dbca,omlx/admin/routes.py,10675,POST,/admin/api/upload/cancel/{task_id},部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
+5872dbca,omlx/admin/routes.py,10686,DELETE,/admin/api/upload/task/{task_id},部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
+5872dbca,omlx/api/audio_routes.py,515,POST,/v1/audio/transcriptions,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
+5872dbca,omlx/api/audio_routes.py,756,WEBSOCKET,/v1/audio/transcriptions/realtime,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
+5872dbca,omlx/api/audio_routes.py,1064,WEBSOCKET,/v1/realtime,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
+5872dbca,omlx/api/audio_routes.py,1512,GET,/v1/audio/voices,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
+5872dbca,omlx/api/audio_routes.py,1595,POST,/v1/audio/speech,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
+5872dbca,omlx/api/audio_routes.py,1735,POST,/v1/audio/process,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
+5872dbca,omlx/api/mcp_routes.py,47,GET,/v1/mcp/tools,部分覆盖,仅已登记的本机 HTTP 工具端
+5872dbca,omlx/api/mcp_routes.py,66,GET,/v1/mcp/servers,部分覆盖,仅已登记的本机 HTTP 工具端
+5872dbca,omlx/api/mcp_routes.py,86,POST,/v1/mcp/execute,部分覆盖,仅已登记的本机 HTTP 工具端
+5872dbca,omlx/api/websearch_routes.py,54,POST,/v1/web/search,部分覆盖,DuckDuckGo、Brave 和本机 SearXNG
+5872dbca,omlx/api/websearch_routes.py,65,POST,/v1/web/fetch,部分覆盖,仅已配置的本机 SearXNG 和受限域名
+5872dbca,omlx/cluster/discovery_routes.py,81,GET,/api/cluster/node_id,部分覆盖,按端口持久化标识，启用密钥后仅管理员可见
+5872dbca,omlx/cluster/discovery_routes.py,111,GET,/api/cluster/discovery/health,部分覆盖,报告多播与 mDNS 禁用，限本机手动探测
+5872dbca,omlx/cluster/discovery_routes.py,138,GET,/api/cluster/discovery/health/detail,部分覆盖,本机回环探测时间与失败次数
+5872dbca,omlx/cluster/discovery_routes.py,156,POST,/api/cluster/devices/manual,部分覆盖,仅验证 --peer 注册的本机端口，不转发认证信息
+5872dbca,omlx/cluster/discovery_routes.py,287,PUT,/api/cluster/devices/{node_id}/ssh-user,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/discovery_routes.py,304,GET,/api/cluster/devices,部分覆盖,本机身份与最近已验证的回环工作进程，未支持配对
+5872dbca,omlx/cluster/pairing_routes.py,101,POST,/api/cluster/pair/join,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,114,GET,/api/cluster/pair/join,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,120,POST,/api/cluster/pair/join/cancel,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,128,DELETE,/api/cluster/pair/join/cleanup,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,155,POST,/api/cluster/pair/request,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,229,POST,/api/cluster/pair/invite,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,235,POST,/api/cluster/pair/invited,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,247,GET,/api/cluster/pair/invite,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,256,DELETE,/api/cluster/pair/invite,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,268,POST,/api/cluster/pair/request/cancel,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,278,GET,/api/cluster/pair/status/{node_id},未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,291,POST,/api/cluster/pair/approve,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/pairing_routes.py,310,POST,/api/cluster/pair/deny,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,953,POST,/admin/api/cluster/autoconfigure,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,1635,POST,/admin/api/cluster/stage,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,1699,GET,/admin/api/cluster/stage/{job_id},未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,1761,GET,/admin/api/cluster/runtime,部分覆盖,仅本机转发信息
+5872dbca,omlx/cluster/routes.py,1778,POST,/admin/api/cluster/peer-probe,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,2111,GET,/admin/api/cluster/node-roles,部分覆盖,工作站与专用服务器两种角色
+5872dbca,omlx/cluster/routes.py,2133,POST,/admin/api/cluster/node-budgets,部分覆盖,单机 MLX 内存上限与角色预留估算
+5872dbca,omlx/cluster/routes.py,2192,POST,/admin/api/cluster/models,部分覆盖,单机模型权重大小、路径及加载状态
+5872dbca,omlx/cluster/routes.py,2359,POST,/admin/api/cluster/catalogue,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,2411,GET,/admin/api/cluster/deployments,部分覆盖,只列本机已配置的转发节点
+5872dbca,omlx/cluster/routes.py,2688,POST,/admin/api/cluster/deployments,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,2747,POST,/admin/api/cluster/replan,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,2929,DELETE,/admin/api/cluster/forget,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,2972,DELETE,/admin/api/cluster/deployments/{deployment_id},未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,3019,POST,/admin/api/cluster/deployments/{deployment_id}/unload,未迁移,暂无对应原生实现
+5872dbca,omlx/cluster/routes.py,3063,POST,/admin/api/cluster/deployments/{deployment_id}/load,未迁移,暂无对应原生实现
+5872dbca,omlx/prefill_helper/routes.py,144,GET,/admin/api/prefill-helper/candidates,未迁移,暂无对应原生实现
+5872dbca,omlx/prefill_helper/routes.py,240,GET,/admin/api/prefill-helper/check,未迁移,暂无对应原生实现
+5872dbca,omlx/prefill_helper/routes.py,259,GET,/admin/api/prefill-helper/copies,未迁移,暂无对应原生实现
+5872dbca,omlx/prefill_helper/routes.py,265,POST,/admin/api/prefill-helper/copies/delete,未迁移,暂无对应原生实现
+5872dbca,omlx/prefill_helper/routes.py,273,GET,/admin/api/prefill-helper/models/{model_id},未迁移,暂无对应原生实现
+5872dbca,omlx/prefill_helper/routes.py,278,POST,/admin/api/prefill-helper/models/{model_id}/{action},未迁移,暂无对应原生实现
+5872dbca,omlx/prefill_helper/routes.py,317,GET,/admin/api/prefill-helper/lending,未迁移,暂无对应原生实现
+5872dbca,omlx/prefill_helper/routes.py,340,POST,/admin/api/prefill-helper/lending/stop,未迁移,暂无对应原生实现
+5872dbca,omlx/prefill_helper/routes.py,350,POST,/admin/api/prefill-helper/lending/forget,未迁移,暂无对应原生实现
+5872dbca,omlx/server.py,3500,GET,/health,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,3551,GET,/api/status,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,4088,GET,/v1/models,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,4107,GET,/v1/models/status,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,4158,GET,/v1/models/{model_id:path},部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,4169,POST,/v1/models/{model_id}/unload,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,4200,POST,/v1/models/{model_id}/load,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,4243,POST,/v1/embeddings,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,4391,POST,/v1/rerank,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,4496,POST,/v1/systemone,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,4618,POST,/v1/decisions,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,4771,POST,/v1/completions,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,5216,POST,/v1/chat/completions,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,8302,POST,/v1/messages,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,8602,POST,/v1/messages/count_tokens,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,8792,POST,/tokenize,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,8793,POST,/v1/tokenize,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,8868,POST,/detokenize,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,8869,POST,/v1/detokenize,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,8952,POST,/v1/responses,部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,10314,GET,/v1/responses/{response_id},部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制
+5872dbca,omlx/server.py,10326,DELETE,/v1/responses/{response_id},部分覆盖,C++ 推理接口子集，受模型、上下文、工具和采样方式限制

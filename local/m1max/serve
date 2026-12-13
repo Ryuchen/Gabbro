@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+umask 077
+app=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd -P)
+dir=$app/.dev/cpp
+model="$dir/models/Qwen4-35B-A3B-oQ3e-mtp"
+if [ -f "$dir/default-model" ]; then
+    IFS= read -r model < "$dir/default-model" || [ -n "$model" ]
+fi
+if [ ! -x "$dir/server" ]; then
+    echo "Missing native binary. Run local/m1max/build first." >&2
+    exit 1
+fi
+mkdir -p "$dir/home" "$dir/tmp" "$dir/cache"
+exec /usr/bin/env -i HOME="$dir/home" CFFIXED_USER_HOME="$dir/home" TMPDIR="$dir/tmp" \
+    XDG_CACHE_HOME="$dir/cache" PATH=/usr/bin:/bin "$dir/server" --model "$model" --speech-model "$dir/models/ggml-tiny.bin" "$@"

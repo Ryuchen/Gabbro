@@ -1,0 +1,184 @@
+#pragma once
+#include "version.h"
+#include "decode.h"
+#include "tokenizer.h"
+#include <map>
+
+struct Engine {
+    Tokenizer tokenizer;
+    Weights weights;
+    Prefix prefix;
+    unique_ptr<DraftProjection> projection;
+    Engine(const string& path,AneMode mode,const string& adapter=""):tokenizer(path),weights(path){
+        weights.apply_adapter(adapter);
+        prefix.configure(path,adapter,weights.dense?weights.blocks:40,int(mode));
+        if(!weights.dense && mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
+    }
+    AneUsage usage() const {return projection?projection->usage:AneUsage{};}
+};
+struct Registry {
+    map<string,string> paths,adapters,available_adapters,aliases;
+    string primary,active;
+    map<string,string> registered;
+    string startup;
+    Clock::time_point last_used=Clock::now();
+    unique_ptr<Engine> current;
+    int64_t requests=0,generated=0;
+    AneMode mode;
+    map<string,int> peers;
+    explicit Registry(const string& primary_path,const map<string,string>& extra,AneMode mode,bool lazy):paths(extra),mode(mode){
+        primary=filesystem::path(primary_path).lexically_normal().filename().string();
+        if(primary.empty()) primary=filesystem::path(primary_path).parent_path().filename().string();
+        if(lazy && !filesystem::is_regular_file(primary_path+"/config.json")) primary.clear();
+        else if(!paths.emplace(primary,primary_path).second) throw invalid_argument("Duplicate model ID");
+        for(auto& [id,path]:paths){
+            if(id.empty() || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=string::npos ||
+               !filesystem::is_regular_file(path+"/config.json"))
+                throw invalid_argument("Invalid registered model "+id);
+        }
+        if(primary.empty() && !paths.empty()) primary=paths.begin()->first;
+        registered=paths;startup=primary;
+
+    }
+    void discover(const filesystem::path& directory){
+        if(!filesystem::is_directory(directory)) return;
+        for(auto& entry:filesystem::directory_iterator(directory)){
+            auto id=entry.path().filename().string();
+            if(entry.is_symlink() || !entry.is_directory() || id.starts_with(".") ||
+               id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=string::npos) continue;
+            if(filesystem::is_regular_file(entry.path()/"adapter_config.json")){
+                available_adapters.emplace(id,entry.path().string());
+                continue;
+            }
+            if(!filesystem::is_regular_file(entry.path()/"config.json")) continue;
+            auto config=own(json_object_from_file((entry.path()/"config.json").c_str()));
+            J type=get(config.get(),"model_type");
+            if(type && (str(type)=="qwen2" || str(type)=="qwen3" || str(type).starts_with("qwen4")))
+            {
+                paths.emplace(id,entry.path().string());
+                if(primary.empty()) primary=id;
+            }
+        }
+    }
+    void unload(){
+        current.reset();
+        active.clear();
+        mx::clear_cache();
+    }
+    Engine& load(const string& id){
+        auto it=paths.find(id);
+        if(it==paths.end()) throw invalid_argument("Model not registered");
+        if(active!=id){
+            unload();
+            current=make_unique<Engine>(it->second,mode,adapters[id]);
+            active=id;
+        }
+        last_used=Clock::now();
+        return *current;
+    }
+    int context_limit(const string& name) const {
+        auto id=aliases.contains(name)?aliases.at(name):name;
+        if(current && active==id) return current->weights.context;
+        if(!paths.contains(id)) return 16384;
+        auto config=own(json_object_from_file((paths.at(id)+"/config.json").c_str()));
+        return Weights::context_limit(config.get());
+    }
+    string describe(const string& id) const {
+        return "{\"id\":"+json_quote(id)+",\"object\":\"model\",\"created\":0,\"owned_by\":\"local\",\"loaded\":"+
+            ((id==active || (aliases.contains(id) && aliases.at(id)==active))?"true":"false")+",\"max_model_len\":"+to_string(context_limit(id))+"}";
+    }
+    string list() const {
+        string data;
+        for(auto& [id,path]:paths) data+=(data.empty()?"":",")+describe(id);
+        for(auto& [id,source]:aliases) data+=(data.empty()?"":",")+describe(id);
+        for(auto& [id,port]:peers) data+=(data.empty()?"":",")+describe(id);
+        return "{\"object\":\"list\",\"data\":["+data+"]}";
+    }
+    bool route(Http& client){
+        auto path=client.path;
+        if(path=="/admin/api/cluster/deployments" && client.method=="GET"){
+            auto deployments=own(json_object_new_array());
+            for(auto& [id,port]:peers){
+                add_json(deployments.get(),"{\"deployment_id\":"+json_quote(id)+",\"model\":"+json_quote(id)+
+                    ",\"mode\":\"loopback\",\"port\":"+to_string(port)+"}");
+            }
+            client.respond("{\"deployments\":"+dump(deployments.get())+"}");return true;
+        }
+        if(path=="/admin/api/cluster/runtime" && client.method=="GET"){
+            string data;
+            for(auto& [id,port]:peers) data+=(data.empty()?"":",")+string("{\"model\":")+json_quote(id)+",\"port\":"+to_string(port)+"}";
+            client.respond("{\"mode\":\"loopback\",\"workers\":["+data+"]}");
+            return true;
+        }
+        if(client.method=="GET"){
+            if(path=="/health" || path=="/api/status"){
+                client.respond(string("{\"status\":\"ok\",\"runtime\":\"C++/MLX\",\"version\":")+json_quote(native_version)+",\"ready\":"+
+                    (current?"true":"false")+",\"active_model\":"+json_quote(active)+
+                    ",\"requests\":"+to_string(requests)+",\"generated_tokens\":"+to_string(generated)+
+                    ",\"ane_enabled\":"+(current && current->projection?"true":"false")+
+                    ",\"ane_mode\":"+json_quote(mode==AneMode::off?"off":mode==AneMode::prompt?"prompt":"on")+
+                    ",\"ane_relative_l2\":"+(current && current->projection?to_string(current->projection->relative_error):"null")+
+                    ","+(current?current->usage():AneUsage{}).fields({})+
+                    ",\"mlx_bytes\":"+to_string(mx::get_active_memory())+
+                    ",\"cached_tokens\":"+to_string(current?current->prefix.latest():0)+"}");
+                return true;
+            }
+            if(path=="/v1/models" || path=="/v1/models/status"){
+                if(server_options.official&&path=="/v1/models/status"){
+                    auto doc=own(json_tokener_parse(list().c_str()));
+                    auto items=get(doc.get(),"data");
+                    for(size_t i=0;i<length(items);i++){
+                        auto item=element(items,i);
+                        set_json(item,"model_type","\"llm\"");
+                        set_json(item,"max_context_window",to_string(num(item,"max_model_len")));
+                    }
+                    client.respond("{\"models\":"+dump(items)+"}");return true;
+                }
+                client.respond(list());return true;
+            }
+        }
+        if(path=="/api/ane" && client.method=="POST"){
+            auto doc=client.parse();
+            J value=get(doc.get(),"enabled");
+            if(json_object_is_type(value,json_type_boolean)==0) throw invalid_argument("Expected enabled boolean");
+            auto prompt=get(doc.get(),"prompt_only");
+            if(prompt && !json_object_is_type(prompt,json_type_boolean)) throw invalid_argument("Invalid prompt_only");
+            auto requested=!json_object_get_boolean(value)?AneMode::off:
+                           json_object_get_boolean(prompt)?AneMode::prompt:AneMode::on;
+            if(current && !current->weights.dense && mode!=requested){
+                if(requested==AneMode::off) current->projection.reset();
+                else if(current->projection) current->projection->prompt_only=requested==AneMode::prompt;
+                else current->projection=make_unique<DraftProjection>(current->weights,requested);
+                current->prefix=Prefix{};
+                current->prefix.configure(paths.at(active),adapters[active],40,int(requested));
+            }
+            mode=requested;
+            client.respond(mode!=AneMode::off?"{\"enabled\":true}":"{\"enabled\":false}");
+            return true;
+        }
+        if((path=="/api/cache" && client.method=="DELETE") ||
+           (path=="/admin/api/hot-cache/clear" && client.method=="POST")){
+            if(current){
+                current->prefix.clear_hot();
+                fill(current->weights.hot.begin(),current->weights.hot.end(),Weights::HotRow{});
+            }
+            mx::clear_cache();
+            client.respond("{\"cleared\":true}");return true;
+        }
+        if(!path.starts_with("/v1/models/")) return false;
+        string name=path.substr(11);
+        auto pos=name.find('/');
+        string id=name.substr(0,pos);
+        if(aliases.contains(id) && pos==string::npos && client.method=="GET"){client.respond(describe(id));return true;}
+        if(!paths.contains(id)){client.error("Unknown model","404 Not Found");return true;}
+        if(pos==string::npos && client.method=="GET") client.respond(describe(id));
+        else if(pos!=string::npos && client.method=="POST"){
+            auto op=name.substr(pos+1);
+            if(op=="load") load(id);
+            else if(op=="unload"){if(id==active) unload();}
+            else throw invalid_argument("Unknown model operation");
+            client.respond(describe(id));
+        }else client.error("Unknown model operation","404 Not Found");
+        return true;
+    }
+};

@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+dir=$PWD/.dev/cpp
+src=${1:?Provide the whisper.cpp source directory}
+mkdir -p "$dir"/home "$dir"/tmp "$dir"/lib "$dir"/include
+export HOME=$dir/home CFFIXED_USER_HOME=$dir/home TMPDIR=$dir/tmp CLANG_MODULE_CACHE_PATH=$dir/cache
+src=$(CDPATH= cd -- "$src" && pwd -P)
+export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$src=whisper.cpp"
+export CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$src=whisper.cpp"
+cmake -S "$src" -B "$dir/speech-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+    -DGGML_METAL=OFF -DGGML_OPENMP=OFF -DGGML_CCACHE=OFF -DGGML_BLAS=OFF \
+    -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=OFF -DWHISPER_BUILD_SERVER=OFF
+cmake --build "$dir/speech-build" --target whisper -j 6
+cp "$src/include/whisper.h" "$src"/ggml/include/ggml*.h "$dir/include/"
+cp "$dir/speech-build/src/libwhisper.a" "$dir/speech-build"/ggml/src/libggml*.a "$dir/lib/"
+cp "$src/LICENSE" "$dir/lib/LICENSE-whisper"
