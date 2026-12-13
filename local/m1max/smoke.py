@@ -11,7 +11,7 @@ from pathlib import Path
 
 root = Path.cwd()
 package = Path(sys.argv[1]).resolve()
-out = root / ".dev/results/ab32"
+native = sys.argv[2:] == ["--native-loop"]
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -27,10 +27,16 @@ def api(route, body=None):
         return json.load(r)
 
 
-logfile = root / ".dev/logs/package32.log"
+logfile = root / (".dev/logs/package33.log" if native else ".dev/logs/package32.log")
 with logfile.open("w") as log:
     proc = subprocess.Popen(
-        ["/bin/sh", str(package / "local/m1max/serve"), "--port", str(port)],
+        [
+            "/bin/sh",
+            str(package / "local/m1max/serve"),
+            "--port",
+            str(port),
+            *sys.argv[2:],
+        ],
         stdout=log,
         stderr=subprocess.STDOUT,
     )
@@ -88,4 +94,6 @@ assert (
     and counts["gemm"]["31"] == 80
     and counts["head"]["calls"] > 0
 )
+if native:
+    assert counts["cycles"]["native"] > 0 and counts["cycles"]["reused"] > 0
 print("Stopped", counts)

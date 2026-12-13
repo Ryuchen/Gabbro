@@ -134,3 +134,94 @@ def test_bad_proposal(n):
     it = _d8.decode(Tiny(), ids([1]), ids([2] * n), 3)
     with pytest.raises(ValueError):
         next(it)
+
+
+def test_adaptive_depth_zero_copy_rejection_and_resume():
+    class Adaptive(Tiny):
+        def __init__(self):
+            super().__init__()
+            self.observed = []
+
+        def verified(self):
+            assert len(self.inputs) == len(self.log) + 1
+
+        def record(self, copied, accepted, k):
+            self.observed.append((copied, accepted, k))
+
+        def head(self, h, t, tokens, copied, accepted, k):
+            assert len(self.observed) == len(self.inputs)
+            assert t.tolist()[0] == tokens
+            return [(ids([]), False), (ids([6, 9]), True), (ids([8]), False)][
+                len(self.log)
+            ]
+
+    b = Adaptive()
+    it = _d8.adaptive(b, ids([1]), ids([2, 3, 10]), 8)
+    packets = [next(it) for _ in range(4)]
+    assert [t for packet in packets for t, _, _ in packet[0]] == list(range(2, 10))
+    assert b.observed == [(False, 2, 3), (False, 0, 0), (True, 1, 2), (False, 1, 1)]
+    assert b.log == [(1, 2, 3), (2, 0, 0), (3, 1, 2), (4, 1, 1)]
+    with pytest.raises(StopIteration):
+        next(it)
+
+
+def test_adaptive_partial_stop_does_not_build_another_head():
+    class Stop(Tiny):
+        def verified(self):
+            self.pending = True
+
+        def record(self, copied, accepted, k):
+            assert self.pending
+            self.observed = (copied, accepted, k)
+
+        def head(self, *args):
+            pytest.fail("A stop token must end the current chain")
+
+    backend = Stop(stop=3)
+    it = _d8.adaptive(backend, ids([1]), ids([2, 3, 4]), 32)
+    packet = next(it)
+    assert packet[-2]
+    assert [(t, source) for t, _, source in packet[0]] == [(2, "draft"), (3, "verify")]
+    assert backend.observed == (False, 1, 3)
+    assert backend.log == [(1, 1, 3)]
+    it.close()
+
+
+def test_adaptive_rejected_commit_has_no_visible_output():
+    class Fail(Tiny):
+        def verified(self):
+            self.pending = True
+
+        def record(self, copied, accepted, k):
+            assert self.pending and not copied and accepted == k == 0
+
+        def commit(self, *args):
+            raise RuntimeError("no commit")
+
+    it = _d8.adaptive(Fail(), ids([1]), ids([]), 1)
+    with pytest.raises(RuntimeError, match="no commit"):
+        next(it)
+    with pytest.raises(StopIteration):
+        next(it)
+    it.close()
+
+
+def test_missing_drafts_reach_original_error_handling(monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from omlx.patches.mlx_lm_mtp import batch_generator as bg
+
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "local/m1max")
+    )
+    from cycles import cycles
+
+    def missing(batch, state, **kw):
+        raise bg._MtpStepFallback("missing cycle inputs")
+
+    monkeypatch.setattr(bg, "_run_verify_cycle_chain", missing)
+    with cycles(True) as counts:
+        with pytest.raises(bg._MtpStepFallback, match="missing cycle inputs"):
+            bg._run_verify_cycle_chain(None, SimpleNamespace(drafts=None))
+    assert counts["cycles"] == 0
+    assert bg._run_verify_cycle_chain is missing

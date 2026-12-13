@@ -100,7 +100,8 @@ NB_MODULE(_d8, m) {
   nb::class_<Loop>(m, "Loop")
       .def("__next__", &Loop::next)
       .def("close", &Loop::close);
-  m.def("decode", &decode);
+  m.def("decode", &decode<false>);
+  m.def("adaptive", &decode<true>);
   nb::class_<Graph>(m, "Graph")
       .def(nb::init<const V &, const V &>())
       .def("__call__", &Graph::run)

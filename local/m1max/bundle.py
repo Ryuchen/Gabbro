@@ -7,7 +7,7 @@ import zipfile
 from pathlib import Path
 
 root = Path.cwd()
-dest = root / ".dev/results/ab32"
+dest = root / ".dev/results/ab33"
 upstream = "5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f"
 
 
@@ -25,10 +25,12 @@ def create():
             if p.suffix in (".so", ".metallib"):
                 native.append(p)
     native.extend([Path(".dev/gpu/times.dylib"), Path(".dev/ab32/power.dylib")])
-    assert len(native) == 17
+    native.append(Path(".dev/d8/_d8.so"))
+    assert len(native) == 18
+    dest.mkdir(parents=True, exist_ok=True)
     files.extend(native)
     assert len(files) == len(set(files))
-    archive = dest / "M1-Max-oMLX-arm64.zip"
+    archive = dest / "M1-Max-Native-arm64.zip"
     meta = dict(
         commit=ref, upstream=upstream, python="cp311", apple="M1 Max", sha256={}
     )
@@ -50,7 +52,9 @@ def create():
             for p, v in meta["sha256"].items()
         )
         assert len(z.namelist()) == len(files) + 1
-    (dest / "M1-Max-oMLX.patch").write_bytes(git("diff", "--binary", upstream, ref))
+    (dest / "M1-Max-Native.patch").write_bytes(
+        git("diff", "--binary", "f5c33e5327934a312559a81d060fdb412fe39e61", ref)
+    )
     (dest / "commit.txt").write_text(ref + "\n")
     print(ref, len(files), len(native), archive.stat().st_size)
 

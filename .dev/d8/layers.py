@@ -42,8 +42,8 @@ def restore(c, rows, ys, meta):
 
 
 class Layers:
-    def __init__(self, e):
-        model = e._adapter._language_model.model
+    def __init__(self, e, *, adapter=None, widths=(2,)):
+        model = (e._adapter if adapter is None else adapter)._language_model.model
         self.typ = type(model.layers[0])
         self.orig = self.typ.__call__
         self.index = {id(l): i for i, l in enumerate(model.layers) if "ple" not in l}
@@ -57,10 +57,13 @@ class Layers:
             if (
                 i is None
                 or not kw.get("target_verify")
-                or h.shape[:2] != (1, 2)
-                or live_rows.active(2)
+                or h.shape[0] != 1
+                or h.shape[1] not in widths
+                or live_rows.active(h.shape[1])
             ):
                 return self.orig(l, h, ids, *a, **kw)
+            rows = h.shape[1]
+            i = (i, rows)
             c = kw["cache"]
             if not l.is_linear:
                 assert kw["attention_sink"] is None and kw["defer_write"]
@@ -75,7 +78,7 @@ class Layers:
             plan = self.plans.get(i)
             if plan is not None and self.mode == "graph":
                 self.count["reused"] += 1
-                return restore(c, 2, plan[0](args), plan[1])
+                return restore(c, rows, plan[0](args), plan[1])
             y = self.orig(l, h, ids, *a, **kw)
             ref, meta = flatten(c, y)
             if plan is None:

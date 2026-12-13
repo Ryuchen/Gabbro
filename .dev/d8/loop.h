@@ -45,13 +45,14 @@ struct Loop {
   }
 };
 
+template <bool Adaptive>
 static Loop decode(nb::object backend, A token, A drafts, int budget) {
   if (budget <= 0)
     throw std::invalid_argument("invalid token budget");
   bool copy = false;
   while (budget > 0) {
     int k = static_cast<int>(drafts.size());
-    if (k < 1 || k > 15 || drafts.ndim() != 1 || token.ndim() != 1 ||
+    if (k < (Adaptive ? 0 : 1) || k > 15 || drafts.ndim() != 1 || token.ndim() != 1 ||
         token.size() != 1 || drafts.dtype() != mx::uint32 ||
         token.dtype() != mx::uint32)
       throw std::invalid_argument("invalid MTP inputs");
@@ -76,6 +77,8 @@ static Loop decode(nb::object backend, A token, A drafts, int budget) {
     int m = 0;
     while (m < k && p[m] == p[k + 1 + m])
       ++m;
+    if constexpr (Adaptive)
+      backend.attr("verified")();
     int accepted = std::min(m, budget - 1);
     bool stop = false;
     for (int i = 0; i <= accepted; ++i) {
@@ -101,11 +104,16 @@ static Loop decode(nb::object backend, A token, A drafts, int budget) {
     A committed(picked.begin(), {n}, mx::uint32);
     token = mx::slice(committed, {n - 1}, {n});
     bool was_copy = copy;
+    if constexpr (Adaptive)
+      backend.attr("record")(was_copy, accepted, k);
     if (!done) {
       auto h = mx::slice(hidden, {0, 0, 0}, {1, n, hidden.shape(2)});
       auto answer = nb::cast<nb::tuple>(backend.attr("head")(
           h, mx::reshape(committed, {1, n}), picked, was_copy, accepted, k));
-      if (answer.size() == 1) {
+      if constexpr (Adaptive) {
+        drafts = nb::cast<A>(answer[0]);
+        copy = nb::cast<bool>(answer[1]);
+      } else if (answer.size() == 1) {
         drafts = nb::cast<A>(answer[0]);
         copy = true;
       } else if (answer.size() == 2) {
@@ -117,7 +125,8 @@ static Loop decode(nb::object backend, A token, A drafts, int budget) {
         copy = false;
       } else
         throw std::invalid_argument("incorrect MTP proposal");
-      mx::async_eval(drafts);
+      if constexpr (!Adaptive)
+        mx::async_eval(drafts);
     }
     backend.attr("commit")(rollback, accepted, k);
     co_yield nb::make_tuple(emitted, token, drafts, was_copy, copy, done, k);

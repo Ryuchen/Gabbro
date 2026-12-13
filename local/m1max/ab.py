@@ -13,6 +13,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 import mlx.core as mx
+from cycles import cycles
 from energy import Meter
 from profile32 import cumulative, load_native
 
@@ -21,7 +22,10 @@ D = ROOT / ".dev"
 assert Path.home() == D / "home" and not sys.flags.optimize
 arm = sys.argv[1]
 assert arm in ("A1", "B1", "B2", "A2", "A0")
-official = arm.startswith("A")
+compare_loop = sys.argv[2:] == ["loop"]
+if sys.argv[2:] and (not compare_loop or arm == "A0"):
+    raise ValueError(sys.argv)
+official = arm.startswith("A") and not compare_loop
 src = D / "ab32/official" if official else ROOT
 sys.path.insert(0, str(src))
 fast = None if official else load_native()
@@ -30,7 +34,8 @@ lib.gpu_now.restype = c.c_double
 power = c.CDLL(str(D / "ab32/power.dylib"))
 power.watts.restype = c.c_float
 power.process_nj.restype = c.c_uint64
-out = D / "results/ab32"
+out = D / ("results/ab33" if compare_loop else "results/ab32")
+out.mkdir(parents=True, exist_ok=True)
 model = D / "checkpoints/Qwen4-35B-A3B-oQ3e-mtp"
 cases = [
     ("code_python", 299000, 512),
@@ -167,13 +172,23 @@ async def main():
                 prompt = list(prompts[case])
                 sha = hashlib.sha256(json.dumps(prompt).encode()).hexdigest()
                 trace = Trace(e)
-                with nullcontext({}) if official else cumulative(fast) as hits:
+                with (
+                    nullcontext({}) if official else cumulative(fast) as hits,
+                    cycles(arm.startswith("B"))
+                    if compare_loop
+                    else nullcontext() as timing,
+                ):
+                    if compare_loop:
+                        hits["cycles"] = timing
                     async with request_stats(lib, mx, trace, serial) as resource:
                         meter.interval()
                         cpu0 = power.process_nj()
                         t0 = time.monotonic()
                         row = await _run_single_test(
-                            trace, prompt, 32 if warm else 128, n
+                            trace,
+                            prompt,
+                            32 if warm else (256 if compare_loop else 128),
+                            n,
                         )
                         t1 = time.monotonic()
                         cpu1 = power.process_nj()
@@ -215,8 +230,17 @@ async def main():
                     not row["cached_tokens"]
                     and len(trace.ids) == row["completion_tokens"]
                 )
+                if compare_loop:
+                    assert timing["cycles"] > 0
+                    if arm.startswith("B"):
+                        assert timing["native"] > 0, timing
                 if not official and n == 8192:
-                    assert hits["gemm"]["31"] == 80 and len(hits["qsa"]) == 22
+                    assert hits["gemm"]["31"] == 80
+                    prefill = [hit for hit in hits["qsa"] if hit[1] < n]
+                    assert prefill == [(4096, 2051), (2044, 6147)] * 10 + [
+                        (4096, 2051),
+                        (2043, 6147),
+                    ]
 
             if arm != "A0":
                 for case in cases:

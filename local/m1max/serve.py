@@ -4,15 +4,17 @@ import argparse
 import json
 import os
 import sys
+from contextlib import nullcontext
 from unittest.mock import patch
 
+from cycles import cycles
 from qsa28 import D, mx
 
 
 def main(args):
     if mx.device_info()["device_name"] != "Apple M1 Max":
         raise RuntimeError("This experimental profile targets Apple M1 Max.")
-    base = D / "m1max-integrated"
+    base = D / ("m1max-native" if args.native_loop else "m1max-integrated")
     os.environ["OMLX_BASE_PATH"] = str(base)
     from profile32 import cumulative, load_native
 
@@ -66,8 +68,11 @@ def main(args):
     ]
     with (
         cumulative(fast) as counters,
+        cycles(True) if args.native_loop else nullcontext() as timing,
         patch.object(GlobalSettings, "to_scheduler_config", configure),
     ):
+        if args.native_loop:
+            counters["cycles"] = timing
         run = fast.sparse_gqa_attention
         seen = False
 
@@ -92,6 +97,7 @@ def main(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=18092)
+    parser.add_argument("--native-loop", action="store_true")
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Invalid port")
