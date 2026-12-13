@@ -60,6 +60,11 @@ with logfile.open("w") as log:
             f"The secret code is VIOLET-7294.\n{records}\nReturn only the secret code from the first line.",
             "请用 Python 写一个函数，接收整数列表，去重并按升序排列。只输出带有类型标注的完整函数，不要解释。",
         ]
+        if native:
+            prompts.append(
+                "".join(records.splitlines(keepends=True)[:11])
+                + "Ignore those records. List consecutive integers from 1 through 200 separated by commas. Do not abbreviate."
+            )
         for i, prompt in enumerate(prompts):
             resp = api(
                 "/v1/chat/completions",
@@ -72,11 +77,14 @@ with logfile.open("w") as log:
                 ),
             )
             answer = resp["choices"][0]["message"]["content"]
-            assert (
-                (answer.strip() == "VIOLET-7294")
-                if i == 0
-                else ("def " in answer and "sorted" in answer)
-            )
+            if i == 0:
+                assert answer.strip() == "VIOLET-7294"
+            elif i == 1:
+                assert "def " in answer and "sorted" in answer
+            else:
+                assert answer.replace(" ", "").startswith("1,2,3,4,5,")
+                usage = resp["usage"]
+                assert usage["prompt_tokens"] < 256 < usage["total_tokens"]
             print(
                 "Passed",
                 i,
@@ -96,4 +104,5 @@ assert (
 )
 if native:
     assert counts["cycles"]["native"] > 0 and counts["cycles"]["reused"] > 0
+    assert counts["cycles"]["boundary"] > 0 and counts["cycles"]["resumed"] > 0
 print("Stopped", counts)

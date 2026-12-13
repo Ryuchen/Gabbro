@@ -118,6 +118,8 @@ class Backend:
 
 def run_cycle(batch, state, original, counts, kwargs):
     session = getattr(state, "_d33_session", None)
+    distance = bg._tokens_to_commit_boundary(batch)
+    boundary = state.drafts is not None and 0 < distance <= state.drafts.size + 1
     if (
         kwargs
         or len(batch.uids) != 1
@@ -125,7 +127,7 @@ def run_cycle(batch, state, original, counts, kwargs):
         or bg._proc_list(batch) is not None
         or not state.chain
         or state.depth_sizer is not None
-        or bg._tokens_to_commit_boundary(batch)
+        or boundary
         or state.drafts is None
         or state.next_main is None
         or state.drafts.size > 15
@@ -139,6 +141,9 @@ def run_cycle(batch, state, original, counts, kwargs):
         if session is not None:
             session[1].close()
             state._d33_session = None
+        if boundary:
+            state._d33_boundary = True
+            counts["boundary"] += 1
         counts["fallback"] += 1
         return original(batch, state, **kwargs)
     if session is None:
@@ -151,6 +156,9 @@ def run_cycle(batch, state, original, counts, kwargs):
         )
         state._d33_session = (backend, loop)
         counts["starts"] += 1
+        if getattr(state, "_d33_boundary", False):
+            state._d33_boundary = False
+            counts["resumed"] += 1
     else:
         backend, loop = session
     done = True
