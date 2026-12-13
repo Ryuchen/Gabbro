@@ -168,7 +168,7 @@ struct NativeState {
         for(auto name:{"enable_thinking","is_default","is_pinned","adaptive_mtp"}) flag(settings,name);
         integer(settings,"ttl_seconds",0,1,31536000);
         integer(settings,"max_tokens",128,1,8192);
-        integer(settings,"max_context_window",16384,1,16384);
+        integer(settings,"max_context_window",Weights::max_context,1,Weights::max_context);
         integer(settings,"mtp_depth",3,0,3);
         integer(settings,"top_k",0,0,248320);
         real_option(settings,"temperature",0,0,2);
@@ -407,9 +407,7 @@ struct NativeState {
                 for(auto& file:fs::directory_iterator(dir)) if(file.is_regular_file()) size+=file.file_size();
                 for(auto key:{"path","model_path"}) set_json(model.get(),key,json_quote(dir));
                 set_json(model.get(),"config_model_type",json_quote(type));
-                auto text=get(cfg.get(),"text_config");
-                int context=num(text?text:cfg.get(),"max_position_embeddings");
-                set_json(model.get(),"model_context_length",to_string(context>0?min(context,16384):16384));
+                set_json(model.get(),"model_context_length",to_string(Weights::context_limit(cfg.get())));
                 ifstream source(fs::path(dir)/".source");
                 string repo,revision,origin;
                 if(source>>repo>>revision>>origin && origin=="hf") set_json(model.get(),"repo_id",json_quote(repo));
@@ -458,9 +456,7 @@ struct NativeState {
             auto result=own(json_object_new_object());
             string gen=dir+"/generation_config.json";
             if(fs::is_regular_file(gen)) result=own(json_object_from_file(gen.c_str()));
-            auto text=get(cfg.get(),"text_config");
-            int context=num(text?text:cfg.get(),"max_position_embeddings");
-            if(context) set_json(result.get(),"max_context_window",to_string(context));
+            set_json(result.get(),"max_context_window",to_string(Weights::context_limit(cfg.get())));
             c.respond(dump(result.get()));return true;
         }
         if((op=="settings" && c.method=="PUT") || (op=="settings/reset" && c.method=="POST")){

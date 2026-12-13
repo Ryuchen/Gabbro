@@ -159,10 +159,11 @@ struct Activity {
         if(get(req,"external") || flag(req,"align_prompt_to_ane") || flag(req,"force_lm_engine"))
             throw invalid_argument("Unsupported benchmark option");
         int limit=integer(req,"generation_length",128,1,8192);
+        int context=models.context_limit(model);
         vector<int> sizes;
         for(size_t i=0;i<length(lengths);i++){
             auto size=json_object_get_int(element(lengths,i));
-            if(size<1 || size>16384-limit) throw invalid_argument("Invalid prompt length");
+            if(size<1 || size>context-limit) throw invalid_argument("Invalid prompt length");
             sizes.push_back(size);
         }
         sort(sizes.begin(),sizes.end());

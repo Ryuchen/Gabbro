@@ -271,7 +271,7 @@ struct Service {
             Sampling values;
             client.respond("{\"chunk\":"+to_string(values.chunk)+",\"mtp_depth\":"+to_string(values.depth)+
                            ",\"adaptive_mtp\":"+(values.adaptive?"true":"false")+
-                           R"(,"usage":{"usage_history":true},"sampling":{"max_context_window":16384,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
+                           R"(,"usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
                            R"("server":{},"model":{},"memory":{},"scheduler":{"prefill_priority":"context"},"cache":{},"mcp":{},"huggingface":{},"network":{},"auth":{},"idle_timeout":{"idle_timeout_seconds":null},"logging":{},"ui":{"language":"zh"}})");
             return;
         }
@@ -406,7 +406,7 @@ struct Service {
             set_json(system,"total_memory_bytes",to_string(bytes));
             set_json(system,"ssd_total_bytes",to_string(fs::space(state.directory).capacity));
             auto sampling=object_at(settings.get(),"sampling");
-            for(auto [k,v]:map<string,string>{{"max_tokens","128"},{"max_context_window","16384"},
+            for(auto [k,v]:map<string,string>{{"max_tokens","128"},{"max_context_window","65536"},
                     {"temperature","0"},{"top_p","1"},{"top_k","0"},{"repetition_penalty","1"}}){
                 auto field=get(get(config,"sampling"),k);
                 set_json(sampling,k.c_str(),field?dump(field):v);
@@ -600,13 +600,15 @@ struct Service {
                     strings+=json_quote(t.output);
                 }
             }
-            client.respond("{\"count\":"+to_string(ids.size())+",\"max_model_len\":16384,\"tokens\":["+tokens+
+            client.respond("{\"count\":"+to_string(ids.size())+",\"max_model_len\":"+to_string(weights.context)+",\"tokens\":["+tokens+
                 "]"+(names?",\"token_strs\":["+strings+"]":"")+"}");
             return;
         }
-        auto context=integer(state.settings(base_id),"max_context_window",
-            integer(get(get(state.data.get(),"global"),"sampling"),"max_context_window",16384,1,16384),1,16384);
-        if(ids.empty() || ids.size()+opts.limit>size_t(context)) throw invalid_argument("Expected 1 to 16384 total tokens");
+        auto global=integer(get(get(state.data.get(),"global"),"sampling"),"max_context_window",
+                            Weights::max_context,1,Weights::max_context);
+        int context=min(weights.context,integer(state.settings(base_id),"max_context_window",global,1,Weights::max_context));
+        if(ids.empty() || ids.size()+opts.limit>size_t(context))
+            throw invalid_argument("Expected 1 to "+to_string(context)+" total tokens");
         bool return_ids=flag(req,"return_token_ids");
         if(return_ids && stream) throw invalid_argument("return_token_ids requires non-streaming output");
         string token_list;
@@ -676,6 +678,7 @@ struct Service {
             ",\"cached_tokens\":"+to_string(stats.cached)+
             ",\"ple_hot_rows\":"+to_string(stats.hot_hits)+",\"ple_prefetches\":"+to_string(stats.overlaps)+
             ",\"graph_captures\":"+to_string(stats.captures)+",\"graph_replays\":"+to_string(stats.replays)+
+            ",\"qsa_radix_rows\":"+to_string(stats.radix_rows)+
             ",\"lookup_drafted\":"+to_string(stats.lookup_drafted)+",\"lookup_accepted\":"+to_string(stats.lookup_accepted)+
             ",\"fused_moe_layers\":"+to_string(stats.fused)+
             ",\"decode_tps\":"+to_string(rate)+",\"drafted\":"+to_string(stats.drafted)+

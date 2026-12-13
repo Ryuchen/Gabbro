@@ -68,6 +68,14 @@ struct Weights {
             tables.emplace(k,make_pair(f.data+8+len+lo,hi-lo));
         }
     }
+    static constexpr int max_context=65536;
+    static int context_limit(J config){
+        auto text=get(config,"text_config");
+        int native=num(text?text:config,"max_position_embeddings");
+        int limit=get(config,"model_type") && str(get(config,"model_type")).starts_with("qwen4")?max_context:16384;
+        return native>0?min(native,limit):16384;
+    }
+    int context=16384;
     bool dense=false;
     int width=2048,heads=0,kv_heads=0,head_dim=0,blocks=0,end_id=248046,stop_id=248044;
     float epsilon=0,theta=0;
@@ -168,6 +176,7 @@ struct Weights {
 
     explicit Weights(const string& path) {
         auto config=own(json_object_from_file((path+"/config.json").c_str()));
+        context=context_limit(config.get());
         auto type=get(config.get(),"model_type");
         if(type && (str(type)=="qwen2" || str(type)=="qwen3")){
             load_dense(path,config.get());

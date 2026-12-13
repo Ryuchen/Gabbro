@@ -2,6 +2,7 @@
 #include "ane.h"
 #include "gdn.h"
 #include "hc.h"
+#include "qsa.h"
 #include "verify.h"
 #include "graph.h"
 #include "vision.h"
@@ -24,7 +25,7 @@ struct Session {
 
     optional<A> ple_state;
     DraftProjection* accelerator=nullptr;
-    int prompt_length=0;
+    int prompt_length=0,radix_rows=0;
     Cache draft_cache;
     int draft_offset=0;
     bool verifying=false;
@@ -125,6 +126,13 @@ struct Session {
         keys=vision?vision->rotate(keys,0,4):mx::fast::rope(keys,64,false,1e7f,4.f,0);
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
         score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
+#ifdef M1_KERNELS
+        if(m1max() && offset>=16384 && n>=16){
+            radix_rows+=n;
+            auto top=qsa_top_blocks(score,offset);
+            return mx::contiguous(mx::reshape(top,{1,1,n,512}));
+        }
+#endif
         auto ends=mx::reshape(mx::arange(offset+1,len+1),{n,1});
         auto complete=mx::floor_divide(ends,A(4));
         score=mx::where(mx::arange(blocks)<complete,score,A(-INFINITY));

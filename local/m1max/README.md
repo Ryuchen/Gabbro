@@ -75,7 +75,7 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 
 图片通过 chat 的 image_url 或 Responses 的 input_image 传入 base64 data URL，Messages 支持 base64 image。每条请求最多 4 张，HTTP 请求体上限 12 MiB。图像使用 ImageIO 解码为 sRGB，并经过 27 层视觉编码、空间合并及多维旋转位置编码。不读取任意本机文件，也不自动下载远程 URL。聊天还接受 video_url 的 MP4 或 MOV data URL。最多十分钟，每段均匀采样至多八对帧，按两帧卷积及时间戳编码，每个请求合计最多八个视觉片段。视频不提取音轨。聊天 input_audio 接受 base64 音频，使用 Whisper 转成文本后交给语言模型。
 
-单次请求最多 16384 个输入与输出 token，单次输出最多 8192。cache_prompt=false 绕过前缀缓存。前缀按 token 压缩树找到同一生成模式下最长的已保存快照，包含 GDN、PLE、KV 和草稿状态。每个引擎最多保留八个快照，按张量逻辑大小估算不超过 2 GiB 或 MLX 内存上限的 1/16，取较小值。图片不参与前缀复用。Responses 默认存于进程内，最多 32 条且合计不超过 32 MiB，store=false 关闭当次保存。退出进程后清除。
+Qwen4 文本请求的输入与输出合计最多 65,536 token，稠密模型最多 16,384。实际限制取决于检查点和保存的上下文设置。单次输出最多 8192。cache_prompt=false 绕过前缀缓存。前缀按 token 压缩树找到同一生成模式下最长的已保存快照，包含 GDN、PLE、KV 和草稿状态。每个引擎最多保留八个快照，按张量逻辑大小估算不超过 2 GiB 或 MLX 内存上限的 1/16，取较小值。图片不参与前缀复用。Responses 默认存于进程内，最多 32 条且合计不超过 32 MiB，store=false 关闭当次保存。退出进程后清除。
 
 ## 原生接口扩展
 
@@ -95,7 +95,7 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 - 桌面集成。项目版默认无权写入桌面客户端目录。显式提供 --desktop-home DIR 后，可从管理页配置或恢复 Claude Desktop。Homebrew 启动器指定当前用户目录，写入操作由管理员触发。会备份已有设置，需手动重启客户端。API 密钥和提供方令牌可能保存在本机配置文件中。
 - 模型目录。支持 Hugging Face 和 ModelScope 的搜索及列表。M1 Max 推荐页按六个 MLX 社区 Qwen3 4-bit 版本的真实权重分片大小、KV 需求、Metal 内存上限和磁盘空间筛选。估算速度采用 400 GB/s 标称带宽和 75% 利用率，仅供排序。通用搜索不推测 U32 量化张量的文件大小。
 - 上传。HF 仓库创建、LFS basic 上传、提交、任务查询与取消通过本机模拟服务测试。没有真实发布测试，不支持分片 multipart 传输。取消无法撤销服务端已经接收的数据。请核对目标仓库及可见性。
-- 评测。单请求准确率队列使用包内 13 个非代码数据集，支持进度、取消和逐题结果。HumanEval、MBPP、LiveCodeBench 需要独立的代码执行沙箱，当前未启用。上下文验证会实际预填充并生成一个 token，成功后写入模型设置，受原生 16,384 token 上限约束。
+- 评测。单请求准确率队列使用包内 13 个非代码数据集，支持进度、取消和逐题结果。HumanEval、MBPP、LiveCodeBench 需要独立的代码执行沙箱，当前未启用。上下文验证会实际预填充并生成一个 token，成功后写入模型设置，受模型上限和可用内存约束。
 - ANE。加载 Qwen4 并启用 MTP 后，从 #native 比较关闭、仅预填充和全程使用 ANE 投影。默认输入 1,024 token，最多生成 32 token。每种模式预热一次，正反序各测一次。按总耗时从输出与 GPU 一致的选项中推荐，需手动保存。峰值为 MLX 分配器统计，能量为进程归因值，整机功耗需另测。
 - 回归检查。用 Node.js 运行 `node local/m1max/check-admin.cjs /path/to/Qwen3-0.6B-4bit`，测试在 .dev/cpp/tmp 下创建临时服务、独立密钥和桌面目录，结束时清理。每个数据集只抽一题检查执行链路，结果不用于衡量模型质量。
 - 菜单栏登录。/admin/auto-login 只接受主密钥，成功后跳转到控制台或聊天页，临时会话有效期一天。兼容入口会从查询参数读取密钥，可能在浏览器历史中留下记录。日常登录建议使用表单。
@@ -122,6 +122,13 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 ~~~
 
 模式切换会清空前缀缓存。将 enabled 设为 false 关闭 ANE。活动模型卸载时释放程序并重置 ANE 计数。
+
+## 原生执行路径
+
+- 贪心 MTP 请求在输出末尾找到 16 到 64 个与输入相同的 token 后，可从原文提议后续 token。候选数仍受 MTP 深度限制。目标模型逐位验收，响应 metrics 中的 lookup_drafted 和 lookup_accepted 分别记录提议数和接受数。
+- 验证时每个 GDN 层使用一次 Metal 递推，保留中间 FP32 状态供部分接受时回滚。MoE 预填充按 256 个专家计数分组，逆序映射与 top-8 归约融合。HC 按原来的 5-bit 或 6-bit 格式合并兼容的投影。
+- M1 Max 从 16,384 的起始位置启用长块 QSA 基数选择，qsa_radix_rows 按层累计处理的查询行数。短块沿用常规选择。
+- 设计参考 [Rapid-MLX 的 Qwen4 实现](https://github.com/raullenchai/Rapid-MLX/tree/8436db3c8b20c6d539cf8516c5e9948df52086e3/rapid_mlx)。本地 C++ 与 Metal 实现不依赖 Rapid-MLX 运行时。
 
 ## 内核与数值
 
