@@ -16,20 +16,28 @@ void check(string name,A a,A b){
     cout<<name<<" "<<mismatch<<"/"<<a.size()<<" max="<<mx::max(diff).item<float>()<<endl;
     if(mismatch) errors++;
 }
-int main(){
+int main(int argc,char** argv){
+    bool cold=argc==2 && string(argv[1])=="--cold";
+    if(argc!=1 && !cold && !(argc==3 && string(argv[1])=="--model")){
+        cerr<<"Usage: check-kernels [--cold | --model PATH]\n";
+        return 2;
+    }
     // Start with a prompt, as the server does. MLX 0.32.5 can produce
     // different single-step rounding when a short update runs first.
     auto warm=mx::fast::gated_delta_update(
         rnd({1,53,16,128},.1),rnd({1,53,16,128},.1),rnd({1,53,32,128}),
         mx::sigmoid(fp32(rnd({1,53,32}))),mx::sigmoid(rnd({1,53,32})),
         mx::zeros({1,32,128,128},mx::float32));
-    mx::eval(warm);
+    if(!cold) mx::eval(warm);
+    bool fused=gdn_steps_compatible();
+    cout<<"GDN fused "<<fused<<endl;
+    if(!cold && !fused) return 1;
     for(int n:{2,3,4}){
         auto q=rnd({1,n,16,128},0.1),k=rnd({1,n,16,128},.1),v=rnd({1,n,32,128});
         auto decay=mx::sigmoid(fp32(rnd({n,32}))),beta=mx::sigmoid(rnd({n,32}));
         auto state=fp32(rnd({1,32,128,128}));
         vector<A> checkpoints;
-        auto out=gdn_verify(q,k,v,decay,beta,state,checkpoints);
+        auto out=(fused?gdn_steps:gdn_verify)(q,k,v,decay,beta,state,checkpoints);
         vector<A> expected;
         for(int i=0;i<n;i++){
             auto row=[&](A t){auto end=t.shape();auto start=end;fill(start.begin(),start.end(),0);start[1]=i;end[1]=i+1;return mx::contiguous(mx::slice(t,start,end));};
@@ -49,6 +57,13 @@ int main(){
         auto routed=mx::reshape(mx::take(values,layout[2],0),{n,8,2048});
         check("combine",combine_routes(values,layout[2],scores),mx::sum(routed*mx::expand_dims(scores,2),1));
     }
+    for(float magnitude:{1.e-5f,.001f,.01f,.1f,1.f,10.f,100.f,50000.f}){
+        for(int n:{1,3,4,64,512}){
+            auto x=rnd({n,8192},magnitude),scale=fp32(rnd({4,2048}))+A(1.f);
+            auto ref=mx::fast::rms_norm(mx::reshape(fp32(x),{n,4,2048}),nullopt,1e-6);
+            check("grouped_norm",hc::grouped_norm(x,scale),fp16(ref*scale));
+        }
+    }
     for(int n:{1,4,256}){
         auto x=rnd({n,8192}),up=rnd({n,8192}),inject=rnd({n,4}),down=rnd({n,256});
         auto [mixed,gates]=hc::combine(x,up,inject);
@@ -67,6 +82,46 @@ int main(){
             auto selected=qsa_top_blocks(raw,offset);
             check("radix",selected,expected);
             check("radix-set",mx::sort(selected,1),mx::sort(expected,1));
+        }
+    }
+    for(int axis:{0,2}){
+        auto shape=[&](int n){return axis?mx::Shape{1,2,n,256}:mx::Shape{n,128};};
+        auto prefix=rnd(shape(2174));
+        optional<A> cache=prefix;
+        auto draft=rnd(shape(4));
+        auto initial=Cache::extend(cache,draft,axis,2174,true);
+        mx::eval(initial);
+        auto snapshot=*cache;
+        auto replacement=rnd(shape(3));
+        auto active=Cache::extend(cache,replacement,axis,2175,true);
+        auto kept=mx::slice(initial,mx::Shape(initial.ndim(),0),shape(2175));
+        check("rollback",active,mx::concatenate({kept,replacement},axis));
+        check("snapshot",mx::slice(snapshot,mx::Shape(initial.ndim(),0),shape(2178)),mx::concatenate({prefix,draft},axis));
+        auto tail=rnd(shape(1));
+        check("single",Cache::extend(cache,tail,axis,2178,false),mx::concatenate({active,tail},axis));
+        auto next=rnd(shape(4));
+        auto left=mx::slice(active,mx::Shape(active.ndim(),0),shape(2176));
+        check("page",Cache::extend(cache,next,axis,2176,true),mx::concatenate({left,next},axis));
+    }
+    if(argc==3){
+        Weights w(argv[2]);
+        for(int n:{2,3,4}){
+            auto x=rnd({n,2048},1.7);
+            auto idx=mx::astype(mx::abs(fp32(rnd({n,8},255.875))),mx::uint32);
+            auto scores=mx::softmax(rnd({n,8}),1,true);
+            vector<uint32_t> slots;
+            for(int t=0;t<n;t++)for(int j=0;j<8;j++)
+                slots.push_back((j+t)%8);
+            auto repeated=A(slots.begin(),{n,8},mx::uint32);
+            auto name=w.root+"layers.0.mlp.";
+            check("repeated_experts",verify::window(w,name,x,repeated,scores,false),
+                  verify::window(w,name,x,repeated,scores,true));
+            for(int i=0;i<40;i++){
+                string p=w.root+"layers."+to_string(i)+".mlp.";
+                check("verify_qmm n="+to_string(n)+" layer="+to_string(i),
+                      verify::window(w,p,x,idx,scores,false),
+                      verify::window(w,p,x,idx,scores,true));
+            }
         }
     }
     return errors?1:0;

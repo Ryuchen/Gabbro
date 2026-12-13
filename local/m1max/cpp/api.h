@@ -51,6 +51,11 @@ struct Resources {
     rusage_info_v6 r{};
     int64_t cpu_ns=0;
     bool available=false;
+    string disk_fields(const Resources& before) const {
+        if(!available || !before.available) return "";
+        return ",\"disk_read_bytes\":"+to_string(r.ri_diskio_bytesread-before.r.ri_diskio_bytesread)+
+            ",\"disk_write_bytes\":"+to_string(r.ri_diskio_byteswritten-before.r.ri_diskio_byteswritten);
+    }
     Resources(){
         available=proc_pid_rusage(getpid(),RUSAGE_INFO_V6,(rusage_info_t*)&r)==0;
         struct rusage usage{};
@@ -100,6 +105,12 @@ struct Service {
     StoredResponses store;
     Registry models;
     Sampling defaults;
+    Sampling inference_defaults() const {
+        auto opts=defaults;
+        if(text_field(get(state.data.get(),"global"),"prefill_priority")=="speed")
+            opts.chunk=max(opts.chunk,2048);
+        return opts;
+    }
     int64_t serial=0,log_count=0;
     Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services,const fs::path& directory,int port)
         :state((server_options.official?server_options.state_root:directory)/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state,directory.parent_path().parent_path()/"omlx/admin/bench_corpora"),links(services),models(path,extra,mode,lazy),defaults(opts){
@@ -119,7 +130,7 @@ struct Service {
         auto config=get(state.data.get(),"global");
         history.enabled=flag(config,"usage_history",true);
         defaults.depth=integer(config,"mtp_depth",defaults.depth,0,3);
-        defaults.chunk=integer(config,"chunk",defaults.chunk,32,1024);
+        defaults.chunk=integer(config,"chunk",defaults.chunk,32,8192);
         defaults.adaptive=flag(config,"adaptive_mtp",defaults.adaptive);
         for(auto& [id,port]:links.peers) if(models.paths.contains(id)) throw invalid_argument("Duplicate worker model");
         models.peers=links.peers;
@@ -198,7 +209,7 @@ struct Service {
         }
         if(converter.route(client,models,depot,activity)) return;
         if(client.path=="/admin/api/bench/start" && client.method=="POST"){
-            activity.benchmark(client,models,defaults);return;
+            activity.benchmark(client,models,inference_defaults());return;
         }
         if(activity.route(client)) return;
         if(state.route(client,models,depot) || depot.route(client)) return;
@@ -285,7 +296,7 @@ struct Service {
             if(client.method=="POST"){
                 auto root=client.parse();
                 auto value=defaults;
-                value.chunk=integer(root.get(),"chunk",value.chunk,32,1024);
+                value.chunk=integer(root.get(),"chunk",value.chunk,32,8192);
                 value.depth=integer(root.get(),"mtp_depth",value.depth,0,3);
                 value.adaptive=flag(root.get(),"adaptive_mtp",value.adaptive);
                 auto next=copy_json(state.data.get());
@@ -507,8 +518,7 @@ struct Service {
             if(get(req,field)) throw invalid_argument(string("Unsupported option ")+field);
 
         integer(req,"n",1,1,1);
-        Sampling opts=defaults;
-        if(text_field(get(state.data.get(),"global"),"prefill_priority")=="speed") opts.chunk=1024;
+        Sampling opts=inference_defaults();
         opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
@@ -698,10 +708,9 @@ struct Service {
             ",\"qsa_radix_rows\":"+to_string(stats.radix_rows)+
             ",\"lookup_drafted\":"+to_string(stats.lookup_drafted)+",\"lookup_accepted\":"+to_string(stats.lookup_accepted)+
             ",\"fused_moe_layers\":"+to_string(stats.fused)+
-            ",\"decode_tps\":"+to_string(rate)+",\"drafted\":"+to_string(stats.drafted)+
-            ",\"accepted\":"+to_string(stats.accepted)+",\"mlx_peak_bytes\":"+to_string(mx::get_peak_memory())+
+            ",\"decode_tps\":"+to_string(rate)+","+stats.timing_fields()+",\"mlx_peak_bytes\":"+to_string(mx::get_peak_memory())+
             ",\"footprint_end_bytes\":"+to_string(after.r.ri_phys_footprint)+
-            ",\"cpu_ns\":"+to_string(after.cpu_ns-before.cpu_ns)+
+            ",\"cpu_ns\":"+to_string(after.cpu_ns-before.cpu_ns)+after.disk_fields(before)+
             ",\"process_energy_nj\":"+(before.available && after.available && after.r.ri_energy_nj>=before.r.ri_energy_nj?to_string(after.r.ri_energy_nj-before.r.ri_energy_nj):"null")+"}";
         if(history.enabled){
             bool measured=before.available && after.available && after.r.ri_energy_nj>=before.r.ri_energy_nj;

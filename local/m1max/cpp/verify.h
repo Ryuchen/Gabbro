@@ -29,31 +29,35 @@ METAL_FUNC void swiglu_store(thread const float* result, device T* yp, uint simd
   }
 }
 
-template<int bits,int group,bool precompute,typename T,int K,int NA,int NB>
+template<int bits,int group,bool precompute,typename T,int K,int NA,int NB,typename F>
 METAL_FUNC void project(
     const device uint8_t* wa,const device T* sa,const device T* ba,size_t row_a,
     const device uint8_t* wb,const device T* sb,const device T* bb,size_t row_b,
-    const device T* input,uint lane,thread float* result) {
+    const device T* input,uint lane,thread F* result,const device T* other=nullptr) {
   constexpr int width=bits==3?16:8;
   constexpr int stride=K*bits/8;
   static_assert(K%(32*width)==0 && group%width==0);
   for(int r=0;r<NA+NB;r++) result[r]=0;
   for(int start=0;start<K;start+=32*width){
     int col=start+int(lane)*width;
-    auto x=input+col;
-    float sum=0;
-    float a[width];
+    F x[width];
+    for(int i=0;i<width;i++){
+      if constexpr(metal::is_same<F,float2>::value) x[i]=float2(input[col+i],other[col+i]);
+      else x[i]=input[col+i];
+    }
+    F sum=0;
+    F a[width];
     if constexpr(bits==3){
       for(int i=0;i<16;i+=8){
-        sum+=float(x[i])+float(x[i+1])+float(x[i+2])+float(x[i+3])+
-             float(x[i+4])+float(x[i+5])+float(x[i+6])+float(x[i+7]);
+        sum+=x[i]+x[i+1]+x[i+2]+x[i+3]+
+             x[i+4]+x[i+5]+x[i+6]+x[i+7];
         a[i]=x[i]; a[i+1]=x[i+1]/8.f; a[i+2]=x[i+2]/64.f; a[i+3]=x[i+3]/2.f;
         a[i+4]=x[i+4]/16.f; a[i+5]=x[i+5]/128.f; a[i+6]=x[i+6]/4.f; a[i+7]=x[i+7]/32.f;
       }
     }else{
       for(int i=0;i<8;i++){a[i]=x[i];sum+=a[i];}
     }
-    float coeff[20];
+    F coeff[20];
     if constexpr(precompute && bits==3){
     coeff[0]=a[0];
     coeff[1]=a[1];
@@ -82,7 +86,7 @@ METAL_FUNC void project(
       auto p=(first?wa:wb)+row*stride+col*bits/8;
       auto index=row*(K/group)+col/group;
       float scale=(first?sa:sb)[index],bias=(first?ba:bb)[index];
-      float dot=0;
+      F dot=0;
       if constexpr(bits==3){
         const auto us=*((const device packed_ushort3*)p);
         if constexpr(precompute){
@@ -157,9 +161,47 @@ struct Kernels {
     const uint simd_gid = simdgroup_index_in_threadgroup;
     const uint simd_lid = thread_index_in_simdgroup;
     constexpr int ROWS = NSG * RPS;
-    const int window_row = int(threadgroup_position_in_grid.y) % M;
-    int b = int(threadgroup_position_in_grid.y) / M;
+    // Each SIMD group projects one shared expert channel across the window.
+    // Reuse both weight vectors without reordering a token's FP32 reduction.
+    constexpr int SHARED = NS / NSG;
+    const int block = int(threadgroup_position_in_grid.y);
+    if constexpr (SHARE) {
+      if (block >= M && block < M + SHARED) {
+        const int row = (block - M) * NSG + int(simd_gid);
+        float gate[M]={}, up[M]={};
+        for(int start=0; start<K; start+=256){
+          int col=start+int(simd_lid)*8;
+          auto wg=(const device uchar*)sg_w+row*K+col;
+          auto wu=(const device uchar*)su_w+row*K+col;
+          int group=row*(K/128)+col/128;
+          float gs=sg_s[group],gb=sg_b[group],us=su_s[group],ub=su_b[group];
+          float g[8],u[8];
+          for(int i=0;i<8;i++){g[i]=wg[i];u[i]=wu[i];}
+          for(int t=0;t<M;t++){
+            float sum=0,dg=0,du=0;
+            for(int i=0;i<8;i++){
+              float a=x[t*K+col+i];
+              sum+=a;
+              dg+=a*g[i];
+              du+=a*u[i];
+            }
+            gate[t]+=gs*dg+sum*gb;
+            up[t]+=us*du+sum*ub;
+          }
+        }
+        for(int t=0;t<M;t++){
+          float pair[2]={simd_sum(gate[t]),simd_sum(up[t])};
+          swiglu_store<T,1>(pair,y+t*(TOPK*NI+NS+1)+TOPK*NI+row,simd_lid);
+        }
+        return;
+      }
+    }
+    const int routed = SHARE && block>=M ? block-SHARED : block;
+    const int window_row = routed % M;
+    int b = routed / M;
+    if constexpr (SHARE) {if (b) b+=NS/ROWS;}
     float result[2 * RPS];
+    const auto routes=rhs; const auto inputs=x; const auto outputs=y;
     const auto x_row = x + window_row * K;
     const auto rhs_row = rhs + window_row * TOPK;
     const auto y_row = y + window_row * (TOPK * NI + NS + 1);
@@ -196,6 +238,29 @@ struct Kernels {
     const int slot = b / (NI / ROWS);
     const int out_row = (b % (NI / ROWS)) * ROWS + int(simd_gid) * RPS;
     const size_t expert = size_t(rhs[slot]);
+    if constexpr (SHARE) {
+      // Pair consecutive occurrences of each expert. The two original
+      // slots own disjoint channels and each writes both token rows.
+      uint pos=window_row*TOPK+slot;
+      uint matches=simd_sum((simd_lid<M*TOPK && routes[min(simd_lid,uint(M*TOPK-1))]==expert)
+                             ? 1u<<simd_lid : 0u);
+      uint lower=matches & ((1u<<pos)-1);
+      bool second=popcount(lower)&1;
+      uint rest=matches & ~lower & ~(1u<<pos);
+      if(second || rest){
+        uint peer=second?31-clz(lower):ctz(rest);
+        int row=out_row+int(second);
+        float2 pair[2];
+        rt::qmv_rows<T,K,1,1>(
+          (const device uint8_t*)w,scales,biases,expert*(2*NI)+row,
+          (const device uint8_t*)w,scales,biases,expert*(2*NI)+NI+row,
+          x,simd_lid,pair,inputs+(peer/TOPK)*K);
+        float a[2]={pair[0].x,pair[1].x},b[2]={pair[0].y,pair[1].y};
+        swiglu_store<T,1>(a,y+slot*NI+row,simd_lid);
+        swiglu_store<T,1>(b,outputs+(peer/TOPK)*(TOPK*NI+NS+1)+(peer%TOPK)*NI+row,simd_lid);
+        return;
+      }
+    }
     rt::qmv_rows<T, K, RPS, RPS>(
         (const device uint8_t*)w, scales, biases, expert * (2 * NI) + out_row,
         (const device uint8_t*)w, scales, biases, expert * (2 * NI) + NI + out_row,
@@ -277,7 +342,7 @@ struct Kernels {
 )msl",pre),header);
     }
 };
-inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores){
+inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share){
     static Kernels vec(false),prevec(true);
     int m=x.shape(0);
     auto& k=m==4?prevec:vec;
@@ -298,8 +363,10 @@ inline A window(const Weights& weights,const string& p,const A& x,const A& idx,c
     add(args,"shared_expert.gate_proj",8,128,2048,512);
     add(args,"shared_expert.up_proj",8,128,2048,512);
     add(args,"shared_expert_gate",8,64,2048,1);
-    auto h=k.up(args,{{m,4609}},{mx::float16},{32,2*1153*m,1},{32,2,1},
-        {{"T",mx::float16},{"K",2048},{"NI",512},{"NS",512},{"RPS",2},{"NSG",2},{"TOPK",8},{"M",m}},
+    // M gate blocks, shared channels, then 8 routed experts per token.
+    int blocks=m+(share?512/2:m*512/4)+m*8*512/4;
+    auto h=k.up(args,{{m,4609}},{mx::float16},{32,2*blocks,1},{32,2,1},
+        {{"T",mx::float16},{"K",2048},{"NI",512},{"NS",512},{"RPS",2},{"NSG",2},{"SHARE",int(share)},{"TOPK",8},{"M",m}},
         nullopt,false,{}).at(0);
     args={h};
     add(args,"switch_mlp.down_proj",3,64,512,256*2048);
