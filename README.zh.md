@@ -13,7 +13,7 @@
 | [WebUI 与管理接口](https://github.com/Ryuchen/omlx/commit/80416f10) | 复用上游页面与静态资源，接入原生控制台、聊天、设置、模型管理、缓存、日志、用量和性能测试 | [Web 构建](local/m1max/build-web)、[原生页面扩展](local/m1max/web/)、[HTTP 接口](local/m1max/cpp/api.h) |
 | [v0.8.7r2](https://github.com/Ryuchen/omlx/pull/1) | 接入下表六项推理改动，修复 HC 与 GDN 舍入差异。迁移命令行、启动器、诊断和集群检查，区分前台运行与托管安装 | [CLI](local/m1max/cpp/cli/)、[CLI 回归](local/m1max/check-cli.cjs) |
 | [v0.8.7r3](https://github.com/Ryuchen/omlx/pull/2) | 从可执行文件定位内置语料，修复独立配置目录或 Homebrew 环境下性能页返回 HTTP 400 的问题 | [发布包](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r3)、[基准实现](local/m1max/cpp/activity.h) |
-| r3 后的 develop | 小窗口归一化与常量复用、验证融合、跨 token 权重复用、长上下文缓存和更细的资源计数 | [内核对照测试](local/m1max/check-kernels.cpp) 和下方实测 |
+| [v0.8.7r4](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r4) | 小窗口归一化与常量复用、验证融合、跨 token 权重复用、长上下文缓存和更细的资源计数 | [内核对照测试](local/m1max/check-kernels.cpp) 和下方实测 |
 
 ### 六项原生改动如何配合
 
