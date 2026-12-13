@@ -289,8 +289,10 @@ def test_qwen4_sparse_gqa_native_masks_future_blocks_in_first_chunk(
     mx.eval(native, reference)
 
     error = mx.abs(native.astype(mx.float32) - reference.astype(mx.float32))
-    # The first row has one visible value. Later rows can differ because
-    # the reference rounds probabilities before multiplying by V.
+    # The zero-prefix row has exactly one visible value and must therefore be
+    # bit-identical; this is the strongest future-leak sentinel. Later tiny
+    # rows differ by at most one BF16 output ULP because native online softmax
+    # keeps probabilities in FP32 while the portable oracle casts them first.
     assert mx.array_equal(native[:, :1], reference[:, :1]).item()
     assert float(mx.max(error).item()) <= (2e-2 if dtype == mx.bfloat16 else 2e-3)
 

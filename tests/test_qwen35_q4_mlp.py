@@ -481,6 +481,49 @@ def test_qwen35_q4_prefill_linear_patch_offers_packed_projections(monkeypatch):
     assert seen == [32, 64]
 
 
+def test_qwen4_m1_max_q8_prefill_floor_is_local_to_fp16_projections(monkeypatch):
+    fast = _require_qmm_kernels([8])
+    import mlx_vlm.models.qwen3_5.language as qwen35_lang
+
+    import omlx.patches.qwen35_q4_mlp as q4patch
+
+    class Attention(nn.Module):
+        __module__ = "mlx_vlm.models.qwen4_exp.language"
+
+    def projection(dtype):
+        linear = nn.QuantizedLinear(256, 128, bias=False, group_size=64, bits=8)
+        linear.set_dtype(dtype)
+        return linear
+
+    monkeypatch.setattr(q4patch, "get_mlx_device_name", lambda: "Apple M1 Max")
+    monkeypatch.setattr(q4patch, "_PREFILL_LINEAR_BACKEND", None)
+    calls = []
+    original = fast.affine_q8_qmm_t
+
+    def spy(x, *args):
+        calls.append(x.shape[-2])
+        return original(x, *args)
+
+    monkeypatch.setattr(fast, "affine_q8_qmm_t", spy)
+    module = Attention()
+    module.q_proj = projection(mx.float16)
+    module.k_proj = projection(mx.bfloat16)
+    other = qwen35_lang.Qwen3_5Attention.__new__(qwen35_lang.Qwen3_5Attention)
+    nn.Module.__init__(other)
+    other.q_proj = projection(mx.float16)
+    assert q4patch.apply_qwen35_q4_prefill_linear_patch(module)
+    assert q4patch.apply_qwen35_q4_prefill_linear_patch(other)
+
+    x = mx.ones((1, 8191, 256), mx.float16)
+    module.q_proj(x[:, :1])
+    module.q_proj(x[:, :-1])
+    module.k_proj(x.astype(mx.bfloat16))
+    other.q_proj(x)
+    assert calls == []
+    mx.eval(module.q_proj(x))
+    assert calls == [8191]
+
+
 def test_qwen35_q8_backend_offered_below_a16_floor(monkeypatch):
     fast = _require_qmm_kernels([8])
     import mlx_vlm.models.qwen3_5.language as qwen35_lang

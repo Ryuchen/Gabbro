@@ -76,7 +76,11 @@ qwen4_qsa_sparse_gqa_attention(
     uint3 tid [[threadgroup_position_in_grid]]) { // clang-format on
 
   constexpr short kFragSize = 8;
-  constexpr short LD = DC + 16 / sizeof(T);
+  constexpr short padQ = 16 / sizeof(T);
+  constexpr short padKV = 16 / sizeof(T);
+
+  constexpr short LDQ = DC + padQ;
+  constexpr short LD = DC + padKV;
 
   constexpr int kNWarps = WM;
   constexpr int TQ = H_PAD / (kNWarps * kFragSize);
@@ -98,7 +102,7 @@ qwen4_qsa_sparse_gqa_attention(
   const int kv_head = int(tid.y);
   const int b = int(tid.z);
 
-  threadgroup T Qs[H_PAD * LD];
+  threadgroup T Qs[H_PAD * LDQ];
   threadgroup T KVs[BK * LD];
   threadgroup int selected[BK];
 
@@ -114,7 +118,7 @@ qwen4_qsa_sparse_gqa_attention(
   const short sm = simd_coord.y;
   const short sn = simd_coord.x;
   const short tm = kFragSize * TQ * simd_group_id;
-  const short Qs_offset = (tm + sm) * LD + sn;
+  const short Qs_offset = (tm + sm) * LDQ + sn;
   // Stage K and V in the same row-major layout. MMA reads K transposed.
   const short Ks_offset = sn * LD + sm;
   const short Vs_offset = sm * LD + sn;
@@ -151,8 +155,7 @@ qwen4_qsa_sparse_gqa_attention(
   const int n_tiles = block_tiles + ((q_abs + 1) % kCompressRatio != 0);
 
   for (int ktile = 0; ktile < n_tiles; ++ktile) {
-    const int topk_off =
-        ktile < block_tiles ? ktile * BK : params->topk * kCompressRatio;
+    const int topk_off = ktile < block_tiles ? ktile * BK : params->topk * kCompressRatio;
     for (int k = lane; k < BK; k += tgp_size) {
       const int slot = topk_off + k;
       int k_pos = -1;
@@ -191,7 +194,7 @@ qwen4_qsa_sparse_gqa_attention(
                                           dbase) +
                    d8);
         }
-        *((threadgroup uint4 *)(Qs + h * LD) + d8) = word;
+        *((threadgroup uint4 *)(Qs + h * LDQ) + d8) = word;
       }
       for (int elem = lane; elem < BK * (DC / 8); elem += tgp_size) {
         const int k = elem / (DC / 8);
@@ -210,7 +213,7 @@ qwen4_qsa_sparse_gqa_attention(
       STEEL_PRAGMA_UNROLL
       for (short dd = 0; dd < TDC; ++dd) {
         simdgroup_barrier(mem_flags::mem_none);
-        Qtile.template load<T, 1, 1, LD, 1>(&Qs[Qs_offset + dd * kFragSize]);
+        Qtile.template load<T, 1, 1, LDQ, 1>(&Qs[Qs_offset + dd * kFragSize]);
         Ktile.template load<T, 1, 1, 1, LD>(
             &KVs[Ks_offset + dd * kFragSize]);
         simdgroup_barrier(mem_flags::mem_none);

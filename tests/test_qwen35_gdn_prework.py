@@ -21,7 +21,7 @@ from mlx_vlm.models.qwen3_5.speculative_verifier import Qwen3_5BatchInvariantFor
 from mlx_vlm.speculative.cache_state import start_speculative_cache
 from mlx_vlm.speculative.ops import linear as linear_ops
 
-from omlx.patches import live_rows, qwen35_verify_qmm
+from omlx.patches import live_rows, qwen35_q4_mlp, qwen35_verify_qmm
 from omlx.patches import qwen35_gdn_prework as prework_mod
 from omlx.patches.qwen35_gdn_verify_fused import replay_state
 from omlx.utils.hardware import get_apple_gpu_generation
@@ -463,8 +463,9 @@ def test_qwen4_decode_step_kernel_equals_its_three_launches(dtype):
 @pytest.mark.skipif(not mx.metal.is_available(), reason="requires Metal")
 @pytest.mark.parametrize("dtype", [mx.bfloat16, mx.float16])
 @pytest.mark.parametrize("hidden, value_heads", [(2560, HV), (2048, 32)])
+@pytest.mark.parametrize("projected", [False, True])
 def test_qwen4_prefill_route_is_bit_exact_across_chunks(
-    monkeypatch, dtype, hidden, value_heads
+    monkeypatch, dtype, hidden, value_heads, projected
 ):
     from mlx.utils import tree_map
     from mlx_vlm.models.cache import ArraysCache
@@ -501,6 +502,24 @@ def test_qwen4_prefill_route_is_bit_exact_across_chunks(
     chunks = [
         (mx.random.normal((1, rows, hidden)) * 0.5).astype(dtype) for rows in (80, 67)
     ]
+
+    if projected:
+
+        def project(layer, x, target_verify):
+            qkv = layer.in_proj_qkv(x)
+            z = layer.in_proj_z(x) * 0.5
+            b, a = layer._project_gates(x)
+            # The hybrid projection returns slices of one combined buffer.
+            joined = mx.concatenate([z, qkv, b, a], axis=-1)
+            z_end = z.shape[-1]
+            qkv_end = z_end + qkv.shape[-1]
+            z, qkv, b, a = mx.split(
+                joined, [z_end, qkv_end, qkv_end + b.shape[-1]], axis=-1
+            )
+            return qkv, z, b, a
+
+        monkeypatch.setattr(qwen35_q4_mlp, "_LM_GDN_PREFILL_BACKEND", project)
+        qwen35_q4_mlp.apply_qwen35_vlm_gdn_projection_hook()
 
     def run(fused):
         monkeypatch.setattr(prework_mod, "_QWEN4_PREFILL_ENABLED", fused)
@@ -1044,10 +1063,16 @@ def test_batched_verify_preserves_output_and_all_rollback_states(
 
 
 @pytest.mark.skipif(get_apple_gpu_generation() != 13, reason="requires M1 Metal")
-def test_m1_fp16_replay_decay_matches_mlx_softplus():
-    # These inputs distinguish log1p and exp rounding, respectively. Zero
-    # keys and values leave just the decay of the initial unit state.
-    a = mx.array([0.0019216537475585938, -2.615234375], dtype=mx.float16)
+@pytest.mark.parametrize(
+    "dtype,values",
+    [
+        (mx.float16, [0.0019216537475585938, -2.615234375]),
+        (mx.bfloat16, [-0.224609375, -15.5625]),
+    ],
+)
+def test_m1_replay_decay_matches_mlx_softplus(dtype, values):
+    # Zero keys and values isolate the decay at exp and log1p rounding boundaries.
+    a = mx.array(values, dtype=dtype)
     layer = SimpleNamespace(
         num_k_heads=1,
         num_v_heads=1,

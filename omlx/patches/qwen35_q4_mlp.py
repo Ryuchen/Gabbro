@@ -20,7 +20,9 @@ import mlx.nn as nn
 from mlx_lm.models.activations import swiglu
 
 from omlx.custom_kernels.nax import is_nax_available
+from omlx.utils.hardware import get_mlx_device_name
 
+from . import qwen35_gdn_prework
 from .mlx_vlm_muse_glimmer_compat import is_applied as muse_glimmer_compat_applied
 from .qwen35_packed_linear import PackedLinear
 
@@ -396,6 +398,8 @@ def apply_qwen35_vlm_gdn_projection_hook():
         )
         if projections is None:
             return original(self, inputs, mask=mask, cache=cache)
+        if qwen35_gdn_prework._qwen4_prefill_eligible(self, inputs, mask, cache):
+            return qwen35_gdn_prework._qwen4_prefill(self, inputs, cache, projections)
         B, S, _ = inputs.shape
         mixed_qkv, z, b, a = projections
         z = z.reshape(B, S, -1, self.head_v_dim)
@@ -504,6 +508,7 @@ def apply_qwen35_q4_prefill_linear_patch(model) -> bool:
     _VLMQuantizedPrefillLinear._route_min_tokens = _MIN_TOKENS
     _VLMQuantizedPrefillLinear._route_q8_min_tokens = _Q8_MIN_TOKENS
     _VLMQuantizedPrefillLinear._route_variant = _QMM_VARIANT
+    m1_max = get_mlx_device_name() == "Apple M1 Max"
     installed = False
     projection_names = {
         "q_proj",
@@ -529,6 +534,15 @@ def apply_qwen35_q4_prefill_linear_patch(model) -> bool:
             linear = getattr(module, name, None)
             if type(linear) is nn.QuantizedLinear:
                 linear.__class__ = _VLMQuantizedPrefillLinear
+                if (
+                    m1_max
+                    and linear.bits == 8
+                    and linear.group_size == 64
+                    and linear.scales.dtype == mx.float16
+                    and type(module).__module__.startswith("mlx_vlm.models.qwen4_exp.")
+                ):
+                    # The final prompt token runs separately from the 8K prefill.
+                    linear._route_q8_min_tokens = 8192 - 1
                 installed = True
             elif type(linear) is PackedLinear:
                 linear.__class__ = _VLMPackedPrefillLinear
