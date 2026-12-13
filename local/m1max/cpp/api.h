@@ -659,9 +659,18 @@ struct Service {
         auto calls=calls_from(text.output,tools,id);
         if(required && calls.empty() && stats.stopped) throw invalid_argument("Model did not produce a valid tool call");
         if(!calls.empty()) finish="\"tool_calls\"";
+        const int uncached=max(0,int(ids.size())-stats.cached);
+        const double decode_seconds=max(0.,stats.total-stats.ttft);
+        // Keep the native inter-token metric. The official WebUI reads the
+        // full completion count and timing fields from usage on the last chunk.
+        double rate=stats.generated>1 && decode_seconds>0?(stats.generated-1)/decode_seconds:0;
         string usage="\"usage\":{\"prompt_tokens\":"+to_string(ids.size())+",\"completion_tokens\":"+
-            to_string(stats.generated)+",\"total_tokens\":"+to_string(ids.size()+stats.generated)+"}";
-        double rate=stats.generated>1?(stats.generated-1)/(stats.total-stats.ttft):0;
+            to_string(stats.generated)+",\"total_tokens\":"+to_string(ids.size()+stats.generated)+
+            ",\"prompt_tokens_details\":{\"cached_tokens\":"+to_string(stats.cached)+"}"+
+            ",\"time_to_first_token\":"+to_string(stats.ttft)+",\"prompt_eval_duration\":"+to_string(stats.ttft)+
+            ",\"generation_duration\":"+to_string(decode_seconds)+
+            ",\"prompt_tokens_per_second\":"+(stats.ttft>0?to_string(uncached/stats.ttft):"null")+
+            ",\"generation_tokens_per_second\":"+(decode_seconds>0?to_string(stats.generated/decode_seconds):"null")+"}";
         string metrics="\"metrics\":{\"ttft_s\":"+to_string(stats.ttft)+",\"elapsed_s\":"+to_string(stats.total)+
             ","+engine.usage().fields(before_ane)+
             ",\"cached_tokens\":"+to_string(stats.cached)+

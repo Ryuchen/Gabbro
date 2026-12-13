@@ -142,7 +142,16 @@ async function run(temp) {
         assert.equal((await request(prefix+'results')).status,'cancelled')
         console.log('PASS 13 dataset readers, progress and context cancellation')
 
-        await request('/v1/chat/completions',{messages:[{role:'user',content:'Hello'}],max_tokens:5})
+        const prompt={messages:[{role:'user',content:'Hello'}],max_tokens:5}
+        const reply=await request('/v1/chat/completions',prompt)
+        assert.ok(reply.usage.prompt_tokens_per_second>0)
+        assert.ok(reply.usage.time_to_first_token>0)
+        assert.ok(reply.usage.generation_tokens_per_second>0)
+        const repeat=await request('/v1/chat/completions',prompt)
+        const usage2=repeat.usage
+        assert.equal(usage2.prompt_tokens_details.cached_tokens,repeat.metrics.cached_tokens)
+        const computed=usage2.prompt_tokens-usage2.prompt_tokens_details.cached_tokens
+        assert.ok(Math.abs(computed-usage2.prompt_tokens_per_second*usage2.prompt_eval_duration)<0.1)
         const usage=(await request('usage?range=7d')).totals
         const count=(await request('stats')).total_requests
         assert.ok(count>0)

@@ -40,6 +40,9 @@ JSON
 printf '%s' "$stream" | check '你好'
 printf '%s' "$stream" | check '世界'
 printf '%s' "$stream" | check '"usage"'
+printf '%s' "$stream" | check '"prompt_tokens_per_second":'
+printf '%s' "$stream" | check '"generation_tokens_per_second":'
+printf '%s' "$stream" | check '"time_to_first_token":'
 printf '%s' "$stream" | check 'data: [DONE]'
 echo "PASS UTF-8 SSE and usage"
 
