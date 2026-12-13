@@ -1,3 +1,5 @@
+> 以下は上流の Python 版の説明です。M1 Max 向け C++ 版の導入手順と対応範囲は [プロジェクト概要](README.md) と [実測結果](README.zh.md) をご覧ください。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/icon-rounded-dark.svg" width="140">

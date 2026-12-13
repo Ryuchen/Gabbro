@@ -1,3 +1,5 @@
+> Ce guide décrit la version Python du projet amont. Pour le serveur C++ sur M1 Max, consultez la [présentation du fork](README.md) et les [résultats des mesures](README.zh.md).
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/icon-rounded-dark.svg" width="140">
