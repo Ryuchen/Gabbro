@@ -52,13 +52,18 @@ struct Readout {
         size_t count=multiple?length(input):1;
         if(count>64) throw invalid_argument("Too many inputs");
         string items;
-        for(size_t i=0;i<count;i++){
-            A v=mx::contiguous(representation(multiple?element(input,i):input));
-            mx::eval(v);
-            auto vec=own(json_object_new_array());
-            for(int j=0;j<engine.weights.width;j++) json_object_array_add(vec.get(),json_object_new_double(v.data<float>()[j]));
-            if(i) items+=",";
-            items+="{\"object\":\"embedding\",\"index\":"+to_string(i)+",\"embedding\":"+dump(vec.get())+"}";
+        for(size_t start=0;start<count;start+=server_options.embeddings){
+            vector<A> batch;
+            for(size_t i=start;i<min(count,start+server_options.embeddings);i++)
+                batch.push_back(mx::contiguous(representation(multiple?element(input,i):input)));
+            mx::eval(batch);
+            for(size_t i=start;i<start+batch.size();i++){
+                auto& v=batch[i-start];
+                auto vec=own(json_object_new_array());
+                for(int j=0;j<engine.weights.width;j++)json_object_array_add(vec.get(),json_object_new_double(v.data<float>()[j]));
+                if(i)items+=",";
+                items+="{\"object\":\"embedding\",\"index\":"+to_string(i)+",\"embedding\":"+dump(vec.get())+"}";
+            }
         }
         client.respond("{\"object\":\"list\",\"model\":"+json_quote(model)+",\"data\":["+items+
             "],\"pooling\":\"normalized_last_hidden_state\",\"usage\":{\"prompt_tokens\":"+to_string(used)+

@@ -1,4 +1,5 @@
 #pragma once
+#include "cli/runtime.h"
 #include <json-c/json.h>
 #include <mlx/mlx.h>
 #include <algorithm>

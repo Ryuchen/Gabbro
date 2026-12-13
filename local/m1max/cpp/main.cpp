@@ -1,14 +1,49 @@
 #include "api.h"
+#include "cli/serve.h"
+#include "cli/lifecycle.h"
+#include "cli/smoke.h"
+#include "cli/launch.h"
 
 int main(int argc,char** argv){
     try{
+        umask(0077);
         string model,speech,desktop_home;
         bool lazy=false;
         AneMode mode=AneMode::prompt;
         Integrations links;
         int port=18092;
         Sampling options; map<string,string> extra;
-        for(int i=1;i<argc;i++){
+        cli::Listeners listeners;
+        bool legacy=argc>1&&string_view(argv[1])=="--model";
+        if(!legacy){
+            signal(SIGPIPE,SIG_IGN);
+            if(argc==2&&string(argv[1])=="--internal-worker")return cli::worker();
+            if(argc==5&&string(argv[1])=="--internal-rank")return cli::rank_main(string(argv[2])=="pipeline_result",cli::number(argv[3]),argv[4]);
+            cli::Arguments a;
+            a.parse(argc,argv);
+            if(a.help||a.cmd.empty()){a.usage();return a.help?0:1;}
+            if(a.cmd=="version"){cout<<native_version<<"\n";return 0;}
+            if(a.cmd=="cluster"){
+                if(a.action=="plan"){
+                    try{return cli::plan(a);}
+                    catch(const exception& e){cerr<<"Cluster planning failed: "<<e.what()<<"\n";return 2;}
+                }
+                if(a.action=="status")return cli::cluster_status(a);
+                return cli::smoke(a);
+            }
+            if(a.cmd=="diagnose")return cli::diagnose();
+            if(a.cmd=="start"||a.cmd=="stop"||a.cmd=="restart")return cli::lifecycle(a);
+            if(a.cmd=="launch"){
+                try{return cli::launch(a);}
+                catch(const exception& e){cout<<e.what()<<"\n";return 1;}
+            }
+            lazy=true;
+            auto resources=cli::self().parent_path();
+            speech=(resources/"models"/"ggml-tiny.bin").string();
+            try{listeners.configure(a,links,port,extra);}
+            catch(const exception& e){cout<<"Configuration error: "<<e.what()<<"\n";return 1;}
+            if(cli::brew_install()||!cli::app_root().empty())desktop_home=cli::home().string();
+        }else for(int i=1;i<argc;i++){
             string key=argv[i];
             if(key=="--version"){cout<<"oMLX Native "<<native_version<<"\n";return 0;}
             if(key=="--lazy"){lazy=true;continue;}
@@ -66,17 +101,18 @@ int main(int argc,char** argv){
             else if(key=="--chunk" && n>=32 && n<=1024) options.chunk=n;
             else throw invalid_argument("Invalid option or value "+key);
         }
-        if(model.empty()) throw invalid_argument("Expected --model DIR");
-        auto listener=listen_local(port);
+        if(legacy&&model.empty()) throw invalid_argument("Expected --model DIR");
+        if(legacy)listeners.sockets.emplace_back(listen_local(port),nullptr);
         if(links.search==port) throw invalid_argument("Search port conflicts with server");
         for(auto& [name,server]:links.tools) if(server.port==port) throw invalid_argument("MCP port conflicts with server");
         for(auto& [name,worker]:links.peers) if(worker==port) throw invalid_argument("Peer port conflicts with server");
-        Service service(model,options,extra,mode,lazy,links,filesystem::canonical(argv[0]).parent_path(),port);
+        Service service(model,options,extra,mode,lazy,links,cli::self().parent_path(),port);
         service.maintenance.args=argv;
         service.desktop.home=desktop_home;
         service.speech.path=speech;
-        cerr<<"C++/MLX ready at http://127.0.0.1:"<<port<<"/v1\n";
-        thread acceptor([&]{service.activity.inbox.read(listener);});
+        if(!legacy)cout<<"Server ready on port "<<port<<endl;
+        if(legacy)cerr<<"C++/MLX ready at http://127.0.0.1:"<<port<<"/v1\n";
+        for(auto [fd,ctx]:listeners.sockets)thread([&,fd,ctx]{service.activity.inbox.read(fd,ctx);}).detach();
         while(true){
             auto connection=service.activity.inbox.next(false,service.state.expiry(service.models));
             if(!connection){service.models.unload();continue;}
@@ -84,7 +120,14 @@ int main(int argc,char** argv){
             auto& client=*connection;
             service.activity.incoming=connection;
             try{
-                try{service.serve(client);}
+                try{
+                    if(server_options.log=="trace"||server_options.log=="debug"){
+                        auto line=client.method+" "+client.path+"\n";
+                        cerr<<line;
+                        if(server_options.file_logging)ofstream(server_options.log_file,ios::app)<<line;
+                    }
+                    service.serve(client);
+                }
                 catch(const Cancelled&){
                     if(client.started){client.event("{\"error\":{\"message\":\"Request aborted\"}}");client.event("[DONE]");}
                     else client.error("Request aborted","409 Conflict");
@@ -96,5 +139,5 @@ int main(int argc,char** argv){
             service.activity.incoming.reset();
             service.activity.current.reset();
         }
-    }catch(const exception& e){cerr<<e.what()<<endl;return 1;}
+    }catch(const cli::Usage& e){cerr<<"omlx: error: "<<e.what()<<endl;return 2;}catch(const exception& e){cerr<<e.what()<<endl;return 1;}
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "protocols.h"
+#include "cli/child.h"
 #include <curl/curl.h>
 #include <map>
 #include <set>
@@ -26,7 +27,7 @@ struct Remote {
         }
         return n*count;
     }
-    Remote(const string& url,const string& data="",const string& session_id=""){
+    Remote(const string& url,const string& data="",const string& session_id="",const vector<string>& extra={}){
         unique_ptr<CURL,decltype(&curl_easy_cleanup)> handle(curl_easy_init(),curl_easy_cleanup);
         auto h=handle.get();
         if(!h) throw runtime_error("HTTP initialization failed");
@@ -40,6 +41,10 @@ struct Remote {
         curl_easy_setopt(h,CURLOPT_HEADERFUNCTION,header);
         curl_easy_setopt(h,CURLOPT_HEADERDATA,this);
         auto headers=curl_slist_append(nullptr,"Accept: application/json, text/event-stream");
+        for(auto& line:extra){
+            if(line.find_first_of("\r\n")!=string::npos){curl_slist_free_all(headers);throw invalid_argument("Invalid header");}
+            headers=curl_slist_append(headers,line.c_str());
+        }
         if(!data.empty()){
             headers=curl_slist_append(headers,"Content-Type: application/json");
             headers=curl_slist_append(headers,"MCP-Protocol-Version: 2025-03-26");
@@ -59,14 +64,30 @@ inline string loopback(int port){return "http://127.0.0.1:"+to_string(port);}
 
 struct MCP {
     int port=0,serial=0;
-    string session;
+    string session,url;
+    vector<string> headers,command;
+    map<string,string> environment;
+    shared_ptr<cli::Child> process;
+    string exchange(const string& data,bool notify=false){
+        if(command.empty()){
+            Remote result(url.empty()?loopback(port)+"/mcp":url,data,session,headers);
+            if(!result.session.empty())session=result.session;
+            return result.body;
+        }
+        if(!process)process=make_shared<cli::Child>(command,environment);
+        process->command(data+"\n");
+        if(notify)return "";
+        for(int i=0;i<32;i++){
+            auto msg=process->receive("",20);
+            if(num(msg.get(),"id")==serial)return dump(msg.get());
+        }
+        throw runtime_error("Missing MCP response");
+    }
     bool initialized=false;
     Json rpc(string method,string params){
         string id=to_string(++serial);
         string data="{\"jsonrpc\":\"2.0\",\"id\":"+id+",\"method\":"+json_quote(method)+",\"params\":"+params+"}";
-        Remote result(loopback(port)+"/mcp",data,session);
-        if(!result.session.empty()) session=result.session;
-        auto& body=result.body;
+        auto body=exchange(data);
         if(!body.empty() && body[0]!='{'){
             istringstream stream(body);
             string line;
@@ -83,7 +104,7 @@ struct MCP {
         if(initialized) return;
         session.clear();
         rpc("initialize",R"({"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"omlx-native","version":"1"}})");
-        Remote ack(loopback(port)+"/mcp",R"({"jsonrpc":"2.0","method":"notifications/initialized"})",session);
+        exchange(R"({"jsonrpc":"2.0","method":"notifications/initialized"})",true);
         initialized=true;
     }
 };
@@ -101,7 +122,7 @@ struct Integrations {
             auto list=server.rpc("tools/list","{}");
             auto entries=get(list.get(),"tools");
             if(servers){
-                add_json(items.get(),"{\"name\":"+json_quote(name)+",\"transport\":\"http\",\"state\":\"connected\",\"tools_count\":"+to_string(length(entries))+"}");
+                add_json(items.get(),"{\"name\":"+json_quote(name)+",\"transport\":"+json_quote(server.command.empty()?"http":"stdio")+",\"state\":\"connected\",\"tools_count\":"+to_string(length(entries))+"}");
                 continue;
             }
             for(size_t i=0;i<length(entries);i++){

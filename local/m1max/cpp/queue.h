@@ -22,7 +22,7 @@ struct Inbox {
             (c.path.starts_with("/admin/api/models/") && c.path.ends_with("/abort")) ||
             (c.path.starts_with("/admin/api/bench/") && (c.method=="GET" || c.path.ends_with("/cancel")));
     }
-    void read(int listener){
+    void read(int listener,SSL_CTX* ctx=nullptr){
         // Browsers preconnect sockets before sending requests. Wait for data
         // before selecting a socket for the blocking HTTP parser.
         vector<pollfd> pending{{listener,POLLIN,0}};
@@ -42,11 +42,11 @@ struct Inbox {
             auto c=make_shared<Http>(ready->fd);
             pending.erase(ready);
             try{
-                try{c->read_request();}
+                try{c->secure(ctx);c->read_request();}
                 catch(const invalid_argument& ex){c->error(ex.what(),"400 Bad Request");continue;}
                 unique_lock guard(lock);
                 auto& queue=priority(*c)?control:work;
-                if(queue.size()>=32 || queued_bytes+c->body.size()>64*1024*1024){
+                if(queue.size()>=(priority(*c)?32:server_options.requests) || queued_bytes+c->body.size()>max<size_t>(server_options.body,64*1024*1024)){
                     guard.unlock();
                     c->error("Server queue full","503 Service Unavailable");continue;
                 }

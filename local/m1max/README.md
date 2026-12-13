@@ -1,10 +1,35 @@
-# oMLX Native 0.8.7 · M1 Max 本地 C++ 推理服务
+# oMLX Native 0.8.7r2 · M1 Max 本地 C++ 推理服务
 
 这是 Ryuchen/omlx 的独立分支版本。预编译程序面向 Apple Silicon，最低部署版本为 macOS 27.2。已在 macOS 27.2.1 上验证。
 
 当前服务面向本机 Mac Studio 的 Apple M1 Max、10 核 CPU、24 核 GPU 和 64 GiB 统一内存。已实测 Qwen4-35B-A3B-oQ3e-mtp 和 Qwen3-0.6B-4bit。每次处理一个请求，单进程只保留一个活跃模型。启动、分词、视觉编码、预填充、解码和接口处理都不调用 Python。
 
-## 启动与检查
+## 官方命令行接口
+
+在仓库根目录使用 `./local/m1max/omlx`。这个入口只设置项目路径，参数解析、服务、诊断、启动器和集群检查由 `.dev/cpp/server` 运行。命令和参数以 [上游 5872dbca 的 CLI](https://github.com/jundot/omlx/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/omlx/cli.py) 为基准，版本号使用本分支的 0.8.7r2。仓库构建不会替换 Homebrew 安装。
+
+```sh
+./local/m1max/omlx --help
+./local/m1max/omlx serve --help
+./local/m1max/omlx launch list
+./local/m1max/omlx diagnose menubar
+./local/m1max/omlx cluster status --json
+./local/m1max/omlx cluster worker-smoke --json
+./local/m1max/omlx cluster collective-smoke --json
+./local/m1max/omlx cluster pipeline-smoke --json
+./local/m1max/omlx cluster plan --model-size 300GiB --layers 80 --node studio=256GiB --node mobile=128GiB --json
+```
+
+- `serve` 默认监听本机 8000 端口。项目入口默认使用 `.dev/cpp/home/.omlx`，可用 `--base-path` 或 `OMLX_BASE_PATH` 覆盖。未配置模型目录时，项目入口会读取 `.dev/cpp/default-model` 和 `.dev/cpp/models`。用 `--model-dir` 指定包含模型子目录的父目录，多个目录用逗号分隔。启动按需加载模型。
+- 参数优先于环境变量，环境变量优先于 settings.json。显式的非敏感 CLI 设置会写入该文件。API 密钥和 headless 开关仅在当前进程生效。非回环地址需要启用密钥验证。启用 TLS 后，HTTP 仅绑定 127.0.0.1，HTTPS 使用配置的地址。建议将测试和常用配置分到不同的 `--base-path`。
+- `start`、`stop`、`restart` 根据可执行文件的安装来源调用应用控制套接字或 Homebrew。和上游源码运行方式一样，在普通仓库构建中请用 `serve` 前台运行。仓库中的生命周期命令不会控制另一套系统安装。
+- `launch list` 只检查工具。执行 `launch TOOL` 会启动对应客户端，某些客户端会在其配置目录中写入服务地址、模型和访问密钥。不要把未信任的文件传给 `--mcp-config`，配置中的 stdio 命令会按需运行。
+- 原生引擎仍然串行执行生成任务，`--max-concurrent-requests` 控制等待队列。内存保护使用各档预留量和自定义上限。SSD 保存整个前缀检查点，缓存目录下的 native-v1 与上游分页缓存分开。集群诊断使用原生 MLX，Python 相关运行时字段为空。集群规划提供内存估算，无法据此确认某种模型可跨机器运行。
+- 外部工具的首次安装、登录、权限和交互仍由客户端负责。原生 OpenClaw 集成设置工具配置档，保留用户已有的执行审批策略。MCP 支持 stdio 和 HTTP 请求响应，未覆盖旧版独立 SSE 传输。原生 CLI 并不扩展模型架构支持范围。
+
+重新构建可运行 `local/m1max/build`。除原有 SDK 外，构建需要 OpenSSL 3 和 yaml-cpp 0.8，可以通过 `OPENSSL_ROOT`、`YAML_CPP_ROOT` 指向本地前缀。构建脚本只在项目内放置所需文件。运行 `node local/m1max/check-cli.cjs` 验证命令、临时服务和客户端替身。测试使用独立 HOME，存在 `.dev/cpp/models/Qwen3-0.6B-4bit` 时还会验证推理、批量嵌入和跨进程缓存。
+
+## 原生专用入口与检查
 
 在仓库根目录或独立包的 Qwen4-Native 目录运行以下命令。默认模型目录为 .dev/cpp/models/Qwen4-35B-A3B-oQ3e-mtp。可以传入 --model 指定外部目录，也可以将绝对路径写入 .dev/cpp/default-model 的第一行。启动时只读已有权重，不会执行模型附带的代码。独立包不含语言模型权重。如果默认目录不存在，使用 local/m1max/serve --lazy 打开控制台，然后下载或注册兼容模型。
 

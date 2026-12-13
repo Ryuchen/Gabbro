@@ -31,7 +31,7 @@ struct Uploads {
     static string identity(const string& token){
         if(token.empty()) throw invalid_argument("Save a Hugging Face write token first");
         try{
-            auto who=Transfer::meta("https://huggingface.co/api/whoami-v2",token);
+            auto who=Transfer::meta(server_options.hf+"/api/whoami-v2",token);
             if(text_field(get(get(who.get(),"auth"),"accessToken"),"role")=="read")
                 throw invalid_argument("The token is read-only");
             auto orgs=own(json_object_new_array());
@@ -63,13 +63,13 @@ struct Uploads {
                 ",\"total_size\":"+to_string(total)+",\"total_size_formatted\":"+json_quote(size_label(total))+
                 ",\"progress\":"+to_string(status=="completed"?100.:min(99.,100.*done/max<uint64_t>(1,total)))+
                 ",\"created_at\":"+to_string(created)+",\"started_at\":"+to_string(created)+",\"completed_at\":"+to_string(finished)+
-                ",\"repo_url\":"+json_quote("https://huggingface.co/"+repo)+"}";
+                ",\"repo_url\":"+json_quote(server_options.hf+"/"+repo)+"}";
         }
         void check() const {if(cancel) throw runtime_error("Cancelled");}
         string post(const string& path,const string& token,const string& body,const string& type="application/json"){
             check();
             Transfer t;t.cancelled=&cancel;t.post_type=type;
-            t.fetch("https://huggingface.co/"+path,token,body);
+            t.fetch(server_options.hf+"/"+path,token,body);
             return t.body;
         }
         string lfs(const fs::path& path,const string& token,uint64_t size){
@@ -110,7 +110,7 @@ struct Uploads {
                 transfer.fetch(target,"");
                 if(auto verify=get(actions,"verify")){
                     string href=text_field(verify,"href");
-                    string prefix="https://huggingface.co/";
+                    string prefix=server_options.hf+"/";
                     if(!href.starts_with(prefix)) throw runtime_error("Unknown LFS verification host");
                     post(href.substr(prefix.size()),token,"{"+blob+"}");
                 }
@@ -140,12 +140,12 @@ struct Uploads {
                 Transfer create;
                 create.cancelled=&cancel;create.post_type="application/json";
                 try{
-                    create.fetch("https://huggingface.co/api/repos/create",token,
+                    create.fetch(server_options.hf+"/api/repos/create",token,
                         "{\"type\":\"model\",\"name\":"+json_quote(repo.substr(slash+1))+
                         ",\"organization\":"+json_quote(repo.substr(0,slash))+",\"private\":"+(restricted?"true":"false")+"}");
                 }catch(const runtime_error&){
                     if(create.status!=409) throw;
-                    auto existing=Transfer::meta("https://huggingface.co/api/models/"+repo,token);
+                    auto existing=Transfer::meta(server_options.hf+"/api/models/"+repo,token);
                     if(restricted && !flag(existing.get(),"private")) throw runtime_error("Existing repository is public");
                 }
                 string body="{\"key\":\"header\",\"value\":{\"summary\":\"Upload MLX model\",\"description\":\"\"}}\n";

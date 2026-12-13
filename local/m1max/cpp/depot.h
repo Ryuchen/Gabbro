@@ -85,6 +85,7 @@ struct Transfer {
         curl_easy_setopt(h,CURLOPT_HTTPHEADER,headers.get());
         curl_easy_setopt(h,CURLOPT_FOLLOWLOCATION,!upload && payload.empty() && header=="Authorization: Bearer "?1L:0L);
         curl_easy_setopt(h,CURLOPT_MAXREDIRS,5L);
+        if(!server_options.ca.empty())curl_easy_setopt(h,CURLOPT_CAINFO,server_options.ca.c_str());
         curl_easy_setopt(h,CURLOPT_REDIR_PROTOCOLS_STR,"https");
         curl_easy_setopt(h,CURLOPT_FAILONERROR,1L);
         curl_easy_setopt(h,CURLOPT_NOSIGNAL,1L);
@@ -163,8 +164,8 @@ struct Depot {
     static Info info(const string& repo,const string& provider,const string& token){
         basename(repo);
         bool hf=provider=="hf";
-        auto meta=Transfer::meta(hf?"https://huggingface.co/api/models/"+repo+"?blobs=true":
-            "https://modelscope.cn/api/v1/models/"+repo+"/repo/files?Revision=master&Recursive=true",token);
+        auto meta=Transfer::meta(hf?server_options.hf+"/api/models/"+repo+"?blobs=true":
+            server_options.ms+"/api/v1/models/"+repo+"/repo/files?Revision=master&Recursive=true",token);
         auto files=hf?get(meta.get(),"siblings"):get(get(meta.get(),"Data"),"Files");
         Info result;
         result.revision=hf?str(get(meta.get(),"sha")):"master";
@@ -229,8 +230,8 @@ struct Depot {
                     Transfer download;
                     download.bytes=&t.bytes;
                     download.cancelled=&t.cancel;
-                    auto url=t.provider=="hf"?"https://huggingface.co/"+t.repo+"/resolve/"+data.revision+"/"+f.name:
-                        "https://modelscope.cn/models/"+t.repo+"/resolve/master/"+f.name;
+                    auto url=t.provider=="hf"?server_options.hf+"/"+t.repo+"/resolve/"+data.revision+"/"+f.name:
+                        server_options.ms+"/models/"+t.repo+"/resolve/master/"+f.name;
                     download.file(stage/f.name,url,token,f.size,f.sha);
                 }
                 ofstream origin(stage/".source");

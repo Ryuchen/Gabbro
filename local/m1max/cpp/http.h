@@ -7,6 +7,7 @@
 #include <curl/curl.h>
 #include <sys/socket.h>
 #include <signal.h>
+#include <openssl/ssl.h>
 
 inline string dump(J obj){return json_object_to_json_string_ext(obj,JSON_C_TO_STRING_PLAIN);}
 inline string json_quote(const string& s){return dump(own(json_object_new_string_len(s.data(),int(s.size()))).get());}
@@ -32,11 +33,30 @@ struct Http {
         setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
         setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
     }
-    ~Http(){close(fd);}
+    SSL* tls=nullptr;
+    ~Http(){if(tls)SSL_free(tls);close(fd);}
+    void secure(SSL_CTX* ctx){
+        if(!ctx)return;
+        tls=SSL_new(ctx);
+        if(!tls||SSL_set_fd(tls,fd)!=1||SSL_accept(tls)!=1)throw Disconnected{};
+    }
+    ssize_t receive(void* buf,size_t n,int flags=0){
+        if(!tls)return recv(fd,buf,n,flags);
+        if(flags&MSG_PEEK){
+            int saved=fcntl(fd,F_GETFL);
+            if(saved<0||fcntl(fd,F_SETFL,saved|O_NONBLOCK)<0)throw Disconnected{};
+            auto result=SSL_peek(tls,buf,int(n));
+            auto error=SSL_get_error(tls,result);
+            if(fcntl(fd,F_SETFL,saved)<0)throw Disconnected{};
+            if(error==SSL_ERROR_WANT_READ||error==SSL_ERROR_WANT_WRITE){errno=EAGAIN;return -1;}
+            return result;
+        }
+        return SSL_read(tls,buf,int(n));
+    }
     void send_all(const string& s){
         size_t pos=0;
         while(pos<s.size()){
-            auto n=send(fd,s.data()+pos,s.size()-pos,0);
+            auto n=tls?SSL_write(tls,s.data()+pos,int(min<size_t>(s.size()-pos,INT_MAX))):send(fd,s.data()+pos,s.size()-pos,0);
             if(n<0 && errno==EINTR) continue;
             if(n<=0) throw Disconnected{};
             pos+=n;
@@ -52,7 +72,7 @@ struct Http {
     void read_request(){
         auto read_more=[&](string& buffer){
             char chunk[8192];
-            auto n=recv(fd,chunk,sizeof(chunk),0);
+            auto n=receive(chunk,sizeof(chunk),0);
             if(n<=0) throw Disconnected{};
             buffer.append(chunk,n);
         };
@@ -115,11 +135,15 @@ struct Http {
                 if(!host.empty()) throw invalid_argument("Duplicate Host");
                 host=value;
             }
-            if(key=="host" && value.substr(0,value.find(':'))!="127.0.0.1" &&
-               value.substr(0,value.find(':'))!="localhost") throw invalid_argument("Local hosts only");
+            if(key=="host"&&!server_options.external){
+                auto name=value.substr(0,value.find(':'));
+                in_addr address{};
+                bool local=inet_pton(AF_INET,name.c_str(),&address)==1&&(ntohl(address.s_addr)>>24)==127;
+                if(name!="localhost"&&!local&&value!="[::1]"&&!value.starts_with("[::1]:"))throw invalid_argument("Local hosts only");
+            }
             if(key=="content-length"){
                 auto res=from_chars(value.data(),value.data()+value.size(),length);
-                if(seen || res.ec!=errc{} || res.ptr!=value.data()+value.size() || length>12582912)
+                if(seen || res.ec!=errc{} || res.ptr!=value.data()+value.size() || length>server_options.body || (path.starts_with("/v1/audio/") && length>server_options.audio))
                     throw invalid_argument("Invalid or oversized request");
                 seen=true;
             }
@@ -129,7 +153,7 @@ struct Http {
             socklen_t len=sizeof(local);
             if(getsockname(fd,(sockaddr*)&local,&len)) throw runtime_error("Socket address unavailable");
             auto port=to_string(ntohs(local.sin_port));
-            if((host!="127.0.0.1:"+port && host!="localhost:"+port) || origin!="http://"+host)
+            if(!host.ends_with(":"+port) || origin!=(tls?"https://":"http://")+host)
                 throw invalid_argument("Cross-origin requests are disabled");
         }
         while(body.size()<length) read_more(body);

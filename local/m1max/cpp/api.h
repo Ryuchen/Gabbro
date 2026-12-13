@@ -102,7 +102,7 @@ struct Service {
     Sampling defaults;
     int64_t serial=0,log_count=0;
     Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services,const fs::path& directory,int port)
-        :state(directory/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state),links(services),models(path,extra,mode,lazy),defaults(opts){
+        :state((server_options.official?server_options.state_root:directory)/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state),links(services),models(path,extra,mode,lazy),defaults(opts){
         accuracy.data=directory/"eval-data";
         activity.job_control=[this](Http& c){
             if(c.path=="/admin/api/stats" && c.method=="GET"){
@@ -113,7 +113,7 @@ struct Service {
             if(context_bench.route(c,activity,models,defaults)) return true;
             return converter.control(c);
         };
-        depot.root=directory/"models";
+        depot.root=server_options.dirs.empty()?directory/"models":fs::path(server_options.dirs.front());
         state.discover(models,depot);
         links.key=state.key();
         auto config=get(state.data.get(),"global");
@@ -127,7 +127,13 @@ struct Service {
         if(!lazy) models.load(state.primary(models));
     }
     void serve(Http& client){
-        if(console.route(client,state)) return;
+        if(server_options.headless&&!client.path.starts_with("/admin/api/")&&(client.path=="/"||client.path.starts_with("/admin")||client.path.starts_with("/chat")||client.path.starts_with("/static/"))){
+            client.error("Not Found","404 Not Found");return;
+        }
+        if(server_options.official&&client.method=="GET"&&client.path=="/health"){
+            client.respond("{\"status\":\"healthy\",\"version\":"+json_quote(native_version)+",\"default_model\":"+json_quote(state.primary(models))+"}");return;
+        }
+        if(!server_options.headless&&console.route(client,state)) return;
 #ifdef NATIVE_SPEECH
         bool transcription=client.path=="/v1/audio/transcriptions/realtime";
         if(client.method=="GET" && (transcription || client.path=="/v1/realtime" || client.path.starts_with("/v1/realtime?model="))){
@@ -227,12 +233,12 @@ struct Service {
                                               nullptr,get(doc.get(),"tools"));
             auto& cache=engine.prefix;
             bool mtp=!engine.weights.dense && integer(doc.get(),"mtp_depth",defaults.depth,0,3)>0;
-            size_t hot=cache.probe(tokens,mtp);
+            size_t hot=cache.probe(tokens,mtp),disk=cache.disk_probe(tokens,mtp);
             client.respond(head+",\"model_loaded\":true,\"total_tokens\":"+to_string(tokens.size())+
                 ",\"block_size\":1,\"total_blocks\":"+to_string(tokens.size())+
                 ",\"ram_snapshots\":"+to_string(cache.lru.size())+",\"ram_snapshot_bytes\":"+to_string(cache.bytes)+
-                ",\"blocks_ssd_hot\":0,\"blocks_ssd_disk\":0,\"ssd_hit_tokens\":0,\"ram_prefix_tokens\":"+to_string(hot)+
-                ",\"blocks_cold\":"+to_string(tokens.size()-hot)+",\"cold_tokens\":"+to_string(tokens.size()-hot)+"}");
+                ",\"blocks_ssd_hot\":"+to_string(hot)+",\"blocks_ssd_disk\":"+to_string(disk)+",\"ssd_hit_tokens\":"+to_string(disk)+",\"ram_prefix_tokens\":"+to_string(hot)+
+                ",\"blocks_cold\":"+to_string(tokens.size()-max(hot,disk))+",\"cold_tokens\":"+to_string(tokens.size()-max(hot,disk))+"}");
             return;
         }
         if(client.path=="/admin/api/usage" && client.method=="GET"){
@@ -623,7 +629,7 @@ struct Service {
         for(auto& s:text.stops) if(s.empty() || s.size()>256) throw invalid_argument("Invalid stop string");
         string id=(chat?"chatcmpl-":"cmpl-")+to_string(getpid())+"-"+to_string(++serial);
         activity.current=Activity::Active{model_id,id,ids.size()};
-        opts.poll=[&]{activity.pump();};
+
         string kind=chat?(stream?"chat.completion.chunk":"chat.completion"):"text_completion";
         string head="{\"id\":"+json_quote(id)+",\"object\":"+json_quote(kind)+",\"created\":"+
             to_string(time(nullptr))+",\"model\":"+json_quote(model_id)+",\"choices\":[";
@@ -637,7 +643,18 @@ struct Service {
             client.stream();
             if(chat) client.event(choice(R"({"role":"assistant","content":""})","null")+"}");
         }
+        auto heartbeat=Clock::now();
+        opts.poll=[&]{
+            activity.pump();
+            if(stream&&client.started&&server_options.keepalive!="off"&&seconds(heartbeat)>=15){
+                if(server_options.keepalive=="comment")client.send_all(": keep-alive\n\n");
+                else if(!wire.alternate())client.event(choice(chat?"{}":"\"\"","null")+"}");
+                else client.send_all(": keep-alive\n\n");
+                heartbeat=Clock::now();
+            }
+        };
         text.emit=[&](const string& piece){
+            heartbeat=Clock::now();
             if(wire.alternate()){if(!tools) wire.piece(piece);return;}
             if(stream && !tools) client.event(choice(chat?"{\"content\":"+json_quote(piece)+"}":json_quote(piece),"null")+"}");
         };
@@ -650,7 +667,7 @@ struct Service {
             text.pending+=tokenizer.tokens.at(token);
 
             return text.flush();
-        },media.spans.empty()?nullptr:&media,flag(req,"cache_prompt",true)?&engine.prefix:nullptr,engine.projection.get());
+        },media.spans.empty()?nullptr:&media,server_options.cache&&flag(req,"cache_prompt",true)?&engine.prefix:nullptr,engine.projection.get());
         models.requests++;
         models.generated+=stats.generated;
         history.count(base_id,ids.size(),stats);
