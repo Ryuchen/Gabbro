@@ -68,3 +68,38 @@ inline A gdn_output(const A& y,const A& z,const A& weight){
     return run({y,z,weight},{z.shape()},{mx::float16},{32,32,z.shape(0)},
                {32,16,1},{},nullopt,false,{})[0];
 }
+
+// One SIMD group per value channel. Materialize only the legal rollback
+// boundaries separately so a fully accepted window retains just the final state.
+inline vector<A> gdn_verify(const A& q,const A& k,const A& v,const A& decay,const A& beta,const A& state){
+    static auto run=mx::fast::metal_kernel("m1_verify_delta",
+        {"q","k","v","decay","beta","state"},{"y","final_state","boundaries"},R"metal(
+        uint head=thread_position_in_grid.z, channel=thread_position_in_grid.y;
+        uint lane=thread_position_in_threadgroup.x;
+        uint cell=(head*128+channel)*128+4*lane;
+        float h[4];
+        for(uint i=0;i<4;i++) h[i]=state[cell+i];
+        for(uint t=0;t<STEPS;t++){
+            uint base=(t*16+head/2)*128+lane*4;
+            uint gate=t*32+head, pos=gate*128+channel;
+            float dot=0.f;
+            for(uint i=0;i<4;i++){
+                h[i]*=float(decay[gate]);
+                dot+=h[i]*float(k[base+i]);
+            }
+            float correction=(float(v[pos])-simd_sum(dot))*float(beta[gate]);
+            float out=0.f;
+            for(uint i=0;i<4;i++){
+                h[i]+=float(k[base+i])*correction;
+                out+=h[i]*float(q[base+i]);
+                if(t+1==STEPS) final_state[cell+i]=h[i];
+                else boundaries[t*524288+cell+i]=h[i];
+            }
+            out=simd_sum(out);
+            if(lane==0) y[pos]=half(out);
+        }
+    )metal");
+    int n=q.shape(1);
+    return run({q,k,v,decay,beta,state},{v.shape(),state.shape(),{n-1,32,128,128}},
+        {mx::float16,mx::float32,mx::float32},{32,128,32},{32,4,1},{{"STEPS",n}},nullopt,false,{});
+}
