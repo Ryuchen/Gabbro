@@ -225,6 +225,26 @@ struct Weights {
             }
             formats.emplace(both,formats.at(gate));
         }
+        // A shared affine layout allows one projection without requantizing.
+        // Keep the original views for independently adapted LoRA branches.
+        for(int i=0;i<40;i++) for(string side:{"attn","mlp"}){
+            auto p=root+"layers."+to_string(i)+"."+side+"_hyper_connection.";
+            auto down=p+"input_mix_weight_down",inject=p+"block_inject_weight",both=p+"packed_hc";
+            if(!formats.contains(down) || !formats.contains(inject) || formats.at(down)!=formats.at(inject)) continue;
+            auto [group,bits]=formats.at(down);
+            if(group!=64 || (bits!=5 && bits!=6)) continue;
+            for(string suffix:{".weight",".scales",".biases"}){
+                auto& d=arrays.at(down+suffix);
+                auto& j=arrays.at(inject+suffix);
+                auto packed=mx::concatenate({d,j},0);
+                mx::eval(packed);
+                int split=d.shape(0);
+                d=rows(packed,0,split);
+                j=rows(packed,split,packed.shape(0));
+                arrays.emplace(both+suffix,packed);
+            }
+            formats.emplace(both,formats.at(down));
+        }
         auto read64=[&](string key,int n){
             auto& a=at(ple+key);
             if(a.dtype()!=mx::int64 || a.size()!=size_t(n)) throw runtime_error("Invalid PLE metadata");
