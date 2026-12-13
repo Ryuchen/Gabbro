@@ -112,7 +112,7 @@ struct Registry {
                     ",\"ane_relative_l2\":"+(current && current->projection?to_string(current->projection->relative_error):"null")+
                     ","+(current?current->usage():AneUsage{}).fields({})+
                     ",\"mlx_bytes\":"+to_string(mx::get_active_memory())+
-                    ",\"cached_tokens\":"+to_string(current?current->prefix.tokens.size():0)+"}");
+                    ",\"cached_tokens\":"+to_string(current?current->prefix.latest():0)+"}");
                 return true;
             }
             if(path=="/v1/models" || path=="/v1/models/status"){

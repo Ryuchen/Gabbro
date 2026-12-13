@@ -1,6 +1,6 @@
 #pragma once
 #include "proposals.h"
-#include "dense.h"
+#include "prefix.h"
 #include <random>
 #include <numeric>
 
@@ -55,33 +55,6 @@ struct Sampling {
         return finish(idx[discrete_distribution<int>(prob.begin(),prob.begin()+n)(rng)]);
     }
 };
-struct Prefix {
-    vector<int> tokens;
-    Cache layers[40],draft;
-    vector<Cache> dense;
-    optional<A> ple,hidden;
-    int prev=0,older=0,draft_offset=0;
-    bool speculative=false;
-    void save(const Session& s,const vector<int>& ids,const A& tail,bool mtp){
-        tokens=ids;
-        copy_n(s.layers,40,layers);
-        prev=s.prev;older=s.older;ple=s.ple_state;
-        draft=s.draft_cache;
-        draft_offset=s.draft_offset;
-        hidden=tail;
-        speculative=mtp;
-    }
-    bool restore(Session& s,const vector<int>& ids,bool mtp) const {
-        if(!hidden || mtp!=speculative || ids.size()<tokens.size() ||
-           !equal(tokens.begin(),tokens.end(),ids.begin())) return false;
-        copy_n(layers,40,s.layers);
-        s.prev=prev;s.older=older;s.ple_state=ple;
-        s.draft_cache=draft;
-        s.draft_offset=draft_offset;
-        s.offset=int(tokens.size());
-        return true;
-    }
-};
 struct Stats {
     int cached=0,hot_hits=0,overlaps=0;
 
@@ -100,19 +73,24 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         Stats stats;
         auto start=Clock::now();
         optional<A> tail;
-        if(prefix && prefix->hidden && prefix->tokens.size()<=prompt.size() &&
-           equal(prefix->tokens.begin(),prefix->tokens.end(),prompt.begin())){
-            stats.cached=dense.offset=int(prefix->tokens.size());
-            dense.layers=prefix->dense;
-            tail=prefix->hidden;
+        if(prefix){
+            if(auto hit=prefix->lookup(prompt,false)){
+                stats.cached=dense.offset=int(hit->tokens.size());
+                dense.layers=hit->layers;
+                tail=hit->hidden;
+            }
         }
         for(int i=dense.offset;i<int(prompt.size());i+=options.chunk){
             if(options.poll) options.poll();
             int end=min(i+options.chunk,int(prompt.size()));
             tail=dense.forward({prompt.begin()+i,prompt.begin()+end});
-        }
-        if(prefix){
-            prefix->tokens=prompt;prefix->hidden=tail;prefix->dense=dense.layers;
+            if(prefix && Prefix::checkpoint(end,int(prompt.size()),options.chunk)){
+                Prefix::Snapshot item;
+                item.tokens.assign(prompt.begin(),prompt.begin()+end);
+                item.hidden=tail;
+                item.layers=dense.layers;
+                prefix->store(std::move(item));
+            }
         }
         for(int i=0;i<options.limit;i++){
             if(options.poll) options.poll();
@@ -151,9 +129,9 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     int current=-1;
     optional<A> hidden;
     vector<int> next;
-    if(prefix && !vision && prefix->restore(s,prompt,depth>0)){
+    if(prefix && !vision) hidden=prefix->restore(s,prompt,depth>0);
+    if(hidden){
         stats.cached=s.offset;
-        hidden=prefix->hidden;
         if(size==s.offset){
             int n=hidden->shape(0);
             current=options.sample(s.predict(rows(*hidden,n-1,n),weights.root));
@@ -174,8 +152,8 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         int end=min(i+options.chunk,size),n=end-i;
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
         mx::eval(*hidden);
+        if(prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
         if(end==size){
-            if(prefix && !vision) prefix->save(s,prompt,*hidden,depth>0);
             current=options.sample(s.predict(rows(*hidden,n-1,n),weights.root));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
