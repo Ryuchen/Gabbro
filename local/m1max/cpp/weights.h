@@ -263,13 +263,13 @@ struct Weights {
         if(experts) return mx::gather_qmm(x,w,s,b,nullopt,experts,true,gs,bits);
         return mx::quantized_matmul(x,w,s,b,true,gs,bits);
     }
-    A routed(const string& p,const A& x,const A& idx) const {
+    A routed(const string& p,const A& x,const A& idx,const A& scores) const {
         int n=x.shape(0);
         bool ordered=n>=16;
         auto flat=mx::reshape(idx,{-1});
-        auto order=mx::argsort(flat);
-        auto experts=ordered?mx::take(flat,order,0):idx;
-        auto inputs=ordered?mx::expand_dims(mx::take(x,mx::floor_divide(order,A(8u)),0),1):
+        auto layout=ordered?route_permutation(flat):vector<A>{};
+        auto experts=ordered?layout[0]:idx;
+        auto inputs=ordered?mx::expand_dims(mx::take(x,layout[1],0),1):
                             mx::reshape(x,{n,1,1,2048});
 #ifdef M1_KERNELS
         vector<A> blocks;
@@ -288,8 +288,8 @@ struct Weights {
         };
         auto pair=mx::split(project(p+"gate_up",inputs),2,-1);
         auto out=project(p+"down_proj",silu(pair[0])*pair[1]);
-        if(ordered) out=mx::take(out,mx::argsort(order),0);
-        return mx::reshape(out,{n,8,2048});
+        if(ordered) return combine_routes(out,layout[2],scores);
+        return mx::sum(mx::reshape(out,{n,8,2048})*mx::expand_dims(scores,2),1);
     }
     A embed(const vector<int>& ids) const {
         auto p=root+"embed_tokens";

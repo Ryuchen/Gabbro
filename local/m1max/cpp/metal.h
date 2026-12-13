@@ -70,3 +70,53 @@ inline vector<A> route_blocks(const A& sorted){
                    nullopt,false,{});
 }
 #endif
+
+// One group owns the full histogram. The inverse map restores the original
+// top-8 order, independently of the order of tokens within an expert.
+inline vector<A> route_permutation(const A& flat){
+    static auto run=mx::fast::metal_kernel("m1_route_permutation",{"ids","count"},
+        {"experts","tokens","inverse"},R"metal(
+        uint e=thread_index_in_threadgroup;
+        threadgroup atomic_uint cursor[256];
+        threadgroup uint totals[8];
+        atomic_store_explicit(&cursor[e],0u,memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint i=e;i<uint(count);i+=256)
+            atomic_fetch_add_explicit(&cursor[ids[i]],1u,memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        uint n=atomic_load_explicit(&cursor[e],memory_order_relaxed);
+        uint start=simd_prefix_exclusive_sum(n);
+        if(e%32==31) totals[e/32]=start+n;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint i=0;i<e/32;i++) start+=totals[i];
+        atomic_store_explicit(&cursor[e],start,memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for(uint i=e;i<uint(count);i+=256){
+            uint id=ids[i],pos=atomic_fetch_add_explicit(&cursor[id],1u,memory_order_relaxed);
+            experts[pos]=id;
+            tokens[pos]=i/8;
+            inverse[i]=pos;
+        }
+    )metal");
+    int n=int(flat.size());
+    return run({flat,A(n)},{{n},{n},{n}},vector<mx::Dtype>(3,mx::uint32),
+               {256,1,1},{256,1,1},{},nullopt,false,{});
+}
+
+inline A combine_routes(const A& out,const A& inverse,const A& scores){
+    static auto run=mx::fast::metal_kernel("m1_route_reduce",{"values","inverse","scores"},{"result"},R"metal(
+        uint row=thread_position_in_grid.y;
+        uint column=thread_position_in_grid.x*4;
+        half4 acc=half4(0);
+        for(uint i=0;i<8;i++){
+            uint slot=row*8+i;
+            auto p=values+inverse[slot]*2048+column;
+            half4 weighted=half4(float4(p[0],p[1],p[2],p[3])*float(scores[slot]));
+            acc=half4(float4(acc)+float4(weighted));
+        }
+        for(uint i=0;i<4;i++) result[row*2048+column+i]=acc[i];
+    )metal");
+    int n=scores.shape(0);
+    return run({out,inverse,scores},{{n,2048}},{mx::float16},
+               {512,n,1},{256,1,1},{},nullopt,false,{})[0];
+}

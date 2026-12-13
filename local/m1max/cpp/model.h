@@ -153,8 +153,7 @@ struct Session {
         scores=mx::take_along_axis(scores,idx,1);
         scores=scores/mx::sum(scores,1,true);
         if(n<=4 && p.starts_with(w.root)) return verify::window(w,p,x,idx,scores);
-        auto y=w.routed(p+"switch_mlp.",x,idx);
-        auto routed=mx::sum(y*mx::expand_dims(scores,2),1);
+        auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
         auto shared=w.linear(name+"down_proj",silu(w.linear(name+"gate_proj",x))*w.linear(name+"up_proj",x));
         return routed+mx::sigmoid(w.linear(p+"shared_expert_gate",x))*shared;
