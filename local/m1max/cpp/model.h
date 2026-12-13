@@ -1,0 +1,224 @@
+#pragma once
+#include "weights.h"
+#include "gdn.h"
+
+struct Cache {
+    optional<A> conv, state, keys, values, index;
+    static A append(optional<A>& slot,const A& x,int axis){
+        slot=slot?mx::concatenate({*slot,x},axis):x;
+        return *slot;
+    }
+};
+
+// All recurrent, PLE and attention state belongs to one generation.
+struct Session {
+    const Weights& w;
+    Cache layers[40];
+    optional<A> ple_state;
+    Cache draft_cache;
+    int draft_offset=0;
+    bool verifying=false;
+    vector<vector<A>> history;
+    vector<A> windows;
+    int offset=0,prev=248044,older=248044;
+    explicit Session(const Weights& weights):w(weights){}
+
+    A norm(const string& p,const A& x) const {
+        return fp16(mx::fast::rms_norm(x,fp32(w.at(p+".weight"))+A(1.f),1e-6));
+    }
+    A grouped(const string& p,const A& x) const {
+        auto groups=mx::reshape(fp32(x),{-1,4,2048});
+        auto scale=mx::reshape(fp32(w.at(p+".weight"))+A(1.f),{4,2048});
+        return fp16(mx::fast::rms_norm(groups,nullopt,1e-6)*scale);
+    }
+    pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
+        auto streams=grouped(p+"hc_norm",h);
+        auto x=mx::reshape(streams,{-1,8192});
+        auto low=silu(w.linear(p+"input_mix_weight_down",x)*halfval(.25f));
+        auto gates=mx::sigmoid(w.linear(p+"input_mix_weight_up",low));
+        auto mixed=mx::mean(mx::reshape(gates,streams.shape())*streams,1);
+        if(!inject) return {mixed,halfval(0)};
+        auto scales=mx::sigmoid(w.linear(p+"block_inject_weight",x)*halfval(.25f))*halfval(2);
+        return {mixed,mx::expand_dims(scales,2)};
+    }
+    static A write(const A& h,const A& branch,const A& scale){
+        return h+mx::reshape(mx::expand_dims(branch,1)*scale,h.shape());
+    }
+    A convolution(const string& p,const A& x,optional<A>& state,int dilation){
+        int history=3*dilation,n=x.shape(0);
+        auto prefix=state?*state:mx::zeros({history,8192},x.dtype());
+        auto seq=mx::concatenate({prefix,x},0);
+        if(verifying) windows.push_back(seq);
+        state=mx::contiguous(rows(seq,n,n+history));
+        auto result=mx::conv1d(mx::expand_dims(seq,0),w.at(p+"conv1d.weight"),1,0,dilation,8192);
+        return silu(mx::squeeze(result,0));
+    }
+    A ple(const string& p,const A& h,const vector<int>& ids){
+        auto emb=w.lookup(ids,prev,older);
+        auto keys=grouped(p+"norm_key",w.linear(p+"key_proj",emb));
+        auto q=grouped(p+"norm_query",h);
+        auto gate=mx::sum(keys*q,-1,true)*halfval(1.f/sqrtf(2048));
+        gate=mx::sign(gate)*mx::sqrt(mx::maximum(mx::abs(gate),halfval(1e-6)));
+        auto val=mx::expand_dims(w.linear(p+"value_proj",emb),1);
+        auto gated=mx::reshape(mx::sigmoid(gate)*val,h.shape());
+        auto x=mx::reshape(grouped(p+"norm_conv",gated),h.shape());
+        return h+(gated+convolution(p,x,ple_state,3));
+    }
+    A recurrent(const string& p,const A& x,Cache& cache){
+        int n=x.shape(0);
+        auto qkv=w.linear(p+"in_proj_qkv",x);
+        auto previous=cache.conv?*cache.conv:mx::zeros({3,8192},mx::float16);
+        if(verifying) windows.push_back(mx::concatenate({previous,qkv},0));
+        auto parts=gdn_inputs(qkv,previous,w.at(p+"conv1d.weight"));
+        auto q=parts[0],k=parts[1],v=parts[2];
+        cache.conv=parts[3];
+        auto a=w.linear(p+"in_proj_a",x)+w.at(p+"dt_bias");
+        auto decay=mx::exp(-mx::exp(fp32(w.at(p+"A_log")))*mx::logaddexp(a,halfval(0)));
+        auto beta=mx::sigmoid(w.linear(p+"in_proj_b",x));
+        if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
+        vector<A> results;
+        if(verifying) history.emplace_back();
+        int count=verifying?n:1;
+        auto part=[&](const A& t,int i){
+            if(count==1) return t;
+            auto shape=t.shape(),start=shape;
+            fill(start.begin(),start.end(),0);
+            start[1]=i;
+            shape[1]=i+1;
+            return mx::contiguous(mx::slice(t,start,shape));
+        };
+        for(int i=0;i<count;i++){
+            auto result=mx::fast::gated_delta_update(part(q,i),part(k,i),part(v,i),
+                part(mx::expand_dims(decay,0),i),part(mx::expand_dims(beta,0),i),cache.state);
+            cache.state=result.at(1);
+            if(verifying) history.back().push_back(*cache.state);
+            results.push_back(result[0]);
+        }
+        auto y=count==1?results[0]:mx::concatenate(results,1);
+        auto z=w.linear(p+"in_proj_z",x);
+        return w.linear(p+"out_proj",gdn_output(y,z,w.at(p+"norm.weight")));
+    }
+    A heads(const A& x,int count,int width) const {
+        return mx::transpose(mx::reshape(x,{1,-1,count,width}),{0,2,1,3});
+    }
+    A rotate(const A& x) const {
+        return mx::fast::rope(x,64,false,1e7f,1.f,offset);
+    }
+    optional<A> selection(const string& p,const A& x,Cache& cache){
+        int n=x.shape(0),len=offset+n,blocks=len/4;
+        auto proj=mx::split(w.linear(p+"index_qk_proj",x),mx::Shape{512},1);
+        auto raw=Cache::append(cache.index,proj[1],0);
+        if(blocks<=512) return nullopt;
+        auto q=rotate(norm(p+"q_layernorm",heads(proj[0],4,128)));
+        auto pool=mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1);
+        auto keys=norm(p+"k_layernorm",fp16(pool));
+        // Block positions are 0, 4, 8, ... in the uncompressed sequence.
+        keys=mx::fast::rope(mx::reshape(keys,{1,1,blocks,128}),64,false,1e7f,4.f,0);
+        auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
+        score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
+        auto ends=mx::reshape(mx::arange(offset+1,len+1),{n,1});
+        auto complete=mx::floor_divide(ends,A(4));
+        score=mx::where(mx::arange(blocks)<complete,score,A(-INFINITY));
+        auto top=mx::slice(mx::argpartition(score,blocks-512,1),{0,blocks-512},{n,blocks});
+#ifdef M1_KERNELS
+        if(m1max() && offset>=2048 && n>=16)
+            return mx::contiguous(mx::reshape(top,{1,1,n,512}));
+#endif
+        auto hits=mx::put_along_axis(mx::zeros({n,blocks+1},mx::bool_),top,A(true),1);
+        auto positions=mx::arange(len);
+        auto selected=mx::take(hits,mx::floor_divide(positions,A(4)),1);
+        auto tail=positions>=complete*A(4);
+        auto mask=mx::logical_and(positions<ends,mx::logical_or(selected,tail));
+        return mx::reshape(mask,{1,1,n,len});
+    }
+    A attention(const string& p,const A& x,Cache& cache){
+        auto parts=mx::split(mx::reshape(w.linear(p+"q_proj",x),{-1,16,512}),2,2);
+        auto q=rotate(norm(p+"q_norm",heads(parts[0],16,256)));
+        auto k=rotate(norm(p+"k_norm",heads(w.linear(p+"k_proj",x),2,256)));
+        auto v=heads(w.linear(p+"v_proj",x),2,256);
+        k=Cache::append(cache.keys,k,2);
+        v=Cache::append(cache.values,v,2);
+        auto mask=selection(p+"indexer.",x,cache);
+        auto y=
+#ifdef M1_KERNELS
+            mask && mask->dtype()==mx::uint32 ?
+                omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
+#endif
+            mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
+        y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
+        return w.linear(p+"o_proj",y*mx::sigmoid(mx::reshape(parts[1],y.shape())));
+    }
+    A moe(const string& p,const A& x) const {
+        int n=x.shape(0);
+        auto scores=mx::softmax(w.linear(p+"gate",x),-1,true);
+        auto idx=mx::slice(mx::argpartition(scores,248,1),{0,248},{n,256});
+        scores=mx::take_along_axis(scores,idx,1);
+        scores=scores/mx::sum(scores,1,true);
+        auto y=w.routed(p+"switch_mlp.",x,idx);
+        auto routed=mx::sum(y*mx::expand_dims(scores,2),1);
+        auto name=p+"shared_expert.";
+        auto shared=w.linear(name+"down_proj",silu(w.linear(name+"gate_proj",x))*w.linear(name+"up_proj",x));
+        return routed+mx::sigmoid(w.linear(p+"shared_expert_gate",x))*shared;
+    }
+    // Restore every state at the accepted prefix, including the PLE convolution.
+    void settle(const vector<int>& input,int keep,int first,int second){
+        int n=int(input.size());
+        if(keep<n){
+            offset-=n-keep;
+            prev=first;
+            older=second;
+            for(int i=0;i<keep;i++){older=input[i]==248044?248044:prev;prev=input[i];}
+            size_t window=0,layer=0;
+            for(int i=0;i<40;i++){
+                auto& c=layers[i];
+                if(i==1) ple_state=mx::contiguous(rows(windows.at(window++),keep,keep+9));
+                if(i%4==3){
+                    c.keys=mx::slice(*c.keys,{0,0,0,0},{1,2,offset,256});
+                    c.values=mx::slice(*c.values,{0,0,0,0},{1,2,offset,256});
+                    c.index=rows(*c.index,0,offset);
+                }else{
+                    c.conv=mx::contiguous(rows(windows.at(window++),keep,keep+3));
+                    c.state=history.at(layer++).at(keep-1);
+                }
+            }
+        }
+        history.clear();
+        windows.clear();
+        verifying=false;
+    }
+    A predict(const A& h,const string& prefix) const {
+        return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first);
+    }
+    A draft(const vector<int>& next,const A& hidden,Cache& cache,int start){
+        auto emb=w.linear("mtp.fc_embedding",norm("mtp.pre_fc_norm_embedding",w.embed(next)));
+        auto streams=mx::reshape(norm("mtp.pre_fc_norm_hidden",hidden),{-1,4,2048});
+        auto h=mx::reshape(mx::expand_dims(emb,1)+w.linear("mtp.fc_hidden",streams),{-1,8192});
+        string p="mtp.layers.0.";
+        auto [x,scale]=mix(p+"attn_hyper_connection.",h);
+        int target=offset;
+        offset=start;
+        auto branch=attention(p+"self_attn.",x,cache);
+        offset=target;
+        h=write(h,branch,scale);
+        auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
+        return write(h,moe(p+"mlp.",in),gate);
+    }
+    A forward(const vector<int>& ids,bool verify=false){
+        verifying=verify;
+
+        auto h=mx::tile(w.embed(ids),vector<int>{1,4});
+        for(int i=0;i<40;i++){
+            auto p=w.root+"layers."+to_string(i)+".";
+            if(i==1) h=ple(p+"ple.",h,ids);
+            auto [x,scale]=mix(p+"attn_hyper_connection.",h);
+            auto branch=i%4==3?attention(p+"self_attn.",x,layers[i]):
+                                recurrent(p+"linear_attn.",x,layers[i]);
+            h=write(h,branch,scale);
+            auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
+            h=write(h,moe(p+"mlp.",in),gate);
+            if(ids.size()>1 && i%4==3) mx::async_eval({h});
+        }
+        offset+=ids.size();
+        return h;
+    }
+};

@@ -1,0 +1,10 @@
+--- omlx/custom_kernels/attention/csrc/sparse_gqa_attention.cpp	2026-12-12 18:15:56
++++ .dev/lib/d28/sparse_gqa_attention.cpp	2026-12-13 10:06:03
+@@ -79 +79 @@
+-          (dimension_tile == 64 && (key_tile == 64 || key_tile == 128)))) {
++          (dimension_tile == 64 && (key_tile == 64 || key_tile == 128 || (key_tile >= 65 && key_tile <= 73 && q.shape(1)==16 && q.dtype()==float16))))) {
+@@ -102,2 +102,2 @@
+-    constexpr int wm = 2;
+-    constexpr int hpad = 16;
++    const int wm = (key_tile_ >= 65 && key_tile_ <= 73) ? 1 : 2;
++    const int hpad = 8 * wm;

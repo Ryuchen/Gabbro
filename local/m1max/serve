@@ -1,13 +1,12 @@
 #!/bin/sh
 set -eu
-host=$(pwd -P)
 app=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd -P)
-dev=$app/.dev
-if [ "$app" != "$host" ]; then
-    case "$app" in
-      "$host"/.dev/*) ;;
-      *) echo "Extract the local bundle under the oMLX project's .dev directory and start it from the project root." >&2; exit 1 ;;
-    esac
-    "$host/.dev/run" python "$app/local/m1max/link_view.py"
+dir=$app/.dev/cpp
+model=/Volumes/T1000/models/mlx-community/Qwen4-35B-A3B-oQ3e-mtp
+if [ ! -x "$dir/server" ]; then
+    echo "Missing native binary. Run local/m1max/build first." >&2
+    exit 1
 fi
-exec "$host/.dev/run" env HOME="$dev/home" CFFIXED_USER_HOME="$dev/home" PYTHONPATH="$dev/d31:$dev/d30:$dev/d29:$dev/d28:$dev/d27:$dev/d25:$dev:$dev/d8:$app" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$app/.venv/bin/python" -u "$app/local/m1max/serve.py" "$@"
+mkdir -p "$dir/home" "$dir/tmp" "$dir/cache"
+exec /usr/bin/env -i HOME="$dir/home" CFFIXED_USER_HOME="$dir/home" TMPDIR="$dir/tmp" \
+    XDG_CACHE_HOME="$dir/cache" PATH=/usr/bin:/bin "$dir/server" --model "$model" "$@"

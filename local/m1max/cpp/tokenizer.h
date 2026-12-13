@@ -1,0 +1,123 @@
+#pragma once
+#include "base.h"
+#define PCRE2_CODE_UNIT_WIDTH 8
+#include <pcre2.h>
+#include <queue>
+
+struct Tokenizer {
+    vector<string> tokens=vector<string>(248320);
+    unordered_map<string,int> rank;
+    unique_ptr<pcre2_code,decltype(&pcre2_code_free)> pattern{nullptr,pcre2_code_free};
+
+    static string unbase64(const string& text) {
+        static const string alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        unsigned acc=0;
+        int bits=0;
+        string bytes;
+        for(char ch:text){
+            if(ch=='=') break;
+            auto v=alphabet.find(ch);
+            if(v==string::npos) throw runtime_error("Invalid vocabulary");
+            acc=(acc<<6)|v;
+            bits+=6;
+            if(bits>=8){bits-=8; bytes.push_back(char(acc>>bits));}
+        }
+        return bytes;
+    }
+    explicit Tokenizer(const string& path){
+        ifstream file(path+"/tiktoken.model");
+        string encoded;
+        int id;
+        while(file>>encoded>>id){
+            tokens.at(id)=unbase64(encoded);
+            rank.emplace(tokens[id],id);
+        }
+        if(rank.size()!=248044) throw runtime_error("Unknown Qwen4 BPE vocabulary");
+        auto cfg=own(json_object_from_file((path+"/tokenizer_config.json").c_str()));
+        J added=get(cfg.get(),"added_tokens_decoder");
+        if(!added) throw runtime_error("No special tokens");
+        json_object_object_foreach(added,key,info) {
+            tokens.at(stoi(key))=str(get(info,"content"));
+        }
+        if(tokens[248045]!="<|im_start|>" || tokens[248069]!="</think>")
+            throw runtime_error("Wrong chat template");
+        const char* re=R"re((?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+)re";
+        int err;
+        size_t pos;
+        pattern.reset(pcre2_compile((PCRE2_SPTR)re,PCRE2_ZERO_TERMINATED,PCRE2_UTF|PCRE2_UCP,&err,&pos,nullptr));
+        if(!pattern) throw runtime_error("Cannot compile tokenizer pattern");
+    }
+    void merge(const string& piece,vector<int>& out) const {
+        if(auto it=rank.find(piece);it!=rank.end()){out.push_back(it->second);return;}
+        int n=int(piece.size());
+        vector<int> next(n+1),prev(n+1);
+        for(int i=0;i<=n;i++){next[i]=i+1;prev[i]=i-1;}
+        using Candidate=tuple<int,int,int,int>;
+        priority_queue<Candidate,vector<Candidate>,greater<>> queue;
+        auto push=[&](int i){
+            if(i<0 || next[i]>=n) return;
+            int j=next[i],end=next[j];
+            auto it=rank.find(piece.substr(i,end-i));
+            if(it!=rank.end()) queue.emplace(it->second,i,j,end);
+        };
+        for(int i=0;i<n;i++) push(i);
+        while(!queue.empty()){
+            auto [_,i,j,end]=queue.top();
+            queue.pop();
+            if(next[i]!=j || next[j]!=end) continue;
+            next[i]=end;
+            next[j]=-1;
+            prev[end]=i;
+            push(prev[i]);
+            push(i);
+        }
+        for(int i=0;i<n;i=next[i]) out.push_back(rank.at(piece.substr(i,next[i]-i)));
+    }
+    void encode(const string& s,vector<int>& out) const {
+        unique_ptr<pcre2_match_data,decltype(&pcre2_match_data_free)> data(
+            pcre2_match_data_create_from_pattern(pattern.get(),nullptr),pcre2_match_data_free);
+        for(size_t pos=0;pos<s.size();){
+            int rc=pcre2_match(pattern.get(),(PCRE2_SPTR)s.data(),s.size(),pos,
+                               pos?PCRE2_NO_UTF_CHECK:0,data.get(),nullptr);
+            if(rc<1) throw invalid_argument("Invalid UTF-8 input");
+            auto end=pcre2_get_ovector_pointer(data.get())[1];
+            merge(s.substr(pos,end-pos),out);
+            pos=end;
+        }
+    }
+    vector<int> chat(J messages,bool thinking=false) const {
+        if(!json_object_is_type(messages,json_type_array) || !json_object_array_length(messages))
+            throw invalid_argument("Expected nonempty messages");
+        vector<int> out;
+        auto role=[&](const string& r){
+            out.push_back(248045);
+            encode(r+"\n",out);
+        };
+        role("system");
+        encode(thinking?"Reasoning effort is set to high.":"Reasoning effort is set to off.",out);
+        out.push_back(248046);
+        encode("\n",out);
+        for(size_t i=0;i<json_object_array_length(messages);i++){
+
+            J msg=json_object_array_get_idx(messages,i);
+            string r=str(get(msg,"role"));
+            if(r!="user" && r!="system" && r!="assistant") throw invalid_argument("Unsupported role");
+            role(r);
+            if(r=="assistant") out.insert(out.end(),{248068,248069});
+            J body=get(msg,"content");
+            if(json_object_is_type(body,json_type_array)){
+                for(size_t j=0;j<json_object_array_length(body);j++){
+                    J part=json_object_array_get_idx(body,j);
+                    if(str(get(part,"type"))!="text") throw invalid_argument("Text inputs only");
+                    encode(str(get(part,"text")),out);
+                }
+            }else encode(str(body),out);
+            out.push_back(248046);
+            encode("\n",out);
+        }
+        role("assistant");
+        out.push_back(248068);
+        if(!thinking) out.push_back(248069);
+        return out;
+    }
+};

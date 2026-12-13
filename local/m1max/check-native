@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+if [ "$#" = 0 ]; then set -- 18092; fi
+case "$1" in *[!0-9]*|"") exit 2 ;; esac
+address="http://127.0.0.1:$1"
+request(){
+    /usr/bin/curl -q --noproxy '*' -fsS --max-time 180 -H 'Content-Type: application/json' "$address/$1" -d @-
+}
+check(){
+    if ! grep -Fq "$1"; then
+        echo "Missing expected response fragment $1" >&2
+        exit 1
+    fi
+}
+/usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check 'C++/MLX'
+/usr/bin/curl -q --noproxy '*' -fsS "$address/v1/models" | check 'Qwen4-35B-A3B-oQ3e-mtp'
+echo "PASS health and models"
+
+answer=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":"请用 Python 写一个函数，接收整数列表，去重并按升序排列。只输出带有类型标注的完整函数，不要解释。"}],"max_tokens":96,"temperature":0,"chat_template_kwargs":{"enable_thinking":false}}
+JSON
+)
+printf '%s' "$answer" | check '"prompt_tokens":53'
+printf '%s' "$answer" | check 'def '
+printf '%s' "$answer" | check 'sorted'
+echo "PASS chat and template"
+
+stream=$(request v1/chat/completions <<'JSON'
+{"messages":[{"role":"user","content":"只输出你好世界四个字"}],"stream":true,"max_tokens":12,"stream_options":{"include_usage":true}}
+JSON
+)
+printf '%s' "$stream" | check '你好'
+printf '%s' "$stream" | check '世界'
+printf '%s' "$stream" | check '"usage"'
+printf '%s' "$stream" | check 'data: [DONE]'
+echo "PASS UTF-8 SSE and usage"
+
+sample(){
+    request v1/completions <<'JSON' | sed 's/.*"token_ids"://'
+{"prompt":"Hello!","seed":25,"max_tokens":8,"temperature":0.7,"top_k":10,"return_token_ids":true}
+JSON
+}
+a=$(sample)
+[ -n "$a" ] && [ "$a" = "$(sample)" ] || exit 1
+echo "PASS seeded sampling"
+
+status=$(/usr/bin/curl -q --noproxy '*' -sS -o /dev/null -w '%{http_code}' \
+    -d '{"messages":[]}' "$address/v1/chat/completions")
+[ "$status" = 400 ]
+status=$(/usr/bin/curl -q --noproxy '*' -sS -o /dev/null -w '%{http_code}' \
+    -d '{"model":"missing","prompt":"hi"}' "$address/v1/completions")
+[ "$status" = 404 ]
+echo "PASS malformed request and unknown model"
+
+answer=$(awk 'BEGIN{
+    printf "{\"messages\":[{\"role\":\"user\",\"content\":\"The secret code is VIOLET-7294.\\n"
+    for(i=0;i<170;i++) printf "Record %d has a green folder and a label numbered %d.\\n",i,i
+    print "\\nReturn only the secret code from the first line.\"}],\"max_tokens\":32,\"temperature\":0}"
+}' | request v1/chat/completions)
+printf '%s' "$answer" | check '"prompt_tokens":3057'
+printf '%s' "$answer" | check '"content":"VIOLET-7294"'
+echo "PASS 3057-token QSA retrieval"
