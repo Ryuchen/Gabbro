@@ -13,6 +13,9 @@ struct Inbox {
     size_t queued_bytes=0;
     static bool priority(const Http& c){
         return (c.path=="/admin/api/stats" && c.method=="GET") ||
+            c.path.starts_with("/admin/api/bench/accuracy/") ||
+            c.path=="/admin/api/bench/ane-tune/start" ||
+            c.path=="/admin/api/bench/context/start" ||
             (c.path=="/admin/api/bench/start" && c.method=="POST") ||
             (c.path.starts_with("/admin/api/bench/queue/") && c.method=="DELETE") ||
             c.path=="/admin/api/activity" || c.path=="/admin/api/oq/tasks" || c.path.starts_with("/admin/api/oq/cancel/") ||
@@ -53,10 +56,12 @@ struct Inbox {
             }catch(const Disconnected&){}
         }
     }
-    shared_ptr<Http> next(bool only_control){
+    shared_ptr<Http> next(bool only_control,Clock::time_point deadline=Clock::time_point::max()){
         unique_lock guard(lock);
         if(only_control && control.empty()) return {};
-        changed.wait(guard,[&]{return !work.empty() || !control.empty();});
+        auto ready=[&]{return !work.empty() || !control.empty();};
+        if(deadline==Clock::time_point::max()) changed.wait(guard,ready);
+        else if(!changed.wait_until(guard,deadline,ready)) return {};
         auto& queue=control.empty()?work:control;
         auto c=queue.front();
         queue.pop_front();

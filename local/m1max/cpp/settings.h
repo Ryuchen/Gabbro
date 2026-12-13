@@ -145,6 +145,7 @@ struct NativeState {
     static void validate(J settings){
         if(!json_object_is_type(settings,json_type_object)) throw invalid_argument("Expected settings object");
         for(auto name:{"enable_thinking","is_default","is_pinned","adaptive_mtp"}) flag(settings,name);
+        integer(settings,"ttl_seconds",0,1,31536000);
         integer(settings,"max_tokens",128,1,8192);
         integer(settings,"max_context_window",16384,1,16384);
         integer(settings,"mtp_depth",3,0,3);
@@ -159,16 +160,19 @@ struct NativeState {
         if(auto obj=get(settings,"chat_template_kwargs");obj && !json_object_is_type(obj,json_type_object))
             throw invalid_argument("Expected chat_template_kwargs object");
     }
-    static void merge(J dest,J src,bool profile){
+    static bool supported(const string& key){
         static const set<string> allowed={"max_tokens","temperature","top_p","top_k","min_p","repetition_penalty",
             "presence_penalty","frequency_penalty","enable_thinking","chat_template_kwargs","max_context_window",
-            "mtp_depth","adaptive_mtp","lora_adapter","is_default","model_alias","is_pinned"};
+            "mtp_depth","adaptive_mtp","lora_adapter","is_default","model_alias","is_pinned","ttl_seconds"};
+        return allowed.contains(key);
+    }
+    static void merge(J dest,J src,bool profile){
         if(!json_object_is_type(src,json_type_object)) throw invalid_argument("Expected settings object");
         json_object_object_foreach(src,name,value){
             string k=name;
-            if(profile && (k=="model_alias" || k=="is_default" || k=="is_pinned" || k=="lora_adapter")) continue;
+            if(profile && (k=="ttl_seconds" || k=="model_alias" || k=="is_default" || k=="is_pinned" || k=="lora_adapter")) continue;
             if(k=="mtp_fixed_depth" && !value) continue;
-            if(!allowed.contains(k)) throw invalid_argument("Unsupported setting "+k);
+            if(!supported(k)) throw invalid_argument("Unsupported setting "+k);
             if(value) put(dest,k,value);else json_object_object_del(dest,name);
         }
         validate(dest);
@@ -192,7 +196,7 @@ struct NativeState {
             if(!obj) return;
             json_object_object_foreach(obj,k,v){(void)k;
                 string key=k;
-                if(key=="is_default" || key=="is_pinned" || key=="model_alias" || key=="lora_adapter" ||
+                if(key=="ttl_seconds" || key=="is_default" || key=="is_pinned" || key=="model_alias" || key=="lora_adapter" ||
                    key=="active_profile_name" || key=="max_context_window") continue;
                 if(!get(req,key)) put(req,key,v);
             }
@@ -231,6 +235,26 @@ struct NativeState {
             }
         }
         return result;
+    }
+    Clock::time_point expiry(const Registry& r) const {
+        auto model=settings(r.active);
+        if(!r.current || flag(model,"is_pinned")) return Clock::time_point::max();
+        int seconds=num(model,"ttl_seconds");
+        if(!seconds) seconds=num(get(data.get(),"global"),"idle_timeout_seconds");
+        return seconds?r.last_used+chrono::seconds(seconds):Clock::time_point::max();
+    }
+    void discover(Registry& r,Depot& depot){
+        auto dirs=get(get(data.get(),"global"),"model_dirs");
+        auto active_path=r.current?r.paths.at(r.active):"";
+        r.paths=r.registered;
+        r.primary=r.startup;
+        r.available_adapters.clear();
+        if(dirs){
+            for(size_t i=0;i<length(dirs);i++) r.discover(str(element(dirs,i)));
+        }else r.discover(depot.root);
+        r.discover(depot.root.parent_path()/"adapters");
+        if(r.current && (!r.paths.contains(r.active) || r.paths.at(r.active)!=active_path)) r.unload();
+        refresh(r);
     }
     void refresh(Registry& r){
         r.aliases=aliases(r,data.get());
@@ -348,7 +372,7 @@ struct NativeState {
         if(path=="profile-templates" || path.starts_with("profile-templates/"))
             return profiles(c,r,"",true,path.size()>17?path.substr(18):"");
         if(path=="reload" && c.method=="POST"){
-            r.discover(depot.root);r.discover(depot.root.parent_path()/"adapters");refresh(r);
+            discover(r,depot);
             c.respond("{\"status\":\"ok\",\"model_count\":"+to_string(r.paths.size())+"}");return true;
         }
         if((path=="models" || path=="hf/models") && c.method=="GET"){
@@ -362,6 +386,13 @@ struct NativeState {
                 for(auto& file:fs::directory_iterator(dir)) if(file.is_regular_file()) size+=file.file_size();
                 for(auto key:{"path","model_path"}) set_json(model.get(),key,json_quote(dir));
                 set_json(model.get(),"config_model_type",json_quote(type));
+                auto text=get(cfg.get(),"text_config");
+                int context=num(text?text:cfg.get(),"max_position_embeddings");
+                set_json(model.get(),"model_context_length",to_string(context>0?min(context,16384):16384));
+                ifstream source(fs::path(dir)/".source");
+                string repo,revision,origin;
+                if(source>>repo>>revision>>origin && origin=="hf") set_json(model.get(),"repo_id",json_quote(repo));
+                set_json(model.get(),"source_type",json_quote("local"));
                 set_json(model.get(),"engine_type",vlm?"\"vlm\"":"\"batched\"");
                 set_json(model.get(),"model_type",vlm?"\"vlm\"":"\"llm\"");
                 set_json(model.get(),"name",json_quote(id));

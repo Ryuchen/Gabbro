@@ -37,15 +37,6 @@ struct StoredResponses {
     }
 };
 
-inline void add_json(J array,const string& body){
-    auto item=own(json_tokener_parse(body.c_str()));
-    json_object_array_add(array,item.release());
-}
-inline void set_json(J obj,const char* key,const string& body){
-    auto item=own(json_tokener_parse(body.c_str()));
-    json_object_object_add(obj,key,item.release());
-}
-
 struct Protocol {
     Http& client;
     StoredResponses& store;

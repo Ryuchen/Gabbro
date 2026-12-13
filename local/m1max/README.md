@@ -83,7 +83,7 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 - response_format 支持 text、json_object 和 json_schema 的常见对象子集。字段须全部列入 required，支持嵌套对象、数组、字符串、数字、布尔、null、枚举与常量。使用 PCRE2 约束贪心单步解码。不要同时启用工具、思考、非零温度或 stop。达到长度上限时可能只有部分 JSON。
 - GET /v1/audio/voices 列出本机声音。POST /v1/audio/speech 使用 macOS 已安装语音，默认中文，输出 WAV 或原采样率 PCM。没有调用扬声器。POST /v1/audio/transcriptions 接收 multipart 的 file、language、prompt、response_format 和 stream，支持 text、json、verbose_json 和分段 SSE。最长十分钟。POST /v1/audio/process 使用 model=native-filter 对上传音频做高通和峰值调整，输出 16 kHz 单声道 WAV。
 - WebSocket /v1/audio/transcriptions/realtime 接收 start、16 kHz 单声道 PCM16 二进制帧和 stop。每八秒或结束时提交一段。/v1/realtime 接收 24 kHz 单声道 PCM16，支持 session.update、input_audio_buffer.append、clear、commit 和 response.create。语音回答由 Whisper、Qwen4 和系统语音合成串联完成，先输出文字，再输出语音。此连接占用单请求进程，支持 response.cancel 在 token 或音频分片边界取消当前回复。系统同步合成时须等待返回。暂不支持自动断句、声控抢话和实时工具调用。
-- GET /v1/mcp/servers、/v1/mcp/tools 和 POST /v1/mcp/execute 支持本机 MCP HTTP 的初始化、工具列表和调用，名称使用 server__tool。/v1/web/search 需要先配置本机 SearXNG。/v1/web/fetch 只处理明确允许的 HTTPS 主机，返回简单去标签文本。未配置时不联网，不执行模型生成的命令。向已配置的提供方发送请求可能使数据离开本机。
+- GET /v1/mcp/servers、/v1/mcp/tools 和 POST /v1/mcp/execute 支持本机 MCP HTTP 的初始化、工具列表和调用，名称使用 server__tool。/v1/web/search 支持 DuckDuckGo、带密钥的 Brave 以及本机 SearXNG。未配置搜索服务时，显式搜索请求默认使用 DuckDuckGo。/v1/web/fetch 只处理明确允许的 HTTPS 主机，返回简单去标签文本。服务不执行模型生成的命令。向已配置的提供方发送请求可能使数据离开本机。
 - GET /admin/api/usage 按小时、日期和模型聚合。POST /admin/api/stats/clear 清除当前进程的近期记录和生成计数，保留 SQLite 历史。/admin/api/cluster/runtime 仅显示本机转发配置。
 - 仅有手动配置的本机模型路由。转发支持流式响应，工作进程须自行配置模型。不能将启用密钥的工作进程作为无密钥的转发目标，客户端密钥不转发。暂不跨进程查询历史响应。
 
@@ -91,6 +91,13 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 
 控制台提供模型选择、LoRA、参数、配置保存、下载、单请求压测和用量查询。模型列表随刷新扫描 .dev/cpp/models。下载由管理员手动触发，只收取允许的顶层文件。HF 固定到提交，按元数据验证大小及可用的 SHA-256。ModelScope 下载与重试尚未实测。检查更新可能请求网络。请只加载可信权重。
 
+- 配置与集成。可修改 model_dirs、idle_timeout_seconds、prefill_priority、模型采样参数及部分客户端映射。目录变更会重新扫描，只有托管目录中已卸载、未固定的非默认模型可从面板删除。配方导入和联网获取的最佳设置只应用原生引擎支持的字段。服务重启复用当前程序和启动参数，登录会话失效。
+- 桌面集成。项目版默认无权写入桌面客户端目录。显式提供 --desktop-home DIR 后，可从管理页配置或恢复 Claude Desktop。Homebrew 启动器指定当前用户目录，写入操作由管理员触发。会备份已有设置，需手动重启客户端。API 密钥和提供方令牌可能保存在本机配置文件中。
+- 模型目录。支持 Hugging Face 和 ModelScope 的搜索及列表。M1 Max 推荐页按六个 MLX 社区 Qwen3 4-bit 版本的真实权重分片大小、KV 需求、Metal 内存上限和磁盘空间筛选。估算速度采用 400 GB/s 标称带宽和 75% 利用率，仅供排序。通用搜索不推测 U32 量化张量的文件大小。
+- 上传。HF 仓库创建、LFS basic 上传、提交、任务查询与取消通过本机模拟服务测试。没有真实发布测试，不支持分片 multipart 传输。取消无法撤销服务端已经接收的数据。请核对目标仓库及可见性。
+- 评测。单请求准确率队列使用包内 13 个非代码数据集，支持进度、取消和逐题结果。HumanEval、MBPP、LiveCodeBench 需要独立的代码执行沙箱，当前未启用。上下文验证会实际预填充并生成一个 token，成功后写入模型设置，受原生 16,384 token 上限约束。
+- ANE。加载 Qwen4 并启用 MTP 后，从 #native 比较关闭、仅预填充和全程使用 ANE 投影。默认输入 1,024 token，最多生成 32 token。每种模式预热一次，正反序各测一次。按总耗时从输出与 GPU 一致的选项中推荐，需手动保存。峰值为 MLX 分配器统计，能量为进程归因值，整机功耗需另测。
+- 回归检查。用 Node.js 运行 `node local/m1max/check-admin.cjs /path/to/Qwen3-0.6B-4bit`，测试在 .dev/cpp/tmp 下创建临时服务、独立密钥和桌面目录，结束时清理。每个数据集只抽一题检查执行链路，结果不用于衡量模型质量。
 - 安全与状态。可用 --key-file，也可通过 POST /admin/api/setup-api-key 提交相同的 api_key 和 api_key_confirm。登录、退出使用 /admin/api/login 和 /admin/api/logout。子密钥通过 /admin/api/sub-keys 添加或撤销。会话限本进程。设置文件 .dev/cpp/state/端口/settings.json 的权限为 0600，包含从后台创建的明文主密钥和子密钥，不要共享。外部密钥文件内容不写入该文件。
 - 配置。/admin/api/global-settings 支持 chunk、mtp_depth、adaptive_mtp、usage_history。按端口持久化，保存的参数在启动时覆盖命令行默认值。模型设置用 PUT /admin/api/models/{id}/settings，支持温度、采样、长度、model_alias、is_default 和 lora_adapter 等字段。/profiles 和 /profile-templates 支持各自的增删改与应用。公开配置用 model:api_name 请求。请求参数优先。
 - 适配器。将 adapter_config.json 与 adapters.safetensors 或 adapter_model.safetensors 放入 .dev/cpp/adapters/名称/，刷新模型列表后选择。仅支持普通 MLX 或 PEFT LoRA 的受支持二维线性层，不支持专家矩阵与变体。Qwen3 使用两套合成低秩权重验证输出变化、错误回滚及卸载恢复，未验证真实微调质量。
@@ -129,6 +136,6 @@ local/m1max/build
 
 语音识别使用 whisper.cpp v1.9.6 静态库。包内已附库、头文件、MIT 许可和 77,691,713 字节的多语种 ggml-tiny.bin。原始仓库首次配置可将已有 whisper.cpp 源目录传给 local/m1max/build-speech，再运行 local/m1max/build。将 [Whisper Tiny 权重](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.bin) 放入 .dev/cpp/models，SHA-256 为 be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21。构建脚本不下载模型。
 
-服务使用 C++20，调用 Apple 系统框架的桥接部分使用 Objective-C++。上游 Python 源码保留在仓库，独立包不含 Python。原生服务与上游仍有差异。参见同目录 routes.csv，基准为 jundot/omlx 的 5872dbca。清单按 9 个源文件中的 192 条显式路由声明统计，包括可选集群接口。101 条有对应操作或子集，91 条无原生实现。统计不衡量功能完成率，不涵盖动态挂载的网页和非 HTTP 功能，也不代表每条路由经过端到端测试。
+服务使用 C++20，调用 Apple 系统框架的桥接部分使用 Objective-C++。上游 Python 源码保留在仓库，独立包不含 Python。原生服务与上游仍有差异。参见同目录 routes.csv，基准为 jundot/omlx 的 5872dbca。清单按 9 个源文件中的 192 条显式路由声明统计，包括可选集群接口。138 条有对应操作或子集，54 条尚未迁移。空语法解析器列表计入未迁移。统计不衡量功能完成率，不涵盖动态挂载的网页和非 HTTP 功能，也不代表每条路由经过端到端测试。
 
-主要缺口包括完整后台与客户端集成、其他架构及专用音频和检索模型、连续批处理、分层 SSD KV、自动调参、精度与极限上下文评测、上传、分布式部署、跨机 Prefill、配对和发现。官方 Transformers 运行时管理本身依赖 Python，与纯原生运行要求存在冲突。不要将此包当作完全兼容替换。
+未迁移的 54 条中，42 条属于跨机部署、配对、发现及 Prefill 辅助，12 条属于自动登录、语法解析、专家卸载估算、MTPLX 导入、Transformers 环境、SSD 缓存和远程量化辅助。部分已接入路由仍缺少官方的多模型架构、连续批处理、分层 SSD KV、Qwen3.5 和 K2 的分层调优、完整客户端集成等能力。官方 Transformers 运行时管理本身依赖 Python，与纯原生运行要求存在冲突。不要将此包当作完全兼容替换。

@@ -128,26 +128,6 @@ struct Integrations {
                        ",\"is_error\":"+(json_object_get_boolean(get(result.get(),"isError"))?"true":"false")+"}");
     }
     void web(Http& client,J req){
-        if(client.path=="/v1/web/search"){
-            auto query=str(get(req,"query"));
-            if(query.empty() || query.size()>1024) throw invalid_argument("Invalid query");
-            if(!search){client.error("No SearXNG provider configured","503 Service Unavailable");return;}
-            unique_ptr<char,decltype(&curl_free)> encoded(curl_easy_escape(nullptr,query.data(),int(query.size())),curl_free);
-            if(!encoded) throw runtime_error("Query encoding failed");
-            Remote r(loopback(search)+"/search?format=json&q="+encoded.get());
-            auto root=own(json_tokener_parse(r.body.c_str()));
-            J results=get(root.get(),"results");
-            auto items=own(json_object_new_array());
-            for(size_t i=0;i<min<size_t>(10,length(results));i++){
-                J result=element(results,i);
-                auto url=str(get(result,"url"));
-                if(!url.starts_with("https://") && !url.starts_with("http://")) continue;
-                add_json(items.get(),"{\"title\":"+dump(get(result,"title"))+",\"url\":"+json_quote(url)+
-                         ",\"snippet\":"+dump(get(result,"content"))+"}");
-            }
-            client.respond("{\"ok\":true,\"provider\":\"searxng\",\"results\":"+dump(items.get())+"}");
-            return;
-        }
         auto url=str(get(req,"url"));
         if(!url.starts_with("https://") || url.find_first_of("\r\n\t \\")!=string::npos ||
            url.size()>4096 || url.find('\0')!=string::npos ||

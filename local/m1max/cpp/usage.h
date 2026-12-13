@@ -14,7 +14,11 @@ struct History {
         if(code!=SQLITE_OK || sqlite3_exec(db,
             "CREATE TABLE IF NOT EXISTS hourly (hour INTEGER, model TEXT, requests INTEGER, prompt INTEGER,"
             "completion INTEGER,cached INTEGER, prefill REAL,decode REAL,elapsed REAL,timed INTEGER,"
-            "energy REAL,cpu REAL,PRIMARY KEY(hour,model))",nullptr,nullptr,nullptr)!=SQLITE_OK)
+            "energy REAL,cpu REAL,PRIMARY KEY(hour,model));"
+            "CREATE TABLE IF NOT EXISTS lifetime AS SELECT model,sum(requests) requests,sum(prompt) prompt,"
+            "sum(completion) completion,sum(cached) cached,sum(prefill) prefill,sum(decode) decode "
+            "FROM hourly GROUP BY model;"
+            "CREATE UNIQUE INDEX IF NOT EXISTS lifetime_model ON lifetime(model)",nullptr,nullptr,nullptr)!=SQLITE_OK)
             database.reset();
     }
     auto prepare(const char* sql){
@@ -28,15 +32,29 @@ struct History {
         auto& row=session[model];
         row[0]++;row[1]+=prompt;row[2]+=stats.generated;row[3]+=stats.cached;
         row[4]+=stats.ttft;row[5]+=stats.total-stats.ttft;
+        try{
+            auto stmt=prepare("INSERT INTO lifetime VALUES (?,1,?,?,?,?,?) ON CONFLICT(model) DO UPDATE SET "
+                "requests=requests+1,prompt=prompt+excluded.prompt,completion=completion+excluded.completion,"
+                "cached=cached+excluded.cached,prefill=prefill+excluded.prefill,decode=decode+excluded.decode");
+            sqlite3_bind_text(stmt.get(),1,model.c_str(),-1,SQLITE_TRANSIENT);
+            int i=2;
+            for(double value:{double(prompt),double(stats.generated),double(stats.cached),stats.ttft,stats.total-stats.ttft})
+                sqlite3_bind_double(stmt.get(),i++,value);
+            if(sqlite3_step(stmt.get())!=SQLITE_DONE) throw runtime_error("Cannot update lifetime metrics");
+        }catch(const exception& e){cerr<<e.what()<<endl;}
+    }
+    void clear_lifetime(){
+        auto stmt=prepare("DELETE FROM lifetime");
+        if(sqlite3_step(stmt.get())!=SQLITE_DONE) throw runtime_error("Cannot clear lifetime metrics");
     }
     Row totals(const string& model,bool all){
         Row result{};
         if(!all){
             for(auto& [key,row]:session) if(model.empty() || key==model)
                 for(int i=0;i<6;i++) result[i]+=row[i];
-        }else if(enabled && database){
+        }else if(database){
             auto stmt=prepare("SELECT sum(requests),sum(prompt),sum(completion),sum(cached),sum(prefill),sum(decode) "
-                              "FROM hourly WHERE (?='' OR model=?)");
+                              "FROM lifetime WHERE (?='' OR model=?)");
             for(int i:{1,2}) sqlite3_bind_text(stmt.get(),i,model.c_str(),-1,SQLITE_TRANSIENT);
             if(sqlite3_step(stmt.get())==SQLITE_ROW)
                 for(int i=0;i<6;i++) result[i]=sqlite3_column_double(stmt.get(),i);

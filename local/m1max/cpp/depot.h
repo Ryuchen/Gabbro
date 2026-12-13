@@ -37,6 +37,10 @@ struct Transfer {
     string body;
     CC_SHA256_CTX hash;
     atomic<uint64_t>* bytes=nullptr;
+    FILE* upload=nullptr;
+    uint64_t upload_size=0;
+    string post_type;
+    long status=0;
     atomic<bool>* cancelled=nullptr;
     uint64_t remaining=16*1024*1024;
     static size_t receive(char* data,size_t n,size_t count,void* context){
@@ -55,16 +59,31 @@ struct Transfer {
         auto self=static_cast<Transfer*>(context);
         return self->cancelled && *self->cancelled;
     }
-    void fetch(const string& url,const string& token){
+    void fetch(const string& url,const string& token,const string& payload="",const string& header="Authorization: Bearer "){
         unique_ptr<CURL,decltype(&curl_easy_cleanup)> handle(curl_easy_init(),curl_easy_cleanup);
         auto h=handle.get();
         if(!h) throw runtime_error("No HTTP client");
         if(token.find_first_of("\r\n")!=string::npos) throw invalid_argument("Invalid provider token");
         unique_ptr<curl_slist,decltype(&curl_slist_free_all)> headers(
-            token.empty()?nullptr:curl_slist_append(nullptr,("Authorization: Bearer "+token).c_str()),curl_slist_free_all);
+            token.empty()?nullptr:curl_slist_append(nullptr,(header+token).c_str()),curl_slist_free_all);
+        if(!payload.empty()){
+            auto type="Content-Type: "+(post_type.empty()?"application/json":post_type);
+            auto list=curl_slist_append(headers.get(),type.c_str());
+            if(!list) throw runtime_error("Cannot initialize provider headers");
+            if(!headers) headers.reset(list);
+            if(post_type.empty()) curl_easy_setopt(h,CURLOPT_CUSTOMREQUEST,"PUT");
+            curl_easy_setopt(h,CURLOPT_POSTFIELDSIZE_LARGE,curl_off_t(payload.size()));
+            curl_easy_setopt(h,CURLOPT_POSTFIELDS,payload.c_str());
+        }
         curl_easy_setopt(h,CURLOPT_URL,url.c_str());
+        curl_easy_setopt(h,CURLOPT_USERAGENT,"oMLX-Native");
+        if(upload){
+            curl_easy_setopt(h,CURLOPT_UPLOAD,1L);
+            curl_easy_setopt(h,CURLOPT_READDATA,upload);
+            curl_easy_setopt(h,CURLOPT_INFILESIZE_LARGE,curl_off_t(upload_size));
+        }else if(!bytes) curl_easy_setopt(h,CURLOPT_TIMEOUT,20L);
         curl_easy_setopt(h,CURLOPT_HTTPHEADER,headers.get());
-        curl_easy_setopt(h,CURLOPT_FOLLOWLOCATION,1L);
+        curl_easy_setopt(h,CURLOPT_FOLLOWLOCATION,!upload && payload.empty() && header=="Authorization: Bearer "?1L:0L);
         curl_easy_setopt(h,CURLOPT_MAXREDIRS,5L);
         curl_easy_setopt(h,CURLOPT_REDIR_PROTOCOLS_STR,"https");
         curl_easy_setopt(h,CURLOPT_FAILONERROR,1L);
@@ -78,9 +97,8 @@ struct Transfer {
         curl_easy_setopt(h,CURLOPT_XFERINFODATA,this);
         curl_easy_setopt(h,CURLOPT_NOPROGRESS,0L);
         auto code=curl_easy_perform(h);
-        long status=0;
         curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status);
-        if(code!=CURLE_OK || status!=200)
+        if(code!=CURLE_OK || status<200 || status>=300)
             throw runtime_error("Provider HTTP "+to_string(status)+" "+curl_easy_strerror(code));
     }
     static Json meta(const string& url,const string& token=""){
@@ -273,7 +291,7 @@ struct Depot {
             task->provider=provider;
             if(auto files=get(doc.get(),"files"))
                 for(size_t i=0;i<length(files);i++) task->selected.insert(str(element(files,i)));
-            start(*task,text_field(doc.get(),hf?"hf_token":"ms_token"));
+            start(*task,text_field(doc.get(),hf?"hf_token":"ms_token",c.hf_token));
             auto id=task->id;
             tasks.emplace(id,std::move(task));
             c.respond("{\"success\":true,\"task\":"+tasks.at(id)->json()+"}");
@@ -284,17 +302,6 @@ struct Depot {
             for(auto& f:data.files)
                 list+=(list.empty()?"":",")+string("{\"name\":")+json_quote(f.name)+",\"size\":"+to_string(f.size)+"}";
             c.respond("{\"repo_id\":"+json_quote(repo)+",\"name\":"+json_quote(repo)+",\"files\":["+list+"],\"size\":"+to_string(data.size)+"}");
-        }else if(hf && (op=="search" || op=="recommended") && c.method=="GET"){
-            auto q=c.params["q"];
-            if(q.empty() && op=="search") throw invalid_argument("Expected q");
-            auto url="https://huggingface.co/api/models?limit=50&sort=downloads&direction=-1&search="+encode_url(q.empty()?"mlx-community":q);
-            auto data=Transfer::meta(url,c.hf_token);
-            for(size_t i=0;i<length(data.get());i++){
-                auto item=element(data.get(),i);
-                auto id=dump(get(item,"id"));
-                set_json(item,"repo_id",id);set_json(item,"name",id);
-            }
-            c.respond("{\"models\":"+dump(data.get())+",\"total\":"+to_string(length(data.get()))+"}");
         }else if(op=="status" && !hf && c.method=="GET"){
             c.respond("{\"available\":true}");
         }else if(op.find('/')!=string::npos && !op.starts_with("models/")){
@@ -307,7 +314,7 @@ struct Depot {
             else if(op.starts_with("task/") && c.method=="DELETE") tasks.erase(it);
             else if(op.starts_with("retry/") && c.method=="POST"){
                 auto doc=c.body.empty()?own(json_object_new_object()):c.parse();
-                start(t,text_field(doc.get(),hf?"hf_token":"ms_token"));t.retries++;
+                start(t,text_field(doc.get(),hf?"hf_token":"ms_token",c.hf_token));t.retries++;
                 c.respond("{\"success\":true,\"task\":"+t.json()+"}");return true;
             }else return false;
             c.respond("{\"success\":true}");

@@ -5,13 +5,9 @@
     const label = (cn, en) => zh ? cn : en
     window.dashboard = function () {
         const panel = upstream()
-        for (const name of ['checkForUpdate', 'startUpdateCheckTimer', 'fetchClaudeDesktopStatus',
-                            'loadAccState', 'loadCtxBenchState']) {
-            panel[name] = () => {}
-        }
         // The upstream form submits every field, including unsupported defaults.
         // Block edits we cannot persist instead of reporting a successful save.
-        const supported = new Set(['auth.api_key','usage.usage_history','sampling.max_tokens',
+        const supported = new Set(['model.model_dirs','scheduler.prefill_priority','auth.api_key','usage.usage_history','sampling.max_tokens',
             'sampling.max_context_window','sampling.temperature','sampling.repetition_penalty',
             'sampling.top_k','sampling.top_p'])
         function unsupported(settings) {
@@ -20,7 +16,7 @@
                     'mcp','logging','huggingface','network','auth','usage']) {
                 for (const [field, value] of Object.entries(settings[section] || {})) {
                     const key = section + '.' + field
-                    if (!supported.has(key) && key !== 'auth.sub_keys') result[key] = JSON.stringify(value)
+                    if (!supported.has(key) && key !== 'auth.sub_keys' && key !== 'huggingface.token_set') result[key] = JSON.stringify(value)
                 }
             }
             return result
@@ -40,6 +36,36 @@
                 return
             }
             return save.call(this)
+        }
+        // A native exec may finish between two health polls and invalidates the session.
+        panel._restartServerPoll = function () {
+            const deadline = Date.now() + 120000
+            const check = async () => {
+                try {
+                    const response = await fetch('/health', {cache:'no-store',signal:AbortSignal.timeout(3000)})
+                    if (response.status === 401) return location.assign('/admin')
+                    if (response.ok) return location.reload()
+                } catch (error) {
+                    if (error.name !== 'TimeoutError' && error.name !== 'TypeError') throw error
+                }
+                if (Date.now() < deadline) setTimeout(check, 1000)
+                else this.restartServer = {status:'error',message:window.t('settings.server.restart_status_timeout')}
+            }
+            setTimeout(check, 500)
+        }
+        const evaluate = panel.addToAccQueue
+        panel.addToAccQueue = function () {
+            const unavailable = ['humaneval','mbpp','livecodebench'].filter(k => this.accBenchmarks[k])
+            if (unavailable.length) {
+                const ask = label('原生引擎尚未接入代码执行沙箱，取消以下项目并继续？ ', 'No code sandbox is available. Deselect these tests and continue? ')
+                if (!confirm(ask + unavailable.join(', '))) return
+                for (const key of unavailable) this.accBenchmarks[key] = false
+                if (!Object.values(this.accBenchmarks).some(Boolean)) {
+                    this.accError = label('请选择至少一项非代码测试。', 'Select a non-code evaluation.')
+                    return
+                }
+            }
+            return evaluate.call(this)
         }
         const start = panel.startBenchmark
         panel.startBenchmark = function () {
@@ -83,7 +109,7 @@
             <option value="prompt">${label('仅预填充','Prefill only')}</option>
             <option value="on">${label('开启','On')}</option>
           </select></label>
-        <p role="status" class="text-neutral-500 text-xs"></p>
+        <p role="status" class="text-neutral-500 text-xs whitespace-pre-line"></p>
         <div class="flex items-center justify-end gap-3">
           <button type="button" class="mr-auto text-neutral-600">${label('清空缓存','Clear cache')}</button>
           <button type="button" class="px-3 py-2">${label('关闭','Close')}</button>
@@ -94,6 +120,58 @@
     const form = dialog.querySelector('form'), fields = form.elements
     const message = dialog.querySelector('p')
     const [clear, cancel, save] = form.querySelectorAll('button')
+    const tune = document.createElement('button')
+    tune.type = 'button'
+    tune.className = 'text-sm font-medium text-neutral-700 underline'
+    const title = label('比较三种 ANE 模式', 'Compare ANE modes')
+    tune.textContent = title
+    message.before(tune)
+    let tuning = null
+    tune.onclick = async () => {
+        if (tuning) {
+            tune.disabled = true
+            try { await request(tuning + 'cancel', {}) }
+            catch (e) { message.textContent = e.message }
+            finally { tune.disabled = false }
+            return
+        }
+        try {
+            save.disabled = clear.disabled = cancel.disabled = tune.disabled = true
+            message.textContent = label('正在预热，使用已保存的分块和 MTP 设置…', 'Warming up with saved MTP and chunk settings…')
+            const run = await request('/admin/api/bench/ane-tune/start', {
+                model_id:form.dataset.model, backend:'native_mtp', sequence_length:1024, repeats:2
+            })
+            tuning = '/admin/api/bench/ane-tune/' + encodeURIComponent(run.tuning_id) + '/'
+            tune.textContent = label('取消测试','Cancel test')
+            tune.disabled = false
+            let data = run
+            while (data.status === 'running') {
+                if (data.completed) message.textContent = data.completed + ' / ' + data.total
+                await new Promise(resolve => setTimeout(resolve, 750))
+                data = await request(tuning + 'results')
+            }
+            if (data.status === 'error') throw Error(data.error)
+            if (data.status === 'cancelled') {
+                message.textContent = label('测试已取消','Test cancelled')
+                return
+            }
+            const modeLabel = mode => Array.from(fields.ane.options).find(o => o.value === mode)?.text
+            message.textContent = [label('预填充 / 生成（token/s）· 峰值 MLX 内存 · 进程能耗',
+                'Prefill / decode (tok/s) · peak MLX memory · process energy'),
+                ...data.results.map(r => [modeLabel(r.mode), r.pp_tps.toFixed(1)+' / '+r.tg_tps.toFixed(1),
+                    (r.peak_memory_bytes / 2**30).toFixed(1)+' GiB',
+                    r.process_energy_nj == null ? '—' : (r.process_energy_nj / 1e9).toFixed(2)+' J',
+                    r.consistent ? '' : label('输出不一致','Token mismatch')].join('  ')),
+                data.recommended_mode ? label('本次耗时最短，尚未应用 · ','Fastest, not applied · ') + modeLabel(data.recommended_mode)
+                    : label('没有一致的结果','No consistent result')].join('\n')
+        } catch (e) { message.textContent = e.message }
+        finally {
+            tuning = null
+            tune.textContent = title
+            save.disabled = clear.disabled = cancel.disabled = tune.disabled = false
+        }
+    }
+    dialog.oncancel = event => { if (cancel.disabled) event.preventDefault() }
     cancel.onclick = () => dialog.close()
     clear.onclick = async () => {
         if (!confirm(label('清空前缀和 PLE 热点缓存？', 'Clear prefix and PLE caches?'))) return
@@ -117,6 +195,7 @@
         finally { save.disabled = false }
     }
     window.openNativeOptions = async () => {
+        tune.hidden = true
         dialog.showModal()
         message.textContent = ''
         save.disabled = true
@@ -127,6 +206,8 @@
             fields.mtp_depth.value = settings.mtp_depth
             fields.adaptive_mtp.checked = settings.adaptive_mtp
             fields.ane.value = form.dataset.mode = status.ane_mode
+            form.dataset.model = status.active_model
+            tune.hidden = !status.ready || !settings.mtp_depth || !status.active_model?.toLowerCase().includes('qwen4')
             save.disabled = false
         } catch (e) { message.textContent = e.message }
     }

@@ -20,6 +20,12 @@ struct Activity {
                 catch(const Disconnected&){return true;}
             });
         }
+        void subscribe(shared_ptr<Http> client){
+            if(streams.size()>=4) throw invalid_argument("Too many benchmark subscribers");
+            client->stream();
+            for(auto& event:events) client->event(event);
+            if(status=="running") streams.push_back(std::move(client));
+        }
         void finish(string state,string detail=""){
             status=state;error=detail;
             publish("{\"type\":\"done\",\"status\":"+json_quote(state)+",\"error\":"+json_quote(detail)+"}");
@@ -116,10 +122,7 @@ struct Activity {
                 current->cancelled=true;
                 c.respond("{\"status\":\"cancelled\",\"bench_id\":"+json_quote(run.id)+"}");
             }else if(op=="stream" && c.method=="GET"){
-                if(run.streams.size()>=4) throw invalid_argument("Too many benchmark subscribers");
-                c.stream();
-                for(auto& event:run.events) c.event(event);
-                if(run.status=="running") run.streams.push_back(incoming);
+                run.subscribe(incoming);
             }else throw invalid_argument("Invalid benchmark operation");
             return true;
         }

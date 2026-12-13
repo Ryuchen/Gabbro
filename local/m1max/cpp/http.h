@@ -10,6 +10,15 @@
 
 inline string dump(J obj){return json_object_to_json_string_ext(obj,JSON_C_TO_STRING_PLAIN);}
 inline string json_quote(const string& s){return dump(own(json_object_new_string_len(s.data(),int(s.size()))).get());}
+inline void add_json(J array,const string& body){
+    auto item=own(json_tokener_parse(body.c_str()));
+    json_object_array_add(array,item.release());
+}
+inline void set_json(J obj,const char* key,const string& body){
+    auto item=own(json_tokener_parse(body.c_str()));
+    json_object_object_add(obj,key,item.release());
+}
+
 struct Disconnected {};
 struct Http {
     int fd;

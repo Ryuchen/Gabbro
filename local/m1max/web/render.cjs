@@ -28,6 +28,9 @@ class Templates extends nj.FileSystemLoader {
     getSource(name){
         const tpl=super.getSource(name)
         tpl.src=tpl.src.replace(/\{[%{][\s\S]*?(?:%\}|\}\})/g, pairs)
+        if(name.endsWith('_recommendations.html')){
+            tpl.src=tpl.src.replace("'oQ' + {{ item }}.level + 'e'", "{{ item }}.quant_label || ('oQ' + {{ item }}.level + 'e')")
+        }
         if(name==='dashboard.html'){
             tpl.src=tpl.src.replace(/(<script src=.*js\/dashboard\.js.*<\/script>)/,
                 '$1\n<script src="{{ static(\'js/native.js\') }}"></script>')
@@ -45,10 +48,6 @@ class Templates extends nj.FileSystemLoader {
                 .replace('localStorage.setItem(API_KEY_STORAGE_KEY, this.apiKeyInput.trim());',
                     "location.assign('/admin'); return;")
                 .replace('localStorage.removeItem(API_KEY_STORAGE_KEY);', "location.assign('/admin');")
-                .replace('this.checkForUpdate();','')
-                .replace('this.startUpdateCheckTimer();','')
-                .replace(/fetch\('\/admin\/api\/cluster\/deployments', \{[\s\S]*?\}\),/,'null,')
-                .replace('if (clusterDeploymentsResponse.ok)','if (clusterDeploymentsResponse?.ok)')
             if(tpl.src.includes('const serverApiKey =')) throw Error('Unexpected chat credential template')
         }
         return tpl
@@ -57,6 +56,16 @@ class Templates extends nj.FileSystemLoader {
 fs.mkdirSync(dest,{recursive:true})
 fs.cpSync(path.join(source,'static'),path.join(dest,'static'),{recursive:true})
 fs.copyFileSync(path.join(__dirname,'native.js'),path.join(dest,'static/js/native.js'))
+const evaluations=path.resolve(source,'../../../omlx/eval')
+const data=path.join(dest,'../eval-data')
+fs.mkdirSync(data,{recursive:true})
+for(const name of fs.readdirSync(path.join(evaluations,'data'))){
+    if(name.endsWith('.jsonl') && !['mbpp.jsonl','humaneval.jsonl','livecodebench.jsonl'].includes(name))
+        fs.copyFileSync(path.join(evaluations,'data',name),path.join(data,name))
+}
+const examples=fs.readFileSync(path.join(evaluations,'gsm8k.py'),'utf8').match(/FEW_SHOT_EXAMPLES = (\[[\s\S]*?\n\])/)
+const dev=JSON.parse(examples[1].replace(/,\s*([}\]])/g,'$1'))
+fs.writeFileSync(path.join(data,'gsm8k_dev.jsonl'),dev.map(json).join('\n')+'\n')
 const english=locale('en')
 async function main(){
 for(const file of fs.readdirSync(path.join(source,'i18n')).filter(f=>f.endsWith('.json'))){

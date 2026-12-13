@@ -69,32 +69,50 @@ struct Resources {
 #include "usage.h"
 #include "device.h"
 #include "console.h"
+#include "maintenance.h"
+#include "desktop.h"
+#include "recommend.h"
+#include "recipes.h"
+#include "search.h"
+#include "upload.h"
+#include "context_bench.h"
+#include "ane_tuning.h"
+#include "accuracy.h"
 
 struct Service {
     Depot depot;
+    Maintenance maintenance;
+    Uploads uploads;
+    Desktop desktop;
     Converter converter;
     NativeState state;
     Console console;
     History history;
     Activity activity;
+    ContextBench context_bench;
+    AneTuning tuning;
+    Accuracy accuracy;
     Speech speech;
     Integrations& links;
     deque<string> recent;
     StoredResponses store;
     Registry models;
     Sampling defaults;
-    int64_t serial=0;
+    int64_t serial=0,log_count=0;
     Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services,const fs::path& directory,int port)
         :state(directory/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state),links(services),models(path,extra,mode,lazy),defaults(opts){
+        accuracy.data=directory/"eval-data";
         activity.job_control=[this](Http& c){
             if(c.path=="/admin/api/stats" && c.method=="GET"){
                 console.stats(c,state,history,models,activity);return true;
             }
+            if(tuning.route(c,activity,models,defaults)) return true;
+            if(accuracy.route(c,activity,models,defaults)) return true;
+            if(context_bench.route(c,activity,models,defaults)) return true;
             return converter.control(c);
         };
         depot.root=directory/"models";
-        models.discover(depot.root);
-        models.discover(directory/"adapters");
+        state.discover(models,depot);
         links.key=state.key();
         auto config=get(state.data.get(),"global");
         history.enabled=flag(config,"usage_history",true);
@@ -127,10 +145,47 @@ struct Service {
         }
 #endif
         if(state.auth(client)){links.key=state.key();return;}
+        if(desktop.route(client,state)) return;
+        if(client.path.starts_with("/admin/api/hf/") || client.path.starts_with("/admin/api/upload/")){
+            if(client.hf_token.empty() && !state.key().empty())
+                client.hf_token=text_field(get(state.data.get(),"global"),"hf_token");
+            if(client.path=="/admin/api/upload/start" && state.key().empty()){
+                client.error("Configure a primary key before uploading","403 Forbidden");return;
+            }
+            if(uploads.route(client,models,maintenance,activity.incoming)) return;
+            if(client.method=="DELETE" && client.path.starts_with("/admin/api/hf/models/") &&
+               uploads.busy(client.path.substr(client.path.rfind('/')+1))){
+                client.error("Upload still running","409 Conflict");return;
+            }
+        }
+        if(client.path=="/admin/api/server/restart" && client.method=="POST"){
+            if(uploads.busy()){client.error("Upload still running","409 Conflict");return;}
+            maintenance.restart(client,depot);return;
+        }
+        if(client.path=="/admin/api/update-check" && client.method=="GET"){
+            maintenance.submit(activity.incoming,[this]{return maintenance.releases();});return;
+        }
+        if(client.path=="/admin/api/presets/refresh" && client.method=="POST"){
+            maintenance.submit(activity.incoming,[]{
+                return dump(Transfer::meta("https://omlx.ai/assets/omlx_preset.json").get());
+            });return;
+        }
         if(client.path=="/v1/models" || client.path=="/admin/api/models" || client.path=="/admin/api/hf/models"){
-            models.discover(depot.root);
-            models.discover(depot.root.parent_path()/"adapters");
-            state.refresh(models);
+            state.discover(models,depot);
+        }
+        if(Recipes::route(client,state,models,maintenance,activity.incoming)) return;
+        if(client.method=="GET" && client.path=="/admin/api/hf/recommendations"){
+            maintenance.submit(activity.incoming,[dir=depot.root,limit=mx::get_memory_limit()]{
+                return Recommendations::list(dir,limit);
+            });
+            return;
+        }
+        if(Catalogue::remove(client,models,depot,state)) return;
+        if(client.method=="GET" && (client.path.starts_with("/admin/api/hf/") || client.path.starts_with("/admin/api/ms/")) &&
+           (client.path.ends_with("/search") || client.path.ends_with("/recommended"))){
+            maintenance.submit(activity.incoming,[query=Catalogue{client.params,client.hf_token,client.path.starts_with("/admin/api/hf/")},
+                recommended=client.path.ends_with("/recommended")]() mutable {return query.list(recommended);});
+            return;
         }
         if(converter.route(client,models,depot,activity)) return;
         if(client.path=="/admin/api/bench/start" && client.method=="POST"){
@@ -144,7 +199,10 @@ struct Service {
         if(client.method=="POST" && client.path=="/v1/mcp/execute"){
             links.execute(client,client.parse().get());return;
         }
-        if(client.method=="POST" && (client.path=="/v1/web/search" || client.path=="/v1/web/fetch")){
+        if(client.method=="POST" && (client.path=="/v1/web/search" || client.path=="/admin/api/web-search/test")){
+            maintenance.submit(activity.incoming,[search=Search(client,state,links)]{return search.run();});return;
+        }
+        if(client.method=="POST" && client.path=="/v1/web/fetch"){
             links.web(client,client.parse().get());return;
         }
         if(client.path=="/admin/api/grammar/parsers" && client.method=="GET"){
@@ -179,12 +237,15 @@ struct Service {
         }
         if(client.path=="/admin/api/stats/clear" && client.method=="POST"){
             history.session.clear();
-            recent.clear();
             models.requests=models.generated=0;
-            client.respond("{\"cleared\":true}");return;
+            client.respond(R"({"status":"ok","cleared":true})");return;
+        }
+        if(client.path=="/admin/api/stats/clear-alltime" && client.method=="POST"){
+            history.clear_lifetime();
+            client.respond(R"({"status":"ok"})");return;
         }
         if(client.path=="/admin/api/logs" && client.method=="GET"){
-            if(!client.params["file"].empty() && client.params["file"]!="inference")
+            if(!client.params["file"].empty() && client.params["file"]!="inference" && client.params["file"]!="server.log")
                 throw invalid_argument("Only the recent inference log is available");
             auto limit=client.params["lines"];
             size_t count=100;
@@ -194,15 +255,21 @@ struct Service {
                     throw invalid_argument("Invalid line count");
             }
             string logs;
-            for(size_t i=recent.size()-min(recent.size(),count);i<recent.size();i++) logs+=recent[i]+"\n";
+            for(size_t i=recent.size()-min(recent.size(),count);i<recent.size();i++){
+                auto row=own(json_tokener_parse(recent[i].c_str()));
+                auto stamp=History::local(json_object_get_int64(get(row.get(),"created")),"%Y-%m-%d %H:%M:%S");
+                logs+=stamp+",000 - omlx.inference - INFO - "+recent[i]+"\n";
+            }
             client.respond("{\"log_file\":\"inference\",\"available_files\":[\"inference\"],\"total_lines\":"+
-                           to_string(recent.size())+",\"logs\":"+json_quote(logs)+"}");
+                           to_string(log_count)+",\"logs\":"+json_quote(logs)+"}");
             return;
         }
         if(client.path=="/admin/api/global-settings/defaults" && client.method=="GET"){
             Sampling values;
             client.respond("{\"chunk\":"+to_string(values.chunk)+",\"mtp_depth\":"+to_string(values.depth)+
-                           ",\"adaptive_mtp\":"+(values.adaptive?"true":"false")+",\"usage\":{\"usage_history\":true}}");
+                           ",\"adaptive_mtp\":"+(values.adaptive?"true":"false")+
+                           R"(,"usage":{"usage_history":true},"sampling":{"max_context_window":16384,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
+                           R"("server":{},"model":{},"memory":{},"scheduler":{"prefill_priority":"context"},"cache":{},"mcp":{},"huggingface":{},"network":{},"auth":{},"idle_timeout":{"idle_timeout_seconds":null},"logging":{},"ui":{"language":"zh"}})");
             return;
         }
         if(client.path=="/admin/api/global-settings"){
@@ -230,6 +297,54 @@ struct Service {
                     if(field) put(updated,name,field);
                     else json_object_object_del(updated,name);
                 }
+                if(auto token=get(root.get(),"hf_token")){
+                    auto text=str(token);
+                    if(text.empty()) json_object_object_del(updated,"hf_token");
+                    else{
+                        if(state.key().empty()) throw invalid_argument("Configure a primary key before saving a provider token");
+                        NativeState::validate_key(text);
+                        put(updated,"hf_token",token);
+                    }
+                }
+                J ttl=nullptr;
+                if(json_object_object_get_ex(root.get(),"idle_timeout_seconds",&ttl)){
+                    if(ttl){
+                        integer(root.get(),"idle_timeout_seconds",0,1,31536000);
+                        put(updated,"idle_timeout_seconds",ttl);
+                    }else json_object_object_del(updated,"idle_timeout_seconds");
+                }
+                bool rescan=false;
+                if(auto dirs=get(root.get(),"model_dirs")){
+                    if(!json_object_is_type(dirs,json_type_array) || !length(dirs) || length(dirs)>32)
+                        throw invalid_argument("Expected one to 32 model directories");
+                    for(size_t i=0;i<length(dirs);i++){
+                        auto dir=str(element(dirs,i));
+                        if(!fs::path(dir).is_absolute() || dir.find('\0')!=string::npos || !fs::is_directory(dir))
+                            throw invalid_argument("Expected an existing absolute model directory");
+                    }
+                    rescan=true;
+                    put(updated,"model_dirs",dirs);
+                }
+                if(auto field=get(root.get(),"prefill_priority")){
+                    string mode=str(field);
+                    if(mode!="context" && mode!="speed") throw invalid_argument("Unknown prefill priority");
+                    put(updated,"prefill_priority",field);
+                }
+                auto claude=object_at(updated,"claude_code");
+                auto integrations=object_at(updated,"integrations");
+                json_object_object_foreach(root.get(),field,entry){
+                    string k=field;
+                    if(k.starts_with("claude_code_") || k.starts_with("integrations_") ||
+                       k.starts_with("web_search_") || k=="macos_say_enabled"){
+                        if(entry && (json_object_is_type(entry,json_type_object) || json_object_is_type(entry,json_type_array) ||
+                            dump(entry).size()>4096)) throw invalid_argument("Invalid integration setting");
+                        bool cc=k.starts_with("claude_code_");
+                        auto dest=cc?claude:integrations;
+                        auto name=cc?k.substr(12):k.starts_with("integrations_")?k.substr(13):k;
+                        if(entry) put(dest,name,entry);
+                        else json_object_object_del(dest,name.c_str());
+                    }
+                }
                 auto sample=object_at(updated,"sampling");
                 for(auto k:{"max_tokens","temperature","top_p","top_k","repetition_penalty","max_context_window"}){
                     if(auto field=get(root.get(),string("sampling_")+k)) put(sample,k,field);
@@ -243,7 +358,14 @@ struct Service {
                     if(get(get(next.get(),"subkeys"),key)) throw invalid_argument("Duplicate key");
                     put(next.get(),"api_key",get(root.get(),"api_key"));
                 }
+                if(get(root.get(),"claude_code_desktop_enabled") &&
+                   flag(claude,"desktop_enabled")!=flag(get(get(state.data.get(),"global"),"claude_code"),"desktop_enabled")){
+                    if(change_key) throw invalid_argument("Change the key and Desktop integration separately");
+                    if(desktop.home.empty() || state.key().empty()) throw invalid_argument("Desktop integration requires a configured home and key");
+                    desktop.configure(flag(claude,"desktop_enabled"),state.port,state.key());
+                }
                 state.commit(std::move(next));
+                if(rescan) state.discover(models,depot);
                 if(change_key){state.sessions.clear();links.key=state.key();}
                 history.enabled=enabled;
                 if(!enabled) recent.clear();
@@ -251,6 +373,7 @@ struct Service {
             }else if(client.method!="GET") throw invalid_argument("Expected GET or POST");
             auto config=get(state.data.get(),"global");
             auto settings=own(json_object_new_object());
+            for(auto name:{"claude_code","integrations"}) if(auto section=get(config,name)) put(settings.get(),name,section);
             auto ui=object_at(settings.get(),"ui");
             set_json(ui,"language",json_quote(Console::locale(state)));
             for(auto k:{"dashboard_layout","custom_theme"}) if(get(config,k)) put(ui,k,get(config,k));
@@ -261,8 +384,24 @@ struct Service {
             auto auth=object_at(settings.get(),"auth");
             set_json(auth,"api_key_set",state.key().empty()?"false":"true");
             set_json(auth,"sub_keys",NativeState::list(get(state.data.get(),"subkeys")));
+            auto huggingface=object_at(settings.get(),"huggingface");
+            set_json(huggingface,"token_set",get(config,"hf_token")?"true":"false");
             auto model=object_at(settings.get(),"model");
-            set_json(model,"model_dirs","["+json_quote(depot.root.string())+"]");
+            if(auto dirs=get(config,"model_dirs")) put(model,"model_dirs",dirs);
+            else set_json(model,"model_dirs","["+json_quote(depot.root.string())+"]");
+            set_json(model,"single_model_mode","true");
+            auto idle=object_at(settings.get(),"idle_timeout");
+            put(idle,"idle_timeout_seconds",get(config,"idle_timeout_seconds"));
+            auto scheduler=object_at(settings.get(),"scheduler");
+            set_json(scheduler,"max_concurrent_requests","1");
+            set_json(scheduler,"chunked_prefill","true");
+            set_json(scheduler,"prefill_priority",json_quote(text_field(config,"prefill_priority","context")));
+            auto system=object_at(settings.get(),"system");
+            uint64_t bytes=0;
+            size_t len=sizeof bytes;
+            sysctlbyname("hw.memsize",&bytes,&len,nullptr,0);
+            set_json(system,"total_memory_bytes",to_string(bytes));
+            set_json(system,"ssd_total_bytes",to_string(fs::space(state.directory).capacity));
             auto sampling=object_at(settings.get(),"sampling");
             for(auto [k,v]:map<string,string>{{"max_tokens","128"},{"max_context_window","16384"},
                     {"temperature","0"},{"top_p","1"},{"top_k","0"},{"repetition_penalty","1"}}){
@@ -311,6 +450,14 @@ struct Service {
             return;
         }
         string model_id=get(req,"model")?str(get(req,"model")):state.primary(models);
+        if(client.path=="/v1/messages" && model_id.starts_with("claude-")){
+            auto config=get(get(state.data.get(),"global"),"claude_code");
+            for(string family:{"opus","sonnet","haiku"}) if(model_id.find(family)!=string::npos){
+                auto assigned=text_field(config,family+"_model");
+                if(!assigned.empty()) model_id=assigned;
+                break;
+            }
+        }
         if(links.peers.contains(model_id)){forward_request(client,links.peers.at(model_id));return;}
         auto base_id=state.resolve(models,model_id,req);
         if(!models.paths.contains(base_id)){client.error("Unknown model","404 Not Found");return;}
@@ -352,6 +499,7 @@ struct Service {
 
         integer(req,"n",1,1,1);
         Sampling opts=defaults;
+        if(text_field(get(state.data.get(),"global"),"prefill_priority")=="speed") opts.chunk=1024;
         opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
@@ -527,7 +675,8 @@ struct Service {
             history.record(base_id,ids.size(),stats,measured?(after.r.ri_energy_nj-before.r.ri_energy_nj)/1e9:-1,
                            (after.cpu_ns-before.cpu_ns)/1e9);
             recent.push_back("{\"model\":"+json_quote(base_id)+",\"created\":"+to_string(time(nullptr))+","+usage+","+metrics+"}");
-            if(recent.size()>128) recent.pop_front();
+            log_count++;
+            if(recent.size()>10000) recent.pop_front();
         }
         cerr<<"{"<<usage<<","<<metrics<<"}\n";
         if(wire.alternate()){
