@@ -27,7 +27,7 @@ struct Session {
     Cache draft_cache;
     int draft_offset=0;
     bool verifying=false;
-    vector<vector<A>> history;
+    vector<A> history;
     vector<A> windows;
     int offset=0,prev=248044,older=248044;
     explicit Session(const Weights& weights):w(weights){}
@@ -76,7 +76,6 @@ struct Session {
         return h+(gated+convolution(p,x,ple_state,3));
     }
     A recurrent(const string& p,const A& x,Cache& cache){
-        int n=x.shape(0);
         auto qkv=w.linear(p+"in_proj_qkv",x);
         auto previous=cache.conv?*cache.conv:mx::zeros({3,8192},mx::float16);
         if(verifying) windows.push_back(mx::concatenate({previous,qkv},0));
@@ -87,25 +86,11 @@ struct Session {
         auto decay=mx::exp(-mx::exp(fp32(w.at(p+"A_log")))*mx::logaddexp(a,halfval(0)));
         auto beta=mx::sigmoid(w.linear(p+"in_proj_b",x));
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
-        vector<A> results;
-        if(verifying) history.emplace_back();
-        int count=verifying?n:1;
-        auto part=[&](const A& t,int i){
-            if(count==1) return t;
-            auto shape=t.shape(),start=shape;
-            fill(start.begin(),start.end(),0);
-            start[1]=i;
-            shape[1]=i+1;
-            return mx::contiguous(mx::slice(t,start,shape));
-        };
-        for(int i=0;i<count;i++){
-            auto result=mx::fast::gated_delta_update(part(q,i),part(k,i),part(v,i),
-                part(mx::expand_dims(decay,0),i),part(mx::expand_dims(beta,0),i),cache.state);
-            cache.state=result.at(1);
-            if(verifying) history.back().push_back(*cache.state);
-            results.push_back(result[0]);
-        }
-        auto y=count==1?results[0]:mx::concatenate(results,1);
+        auto result=verifying?gdn_verify(q,k,v,decay,beta,*cache.state):
+            mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state);
+        cache.state=result[1];
+        if(verifying) history.push_back(result[2]);
+        auto& y=result[0];
         auto z=w.linear(p+"in_proj_z",x);
         return w.linear(p+"out_proj",gdn_output(y,z,w.at(p+"norm.weight")));
     }
@@ -192,7 +177,7 @@ struct Session {
                     c.index=rows(*c.index,0,offset);
                 }else{
                     c.conv=mx::contiguous(rows(windows.at(window++),keep,keep+3));
-                    c.state=history.at(layer++).at(keep-1);
+                    c.state=mx::slice(history.at(layer++),{keep-1,0,0,0},{keep,32,128,128});
                 }
             }
         }
@@ -246,7 +231,7 @@ struct Session {
                     cache.state=out[2];
                     if(verifying){
                         windows.push_back(out[3]);
-                        history.emplace_back(out.begin()+4,out.end());
+                        history.push_back(out[4]);
                     }
                 }
                 replays++;
@@ -262,7 +247,7 @@ struct Session {
                 out.insert(out.end(),{*cache.conv,*cache.state});
                 if(verifying){
                     out.push_back(windows.back());
-                    out.insert(out.end(),history.back().begin(),history.back().end());
+                    out.push_back(history.back());
                 }
             }
             program=make_unique<replay::Graph>(args,out);
