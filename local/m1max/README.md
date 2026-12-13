@@ -1,4 +1,8 @@
-# oMLX Native 0.8.7r3 · M1 Max 本地 C++ 推理服务
+# oMLX Native · develop · M1 Max 本地 C++ 推理服务
+
+[项目首页](../../README.md) · [累计改动与实测](../../README.zh.md) · [接口覆盖表](routes.csv)
+
+本页描述 develop 源码。当前版本字符串仍为 0.8.7r3，发布包的功能以 [r3 发布说明](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r3) 为准。
 
 这是 Ryuchen/omlx 的独立分支版本。预编译程序面向 Apple Silicon，最低部署版本为 macOS 27.2。已在 macOS 27.2.1 上验证。
 
@@ -64,7 +68,7 @@ Homebrew 服务入口为 http://127.0.0.1:8000/admin 。控制台和聊天页使
 | --model DIR | 指向受支持的 MLX 权重目录，目录名作为默认模型 ID |
 | --register ID=DIR | 可重复指定。按请求中的 model 切换，先卸载再加载，显式路径由启动者提供 |
 | --port N | 默认 18092 |
-| --chunk N | 预填充分块 32 到 1024，默认 1024 |
+| --chunk N | 预填充分块 32 到 8192，默认 1024。速度优先时至少 2048。分块可能影响浮点舍入和生成序列。 |
 | --depth N | MTP 深度上限 0 到 3，默认 3。设为 0 使用单步解码 |
 | --ane prompt | 默认。MTP 提示词投影使用 ANE。on 还包括逐步草稿解码，off 完全关闭 |
 | --lazy | 首次使用时才加载主模型，适合前端转发进程 |
@@ -151,11 +155,21 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 ## 原生执行路径
 
 - 贪心 MTP 请求在输出末尾找到 16 到 64 个与输入相同的 token 后，可从原文提议后续 token。候选数仍受 MTP 深度限制。目标模型逐位验收，响应 metrics 中的 lookup_drafted 和 lookup_accepted 分别记录提议数和接受数。
-- 验证时 GDN 按 token 使用与单步解码相同的 MLX 递推，保留中间 FP32 状态供部分接受时回滚，计算图按验证宽度复用。MoE 预填充按 256 个专家计数分组，逆序映射与 top-8 归约融合。HC 仅在 1 至 4 行的小窗口内合并兼容的 5-bit 或 6-bit 投影。更大的输入保留 256 行和 4 行两次独立投影，以保持与 0.8.7 相同的量化矩阵乘法舍入结果。
+- M1 Max 上，MTP 验证窗口包含 2 至 4 个 token 时，GDN 在一次 Metal 调度中依次递推，保留每一步的 FP32 状态供部分接受时回滚。首次验证时使用独立输入与 MLX 逐步路径比较，输出或状态不一致则沿用逐步路径。共享专家的 8-bit Gate 和 Up 投影在窗口内复用权重，逐个 token 保留原归约顺序。计算图按验证宽度复用。MoE 预填充按 256 个专家计数分组，逆序映射与 top-8 归约融合。HC 仅在 1 至 4 行的小窗口内合并兼容的 5-bit 或 6-bit 投影。更大的输入保留 256 行和 4 行两次独立投影，以保持与 0.8.7 相同的量化矩阵乘法舍入结果。
+- 同一窗口内多次命中相同路由专家时，Gate 和 Up 投影将两次命中配对，解包一次 3-bit 权重并分别累加。未配对的命中沿用单行计算，Down 和 top-8 合并顺序不变。
+- 在 M1 Max 已处理至少 16,384 个 token 后，目标模型验证按 128 行扩展 K、V 和 QSA 索引存储。注意力只读取当前有效长度，拒绝的草稿行由下一次写入覆盖，前缀快照保持独立。
 - M1 Max 从 16,384 的起始位置启用长块 QSA 基数选择，qsa_radix_rows 按层累计处理的查询行数。短块沿用常规选择。
 - 设计参考 [Rapid-MLX 的 Qwen4 实现](https://github.com/raullenchai/Rapid-MLX/tree/8436db3c8b20c6d539cf8516c5e9948df52086e3/rapid_mlx)。本地 C++ 与 Metal 实现不依赖 Rapid-MLX 运行时。
 
+### 性能对照
+
+原生吞吐测试默认以第一块提示词预热，最多生成 4 个 token。使用 warmup_mode=none 可以跳过预热。请求不复用前缀，但模型权重、Metal 内核和 PLE 热点行可以驻留。比较冷启动和重复请求时要分开报告。不同分块可能改变舍入。若要检查优化前后逐 token 一致性，应固定输入 ID、分块与 MTP 深度，设置 temperature=0、adaptive_mtp=false、cache_prompt=false、return_token_ids=true。
+
+性能页结果和非流式推理 metrics 中的 depth_counts 依次统计实际提议 0、1、2、3 个候选的轮数。drafted 和 accepted 包含原文查找候选。draft_wall_ms 包含首 token 后补算的提示词草稿，verify_wall_ms 从目标前向开始到完成验收及状态回滚。两项均为主机计时，可能包含排队或等待此前提交的 GPU 任务。磁盘字段 disk_read_bytes、disk_write_bytes 为进程计数差值，系统不提供计数时省略。
+
 ## 内核与数值
+
+在项目根目录运行 `local/m1max/check-kernels` 检查预填充后的 GDN 输出与全部回滚状态。用 `local/m1max/check-kernels --cold` 单独检查冷启动路径。用 `local/m1max/check-kernels --model .dev/checkpoints/Qwen4-35B-A3B-oQ3e-mtp` 加载本地权重，比较 40 层在 2、3、4 行窗口的 MoE 输出。
 
 C++ 直接加载 MLX 和 Metal。PLE 从映射文件按行访问，预填充时由 CPU 异步取行，与首层计算重叠。直接映射缓存最多 131072 行。GDN 使用 r8/h16，长文本使用 QSA 72 和排序路由 GEMM 31。D30 vec/prevec 将 3-bit 路由专家解包、Gate/Up、SwiGLU、共享专家及 Down 合并为两次 Metal 调度。D8 图回放按请求、层号和窗口宽度隔离，位置相关注意力和 PLE 数据保持动态。根据验证成本和接受率调度 0 至 3 个草稿，候选词表只用于草稿，目标模型保留完整词表验证。
 
