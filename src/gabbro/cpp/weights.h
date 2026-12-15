@@ -219,10 +219,33 @@ struct Weights {
             }
             formats.emplace(both,formats.at(gate));
         }
+        // The HC kernels index packed rows directly, including the final mixer.
+        auto validate_hc=[&](const string& p,bool inject){
+            auto projection=[&](const string& name,int width,int outputs){
+                auto key=p+name;
+                auto [group,bits]=formats.at(key);
+                auto& weight=at(key+".weight");
+                auto& scales=at(key+".scales");
+                auto& biases=at(key+".biases");
+                if(group!=64 || (bits!=4 && bits!=5 && bits!=6) ||
+                   weight.dtype()!=mx::uint32 || weight.shape()!=mx::Shape{outputs,width*bits/32} ||
+                   scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
+                   scales.shape()!=mx::Shape{outputs,width/group} || biases.shape()!=scales.shape())
+                    throw runtime_error("Unexpected HC projection layout "+key);
+            };
+            auto& norm=at(p+"hc_norm.weight");
+            if(norm.size()!=8192 || norm.dtype()!=mx::float16)
+                throw runtime_error("Unexpected HC norm layout "+p);
+            projection("input_mix_weight_down",8192,256);
+            projection("input_mix_weight_up",256,8192);
+            if(inject) projection("block_inject_weight",8192,4);
+        };
+        validate_hc(root+"hyper_connection_mixer.",false);
         // A shared affine layout allows one projection without requantizing.
         // Keep the original views for independently adapted LoRA branches.
         for(int i=0;i<40;i++) for(string side:{"attn","mlp"}){
             auto p=root+"layers."+to_string(i)+"."+side+"_hyper_connection.";
+            validate_hc(p,true);
             auto down=p+"input_mix_weight_down",inject=p+"block_inject_weight",both=p+"packed_hc";
             if(!formats.contains(down) || !formats.contains(inject) || formats.at(down)!=formats.at(inject)) continue;
             auto [group,bits]=formats.at(down);

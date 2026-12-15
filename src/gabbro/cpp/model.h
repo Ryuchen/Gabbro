@@ -2,6 +2,7 @@
 #include "ane.h"
 #include "gdn.h"
 #include "hc.h"
+#include "hc_decode.h"
 #include "qsa.h"
 #include "verify.h"
 #include "graph.h"
@@ -59,6 +60,8 @@ struct Session {
         return fp16(mx::fast::rms_norm(groups,nullopt,1e-6)*scale);
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
+        if(h.shape(0)<=4 && w.adapters.empty() && p.starts_with(w.root))
+            return hc::decode(w,p,h,inject);
         auto streams=grouped(p+"hc_norm",h);
         auto x=mx::reshape(streams,{-1,8192});
         if(!inject){

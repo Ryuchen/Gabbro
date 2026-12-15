@@ -208,6 +208,16 @@ int main(int argc,char** argv){
             check("RoPE passthrough",mx::slice(rotated,{0,0,0,64},{1,2,7,width}),
                   mx::slice(x,{0,0,0,64},{1,2,7,width}));
         }
+        auto streams=rnd({4,8192});
+        for(string name:{"layers.0.attn_hyper_connection.","layers.1.mlp_hyper_connection.","hyper_connection_mixer."}){
+            bool inject=name.starts_with("layers.");
+            auto batch=seed.mix(w.root+name,streams,inject);
+            for(int i=0;i<4;i++){
+                auto single=seed.mix(w.root+name,rows(streams,i,i+1),inject);
+                check(name+"mix",rows(batch.first,i,i+1),single.first);
+                if(inject) check(name+"inject",mx::slice(batch.second,{i,0,0},{i+1,4,1}),single.second);
+            }
+        }
         mx::eval(seed.forward(prompt));
         auto restore=[&](Session& s){
             s.offset=seed.offset;
