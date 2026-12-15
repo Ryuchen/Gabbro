@@ -99,11 +99,11 @@ inline constexpr bool lazy_gdn=GABBRO_TRIAL>=9;
 // Specialize MLX's chunk recurrence to one valid row per step. Keep the
 // transposed state in registers. Tape saves FP32 innovations, never rounded outputs.
 template<bool Tape>
-inline vector<A> gdn_window(const A& q,const A& k,const A& v,const A& decay,
-                           const A& beta,A state,vector<A>& checkpoints){
-    int n=q.shape(1);
+inline vector<A> gdn_transition(const A& q,const A& k,const A& v,const A& decay,
+                           const A& beta,A state,vector<A>& checkpoints,const vector<A>* prior){
+    int n=q.shape(1),prefix=prior?prior->at(1).shape(1):0;
     static auto run=mx::fast::metal_kernel(Tape?"m1_delta_tape":"m1_delta_paired",
-        {"q","k","v","decay","beta","state"},{"y","states"},R"metal(
+        {"q","k","v","decay","beta","state","prior_keys","prior_records"},{"y","states"},R"metal(
         uint head=thread_position_in_grid.z, col=thread_position_in_grid.y*8;
         uint lane=thread_index_in_simdgroup;
         // Lane coordinates for the two adjacent elements of an 8x8 SIMD tile.
@@ -111,6 +111,18 @@ inline vector<A> gdn_window(const A& q,const A& k,const A& v,const A& decay,
         uint cell=(head*128+col)*128;
         simdgroup_float8x8 h[16];
         for(int j=0;j<16;j++) simdgroup_load(h[j],state+cell+j*8,128,ulong2(0),true);
+        // h is transposed. Each lane holds two adjacent value channels for one key.
+        for(int t=0;t<PREFIX;t++){
+            uint rec=(t*32+head)*129;
+            float g=prior_records[rec+128];
+            for(int j=0;j<16;j++){
+                float key=float(prior_keys[(t*16+head/2)*128+j*8+r]);
+                for(int l=0;l<2;l++){
+                    float kd=key*prior_records[rec+col+c+l];
+                    h[j].thread_elements()[l]=metal::fma(g,h[j].thread_elements()[l],kd);
+                }
+            }
+        }
         for(int t=0;t<STEPS;t++){
             uint base=(t*16+head/2)*128,gate=t*32+head,pos=gate*128+col;
             // Preserve MLX's log-space prefix scan, including its rounding.
@@ -155,9 +167,13 @@ inline vector<A> gdn_window(const A& q,const A& k,const A& v,const A& decay,
     constexpr int cells=32*128*128;
     constexpr bool lazy=Tape && lazy_gdn;
     auto shape=Tape?mx::Shape{lazy?n*32*129:cells+(n-1)*32*129}:mx::Shape{n,32,128,128};
-    auto out=run({q,k,v,decay,beta,state},{v.shape(),shape},
-        {mx::float16,mx::float32},{32,16,32},{32,4,1},{{"STEPS",n},{"TAPE",int(Tape)},{"LAZY",int(lazy)}},nullopt,false,{});
+    auto out=run({q,k,v,decay,beta,state,prior?prior->at(1):k,prior?prior->at(2):decay},{v.shape(),shape},
+        {mx::float16,mx::float32},{32,16,32},{32,4,1},{{"STEPS",n},{"PREFIX",prefix},{"TAPE",int(Tape)},{"LAZY",int(lazy)}},nullopt,false,{});
     if constexpr(Tape){
+        if(prior){
+            checkpoints={state,mx::concatenate({prior->at(1),k},1),mx::concatenate({prior->at(2),out[1]},0)};
+            return {out[0],gdn_replay(checkpoints,prefix+n)};
+        }
         checkpoints={state,k,out[1]};
         if constexpr(lazy) return {out[0],gdn_replay(checkpoints,n)};
         return {out[0],mx::reshape(mx::slice(out[1],{0},{cells}),state.shape())};
@@ -165,6 +181,12 @@ inline vector<A> gdn_window(const A& q,const A& k,const A& v,const A& decay,
     auto states=mx::split(out[1],n,0);
     checkpoints.assign(states.begin(),states.end()-1);
     return {out[0],states.back()};
+}
+
+template<bool Tape>
+inline vector<A> gdn_window(const A& q,const A& k,const A& v,const A& decay,
+                           const A& beta,A state,vector<A>& checkpoints){
+    return gdn_transition<Tape>(q,k,v,decay,beta,state,checkpoints,nullptr);
 }
 
 // MLX 0.32.5 can select a different recurrence when the first call is
@@ -189,6 +211,7 @@ inline const string draft_prefix=R"metal(
 
 inline const string gdn_restore=R"metal(
         if(i<3*8192) conv[i]=window[keep*8192+i];
+        keep+=PREFIX;
     )metal"+gdn_replay_body;
 
 inline vector<A> gdn_verify_commit(const vector<A>& tape,const A& window,
@@ -204,7 +227,7 @@ inline vector<A> gdn_verify_commit(const vector<A>& tape,const A& window,
     int n=draft.shape(0);
     return verify({tape[0],tape[1],tape[2],window,predictions,draft},
         {tape[0].shape(),{3,8192},{1}},{mx::float32,mx::float16,mx::uint32},
-        {32*128*128,1,1},{256,1,1},{{"STEPS",n},{"LAZY",int(lazy_gdn)}},nullopt,false,{});
+        {32*128*128,1,1},{256,1,1},{{"STEPS",n},{"PREFIX",tape[1].shape(1)-n},{"LAZY",int(lazy_gdn)}},nullopt,false,{});
 }
 
 inline vector<A> gdn_restore_commit(const vector<A>& tape,const A& window,const A& decision){
@@ -214,9 +237,10 @@ inline vector<A> gdn_restore_commit(const vector<A>& tape,const A& window,const 
         uint keep=decision[0];
         if(keep==STEPS) return;
     )metal"+gdn_restore);
+    int steps=window.shape(0)-3;
     return restore({tape[0],tape[1],tape[2],window,decision},
         {tape[0].shape(),{3,8192}},{mx::float32,mx::float16},
-        {32*128*128,1,1},{256,1,1},{{"STEPS",tape[1].shape(1)},{"LAZY",int(lazy_gdn)}},nullopt,false,{});
+        {32*128*128,1,1},{256,1,1},{{"STEPS",steps},{"PREFIX",tape[1].shape(1)-steps},{"LAZY",int(lazy_gdn)}},nullopt,false,{});
 }
 
 inline A gdn_commit(const vector<A>& tape,const A& decision){

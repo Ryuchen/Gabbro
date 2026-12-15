@@ -66,6 +66,14 @@ int main(int argc,char** argv){
                         tape.back().size()!=size_t(n*32*129)))
             throw runtime_error("GDN materialized a speculative state");
         check("tape_final",compact[1],out[1]);
+        if constexpr(GABBRO_TRIAL>=10){
+            vector<A> joined,separate;
+            auto next=gdn_transition<true>(q,k,v,decay,beta,state,joined,&tape);
+            auto plain=gdn_window<true>(q,k,v,decay,beta,compact[1],separate);
+            check("carry_y",next[0],plain[0]);
+            for(int keep=1;keep<=n;keep++)
+                check("carry_state",gdn_replay(joined,n+keep),gdn_replay(separate,keep));
+        }
         vector<A> expected;
         for(int i=0;i<n;i++){
             auto row=[&](A t){auto end=t.shape();auto start=end;fill(start.begin(),start.end(),0);start[1]=i;end[1]=i+1;return mx::contiguous(mx::slice(t,start,end));};

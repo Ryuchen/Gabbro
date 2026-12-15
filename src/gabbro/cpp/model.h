@@ -34,7 +34,7 @@ struct Session {
     const Weights& w;
     const Vision* vision=nullptr;
     Cache layers[40];
-    unique_ptr<replay::Graph> graphs[40][4];
+    unique_ptr<replay::Graph> graphs[40][GABBRO_TRIAL>=10?16:4];
     int captures=0,replays=0,fused=0,hot_hits=0,overlaps=0;
 
     optional<A> ple_state;
@@ -44,7 +44,7 @@ struct Session {
     Cache draft_cache;
     int draft_offset=0;
     bool verifying=false;
-    vector<vector<A>> history;
+    vector<vector<A>> history,carry;
     vector<A> windows;
     int offset=0,prev=248044,older=248044;
     explicit Session(const Weights& weights):w(weights){}
@@ -124,7 +124,9 @@ struct Session {
         if(verifying && m1max() && q.shape(1)>=2 && q.shape(1)<=4 && gdn_steps_compatible())
             verify_fn=GABBRO_TRIAL>=2?gdn_window<true>:gdn_steps;
 #endif
-        auto result=verifying?verify_fn(q,k,v,decay,beta,*cache.state,history.emplace_back()):
+        auto prior=carry.empty()?nullptr:&carry.at(history.size());
+        auto result=prior?gdn_transition<true>(q,k,v,decay,beta,prior->at(0),history.emplace_back(),prior):
+            verifying?verify_fn(q,k,v,decay,beta,*cache.state,history.emplace_back()):
             mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state);
         cache.state=result[1];
         auto& y=result[0];
@@ -334,6 +336,9 @@ struct Session {
                 }
             }
         }
+        // Bound the replay chain to two windows, including full-accept runs.
+        if(GABBRO_TRIAL>=10 && device && keep==n && carry.empty()) carry.swap(history);
+        else carry.clear();
         history.clear();
         windows.clear();
         verifying=false;
@@ -372,11 +377,17 @@ struct Session {
         if(!linear) attend();
         int n=h.shape(0);
         bool trace=n<=4 && offset>0 && (n==1 || verifying);
-        auto& program=graphs[i][trace?n-1:0];
+        auto prior=linear && !carry.empty()?&carry.at(history.size()):nullptr;
+        int variant=prior?4*(prior->at(1).shape(1)-1):0;
+        auto& program=graphs[i][trace?variant+n-1:0];
         vector<A> args;
         if(trace){
             args.push_back(h);
-            if(linear) args.insert(args.end(),{*cache.conv,*cache.state});
+            if(linear){
+                args.push_back(*cache.conv);
+                if(prior) args.insert(args.end(),prior->begin(),prior->end());
+                else args.push_back(*cache.state);
+            }
             if(program){
                 auto out=program->run(args);
                 if(linear){
@@ -411,6 +422,7 @@ struct Session {
     A forward(const vector<int>& ids,bool verify=false){
 
         verifying=verify;
+        if(!verify) carry.clear();
 
         future<Weights::Packed> pending;
         if(ids.size()>=32){
