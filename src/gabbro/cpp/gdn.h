@@ -114,6 +114,33 @@ inline vector<A> gdn_update(const A& q,const A& k,const A& v,const A& decay,cons
 }
 
 namespace native {
+inline vector<A> activations(const A& log_a,const A& a,const A& bias,const A& b){
+    static thread_local array<shared_ptr<Plan>,4> plans;
+    int n=a.shape(0);
+    auto& plan=plans.at(n-1);
+    if(!plan){
+        static auto gate=Library(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void gdn_activation(device const half* log_a,device const half* a,
+            device const half* bias,device const half* b,device float* decay,
+            device half* beta,uint i [[thread_position_in_grid]]){
+            uint head=i%32;
+            half x=a[i]+bias[head];
+            float e=exp(-abs(x)),sum=1.f+e;
+            float correction=sum==1.f?e:e*(log(sum)/(sum-1.f));
+            half softplus=float(max(x,half(0)))+correction;
+            decay[i]=precise::exp(-precise::exp(float(log_a[head]))*float(softplus));
+            auto t=1/(1+precise::exp(abs(b[i])));
+            beta[i]=b[i]<0?t:1-t;
+        })msl").pipeline("gdn_activation");
+        plan=make_shared<Plan>(vector<Dispatch>{
+            {gate,{1,1,1},{size_t(32*n),1,1},{in(0),in(1),in(2),in(3),out(0),out(1)}}
+        },initializer_list<size_t>{});
+    }
+    return A::make_arrays({a.shape(),b.shape()},{mx::float32,mx::float16},plan,{log_a,a,bias,b});
+}
+
 inline vector<A> recurrent(const A& qkv,const A& previous,const A& conv,const A& decay,
                            const A& beta,const A& initial,const A& z,const A& weight){
     int n=qkv.shape(0);

@@ -132,17 +132,14 @@ struct Session {
         auto qkv=project("in_proj_qkv",x,verifying);
         auto previous=cache.conv?*cache.conv:mx::zeros({3,8192},mx::float16);
         if(verifying) windows.push_back(mx::concatenate({previous,qkv},0));
-        // Keep the FP16 softplus rounding of the compiled reference gate.
-        static auto gate=mx::compile([](const vector<A>& args)->vector<A>{
-            auto softplus=mx::logaddexp(args[1]+args[2],halfval(0));
-            return {mx::exp(-mx::exp(fp32(args[0]))*softplus)};
-        },true);
-        auto decay=gate({w.at(p+"A_log"),project("in_proj_a",x,false),w.at(p+"dt_bias")})[0];
-        auto beta=mx::sigmoid(project("in_proj_b",x,false));
+        auto a=project("in_proj_a",x,false),b=project("in_proj_b",x,false);
+        auto& log_a=w.at(p+"A_log");
+        auto& bias=w.at(p+"dt_bias");
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
         auto z=project("in_proj_z",x,verifying);
         if(decode_window(x.shape(0))){
-            auto result=native::recurrent(qkv,previous,w.at(p+"conv1d.weight"),decay,beta,
+            auto gates=native::activations(log_a,a,bias,b);
+            auto result=native::recurrent(qkv,previous,w.at(p+"conv1d.weight"),gates[0],gates[1],
                                           *cache.state,z,w.at(p+"norm.weight"));
             cache.conv=result[0];
             if(verifying){
@@ -152,6 +149,13 @@ struct Session {
             }else cache.state=result[1];
             return project("out_proj",result[2],verifying);
         }
+        // Keep the FP16 softplus rounding of the compiled reference gate.
+        static auto gate=mx::compile([](const vector<A>& args)->vector<A>{
+            auto softplus=mx::logaddexp(args[1]+args[2],halfval(0));
+            return {mx::exp(-mx::exp(fp32(args[0]))*softplus)};
+        },true);
+        auto decay=gate({log_a,a,bias})[0];
+        auto beta=mx::sigmoid(b);
         auto parts=gdn_inputs(qkv,previous,w.at(p+"conv1d.weight"));
         auto q=parts[0],k=parts[1],v=parts[2];
         cache.conv=parts[3];

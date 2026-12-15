@@ -167,6 +167,15 @@ int main(int argc,char** argv){
         check("residual",hc::residual(x,mixed,gates),x+mx::reshape(mx::expand_dims(mixed,1)*gates,x.shape()));
         check("activate",hc::activate(down),silu(down*halfval(.25f)));
     }
+    for(int n:{1,2,3,4}){
+        auto log_a=rnd({32},3),a=rnd({n,32},10),bias=rnd({32}),b=rnd({n,32},12);
+        auto gates=native::activations(log_a,a,bias,b);
+        auto gate=mx::compile([](const vector<A>& x)->vector<A>{
+            return {mx::exp(-mx::exp(fp32(x[0]))*mx::logaddexp(x[1]+x[2],halfval(0)))};
+        },true);
+        check("decay",gates[0],gate({log_a,a,bias})[0]);
+        check("beta",gates[1],mx::sigmoid(b));
+    }
     for(int offset:{16384,64512}){
         int n=24,m=(offset+n)/4;
         auto score=mx::abs(fp32(rnd({n,m})));
