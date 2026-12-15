@@ -52,6 +52,20 @@ async function stop(){
   active=null
 }
 async function check(){
+  const fixtureDir=tmp+"/model with spaces"
+  const preflight=dir=>spawnSync(path.join(__dirname,"check-model"),[dir],{env,encoding:"utf8"})
+  const missing=preflight(fixtureDir)
+  assert.equal(missing.status,1)
+  assert.match(missing.stderr,/config\.json/)
+  write(fixtureDir+"/config.json","{}")
+  write(fixtureDir+"/model-00001-of-00001.safetensors","")
+  const empty=preflight(fixtureDir)
+  assert.equal(empty.status,1)
+  assert.match(empty.stderr,/No nonempty model weights/)
+  write(fixtureDir+"/model-00001-of-00001.safetensors","fixture")
+  assert.equal(preflight(fixtureDir).status,0)
+  console.log("PASS model preflight for missing config, empty weights and shard paths with spaces")
+
   const groups={
     "serve": [
       "--model-dir",
