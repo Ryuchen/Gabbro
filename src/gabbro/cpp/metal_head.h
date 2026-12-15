@@ -1,6 +1,7 @@
 #pragma once
 #include "hc_decode.h"
 #include <Metal/Metal.hpp>
+#include <mlx/backend/metal/event.h>
 
 namespace native {
 inline const string head_source="#include <metal_stdlib>\n"+hc::projection_math+R"msl(
@@ -123,9 +124,11 @@ struct Head {
            w.at(prefix+".biases").shape()!=mx::Shape{248320,32} ||
            w.at(prefix+".scales").dtype()!=mx::float16 || w.at(prefix+".biases").dtype()!=mx::float16)
             throw invalid_argument("Unexpected target head layout");
-        mx::eval(x);
+        mx::async_eval(x);
+        auto ready=x.event();
         auto pool=NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
         auto cmd=queue->commandBuffer();
+        if(ready.valid()) cmd->encodeWait(ready.cast<mx::metal::EventImpl>().mtl_event(),ready.value());
         auto enc=cmd->computeCommandEncoder();
         enc->setComputePipelineState(down.get());
         auto bind=[&](int i,const A& a){
@@ -163,6 +166,8 @@ struct Head {
         enc->endEncoding();
         cmd->commit();
         cmd->waitUntilCompleted();
+        // Surface producer errors after the consumer has completed.
+        mx::eval(x);
         if(cmd->error()) throw runtime_error(cmd->error()->localizedDescription()->utf8String());
         return static_cast<const uint32_t*>(ids->contents());
     }
