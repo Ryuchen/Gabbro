@@ -141,7 +141,7 @@ struct Catalogue {
         auto stage=depot.root/(".deleting-"+uid());
         fs::rename(dir,stage);
         models.paths.erase(name);models.adapters.erase(name);
-        state.refresh(models);
+        NativeState::refresh(models,state.data.get());
         fs::remove_all(stage);
         c.respond(R"({"success":true,"message":"Model deleted"})");
         return true;

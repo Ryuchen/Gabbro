@@ -130,7 +130,6 @@ struct Service {
         defaults.depth=integer(config,"mtp_depth",defaults.depth,0,3);
         defaults.chunk=integer(config,"chunk",defaults.chunk,32,8192);
         defaults.adaptive=flag(config,"adaptive_mtp",defaults.adaptive);
-        state.refresh(models);
         if(!lazy) models.load(state.primary(models));
     }
     void serve(Http& client){
@@ -283,10 +282,10 @@ struct Service {
         if(client.path=="/admin/api/global-settings"){
             GlobalSettings settings{state,desktop,defaults,history.enabled};
             if(client.method=="POST"){
-                auto changes=settings.update(client.parse().get());
+                auto changes=settings.update(client.parse().get(),models,depot);
                 if(changes.key_changed){state.sessions.clear();links.key=state.key();}
                 if(!history.enabled) recent.clear();
-                if(changes.rescan) state.discover(models,depot);
+                if(changes.index) models.install(std::move(*changes.index));
             }else if(client.method!="GET") throw invalid_argument("Expected GET or POST");
             client.respond(settings.describe(depot.root));
             return;

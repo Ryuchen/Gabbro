@@ -10,7 +10,7 @@ struct GlobalSettings {
     bool& usage_enabled;
 
     struct Changes {
-        bool rescan;
+        optional<ModelIndex> index;
         bool key_changed;
     };
     static string initial(){
@@ -20,7 +20,7 @@ struct GlobalSettings {
                        R"(,"usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
                        R"("server":{},"model":{},"memory":{},"scheduler":{"prefill_priority":"context"},"cache":{},"mcp":{},"huggingface":{},"network":{},"auth":{},"idle_timeout":{"idle_timeout_seconds":null},"logging":{},"ui":{"language":"zh"}})";
     }
-    Changes update(J root){
+    Changes update(J root,const Registry& models,const Depot& depot){
         auto value=defaults;
         value.chunk=integer(root,"chunk",value.chunk,32,8192);
         value.depth=integer(root,"mtp_depth",value.depth,0,3);
@@ -59,7 +59,7 @@ struct GlobalSettings {
                 put(updated,"idle_timeout_seconds",ttl);
             }else json_object_object_del(updated,"idle_timeout_seconds");
         }
-        bool rescan=false;
+        optional<ModelIndex> index;
         if(auto dirs=get(root,"model_dirs")){
             if(!json_object_is_type(dirs,json_type_array) || !length(dirs) || length(dirs)>32)
                 throw invalid_argument("Expected one to 32 model directories");
@@ -68,8 +68,8 @@ struct GlobalSettings {
                 if(!fs::path(dir).is_absolute() || dir.find('\0')!=string::npos || !fs::is_directory(dir))
                     throw invalid_argument("Expected an existing absolute model directory");
             }
-            rescan=true;
             put(updated,"model_dirs",dirs);
+            index=NativeState::scan(models,depot,next.get());
         }
         if(auto field=get(root,"prefill_priority")){
             string mode=str(field);
@@ -114,7 +114,7 @@ struct GlobalSettings {
         }else state.commit(std::move(next));
         usage_enabled=enabled;
         defaults=value;
-        return {rescan,change_key};
+        return {std::move(index),change_key};
     }
     string describe(const fs::path& model_directory) const {
         auto config=get(state.data.get(),"global");

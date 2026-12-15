@@ -16,29 +16,9 @@ struct Engine {
     }
     AneUsage usage() const {return projection?projection->usage:AneUsage{};}
 };
-struct Registry {
+struct ModelIndex {
     map<string,string> paths,adapters,available_adapters,aliases;
-    string primary,active;
-    map<string,string> registered;
-    string startup;
-    Clock::time_point last_used=Clock::now();
-    unique_ptr<Engine> current;
-    int64_t requests=0,generated=0;
-    AneMode mode;
-    explicit Registry(const string& primary_path,const map<string,string>& extra,AneMode mode,bool lazy):paths(extra),mode(mode){
-        primary=filesystem::path(primary_path).lexically_normal().filename().string();
-        if(primary.empty()) primary=filesystem::path(primary_path).parent_path().filename().string();
-        if(lazy && !filesystem::is_regular_file(primary_path+"/config.json")) primary.clear();
-        else if(!paths.emplace(primary,primary_path).second) throw invalid_argument("Duplicate model ID");
-        for(auto& [id,path]:paths){
-            if(id.empty() || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=string::npos ||
-               !filesystem::is_regular_file(path+"/config.json"))
-                throw invalid_argument("Invalid registered model "+id);
-        }
-        if(primary.empty() && !paths.empty()) primary=paths.begin()->first;
-        registered=paths;startup=primary;
-
-    }
+    string primary;
     void discover(const filesystem::path& directory){
         if(!filesystem::is_directory(directory)) return;
         for(auto& entry:filesystem::directory_iterator(directory)){
@@ -58,6 +38,35 @@ struct Registry {
                 if(primary.empty()) primary=id;
             }
         }
+    }
+};
+
+struct Registry : ModelIndex {
+    string active;
+    map<string,string> registered;
+    string startup;
+    Clock::time_point last_used=Clock::now();
+    unique_ptr<Engine> current;
+    int64_t requests=0,generated=0;
+    AneMode mode;
+    explicit Registry(const string& primary_path,const map<string,string>& extra,AneMode mode,bool lazy):mode(mode){
+        paths=extra;
+        primary=filesystem::path(primary_path).lexically_normal().filename().string();
+        if(primary.empty()) primary=filesystem::path(primary_path).parent_path().filename().string();
+        if(lazy && !filesystem::is_regular_file(primary_path+"/config.json")) primary.clear();
+        else if(!paths.emplace(primary,primary_path).second) throw invalid_argument("Duplicate model ID");
+        for(auto& [id,path]:paths){
+            if(id.empty() || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=string::npos ||
+               !filesystem::is_regular_file(path+"/config.json"))
+                throw invalid_argument("Invalid registered model "+id);
+        }
+        if(primary.empty() && !paths.empty()) primary=paths.begin()->first;
+        registered=paths;startup=primary;
+
+    }
+    void install(ModelIndex next){
+        if(current && (!next.paths.contains(active) || next.paths.at(active)!=paths.at(active))) unload();
+        static_cast<ModelIndex&>(*this)=std::move(next);
     }
     void unload(){
         current.reset();

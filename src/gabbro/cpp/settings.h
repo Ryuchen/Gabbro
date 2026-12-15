@@ -227,7 +227,7 @@ struct NativeState {
         apply(get(get(data.get(),"global"),"sampling"));
         return id;
     }
-    static map<string,string> aliases(const Registry& r,J root){
+    static map<string,string> aliases(const ModelIndex& r,J root){
         map<string,string> result;
         auto add=[&](string name,const string& id){
             if(r.paths.contains(name) || !result.emplace(name,id).second)
@@ -256,24 +256,28 @@ struct NativeState {
         if(!seconds) seconds=num(get(data.get(),"global"),"idle_timeout_seconds");
         return seconds?r.last_used+chrono::seconds(seconds):Clock::time_point::max();
     }
-    void discover(Registry& r,Depot& depot){
-        auto dirs=get(get(data.get(),"global"),"model_dirs");
-        auto active_path=r.current?r.paths.at(r.active):"";
-        r.paths=r.registered;
-        r.primary=r.startup;
-        r.available_adapters.clear();
+    static ModelIndex scan(const Registry& registry,const Depot& depot,J root){
+        ModelIndex next;
+        next.paths=registry.registered;
+        next.primary=registry.startup;
+        auto dirs=get(get(root,"global"),"model_dirs");
         if(!server_options.dirs.empty()){
-            for(auto& dir:server_options.dirs)r.discover(dir);
+            for(auto& dir:server_options.dirs) next.discover(dir);
         }else if(dirs){
-            for(size_t i=0;i<length(dirs);i++) r.discover(str(element(dirs,i)));
-        }else r.discover(depot.root);
-        r.discover(depot.root.parent_path()/"adapters");
-        if(r.current && (!r.paths.contains(r.active) || r.paths.at(r.active)!=active_path)) r.unload();
-        refresh(r);
+            for(size_t i=0;i<length(dirs);i++) next.discover(str(element(dirs,i)));
+        }else next.discover(depot.root);
+        next.discover(depot.root.parent_path()/"adapters");
+        refresh(next,root);
+        return next;
     }
-    void refresh(Registry& r){
-        r.aliases=aliases(r,data.get());
-        for(auto& [id,path]:r.paths) r.adapters[id]=text_field(settings(id),"lora_adapter");
+    void discover(Registry& r,const Depot& depot) const {
+        r.install(scan(r,depot,data.get()));
+    }
+    static void refresh(ModelIndex& index,J root){
+        index.aliases=aliases(index,root);
+        index.adapters.clear();
+        for(auto& [id,path]:index.paths)
+            index.adapters[id]=text_field(get(get(root,"models"),id),"lora_adapter");
     }
     void apply(Registry& r,const string& id,Json next,Http& c){
         auto value=get(get(next.get(),"models"),id);
