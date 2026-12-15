@@ -155,6 +155,19 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 
 性能页结果和非流式推理 metrics 中的 depth_counts 依次统计实际提议 0、1、2、3 个候选的轮数。drafted 和 accepted 包含原文查找候选。draft_wall_ms 包含首 token 后补算的提示词草稿，verify_wall_ms 从目标前向开始到完成验收及状态回滚。两项均为主机计时，可能包含排队或等待此前提交的 GPU 任务。磁盘字段 disk_read_bytes、disk_write_bytes 为进程计数差值，系统不提供计数时省略。
 
+### M1 Max 累计实验
+
+在项目根目录执行 `GABBRO_TRIAL=3 make check-kernels MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp` 编译并逐层检查。构建选项只影响本次生成的二进制，切换组别需要重新编译。运行 `make build` 恢复默认路径。
+
+| GABBRO_TRIAL | 累计路径 | 检查重点 |
+|---|---|---|
+| 0（默认） | 原有 32 行分块、完整 GDN 状态和 CPU 接受判断 | 生产对照 |
+| 1 | 3-bit MoE 尾块按实际行数选择 8、16、32 行 | 同一 K 维累加顺序，保留原分组和量化布局 |
+| 2 | 在 1 上保留 GDN 最终状态，记录 FP32 更新量及衰减系数，部分接受时重放 | 逐步对照每个可恢复位置 |
+| 3 | 在 2 上用 Metal 比较草稿与目标 token，GPU 恢复 GDN、卷积和 PLE 状态 | 逐层比较所有接受长度及纠正 token 的下一步 logits |
+
+Small-M 只改变已有 M1 Max 分块路径，少于 1,024 行输入的 Prefill 仍走 MLX。GDN 实验适用于 2–4 token 验证窗口。GPU 判定的长度包含窗口首行，纠正 token 在下一轮进入模型。CPU 仍读取结果用于输出、维护位置和 KV/QSA 有效范围。GPU 路径在全部接受时仍需写回状态，不能直接把省下的中间张量大小计作带宽收益。
+
 ## 内核与数值
 
 在项目根目录运行 `src/gabbro/check-kernels` 检查预填充后的 GDN 输出与全部回滚状态。用 `src/gabbro/check-kernels --cold` 单独检查冷启动路径。用 `src/gabbro/check-kernels --model .dev/checkpoints/Qwen4-35B-A3B-oQ3e-mtp` 加载本地权重，比较 40 层在 2、3、4 行窗口的 MoE 输出。

@@ -165,21 +165,30 @@ inline vector<A> gdn_window(const A& q,const A& k,const A& v,const A& decay,
 // short. Check the active arithmetic once, after prefill, on isolated data.
 inline constexpr auto gdn_steps=gdn_window<false>;
 
-inline A gdn_replay(const vector<A>& tape,int keep){
+inline A gdn_commit(const vector<A>& tape,const A& decision){
     static auto run=mx::fast::metal_kernel("m1_replay",
-        {"initial","keys","records"},{"result"},R"metal(
+        {"initial","keys","records","decision"},{"result"},R"metal(
         uint i=thread_position_in_grid.x;
+        uint keep=decision[0];
+        if(keep==STEPS){
+            result[i]=records[i];
+            return;
+        }
         uint head=i/(128*128), row=(i/128)%128, col=i%128;
         float value=initial[i];
-        for(uint t=0;t<KEEP;t++){
+        for(uint t=0;t<keep;t++){
             uint base=32*128*128+(t*32+head)*129;
             float kd=float(keys[(t*16+head/2)*128+col])*records[base+row];
             value=metal::fma(records[base+128],value,kd);
         }
         result[i]=value;
     )metal");
-    return run(tape,{tape[0].shape()},{mx::float32},{32*128*128,1,1},{256,1,1},
-               {{"KEEP",keep}},nullopt,false,{})[0];
+    return run({tape[0],tape[1],tape[2],decision},{tape[0].shape()},{mx::float32},{32*128*128,1,1},{256,1,1},
+               {{"STEPS",tape[1].shape(1)}},nullopt,false,{})[0];
+}
+
+inline A gdn_replay(const vector<A>& tape,int keep){
+    return gdn_commit(tape,mx::reshape(A(uint32_t(keep)),{1}));
 }
 
 inline bool gdn_steps_compatible(){

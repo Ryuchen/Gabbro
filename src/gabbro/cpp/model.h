@@ -236,14 +236,46 @@ struct Session {
         auto shared=w.linear(name+"down_proj",gated());
         return routed+mx::sigmoid(w.linear(p+"shared_expert_gate",x))*shared;
     }
+    // The correction token belongs to the output, not the evaluated prefix.
+    static A accepted_prefix(const A& predictions,const vector<int>& input){
+        static auto run=mx::fast::metal_kernel("m1_accept",
+            {"predictions","draft"},{"decision"},R"metal(
+            uint keep=1;
+            while(keep<STEPS && predictions[keep-1]==draft[keep]) ++keep;
+            decision[0]=keep;
+        )metal");
+        int n=int(input.size());
+        return run({predictions,A(input.begin(),{n},mx::uint32)},{{1}},{mx::uint32},
+                   {1,1,1},{1,1,1},{{"STEPS",n}},nullopt,false,{})[0];
+    }
+    void commit_gpu(const A& decision){
+        vector<A> work{decision};
+        auto indices=mx::arange(3)+mx::astype(decision,mx::int32);
+        auto ple_indices=mx::arange(9)+mx::astype(decision,mx::int32);
+        size_t window=0,layer=0;
+        for(int i=0;i<40;i++){
+            if(i==1){
+                ple_state=mx::take(windows.at(window++),ple_indices,0);
+                work.push_back(*ple_state);
+            }
+            if(i%4==3) continue;
+            auto& cache=layers[i];
+            cache.conv=mx::take(windows.at(window++),indices,0);
+            cache.state=gdn_commit(history.at(layer++),decision);
+            work.insert(work.end(),{*cache.state,*cache.conv});
+        }
+        mx::eval(work);
+    }
     // Restore every state at the accepted prefix, including the PLE convolution.
-    void settle(const vector<int>& input,int keep,int first,int second){
+    void settle(const vector<int>& input,int keep,int first,int second,bool device=false){
         int n=int(input.size());
         if(keep<n){
             offset-=n-keep;
             prev=first;
             older=second;
             for(int i=0;i<keep;i++){older=input[i]==248044?248044:prev;prev=input[i];}
+        }
+        if(keep<n && !device){
             size_t window=0,layer=0;
             for(int i=0;i<40;i++){
                 auto& c=layers[i];

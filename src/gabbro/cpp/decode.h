@@ -229,18 +229,24 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         if(input.size()==1) next.push_back(options.sample(logits));
         else{
             auto ids=mx::argmax(logits,1);
-            mx::eval(ids);
+            bool device=GABBRO_TRIAL>=3 && !s.history.empty() && s.history.front().back().ndim()==1;
+            size_t keep=input.size();
+            if(device){
+                auto decision=Session::accepted_prefix(ids,input);
+                s.commit_gpu(decision);
+                keep=decision.item<uint32_t>();
+            }else mx::eval(ids);
             auto predictions=ids.data<uint32_t>();
             optional<A> scores;
             if(options.report){
                 scores=mx::contiguous(fp32(logits));
                 mx::eval(*scores);
             }
-            for(size_t j=0;j<input.size();j++){
+            for(size_t j=0;j<keep;j++){
                 next.push_back(int(predictions[j]));
                 if(scores && stats.generated+int(j)<options.limit)
                     options.report(scores->data<float>()+j*logits.shape(-1),logits.shape(-1),next.back());
-                if(j+1==input.size() || next.back()!=input[j+1]) break;
+                if(!device && j+1<keep && next.back()!=input[j+1]) break;
             }
             if(proposed){
                 stats.lookup_drafted+=proposed;
@@ -248,7 +254,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             }else head.observe(next,int(input.size())-1);
             stats.drafted+=input.size()-1;
             stats.accepted+=next.size()-1;
-            s.settle(input,int(next.size()),prev,older);
+            s.settle(input,int(next.size()),prev,older,device);
         }
         double elapsed=seconds(cycle);
         stats.draft_s+=draft_time;

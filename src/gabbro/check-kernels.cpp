@@ -173,6 +173,32 @@ int main(int argc,char** argv){
             check("target_logits n="+to_string(n),logits,
                   mx::concatenate(vector<A>(expected.begin(),expected.begin()+n),0));
         }
+        if(GABBRO_TRIAL>=3){
+            for(int n:{2,3,4})for(int keep=1;keep<=n;keep++){
+                vector<int> input(ids.begin(),ids.begin()+n);
+                vector<int> predicted(input.begin()+1,input.end());
+                predicted.push_back(90);
+                predicted[keep-1]=90;
+                auto decision=Session::accepted_prefix(A(predicted.begin(),{n},mx::uint32),input);
+                Session batch(w),serial(w);
+                restore(batch);
+                restore(serial);
+                mx::eval(batch.forward(input,true));
+                if(batch.history.front().back().ndim()!=1) throw runtime_error("Expected GDN tape");
+                batch.commit_gpu(decision);
+                int accepted=int(decision.item<uint32_t>());
+                if(accepted!=keep) throw runtime_error("Unexpected GPU prefix");
+                batch.settle(input,accepted,seed.prev,seed.older,true);
+                for(int i=0;i<keep;i++) mx::eval(serial.forward({input[i]}));
+                for(int i=0;i<40;i++)if(i%4!=3){
+                    check("gpu_state",*batch.layers[i].state,*serial.layers[i].state);
+                    check("gpu_conv",*batch.layers[i].conv,*serial.layers[i].conv);
+                }
+                check("gpu_ple",*batch.ple_state,*serial.ple_state);
+                check("gpu_next_logits",batch.predict(batch.forward({90}),w.root),
+                      serial.predict(serial.forward({90}),w.root));
+            }
+        }
         for(int n:{2,3,4}){
             auto x=rnd({n,2048},1.7);
             auto idx=mx::astype(mx::abs(fp32(rnd({n,8},255.875))),mx::uint32);
