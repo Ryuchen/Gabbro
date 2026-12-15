@@ -28,6 +28,15 @@ struct DraftProjection {
     A run(const A& x,AneUsage& stats,bool prompt) const {
         auto begin=Clock::now();
         int n=x.shape(0);
+        if(prompt && n>=tile && n%tile==0 && ane::ane_fw_events_available()){
+            auto y=program->project_tiles(x);
+            mx::eval(y);
+            if(program->has_error()) throw runtime_error("ANE tile evaluation failed");
+            stats.calls+=n/tile;
+            stats.prompt+=n;
+            stats.elapsed+=seconds(begin);
+            return y;
+        }
         auto dense=mx::contiguous(x);
         mx::eval(dense);
         const auto* src=dense.data<mx::float16_t>();
@@ -57,6 +66,14 @@ struct DraftProjection {
         auto x=fp16(A(input.begin(),{tile+1,2048},mx::float32));
         AneUsage probe;
         auto actual=fp32(run(x,probe,true));
+        if(ane::ane_fw_events_available()){
+            auto full=mx::concatenate({x,x,x,x,x},0);
+            auto tiles=mx::slice(full,{0,0},{5*tile,2048});
+            auto parallel=run(tiles,probe,true);
+            auto serial=run(tiles,probe,false);
+            if(!mx::array_equal(parallel,serial).item<bool>())
+                throw runtime_error("ANE tile rollover mismatch");
+        }
         auto target=fp32(w.linear(name,x));
         relative_error=sqrt((mx::sum(mx::square(actual-target))/mx::sum(mx::square(target))).item<float>());
         if(!isfinite(relative_error) || relative_error>0.01)

@@ -73,6 +73,7 @@ public:
   // load time instead of inside the first user request. Input contents are
   // irrelevant; the output is discarded.
   void warmup();
+  mlx::core::array project_tiles(const mlx::core::array &x);
   void project_rows(const void *src, void *dst, int rows);
   void end(MTL::CommandBuffer *command_buffer, Ticket ticket);
 

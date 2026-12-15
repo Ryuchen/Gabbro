@@ -41,6 +41,7 @@
 #include "mlx/backend/metal/metal.h"
 #include "mlx/backend/metal/utils.h"
 #include "mlx/ops.h"
+#include "mlx/transforms.h"
 #include "mlx/utils.h"
 
 namespace omlx::quant_matmul {
@@ -2180,6 +2181,90 @@ ane_compile_fp16_linear(const array &weight, int sequence_length) {
       weight.data<float>(), static_cast<int>(weight.shape(0)),
       static_cast<int>(weight.shape(1)), sequence_length, true);
   return std::shared_ptr<AneLinearModel>(new AneLinearModel(std::move(impl)));
+}
+
+class MtpTiles : public Primitive {
+ public:
+  MtpTiles(Stream stream, std::shared_ptr<AneLinearModel> model)
+      : Primitive(stream), model_(std::move(model)) {}
+
+  void eval_cpu(const std::vector<array> &, std::vector<array> &) override {
+    throw std::runtime_error("MTP tiles require Metal");
+  }
+
+  void eval_gpu(const std::vector<array> &inputs, std::vector<array> &outputs) override {
+    auto &device = metal::device(stream().device);
+    auto &enc = metal::get_command_encoder(stream());
+    auto library = device.get_library("omlx_quant_matmul_kernels", binary_dir());
+    auto transpose = device.get_kernel("qwen35_ane_pack_input_tiled_float16_t", library);
+    auto dispatch = [&](int rows, int cols) {
+      enc.set_bytes(rows, 2);
+      enc.set_bytes(cols, 3);
+      enc.dispatch_threadgroups(MTL::Size((cols + 31) / 32, (rows + 31) / 32, 1),
+                                MTL::Size(32, 8, 1));
+      enc.end_encoding();
+    };
+    std::array<int, kAneAsyncSlots> slots;
+    for (size_t i = 0; i < inputs.size(); ++i) {
+      int slot = slots[i] = model_->next_async_slot();
+      model_->wait_slot_ready_for_reuse(slot);
+      enc.set_compute_pipeline_state(transpose);
+      enc.set_input_array(inputs[i], 0);
+      enc.set_buffer(model_->input_buffer(slot), 1);
+      dispatch(model_->sequence_length(), model_->input_dim());
+      auto *cb = enc.get_command_buffer();
+      uint64_t value;
+      void *event = model_->alloc_ready_signal(value);
+      model_->encode_signal_ready(cb, event, value);
+      model_->attach_pack_error_guard(cb, event, value);
+      model_->submit_fw_async(slot, event, value, 0, false);
+    }
+    for (size_t i = 0; i < outputs.size(); ++i) {
+      auto &out = outputs[i];
+      out.set_data(allocator::malloc(out.nbytes()));
+      auto *cb = enc.get_command_buffer();
+      model_->encode_wait_done(cb, slots[i]);
+      enc.set_compute_pipeline_state(transpose);
+      enc.set_buffer(model_->output_buffer(slots[i]), 0);
+      enc.set_output_array(out, 1);
+      dispatch(model_->output_dim(), model_->sequence_length());
+      model_->encode_signal_merge(cb, slots[i]);
+    }
+    enc.get_command_buffer()->addCompletedHandler(
+        MTL::HandlerFunction([model = model_](MTL::CommandBuffer *) {}));
+  }
+
+  DEFINE_NAME(MtpTiles)
+  bool is_equivalent(const Primitive &other) const override {
+    return model_ == static_cast<const MtpTiles &>(other).model_;
+  }
+
+ private:
+  std::shared_ptr<AneLinearModel> model_;
+};
+
+array AneLinearModel::project_tiles(const array &x) {
+  const int width = sequence_length();
+  if (x.ndim() != 2 || x.dtype() != float16 || x.shape(1) != input_dim() ||
+      x.shape(0) == 0 || x.shape(0) % width || impl_->shared_program_) {
+    throw std::invalid_argument("Expected complete FP16 MTP tiles");
+  }
+  std::vector<array> result;
+  for (int first = 0; first < x.shape(0);) {
+    std::vector<array> inputs;
+    while (first < x.shape(0) && inputs.size() < kAneAsyncSlots) {
+      inputs.push_back(contiguous(slice(x, {first, 0}, {first + width, input_dim()})));
+      first += width;
+    }
+    auto outputs = array::make_arrays(
+        std::vector<Shape>(inputs.size(), {width, output_dim()}),
+        std::vector<Dtype>(inputs.size(), float16),
+        std::make_shared<MtpTiles>(default_stream(Device::gpu), shared_from_this()), inputs);
+    // Submit before another group can wait on reuse of these same slots.
+    eval(outputs);
+    result.insert(result.end(), outputs.begin(), outputs.end());
+  }
+  return concatenate(result, 0);
 }
 
 class AnePlanarPrimitive : public Primitive {
