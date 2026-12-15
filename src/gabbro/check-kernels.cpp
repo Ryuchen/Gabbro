@@ -38,6 +38,14 @@ int main(int argc,char** argv){
         expect({1,2,3,4,248044},{1,2,3,4},3,{});
         expect({1,2,3,4,5},{1,2,3,4},0,{});
     }
+    if constexpr(GABBRO_TRIAL>=11){
+        auto close=DraftTree::roots(fp16(A({0.f,2.f,1.5f})));
+        auto clear=DraftTree::roots(fp16(A({0.f,3.f,1.f})));
+        DraftTree branch{2,9},reject{2,9},later{2,9};
+        if(close!=pair{1,2} || clear!=pair{1,-1} || branch.follow({2})!=9 || branch.follow({2})!=-1 ||
+           later.follow({1,2})!=-1 || reject.follow({1})!=-1 || reject.follow({2})!=-1)
+            throw runtime_error("Invalid candidate tree");
+    }
     bool cold=argc==2 && string(argv[1])=="--cold";
     if(argc!=1 && !cold && !(argc==3 && string(argv[1])=="--model")){
         cerr<<"Usage: check-kernels [--cold | --model PATH]\n";

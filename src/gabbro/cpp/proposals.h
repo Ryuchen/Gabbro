@@ -2,6 +2,27 @@
 #include "model.h"
 #include <set>
 
+// Only a target-confirmed sibling may supply the next window's first draft.
+struct DraftTree {
+    int sibling=-1,child=-1;
+    static pair<int,int> roots(const A& logits){
+        auto flat=mx::reshape(logits,{-1});
+        auto winner=mx::argmax(flat);
+        auto other=mx::argmax(mx::where(mx::equal(mx::arange(int(flat.size())),winner),
+                                         A(-numeric_limits<float>::infinity()),fp32(flat)));
+        auto gap=fp32(mx::take(flat,winner,0)-mx::take(flat,other,0));
+        mx::eval({winner,other,gap});
+        int second=int(other.item<uint32_t>());
+        if(gap.item<float>()>1.f || second==248044 || second==248046) second=-1;
+        return {int(winner.item<uint32_t>()),second};
+    }
+    int follow(const vector<int>& confirmed){
+        int token=confirmed.size()==1 && confirmed[0]==sibling?child:-1;
+        sibling=child=-1;
+        return token;
+    }
+};
+
 // Only draft proposals use a shortlist. Target verification always uses all rows.
 struct DraftHead {
     vector<int> recent,extra;
