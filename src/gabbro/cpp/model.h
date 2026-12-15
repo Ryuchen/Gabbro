@@ -248,7 +248,12 @@ struct Session {
         return run({predictions,A(input.begin(),{n},mx::uint32)},{{1}},{mx::uint32},
                    {1,1,1},{1,1,1},{{"STEPS",n}},nullopt,false,{})[0];
     }
-    void commit_gpu(const A& decision){
+    int commit_gpu(const A& decision,int steps){
+        if constexpr(GABBRO_TRIAL>=5){
+            mx::eval(decision);
+            // The forward pass already owns the exact state at the end of the window.
+            if(int(decision.item<uint32_t>())==steps) return steps;
+        }
         vector<A> work{decision};
         auto indices=mx::arange(3)+mx::astype(decision,mx::int32);
         auto ple_indices=mx::arange(9)+mx::astype(decision,mx::int32);
@@ -265,6 +270,7 @@ struct Session {
             work.insert(work.end(),{*cache.state,*cache.conv});
         }
         mx::eval(work);
+        return int(decision.item<uint32_t>());
     }
     // Restore every state at the accepted prefix, including the PLE convolution.
     void settle(const vector<int>& input,int keep,int first,int second,bool device=false){

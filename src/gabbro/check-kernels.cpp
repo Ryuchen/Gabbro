@@ -196,8 +196,18 @@ int main(int argc,char** argv){
                 restore(serial);
                 mx::eval(batch.forward(input,true));
                 if(batch.history.front().back().ndim()!=1) throw runtime_error("Expected GDN tape");
-                batch.commit_gpu(decision);
-                int accepted=int(decision.item<uint32_t>());
+                auto state_ids=[&]{
+                    vector<uintptr_t> result{batch.ple_state->id()};
+                    for(int i=0;i<40;i++)if(i%4!=3){
+                        result.push_back(batch.layers[i].state->id());
+                        result.push_back(batch.layers[i].conv->id());
+                    }
+                    return result;
+                };
+                auto before=state_ids();
+                int accepted=batch.commit_gpu(decision,n);
+                if(GABBRO_TRIAL>=5 && keep==n && before!=state_ids())
+                    throw runtime_error("Full acceptance replaced forward state");
                 if(accepted!=keep) throw runtime_error("Unexpected GPU prefix");
                 batch.settle(input,accepted,seed.prev,seed.older,true);
                 for(int i=0;i<keep;i++) mx::eval(serial.forward({input[i]}));

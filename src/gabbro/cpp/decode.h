@@ -233,8 +233,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             size_t keep=input.size();
             if(device){
                 auto decision=Session::accepted_prefix(ids,input);
-                s.commit_gpu(decision);
-                keep=decision.item<uint32_t>();
+                keep=s.commit_gpu(decision,int(input.size()));
             }else mx::eval(ids);
             auto predictions=ids.data<uint32_t>();
             optional<A> scores;
