@@ -117,6 +117,7 @@ struct Registry {
                     ",\"requests\":"+to_string(requests)+",\"generated_tokens\":"+to_string(generated)+
                     ",\"ane_enabled\":"+(current && current->projection?"true":"false")+
                     ",\"ane_mode\":"+json_quote(mode==AneMode::off?"off":mode==AneMode::prompt?"prompt":"on")+
+                    ",\"ane_fw_tiles\":"+(current && current->projection && ane::ane_fw_events_available()?"true":"false")+
                     ",\"ane_relative_l2\":"+(current && current->projection?to_string(current->projection->relative_error):"null")+
                     ","+(current?current->usage():AneUsage{}).fields({})+
                     ",\"mlx_bytes\":"+to_string(mx::get_active_memory())+

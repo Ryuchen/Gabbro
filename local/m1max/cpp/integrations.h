@@ -186,7 +186,8 @@ inline void forward_request(Http& client,int port){
     timeval timeout{180,0};
     setsockopt(peer.fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
     peer.send_all("POST "+client.path+" HTTP/1.1\r\nHost: 127.0.0.1:"+to_string(port)+
-                  "\r\nContent-Type: application/json\r\nConnection: close\r\nX-OMLX-Forwarded: 1\r\nContent-Length: "+
+                  "\r\nContent-Type: application/json\r\nConnection: close\r\nX-OMLX-Forwarded: 1\r\n"+
+                  (!client.cache_read?"X-oMLX-Cache: off\r\n":!client.cache_write?"X-oMLX-Cache-Store: off\r\n":"")+"Content-Length: "+
                   to_string(client.body.size())+"\r\n\r\n"+client.body);
     char chunk[16384];
     while(true){

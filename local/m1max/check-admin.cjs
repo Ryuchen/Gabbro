@@ -42,9 +42,9 @@ async function run(temp) {
     child.stderr.on('data',data=>{logs=(logs+data).slice(-2000)})
     const exit = once(child,'close')
     const base = 'http://127.0.0.1:'+port
-    async function request(route,body,method=body?'POST':'GET',status=200) {
+    async function request(route,body,method=body?'POST':'GET',status=200,headers={}) {
         const response = await fetch(base+(route.startsWith('/')?route:'/admin/api/'+route),{
-            method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+            method,headers:{...headers,Authorization:'Bearer '+key,'Content-Type':'application/json'},
             body:JSON.stringify(body),signal:AbortSignal.timeout(90000)
         })
         assert.equal(response.status,status,method+' '+route+' returned '+response.status)
@@ -150,6 +150,13 @@ async function run(temp) {
         const repeat=await request('/v1/chat/completions',prompt)
         const usage2=repeat.usage
         assert.equal(usage2.prompt_tokens_details.cached_tokens,repeat.metrics.cached_tokens)
+        const bypass=await request('/v1/chat/completions',prompt,'POST',200,{'X-oMLX-Cache':'OFF','X-oMLX-Cache-Store':'on'})
+        assert.equal(bypass.metrics.cached_tokens,0)
+        const readOnly={'X-oMLX-Cache-Store':'off'}
+        assert.equal((await request('/v1/chat/completions',prompt,'POST',200,readOnly)).metrics.cached_tokens,usage2.prompt_tokens)
+        const other={...prompt,messages:[{role:'user',content:'No cache entry'}]}
+        await request('/v1/chat/completions',other,'POST',200,readOnly)
+        assert.equal((await request('/v1/chat/completions',other)).metrics.cached_tokens,0)
         const computed=usage2.prompt_tokens-usage2.prompt_tokens_details.cached_tokens
         assert.ok(Math.abs(computed-usage2.prompt_tokens_per_second*usage2.prompt_eval_duration)<0.1)
         assert.equal(usage2.prompt_tokens_details.cached_tokens,usage2.prompt_tokens)

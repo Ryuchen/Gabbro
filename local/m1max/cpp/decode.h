@@ -15,7 +15,7 @@ struct Sampling {
 
     function<int(const float*,int)> constrain;
     function<void(const float*,int,int)> report;
-    bool adaptive=true;
+    bool adaptive=true,store_prefix=true;
     int top_k=0,depth=3,limit=128,chunk=1024;
     mt19937 rng{random_device{}()};
     int sample(const A& logits){
@@ -97,7 +97,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             int end=min(i+options.chunk,int(prompt.size()));
             check_memory();
             tail=dense.forward({prompt.begin()+i,prompt.begin()+end});
-            if(prefix && Prefix::checkpoint(end,int(prompt.size()),options.chunk)){
+            if(prefix && options.store_prefix && Prefix::checkpoint(end,int(prompt.size()),options.chunk)){
                 Prefix::Snapshot item;
                 item.tokens.assign(prompt.begin(),prompt.begin()+end);
                 item.hidden=tail;
@@ -167,7 +167,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         check_memory();
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
         mx::eval(*hidden);
-        if(prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
+        if(prefix && options.store_prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
         if(end==size){
             current=options.sample(s.predict(rows(*hidden,n-1,n),weights.root));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
