@@ -7,3 +7,6 @@ omlx/custom_kernels/trellis/encode.py (trellis tile search) and
 omlx/oqh/quantize.py (rounding recipe). Both files are modified for oMLX.
 The oQh format version 2 decoders follow the FITQ format specification
 (FORMAT.md), licensed under CC BY 4.0.
+
+Gabbro links json-c (https://github.com/json-c/json-c), distributed under
+the MIT license. See third_party/licenses/LICENSE.json-c for attribution.

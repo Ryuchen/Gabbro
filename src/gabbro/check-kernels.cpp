@@ -1,6 +1,7 @@
 #include "decode.h"
 #include "host.h"
 #include <random>
+#include <malloc/malloc.h>
 static int errors=0;
 A rnd(mx::Shape shape,float scale=1.f){
     static mt19937 gen(49);
@@ -17,8 +18,23 @@ void check(string name,A a,A b){
     cout<<name<<" "<<mismatch<<"/"<<a.size()<<" max="<<mx::max(diff).item<float>()<<endl;
     if(mismatch) errors++;
 }
+static void check_json_lifetime(){
+    // A reference count reaching zero does not prove that nested containers were freed.
+    auto parse=[]{
+        auto doc=own(json_tokener_parse(R"({"vocab":{"token":7},"merges":[["a","b"]]})"));
+    };
+    parse();
+    malloc_statistics_t before{},after{};
+    malloc_zone_statistics(nullptr,&before);
+    for(int i=0;i<1024;++i) parse();
+    malloc_zone_statistics(nullptr,&after);
+    if(after.blocks_in_use>before.blocks_in_use+128)
+        throw runtime_error("Nested JSON allocations retained after release. Check the linked json-c build.");
+    cout<<"PASS nested JSON allocation lifetime"<<endl;
+}
 int main(int argc,char** argv){
     auto local=studio_host();
+    check_json_lifetime();
     for(auto field:{&StudioHost::gpu,&StudioHost::performance,&StudioHost::efficiency}){
         auto other=local;
         ++(other.*field);

@@ -22,7 +22,7 @@
 
 ### 1. 编译
 
-准备 Xcode 的 C++ 和 Metal 编译器、Node.js 与 npm、原生 MLX SDK、json-c、PCRE2、OpenSSL 3 和 yaml-cpp 0.8。本机验证使用 MLX 0.32.5。SDK 根目录应包含 `include/` 和 `lib/`。首次构建 WebUI 时 npm 可能需要联网。
+准备 Xcode 的 C++ 和 Metal 编译器、Node.js 与 npm、原生 MLX SDK、CMake、PCRE2、OpenSSL 3 和 yaml-cpp 0.8。本机验证使用 MLX 0.32.5。SDK 根目录应包含 `include/` 和 `lib/`。首次构建时 npm 会准备 WebUI 依赖，[build-json-c](src/gabbro/build-json-c) 会下载并校验固定版本的 json-c，使用 CMake 在项目内编译。后续构建可复用缓存。
 
 在仓库根目录执行以下命令，把第一行的路径换成本地 SDK 目录。
 

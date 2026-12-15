@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+# json-c/json-c#936 fixes leaked containers in release builds of 0.19.
+rev=e00697585b606197843722cbbd422ef2a0bf77c5
+sha=de6e15e6aebb5fb29566087b1f43529b0e23d52d0afd90d9c7f371de37f50e78
+dir=$PWD/.dev/cpp
+out=$dir/json-c
+if [ -s "$out/lib/libjson-c.a" ] && [ -f "$out/include/json-c/json.h" ] &&
+   [ -f "$out/revision" ] && [ "$(cat "$out/revision")" = "$rev" ]; then
+    exit 0
+fi
+cache=$dir/deps
+mkdir -p "$cache"
+archive=$cache/json-c-$rev.tar.gz
+if [ ! -f "$archive" ]; then
+    curl -fsSL "https://codeload.github.com/json-c/json-c/tar.gz/$rev" -o "$archive.part"
+    printf '%s  %s\n' "$sha" "$archive.part" | shasum -a 256 -c -
+    mv "$archive.part" "$archive"
+fi
+printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c -
+src=$cache/json-c-$rev
+tar -xzf "$archive" -C "$cache"
+cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_INSTALL_PREFIX="$out" -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_SHARED_LIBS=OFF \
+    -DBUILD_STATIC_LIBS=ON -DBUILD_TESTING=OFF -DBUILD_APPS=OFF -DDISABLE_WERROR=ON
+cmake --build "$src/build" --parallel 4
+cmake --install "$src/build"
+printf '%s\n' "$rev" > "$out/revision"

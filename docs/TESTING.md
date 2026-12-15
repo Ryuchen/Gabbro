@@ -27,6 +27,10 @@ make check-all MLX_SDK=/path/to/mlx-sdk MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
 
 做性能比较时固定 Git 提交、模型版本、提示词 token、分块、采样、草稿策略和缓存条件。先比较输出 ID，再分别记录冷启动、预热和前缀命中的首 token 延迟、生成速度、内存、磁盘和能耗。保留各轮结果，记录同时运行的其他模型及交换活动。
 
+## JSON 释放与模型切换
+
+`make check-kernels` 在初始化 GPU 前重复解析和释放嵌套 JSON，检查堆分配数量是否持续增加。此项覆盖 [json-c #936](https://github.com/json-c/json-c/pull/936) 修复的发布构建问题。项目使用固定提交与 SHA-256 校验值，缓存位于 `.dev/cpp/deps/`，静态库和头文件位于 `.dev/cpp/json-c/`。离线构建时可预先将对应的 `json-c-<完整提交哈希>.tar.gz` 放入缓存。
+
 ## 稳定性回归
 
 `make check` 会在临时服务里建立一个空闲连接，同时发出健康检查，验证服务还能接收请求并回收连接。它也覆盖以下失败路径。
