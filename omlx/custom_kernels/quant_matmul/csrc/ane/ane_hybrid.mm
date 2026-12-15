@@ -16,6 +16,9 @@
 
 #include <algorithm>
 #include <array>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1732,6 +1735,32 @@ void AneLinearModel::wait(AneLinearModel::Ticket ticket) {
 void AneLinearModel::cancel_ticket(AneLinearModel::Ticket ticket) {
   impl_->cancel_ticket(ticket);
 }
+
+#if defined(__ARM_NEON)
+// IOSurface is channel-major. Transpose the FP16 bit patterns without rounding.
+static void transpose8(const uint16_t *src, int stride, uint16_t *dst, int pitch) {
+  uint16x8x2_t pairs[4];
+  for (int i = 0; i < 4; ++i) {
+    pairs[i] = vtrnq_u16(vld1q_u16(src + 2 * i * stride),
+                         vld1q_u16(src + (2 * i + 1) * stride));
+  }
+  for (int i = 0; i < 2; ++i) {
+    auto lo = vtrnq_u32(vreinterpretq_u32_u16(pairs[0].val[i]),
+                        vreinterpretq_u32_u16(pairs[1].val[i]));
+    auto hi = vtrnq_u32(vreinterpretq_u32_u16(pairs[2].val[i]),
+                        vreinterpretq_u32_u16(pairs[3].val[i]));
+    for (int j = 0; j < 2; ++j) {
+      auto a = vreinterpretq_u64_u32(lo.val[j]);
+      auto b = vreinterpretq_u64_u32(hi.val[j]);
+      vst1q_u16(dst + (i + 2 * j) * pitch,
+                vreinterpretq_u16_u64(vzip1q_u64(a, b)));
+      vst1q_u16(dst + (i + 2 * j + 4) * pitch,
+                vreinterpretq_u16_u64(vzip2q_u64(a, b)));
+    }
+  }
+}
+#endif
+
 void AneLinearModel::project_rows(const void *src, void *dst, int rows) {
   const int width = sequence_length();
   if (!src || !dst || rows <= 0 || rows > width ||
@@ -1746,7 +1775,25 @@ void AneLinearModel::project_rows(const void *src, void *dst, int rows) {
     }
     auto *data = static_cast<uint16_t *>(IOSurfaceGetBaseAddress(surface));
     if (data) {
-      for (int j = 0; j < rows; ++j) {
+      int j = 0;
+#if defined(__ARM_NEON)
+      if (channels % 8 == 0) {
+        for (; j + 8 <= rows; j += 8) {
+          for (int k = 0; k < channels; k += 8) {
+            auto *plane = data + k * width + j;
+            int offset = j * channels + k;
+            if (input) {
+              transpose8(static_cast<const uint16_t *>(src) + offset, channels,
+                         plane, width);
+            } else {
+              transpose8(plane, width, static_cast<uint16_t *>(dst) + offset,
+                         channels);
+            }
+          }
+        }
+      }
+#endif
+      for (; j < rows; ++j) {
         for (int k = 0; k < channels; ++k) {
           if (input) {
             data[k * width + j] =
@@ -1762,11 +1809,11 @@ void AneLinearModel::project_rows(const void *src, void *dst, int rows) {
       throw std::runtime_error("Cannot transfer ANE surface.");
     }
   };
-  transfer(impl_->input_surface_, input_dim(), true);
+  transfer(impl_->input_surface_[0], input_dim(), true);
   auto ticket = begin(nullptr);
   execute(ticket);
   wait(ticket);
-  transfer(impl_->output_surface_, output_dim(), false);
+  transfer(impl_->output_surface_[0], output_dim(), false);
 }
 
 void AneLinearModel::warmup() {

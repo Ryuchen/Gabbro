@@ -33,11 +33,9 @@ attn=$kernels/attention/csrc
 quant=$kernels/quant_matmul/csrc
 set -- -isystem "$(/usr/bin/xcrun --show-sdk-path)/usr/include/libxml2" -std=c++20 -O3 -Wall -Wextra -isystem "$dir/include" -isystem "$dir/include/metal_cpp" \
     -I"$kernels/include" -I"$attn" -I"$quant" -D_METAL_ -DACCELERATE_NEW_LAPACK
-if [ -f .dev/lib/d28/omlx_attention_kernels.metallib ] && [ -f .dev/lib/d31/omlx_quant_matmul_kernels.metallib ]; then
-    for file in .dev/lib/d28/omlx_attention_kernels.metallib .dev/lib/d31/omlx_quant_matmul_kernels.metallib; do
-        cp "$file" "$dir/kernel.new"
-        mv "$dir/kernel.new" "$dir/$(basename "$file")"
-    done
+if [ -f .dev/lib/d28/omlx_attention_kernels.metallib ] && [ -f .dev/lib/d31/moe.air ]; then
+    cp .dev/lib/d28/omlx_attention_kernels.metallib "$dir/omlx_attention_kernels.metallib"
+    sh local/m1max/build-quant
 
     /usr/bin/patch -s -o "$dir/attention.cpp" "$attn/sparse_gqa_attention.cpp" < "$src/attention.diff"
     /usr/bin/patch -s -o "$dir/gemm.cpp" "$quant/gather_qmm.cpp" < "$src/gemm.diff"

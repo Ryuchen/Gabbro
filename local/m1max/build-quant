@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+dir=$PWD/.dev/cpp
+quant=omlx/custom_kernels/quant_matmul/csrc
+out=$dir/quant-air
+mkdir -p "$out"
+set --
+for name in affine_qmm head_flat_qmm moe_weighted_sum mxfp8_qmv oq_a8 ane/ane_hybrid affine_qmm_nax oq_a8_nax oq_q8_a8_nax; do
+    source=$quant/$name.metal
+    object=$out/${name##*/}.air
+    case "$name" in *_nax) target=26.2 ;; *) target=15.0 ;; esac
+    xcrun -sdk macosx metal -I"$quant" -Iomlx/custom_kernels/include -I"$dir/include" \
+        -I"$dir/include/mlx/backend/metal/kernels/metal_3_1" -fno-fast-math \
+        -Wno-c++17-extensions -Wno-c++20-extensions -mmacosx-version-min="$target" \
+        -c "$source" -o "$object"
+    set -- "$@" "$object"
+done
+xcrun -sdk macosx metallib "$@" .dev/lib/d31/moe.air -o "$out/kernels.metallib"
+mv "$out/kernels.metallib" "$dir/omlx_quant_matmul_kernels.metallib"
