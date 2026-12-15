@@ -163,12 +163,20 @@ C++ 直接加载 MLX 和 Metal。PLE 从映射文件按行访问，预填充时�
 
 metrics 包括模型内首 token 时间、Decode 速度、图捕获与回放次数、融合层数、缓存与预取计数、MLX 分配峰值、进程结束时的内存占用、进程 CPU 时间、macOS 进程归因能耗。计时从语言模型推理起算，不含连接、分词和视觉编码。进程归因能耗不代表整机电量。return_token_ids=true 可查看非流式输出的 token ID。浮点路径与旧累计版仍存在分叉，不保证逐 token 等价。
 
+## 模型内存与卸载
+
+`GET /api/status` 中的 `mlx_bytes` 是活跃的 MLX 分配，`mlx_cache_bytes` 是可复用的 MLX 缓冲，`footprint_bytes` 是 macOS 统计的进程内存足迹，读取失败时为 `null`。这些数字存在重叠。卸载后可检查前两项和 `cached_tokens` 是否归零。框架、分配器和系统缓存仍可能驻留，进程足迹不会归零。
+
+切换前先解析目标分词器。此步骤失败时保留原模型。随后释放原模型再加载目标权重，避免同时驻留两套大模型。若加载权重时失败，服务保留空闲状态，原模型需要重新加载。
+
+使用 `./gabbro serve` 时，`--memory-guard-gb` 指定 MLX 活跃内存检查阈值（GiB）。服务会在权重批次或分片求值后、模型初始化完成时、预填充分块和生成循环中检查。单次分配可在下个检查点之前超过阈值，此选项无法限制整个进程的 RSS，也不能保证系统不发生交换。加载超限时会释放未完成的模型并清理 MLX 缓存。
+
 ## 构建和边界
 
 ~~~sh
 src/gabbro/build
 ~~~
 
-首次构建用 `make build MLX_SDK=/path/to/sdk`。需要 Xcode 的 C++ 和 Metal 编译器、Node.js、npm、原生 MLX SDK（本机使用 0.32.5）、json-c、PCRE2、OpenSSL 3 与 yaml-cpp 0.8。构建脚本复用已有依赖，使用项目内的 .dev/cpp 存放头文件、库和编译缓存。QSA、MoE 与 ANE 内核从仓库源码构建。
+首次构建用 `make build MLX_SDK=/path/to/sdk`。需要 Xcode 的 C++ 和 Metal 编译器、Node.js、npm、原生 MLX SDK（本机使用 0.32.5）、CMake、PCRE2、OpenSSL 3 与 yaml-cpp 0.8。构建脚本复用已有依赖，使用项目内的 .dev/cpp 存放头文件、库和编译缓存。QSA、MoE 与 ANE 内核从仓库源码构建。
 
 语音识别为可选功能。使用 `src/gabbro/build-speech /path/to/whisper.cpp` 构建静态库后重新构建服务，并将 ggml-tiny.bin 放到 .dev/cpp/models 下。

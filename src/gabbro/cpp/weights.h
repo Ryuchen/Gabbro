@@ -23,6 +23,10 @@ struct Mapping {
     Mapping(const Mapping&)=delete;
 };
 struct Weights {
+    static void check_memory(const char* stage){
+        if(server_options.guard && mx::get_active_memory()>=server_options.guard)
+            throw invalid_argument(string(stage)+" memory guard exceeded");
+    }
     static string tensor_name(const string& key){
         for(string_view prefix:{"language_model.model.","model.language_model.","language_model.","model."}){
             if(key.starts_with(prefix) && string_view(key).substr(prefix.size()).starts_with("mtp."))
@@ -51,7 +55,7 @@ struct Weights {
         int prev,older,hits=0;
         Packed(int n,int p,int o):w(n*16),s(n*4),b(n*4),prev(p),older(o){}
     };
-    mutable vector<HotRow> hot=vector<HotRow>(131072);
+    mutable vector<HotRow> hot;
 
 
     const A& at(const string& name) const {
@@ -125,6 +129,7 @@ struct Weights {
                 values.push_back(v);
             }
             if(!values.empty()) mx::eval(values);
+            check_memory("Model load");
         }
         head=arrays.contains("lm_head.weight")?"lm_head":"model.embed_tokens";
         if(at("model.embed_tokens.weight").shape(0)!=num(cfg,"vocab_size") ||
@@ -196,6 +201,7 @@ struct Weights {
         if(num(get(quant,"language_model.lm_head"),"bits")!=6 ||
            num(quant,"group_size")!=64 || num(quant,"bits")!=3)
             throw runtime_error("Unsupported output projection or quantization");
+        hot.resize(131072);
         mx::set_cache_limit(1024ULL*1024*1024);
         for(int i=1;i<=7;i++){
             string file=path+"/model-0000"+to_string(i)+"-of-00007.safetensors";
@@ -223,9 +229,14 @@ struct Weights {
                 }
                 if(!arrays.emplace(key,v).second) throw runtime_error("Duplicate tensor: "+key);
                 batch.push_back(v);
-                if(batch.size()==48){mx::eval(batch);batch.clear();}
+                if(batch.size()==48){
+                    mx::eval(batch);
+                    check_memory("Model load");
+                    batch.clear();
+                }
             }
             if(!batch.empty()) mx::eval(batch);
+            check_memory("Model load");
             cerr<<"Loaded shard "<<i<<"/7\n";
         }
         // Store Gate/Up contiguously, releasing the original tensors per layer.

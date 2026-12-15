@@ -132,6 +132,9 @@ async function run(temp) {
         await request('global-settings',{model_dirs:[dir]})
         assert.ok((await request('models')).models.some(m=>m.id==='sample'))
         await request('hf/models/sample',undefined,'DELETE',404)
+        await request('models/'+model_id+'/load',{})
+        await request('models/sample/load',{},'POST',400)
+        assert.equal((await request('/api/status')).active_model,model_id)
         await request('global-settings',{model_dirs:settings.model.model_dirs,idle_timeout_seconds:1})
         await request('models/'+model_id+'/load',{})
         const until=Date.now()+6000
@@ -139,6 +142,11 @@ async function run(temp) {
             if(Date.now()>until) throw Error('Idle unload timed out')
             await wait(200)
         }
+        const released=await request('/api/status')
+        assert.equal(released.mlx_bytes,0)
+        assert.equal(released.mlx_cache_bytes,0)
+        assert.equal(released.cached_tokens,0)
+        assert.ok(released.footprint_bytes>0)
         await request('global-settings',{idle_timeout_seconds:null})
         await request('models/'+model_id+'/load',{})
         console.log('PASS model directories, deletion guard and idle unload')

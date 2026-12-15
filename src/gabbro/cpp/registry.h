@@ -3,16 +3,19 @@
 #include "decode.h"
 #include "tokenizer.h"
 #include <map>
+#include <libproc.h>
 
 struct Engine {
     Tokenizer tokenizer;
     Weights weights;
     Prefix prefix;
     unique_ptr<DraftProjection> projection;
-    Engine(const string& path,AneMode mode,const string& adapter=""):tokenizer(path),weights(path){
+    Engine(Tokenizer&& prepared,const string& path,AneMode mode,const string& adapter):
+        tokenizer(std::move(prepared)),weights(path){
         weights.apply_adapter(adapter);
         prefix.configure(path,adapter,weights.dense?weights.blocks:40,int(mode));
         if(!weights.dense && mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
+        Weights::check_memory("Model load");
     }
     AneUsage usage() const {return projection?projection->usage:AneUsage{};}
 };
@@ -69,6 +72,7 @@ struct Registry : ModelIndex {
         static_cast<ModelIndex&>(*this)=std::move(next);
     }
     void unload(){
+        if(!current) return;
         current.reset();
         active.clear();
         mx::clear_cache();
@@ -77,9 +81,16 @@ struct Registry : ModelIndex {
         auto it=paths.find(id);
         if(it==paths.end()) throw invalid_argument("Model not registered");
         if(active!=id){
+            Tokenizer prepared(it->second);
             unload();
-            current=make_unique<Engine>(it->second,mode,adapters[id]);
-            active=id;
+            try{
+                current=make_unique<Engine>(std::move(prepared),it->second,mode,adapters[id]);
+                active=id;
+            }catch(...){
+                current.reset();
+                mx::clear_cache();
+                throw;
+            }
         }
         last_used=Clock::now();
         return *current;
@@ -105,6 +116,8 @@ struct Registry : ModelIndex {
         auto path=client.path;
         if(client.method=="GET"){
             if(path=="/health" || path=="/api/status"){
+                rusage_info_v6 usage{};
+                bool measured=proc_pid_rusage(getpid(),RUSAGE_INFO_V6,(rusage_info_t*)&usage)==0;
                 client.respond(string("{\"status\":\"ok\",\"runtime\":\"C++/MLX\",\"version\":")+json_quote(native_version)+",\"ready\":"+
                     (current?"true":"false")+",\"active_model\":"+json_quote(active)+
                     ",\"requests\":"+to_string(requests)+",\"generated_tokens\":"+to_string(generated)+
@@ -114,6 +127,8 @@ struct Registry : ModelIndex {
                     ",\"ane_relative_l2\":"+(current && current->projection?to_string(current->projection->relative_error):"null")+
                     ","+(current?current->usage():AneUsage{}).fields({})+
                     ",\"mlx_bytes\":"+to_string(mx::get_active_memory())+
+                    ",\"mlx_cache_bytes\":"+to_string(mx::get_cache_memory())+
+                    ",\"footprint_bytes\":"+(measured?to_string(usage.ri_phys_footprint):"null")+
                     ",\"cached_tokens\":"+to_string(current?current->prefix.latest():0)+"}");
                 return true;
             }
