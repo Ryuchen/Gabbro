@@ -45,9 +45,9 @@ int main(int argc,char** argv){
         gpu_mark(max(0,i+1));
         auto before=usage();
         auto start=Clock::now();
-        auto y=s.predict(s.forward({token}),w.root);
+        auto hidden=s.forward({token});
         auto built=seconds(start);
-        token=mx::argmax(y).item<int>();
+        token=native::Head::get(w).run(w,hidden)[0];
         auto elapsed=seconds(start);
         auto after=usage();
         gpu_mark(0);
