@@ -113,6 +113,10 @@ struct Head {
         }
         return *current;
     }
+    vector<float> scores(int rows) const {
+        auto values=static_cast<const __fp16*>(logits->contents());
+        return vector<float>(values,values+rows*248320);
+    }
     const uint32_t* run(const Weights& w,const A& x){
         const auto& prefix=w.head;
         auto n=x.shape(0);

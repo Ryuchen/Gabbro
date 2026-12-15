@@ -24,10 +24,12 @@ struct Sampling {
         if(greedy()) return mx::argmax(logits).item<int>();
         auto x=mx::contiguous(mx::reshape(fp32(logits),{-1}));
         mx::eval(x);
-        const auto* ptr=x.data<float>();
+        return sample(x.data<float>(),int(x.size()));
+    }
+    int sample(const float* ptr,int width){
         vector<float> adjusted_scores;
         if(adjusted()){
-            adjusted_scores.assign(ptr,ptr+x.size());
+            adjusted_scores.assign(ptr,ptr+width);
             for(auto [token,weight]:bias) adjusted_scores.at(token)+=weight;
             for(auto [token,count]:counts){
                 auto& value=adjusted_scores.at(token);
@@ -37,15 +39,15 @@ struct Sampling {
             ptr=adjusted_scores.data();
         }
         auto finish=[&](int id){
-            if(report) report(ptr,int(x.size()),id);
+            if(report) report(ptr,width,id);
             return id;
         };
-        if(constrain) return finish(constrain(ptr,int(x.size())));
-        if(!temperature) return finish(int(max_element(ptr,ptr+x.size())-ptr));
+        if(constrain) return finish(constrain(ptr,width));
+        if(!temperature) return finish(int(max_element(ptr,ptr+width)-ptr));
 
-        vector<int> idx(x.size());
+        vector<int> idx(width);
         iota(idx.begin(),idx.end(),0);
-        int k=top_k?top_k:int(x.size());
+        int k=top_k?top_k:width;
         partial_sort(idx.begin(),idx.begin()+k,idx.end(),[&](int a,int b){return ptr[a]>ptr[b];});
         vector<double> prob(k);
         for(int i=0;i<k;i++) prob[i]=exp((ptr[idx[i]]-ptr[idx[0]])/temperature);
@@ -191,10 +193,14 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         int prev=s.prev,older=s.older;
         auto target=s.forward(input,input.size()>1);
         next.clear();
-        optional<A> scores;
-        if(options.greedy() && weights.adapters.empty()){
-            auto ids=native::Head::get(weights).run(weights,target);
-            next.assign(ids,ids+input.size());
+        vector<float> scores;
+        if(weights.adapters.empty()){
+            auto& projection=native::Head::get(weights);
+            auto ids=projection.run(weights,target);
+            if(!options.greedy()) scores=projection.scores(int(input.size()));
+            if(input.size()==1 && !scores.empty())
+                next.push_back(options.sample(scores.data(),int(scores.size())));
+            else next.assign(ids,ids+input.size());
         }else{
             auto logits=s.predict(target,weights.root);
             if(input.size()==1) next.push_back(options.sample(logits));
@@ -203,8 +209,9 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                 mx::eval(ids);
                 next.assign(ids.data<uint32_t>(),ids.data<uint32_t>()+input.size());
                 if(options.report){
-                    scores=mx::contiguous(fp32(logits));
-                    mx::eval(*scores);
+                    auto values=mx::contiguous(fp32(logits));
+                    mx::eval(values);
+                    scores.assign(values.data<float>(),values.data<float>()+values.size());
                 }
             }
         }
@@ -215,10 +222,10 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                     break;
                 }
             }
-            if(scores){
-                int width=scores->shape(-1);
+            if(options.report){
+                int width=int(scores.size()/input.size());
                 for(size_t j=0;j<next.size() && stats.generated+int(j)<options.limit;j++)
-                    options.report(scores->data<float>()+j*width,width,next[j]);
+                    options.report(scores.data()+j*width,width,next[j]);
             }
             if(proposed){
                 stats.lookup_drafted+=proposed;

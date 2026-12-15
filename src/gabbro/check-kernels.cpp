@@ -273,6 +273,11 @@ int main(int argc,char** argv){
             if(memcmp(logits.data<uint16_t>(),projection.logits->contents(),logits.nbytes()) ||
                memcmp(ids.data<uint32_t>(),actual,ids.nbytes()))
                 throw runtime_error("Native target head mismatch for "+to_string(hidden.shape(0))+" rows");
+            auto scores=projection.scores(hidden.shape(0));
+            auto expected=mx::contiguous(fp32(logits));
+            mx::eval(expected);
+            if(memcmp(expected.data<float>(),scores.data(),expected.nbytes()))
+                throw runtime_error("Native sampling scores differ");
             return logits;
         };
         vector<A> expected,saved;
