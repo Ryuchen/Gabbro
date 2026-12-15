@@ -373,6 +373,20 @@ int main(int argc,char** argv){
                 check("GDN commit "+to_string(keep)+"/"+to_string(n),states(batch),saved[keep-1]);
                 if(keep<int(ids.size()))
                     check("resume logits",batch.predict(batch.forward({ids[keep]}),w.root),expected[keep]);
+                if(keep==1){
+                    Session fresh(w);
+                    restore(fresh);
+                    mx::eval(fresh.forward({ids[0]}));
+                    mx::eval(fresh.forward({ids[1]}));
+                    reverse(window.begin(),window.end());
+                    auto replayed=batch.forward(window,true);
+                    auto captured=fresh.forward(window,true);
+                    check("rebound attention "+to_string(n),replayed,captured);
+                    batch.settle(window,1,ids[1],ids[0]);
+                    fresh.settle(window,1,ids[1],ids[0]);
+                    check("replayed rollback "+to_string(n),states(batch),states(fresh));
+                    reverse(window.begin(),window.end());
+                }
             }
         }
         check("first decode",seed.predict(seed.forward({ids.front()}),w.root),expected.front());
