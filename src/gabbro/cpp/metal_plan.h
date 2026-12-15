@@ -46,11 +46,11 @@ struct Dispatch {
 struct Workspace {
     static constexpr size_t capacity=4*(8192*2+4*260*4+2048*2);
     NS::SharedPtr<MTL::Buffer> buffer;
-    static auto acquire(mx::Stream stream,MTL::Device* device){
-        static thread_local map<mx::Stream,Workspace> pools;
-        auto& pool=pools[stream];
+    static auto acquire(mx::Stream stream,MTL::Device* device,size_t size=capacity){
+        static thread_local map<pair<mx::Stream,size_t>,Workspace> pools;
+        auto& pool=pools[{stream,size}];
         if(!pool.buffer){
-            pool.buffer=NS::TransferPtr(device->newBuffer(capacity,MTL::ResourceStorageModePrivate));
+            pool.buffer=NS::TransferPtr(device->newBuffer(size,MTL::ResourceStorageModePrivate));
             if(!pool.buffer) throw runtime_error("Metal workspace allocation failed");
         }
         return pool.buffer;
@@ -71,6 +71,10 @@ struct Plan final:mx::Primitive {
             used+=size;
         }
         if(used) workspace=Workspace::acquire(stream(),steps.front().kernel->device());
+    }
+    Plan(vector<Dispatch> program,vector<size_t> layout,size_t bytes):
+        Primitive(mx::default_stream(mx::Device::gpu)),steps(std::move(program)),offsets(std::move(layout)){
+        workspace=Workspace::acquire(stream(),steps.front().kernel->device(),bytes);
     }
     const char* name() const override { return "MetalDecode"; }
     void eval_cpu(const vector<A>&,vector<A>&) override {

@@ -123,7 +123,7 @@ struct Session {
         auto x=mx::reshape(grouped(p+"norm_conv",gated),h.shape());
         return h+(gated+convolution(p,x,ple_state,3));
     }
-    A recurrent(const string& p,const A& x,Cache& cache){
+    A recurrent(const string& p,const A& x,Cache& cache,vector<A>& checkpoints){
         auto project=[&](const string& name,const A& input,bool verify){
             if(decode_window(input.shape(0)) && w.adapters.empty())
                 return native::project(w,p+name,input);
@@ -131,7 +131,7 @@ struct Session {
         };
         auto qkv=project("in_proj_qkv",x,verifying);
         auto previous=cache.conv?*cache.conv:mx::zeros({3,8192},mx::float16);
-        if(verifying) windows.push_back(mx::concatenate({previous,qkv},0));
+        if(verifying && !decode_window(x.shape(0))) windows.push_back(mx::concatenate({previous,qkv},0));
         auto a=project("in_proj_a",x,false),b=project("in_proj_b",x,false);
         auto& log_a=w.at(p+"A_log");
         auto& bias=w.at(p+"dt_bias");
@@ -142,11 +142,8 @@ struct Session {
             auto result=native::recurrent(qkv,previous,w.at(p+"conv1d.weight"),gates[0],gates[1],
                                           *cache.state,z,w.at(p+"norm.weight"));
             cache.conv=result[0];
-            if(verifying){
-                auto states=mx::split(result[1],x.shape(0),0);
-                history.emplace_back(states.begin(),states.end()-1);
-                cache.state=states.back();
-            }else cache.state=result[1];
+            if(verifying) checkpoints={previous,qkv};
+            cache.state=result[1];
             return project("out_proj",result[2],verifying);
         }
         // Keep the FP16 softplus rounding of the compiled reference gate.
@@ -337,9 +334,17 @@ struct Session {
                 return native::residual(h,branch,scale);
             return write(h,branch,scale);
         };
+        vector<A> checkpoints;
+        auto finish=[&]{
+            if(checkpoints.empty()) return;
+            windows.push_back(mx::concatenate(checkpoints,0));
+            auto states=mx::split(*cache.state,h.shape(0),0);
+            history.emplace_back(states.begin(),states.end()-1);
+            cache.state=states.back();
+        };
         auto attend=[&]{
             auto [x,scale]=mix(p+"attn_hyper_connection.",h);
-            auto branch=linear?recurrent(p+"linear_attn.",x,cache):
+            auto branch=linear?recurrent(p+"linear_attn.",x,cache,checkpoints):
                                attention(p+"self_attn.",x,cache);
             h=combine(branch,scale);
         };
@@ -359,8 +364,8 @@ struct Session {
                     cache.conv=out[1];
                     cache.state=out[2];
                     if(verifying){
-                        windows.push_back(out[3]);
-                        history.emplace_back(out.begin()+4,out.end());
+                        checkpoints={args[1],out[3]};
+                        finish();
                     }
                 }
                 replays++;
@@ -374,14 +379,12 @@ struct Session {
             vector<A> out{h};
             if(linear){
                 out.insert(out.end(),{*cache.conv,*cache.state});
-                if(verifying){
-                    out.push_back(windows.back());
-                    out.insert(out.end(),history.back().begin(),history.back().end());
-                }
+                if(verifying) out.push_back(checkpoints[1]);
             }
             program=make_unique<replay::Graph>(args,out);
             captures++;
         }
+        finish();
         return h;
     }
     A forward(const vector<int>& ids,bool verify=false){
