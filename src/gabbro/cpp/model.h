@@ -259,7 +259,8 @@ struct Session {
     }
     A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);
-        auto logits=w.linear(p+"gate",x,nullopt,verifying);
+        bool planned=decode_window(n) && w.adapters.empty() && p.starts_with(w.root);
+        auto logits=planned?native::router(x,w.at(p+"gate.weight")):w.linear(p+"gate",x,nullopt,verifying);
         if(n<=4 && p.starts_with(w.root)){
             if(decode_window(n)) return native::experts(w,p,x,logits);
             auto [idx,scores]=verify::route(logits);

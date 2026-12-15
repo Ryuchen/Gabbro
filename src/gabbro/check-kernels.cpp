@@ -295,6 +295,14 @@ int main(int argc,char** argv){
                 check(label+" residual",native::residual(h,mixed,scale),hc::residual(h,x,gate));
             }
         }
+        for(int i=0;i<40;i++){
+            auto p=w.root+"layers."+to_string(i)+".mlp.gate";
+            for(int n:{1,2,3,4}){
+                auto x=rows(mx::reshape(streams,{16,2048}),0,n);
+                check("router logits "+to_string(i)+" x"+to_string(n),
+                      native::router(x,w.at(p+".weight")),w.linear(p,x,nullopt,n>1));
+            }
+        }
         for(int i=0;i<40;i++) if(i%4!=3){
             for(string key:{"in_proj_qkv","in_proj_z","in_proj_a","in_proj_b","out_proj"}){
                 auto name=w.root+"layers."+to_string(i)+".linear_attn."+key;

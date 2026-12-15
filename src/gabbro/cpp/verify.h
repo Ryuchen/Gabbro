@@ -443,6 +443,38 @@ inline A window(const Weights& weights,const string& p,const A& x,const A& idx,c
 }
 
 namespace native {
+inline A router(const A& x,const A& weight){
+    static thread_local array<shared_ptr<Plan>,4> plans;
+    int n=x.shape(0);
+    auto& plan=plans.at(n-1);
+    if(!plan){
+        static auto kernel=Library(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void router_gemv(device const half* x,device const half* weights,device half* y,
+            uint3 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
+            uint simd [[simdgroup_index_in_threadgroup]]){
+            uint row=group.x*16+simd*4;
+            float acc[4]={};
+            for(uint k=lane*4;k<2048;k+=128){
+                for(uint j=0;j<4;j++){
+                    float a=x[group.y*2048+k+j];
+                    for(uint r=0;r<4;r++) acc[r]+=a*float(weights[(row+r)*2048+k+j]);
+                }
+            }
+            for(uint r=0;r<4;r++){
+                for(uint step=16;step;step/=2) acc[r]+=simd_shuffle_down(acc[r],step);
+                if(!lane) y[group.y*256+row+r]=half(acc[r]);
+            }
+        })msl").pipeline("router_gemv");
+        plan=make_shared<Plan>(vector<Dispatch>{
+            {kernel,{16,size_t(n),1},{128,1,1},{in(0),in(1),out(0)}}
+        },initializer_list<size_t>{});
+    }
+    return A({n,256},mx::float16,plan,{x,weight});
+}
+
+
 inline A experts(const Weights& w,const string& prefix,const A& x,const A& logits){
     int n=x.shape(0);
     static thread_local shared_ptr<Plan> plans[4];
