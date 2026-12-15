@@ -140,9 +140,11 @@ struct DepthPolicy {
 // Hashes only narrow the search. Check every token before proposing a
 // continuation, then let the target decide how much of it to commit.
 class PromptLookup {
-    static constexpr int minimum=16,maximum=64;
+    static constexpr bool multi=GABBRO_TRIAL>=8;
+    static constexpr int minimum=multi?4:16,maximum=64;
     const vector<int>& source;
-    unordered_map<uint64_t,vector<int>> ends;
+    using Index=unordered_map<uint64_t,vector<int>>;
+    Index ends,generated;
     vector<int> emitted;
     static uint64_t key(const vector<int>& tokens,int end){
         uint64_t code=0;
@@ -150,28 +152,56 @@ class PromptLookup {
         return code;
     }
 public:
+    bool needs_confirmation=false;
     explicit PromptLookup(const vector<int>& prompt):source(prompt){}
-    void append(int token){emitted.push_back(token);}
-    int propose(vector<int>& window,int limit){
+    void append(int token){
         int n=int(emitted.size());
-        if(!limit || n<minimum || source.size()<=minimum) return 0;
-        if(ends.empty())
-            for(int i=minimum;i<int(source.size());i++) ends[key(source,i)].push_back(i);
-        auto it=ends.find(key(emitted,n));
-        if(it==ends.end()) return 0;
-        int best=minimum-1,end=0;
-        for(auto pos=it->second.rbegin();pos!=it->second.rend();++pos){
-            int length=0;
-            while(length<min({maximum,n,*pos}) && emitted[n-1-length]==source[*pos-1-length]) length++;
-            if(length>best){best=length;end=*pos;}
-            if(best==min(n,maximum)) break;
+        if constexpr(multi){
+            if(n>=minimum) generated[key(emitted,n)].push_back(n);
         }
-        if(!end) return 0;
-        for(int i=0;i<limit && end+i<int(source.size());i++){
-            int candidate=source[end+i];
+        emitted.push_back(token);
+    }
+    int propose(vector<int>& window,int limit){
+        needs_confirmation=false;
+        int n=int(emitted.size());
+        if(limit<=0 || n<minimum) return 0;
+        if(ends.empty() && source.size()>minimum)
+            for(int i=minimum;i<int(source.size());i++) ends[key(source,i)].push_back(i);
+        auto hash=key(emitted,n);
+        const vector<int>* chosen=nullptr;
+        int best=minimum-1,end=0,available=0;
+        auto inspect=[&](const Index& index,const vector<int>& tokens){
+            auto it=index.find(hash);
+            if(it==index.end()) return;
+            int visited=0;
+            for(auto pos=it->second.rbegin();pos!=it->second.rend();++pos){
+                if(multi && ++visited>32) break;
+                int length=0;
+                while(length<min({maximum,n,*pos}) && emitted[n-1-length]==tokens[*pos-1-length]) length++;
+                if(length<minimum || length<best) continue;
+                if(length>best){
+                    best=length;
+                    chosen=&tokens;
+                    end=*pos;
+                    available=min(limit,int(tokens.size())-end);
+                }else if(multi){
+                    // Equally long contexts can only propose their common continuation.
+                    int same=0;
+                    while(same<available && *pos+same<int(tokens.size()) &&
+                          (*chosen)[end+same]==tokens[*pos+same]) same++;
+                    available=same;
+                }
+                if(!multi && best==min(n,maximum)) break;
+            }
+        };
+        inspect(ends,source);
+        if constexpr(multi) inspect(generated,emitted);
+        for(int i=0;i<available;i++){
+            int candidate=(*chosen)[end+i];
             if(candidate==248046 || candidate==248044) break;
             window.push_back(candidate);
         }
+        needs_confirmation=multi && best<16 && window.size()>1;
         return int(window.size())-1;
     }
 };

@@ -21,6 +21,23 @@ int main(int argc,char** argv){
         if(Weights::tensor_name(prefix+"mtp.fc_embedding.scales")!="mtp.fc_embedding.scales") return 1;
     }
     if(Weights::tensor_name("language_model.model.layers.1")!="language_model.model.layers.1") return 1;
+    if constexpr(GABBRO_TRIAL>=8){
+        auto expect=[](const vector<int>& prompt,const vector<int>& output,int limit,vector<int> expected){
+            PromptLookup lookup(prompt);
+            for(int id:output) lookup.append(id);
+            vector<int> window{output.back()};
+            int count=lookup.propose(window,limit);
+            if(lookup.needs_confirmation!=(!expected.empty()) || count!=int(expected.size()) || vector<int>(window.begin()+1,window.end())!=expected)
+                throw runtime_error("N-gram continuation mismatch");
+        };
+        expect({1,2,3,4,5,6,7},{1,2,3,4},2,{5,6});
+        expect({},{1,2,3,4,5,6,7,1,2,3,4},3,{5,6,7});
+        expect({1,2,3,4,5,9},{1,2,3,4,5,6,1,2,3,4},3,{5});
+        expect({1,2,3,4,9},{1,2,3,4,5,6,1,2,3,4},3,{});
+        expect({1,2,3,4,9},{8,1,2,3,4,5,6,8,1,2,3,4},3,{5,6,8});
+        expect({1,2,3,4,248044},{1,2,3,4},3,{});
+        expect({1,2,3,4,5},{1,2,3,4},0,{});
+    }
     bool cold=argc==2 && string(argv[1])=="--cold";
     if(argc!=1 && !cold && !(argc==3 && string(argv[1])=="--model")){
         cerr<<"Usage: check-kernels [--cold | --model PATH]\n";

@@ -196,6 +196,10 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         vector<int> input{current};
         int proposed=depth && !vision?lookup.propose(input,min(depth,options.limit-stats.generated-1)):0;
         bool defer=use_cost && !count;
+        if(proposed && lookup.needs_confirmation && defer){
+            input.resize(1);
+            proposed=0;
+        }
         if(defer){
             delayed.insert(delayed.end(),next.begin(),next.end());states.push_back(*hidden);
         }else if(!states.empty()){
@@ -207,14 +211,22 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             // Only confirmed target states enter the persistent draft cache.
             auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset);
             s.draft_offset+=int(next.size());
+            optional<int> first_guess;
+            if(proposed && lookup.needs_confirmation){
+                first_guess=head.predict(s,rows(d,d.shape(0)-1,d.shape(0)));
+                if(input[1]!=*first_guess){
+                    input.resize(1);
+                    proposed=0;
+                }
+            }
             if(proposed){
-                mx::async_eval({d});
+                if(!first_guess) mx::async_eval({d});
                 count=0;
             }
             Cache tentative=s.draft_cache;
             for(int j=0;j<count;j++){
                 auto tail=rows(d,d.shape(0)-1,d.shape(0));
-                int guess=head.predict(s,tail);
+                int guess=j==0 && first_guess?*first_guess:head.predict(s,tail);
                 input.push_back(guess);
                 if(guess==248046 || guess==248044) break;
                 if(j+1<count) d=s.draft({guess},tail,tentative,s.draft_offset+j);
