@@ -208,6 +208,8 @@ int main(int argc,char** argv){
                 if(GABBRO_TRIAL>=5 && keep==n && before!=state_ids())
                     throw runtime_error("Full acceptance replaced forward state");
                 if(accepted!=keep) throw runtime_error("Unexpected GPU prefix");
+                if(GABBRO_TRIAL>=7 && keep<n && batch.layers[38].state->status()==A::Status::unscheduled)
+                    throw runtime_error("Rollback was not submitted");
                 batch.settle(input,accepted,seed.prev,seed.older,true);
                 for(int i=0;i<keep;i++) mx::eval(serial.forward({input[i]}));
                 for(int i=0;i<40;i++)if(i%4!=3){

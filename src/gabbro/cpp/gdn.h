@@ -206,10 +206,11 @@ inline vector<A> gdn_restore_commit(const vector<A>& tape,const A& window,const 
         {"initial","keys","records","window","decision"},{"result","conv"},R"metal(
         uint i=thread_position_in_grid.x;
         uint keep=decision[0];
+        if(keep==STEPS) return;
     )metal"+gdn_restore);
     return restore({tape[0],tape[1],tape[2],window,decision},
         {tape[0].shape(),{3,8192}},{mx::float32,mx::float16},
-        {32*128*128,1,1},{256,1,1},{},nullopt,false,{});
+        {32*128*128,1,1},{256,1,1},{{"STEPS",tape[1].shape(1)}},nullopt,false,{});
 }
 
 inline A gdn_commit(const vector<A>& tape,const A& decision){

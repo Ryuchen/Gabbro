@@ -251,23 +251,39 @@ struct Session {
         if constexpr(GABBRO_TRIAL<6) return commit_gpu(accepted_prefix(predictions,input),n);
         auto first=gdn_verify_commit(history.at(0),windows.at(0),predictions,
                                      A(input.begin(),{n},mx::uint32));
-        mx::eval(first);
-        int keep=int(first[2].item<uint32_t>());
-        if(keep==n) return keep;
+        int keep=0;
+        if constexpr(GABBRO_TRIAL>=7){
+            mx::async_eval(first);
+        }else{
+            mx::eval(first);
+            keep=int(first[2].item<uint32_t>());
+            if(keep==n) return keep;
+        }
+        // Uncommitted outputs must never replace the forward state on a full match.
+        vector<A> work;
+        work.reserve(58);
+        for(size_t layer=1;layer<history.size();layer++){
+            auto pair=gdn_restore_commit(history.at(layer),windows.at(layer+1),first[2]);
+            work.insert(work.end(),pair.begin(),pair.end());
+        }
+        if constexpr(GABBRO_TRIAL>=7){
+            mx::async_eval(work);
+            keep=int(first[2].item<uint32_t>());
+            if(keep==n) return keep;
+        }
         layers[0].state=first[0];
         layers[0].conv=first[1];
         // PLE precedes the second recurrent layer in the verification trace.
         ple_state=rows(windows.at(1),keep,keep+9);
-        vector<A> work{*ple_state};
-        size_t layer=1;
+        size_t slot=0;
         for(int i=1;i<40;i++)if(i%4!=3){
-            auto pair=gdn_restore_commit(history.at(layer),windows.at(layer+1),first[2]);
-            layers[i].state=pair[0];
-            layers[i].conv=pair[1];
-            work.insert(work.end(),pair.begin(),pair.end());
-            ++layer;
+            layers[i].state=work.at(slot++);
+            layers[i].conv=work.at(slot++);
         }
-        mx::eval(work);
+        if constexpr(GABBRO_TRIAL<7){
+            work.push_back(*ple_state);
+            mx::eval(work);
+        }
         return keep;
     }
     int commit_gpu(const A& decision,int steps){
