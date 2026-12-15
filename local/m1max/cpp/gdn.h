@@ -98,7 +98,7 @@ inline vector<A> gdn_verify(const A& q,const A& k,const A& v,const A& decay,
 inline vector<A> gdn_steps(const A& q,const A& k,const A& v,const A& decay,
                            const A& beta,A state,vector<A>& checkpoints){
     int n=q.shape(1);
-    static auto run=mx::fast::metal_kernel("m1_delta_steps",
+    static auto run=mx::fast::metal_kernel("m1_delta_paired",
         {"q","k","v","decay","beta","state"},{"y","states"},R"metal(
         uint head=thread_position_in_grid.z, col=thread_position_in_grid.y*8;
         uint lane=thread_index_in_simdgroup;
@@ -112,20 +112,22 @@ inline vector<A> gdn_steps(const A& q,const A& k,const A& v,const A& decay,
             // Preserve MLX's log-space prefix scan, including its rounding.
             float g=metal::fast::exp(simd_prefix_inclusive_sum(lane?0.f:metal::fast::log(max(float(decay[gate]),1.e-6f))));
             float b=float(beta[gate]);
-            auto ws=make_filled_simdgroup_matrix<float,8>(0.f),tmp=ws,qk=ws;
-            simdgroup_float8x8 qt,kt,ktT,delta,out;
+            auto tmp=make_filled_simdgroup_matrix<float,8>(0.f),qk=tmp;
+            simdgroup_float8x8 qt,ktT,delta,out;
             for(int j=0;j<16;j++){
                 for(int l=0;l<2;l++){
                     qt.thread_elements()[l]=r==0?float(q[base+j*8+c+l]):0.f;
-                    kt.thread_elements()[l]=r==0?float(k[base+j*8+c+l])*b*g:0.f;
                     ktT.thread_elements()[l]=c+l==0?float(k[base+j*8+r]):0.f;
                 }
                 simdgroup_multiply_accumulate(qk,qt,ktT,qk);
-                for(int l=0;l<2;l++)qt.thread_elements()[l]*=g;
+                // Rows 0 and 1 share the state tile for the query and key products.
+                for(int l=0;l<2;l++)qt.thread_elements()[l]=r==1?float(k[base+j*8+c+l])*b*g:qt.thread_elements()[l]*g;
                 simdgroup_multiply_accumulate(tmp,qt,h[j],tmp);
-                simdgroup_multiply_accumulate(ws,kt,h[j],ws);
             }
-            for(int l=0;l<2;l++)delta.thread_elements()[l]=r==0?float(v[pos+c+l])*b-ws.thread_elements()[l]:0.f;
+            for(int l=0;l<2;l++){
+                float ws=simd_shuffle_xor(tmp.thread_elements()[l],ushort(2));
+                delta.thread_elements()[l]=r==0?float(v[pos+c+l])*b-ws:0.f;
+            }
             simdgroup_multiply_accumulate(out,qk,delta,tmp);
             if(!r)for(int l=0;l<2;l++)y[pos+c+l]=half(out.thread_elements()[l]);
             for(int j=0;j<16;j++){
