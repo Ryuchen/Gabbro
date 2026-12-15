@@ -15,7 +15,7 @@
 - `serve` 默认监听本机 8000 端口。项目入口默认使用 `.dev/cpp/home/.gabbro`，可用 `--base-path` 或 `GABBRO_BASE_PATH` 覆盖。未配置模型目录时，项目入口会读取 `.dev/cpp/default-model` 和 `.dev/cpp/models`。用 `--model-dir` 指定包含模型子目录的父目录，多个目录用逗号分隔。启动按需加载模型。
 - 参数优先于环境变量，环境变量优先于 settings.json。显式的非敏感 CLI 设置会写入该文件。API 密钥和 headless 开关仅在当前进程生效。非回环地址需要启用密钥验证。启用 TLS 后，HTTP 仅绑定 127.0.0.1，HTTPS 使用配置的地址。建议将测试和常用配置分到不同的 `--base-path`。
 - `launch list` 只检查工具。执行 `launch TOOL` 会启动对应客户端，某些客户端会在其配置目录中写入服务地址、模型和访问密钥。不要把未信任的文件传给 `--mcp-config`，配置中的 stdio 命令会按需运行。
-- 原生引擎仍然串行执行生成任务，`--max-concurrent-requests` 控制等待队列。内存保护使用各档预留量和自定义上限。SSD 保存整个前缀检查点，缓存目录下的 native-v1 与上游分页缓存分开。集群诊断使用原生 MLX，Python 相关运行时字段为空。集群规划提供内存估算，无法据此确认某种模型可跨机器运行。
+- 原生引擎仍然串行执行生成任务，`--max-concurrent-requests` 控制等待队列。内存保护使用各档预留量和自定义上限。SSD 保存整个前缀检查点，缓存目录下的 native-v1 与上游分页缓存分开。
 - 外部工具的首次安装、登录、权限和交互仍由客户端负责。原生 OpenClaw 集成设置工具配置档，保留用户已有的执行审批策略。MCP 支持 stdio 和 HTTP 请求响应，未覆盖旧版独立 SSE 传输。原生 CLI 并不扩展模型架构支持范围。
 
 重新构建可运行 `src/gabbro/build`。除原有 SDK 外，构建需要 OpenSSL 3 和 yaml-cpp 0.8，可以通过 `OPENSSL_ROOT`、`YAML_CPP_ROOT` 指向本地前缀。构建脚本只在项目内放置所需文件。运行 `node src/gabbro/check-cli.cjs` 验证命令、临时服务和客户端替身。测试使用独立 HOME，存在 `.dev/cpp/models/Qwen3-0.6B-4bit` 时还会验证推理、批量嵌入和跨进程缓存。
@@ -46,7 +46,7 @@ gabbro serve 默认入口为 http://127.0.0.1:8000/admin 。控制台和聊天�
 
 界面保留上游的布局和菜单。功能受下文原生接口范围限制，部分上游操作会提示不支持或不可用。性能测试只支持单请求。原生版本不向上游上传成绩。语言和主题偏好、用量历史开关、常用采样设置可通过面板调整。部分服务器、缓存和网络设置只能按原生引擎支持的方式配置。
 
-从完整仓库执行 src/gabbro/build 会先运行 src/gabbro/build-web。首次生成页面需要 Node.js 和 npm，锁定的构建依赖和缓存均保存在 .dev/cpp/web-tools 下。运行服务以及从独立包重新编译 C++ 均无需 Node.js 或 Python。
+从完整仓库执行 src/gabbro/build 会先运行 src/gabbro/build-web。首次生成页面需要 Node.js 和 npm，锁定的构建依赖和缓存均保存在 .dev/cpp/web-tools 下。已构建的服务运行时无需 Node.js 或 Python。
 
 ## 模型与参数
 
@@ -102,7 +102,7 @@ Qwen4 文本请求的输入与输出合计最多 65,536 token，稠密模型最�
 - GET /v1/audio/voices 列出本机声音。POST /v1/audio/speech 使用 macOS 已安装语音，默认中文，输出 WAV 或原采样率 PCM。没有调用扬声器。POST /v1/audio/transcriptions 接收 multipart 的 file、language、prompt、response_format 和 stream，支持 text、json、verbose_json 和分段 SSE。最长十分钟。POST /v1/audio/process 使用 model=native-filter 对上传音频做高通和峰值调整，输出 16 kHz 单声道 WAV。
 - WebSocket /v1/audio/transcriptions/realtime 接收 start、16 kHz 单声道 PCM16 二进制帧和 stop。每八秒或结束时提交一段。/v1/realtime 接收 24 kHz 单声道 PCM16，支持 session.update、input_audio_buffer.append、clear、commit 和 response.create。语音回答由 Whisper、Qwen4 和系统语音合成串联完成，先输出文字，再输出语音。此连接占用单请求进程，支持 response.cancel 在 token 或音频分片边界取消当前回复。系统同步合成时须等待返回。暂不支持自动断句、声控抢话和实时工具调用。
 - GET /v1/mcp/servers、/v1/mcp/tools 和 POST /v1/mcp/execute 支持本机 MCP HTTP 的初始化、工具列表和调用，名称使用 server__tool。/v1/web/search 支持 DuckDuckGo、带密钥的 Brave 以及本机 SearXNG。未配置搜索服务时，显式搜索请求默认使用 DuckDuckGo。/v1/web/fetch 只处理明确允许的 HTTPS 主机，返回简单去标签文本。服务不执行模型生成的命令。向已配置的提供方发送请求可能使数据离开本机。
-- GET /admin/api/usage 按小时、日期和模型聚合。POST /admin/api/stats/clear 清除当前进程的近期记录和生成计数，保留 SQLite 历史。/admin/api/cluster/runtime 仅显示本机转发配置。
+- GET /admin/api/usage 按小时、日期和模型聚合。POST /admin/api/stats/clear 清除当前进程的近期记录和生成计数，保留 SQLite 历史。
 - 仅有手动配置的本机模型路由。转发支持流式响应，工作进程须自行配置模型。不能将启用密钥的工作进程作为无密钥的转发目标，客户端密钥不转发。暂不跨进程查询历史响应。
 
 ## 本机管理及测试

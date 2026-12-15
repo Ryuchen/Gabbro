@@ -1,8 +1,28 @@
 # Gabbro 本机验证
 
-先按[构建说明](../src/gabbro/README.md#构建和边界)准备 MLX SDK。所有命令从仓库根目录执行。
+在仓库根目录按改动范围选命令。首次运行 WebUI 构建可能需要联网下载锁定的 npm 依赖。缓存写入项目的 `.dev/cpp/web-tools/`。
 
-    make check
-    make check-kernels MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
+| 命令 | 前置条件 | 检查内容 |
+| --- | --- | --- |
+| `make check-fast` | Node.js、npm 和 shell | 构建和启动脚本语法、JavaScript 语法、每种语言的登录页、管理页和聊天页。页面只在内存中渲染，不替换本机 WebUI |
+| `make check` | [本机构建环境](../README.md#快速开始)和 Qwen3 | 服务构建、CLI、临时服务、管理接口、真实推理、前缀缓存和重启 |
+| `make check-kernels MODEL=目录` | 本机构建环境和 Qwen4 | 硬件匹配、GDN 状态、真实权重下的路由、量化矩阵计算和目标 logits |
+| `make check-all MODEL=目录` | 以上全部 | 先检查两套模型目录，串行执行上述三项，共用一次服务构建 |
 
-第一条命令验证本机构建、CLI、设备信息、管理页和服务接口。第二条检查硬件不匹配时的拒绝逻辑、GDN 状态和真实权重下的路由专家输出。更换权重后需要重新验证数值一致性。
+## 准备权重
+
+- 将 Qwen3-0.6B-4bit 放在 `.dev/cpp/models/Qwen3-0.6B-4bit`。也可以在该位置创建指向已有权重目录的符号链接。
+- 将 `MODEL` 指向 Qwen4-35B-A3B-oQ3e-mtp 的实际目录。该目录应直接包含 `config.json` 和权重分片。
+- 预检查只确认配置和至少一个权重文件存在且非空。缺失分片、格式错误或模型不兼容仍需实际加载才能发现。
+
+首次构建可以把 SDK 路径和模型路径一起传入。已有 SDK 缓存时省略 `MLX_SDK`。
+
+```sh
+make check-all MLX_SDK=/path/to/mlx-sdk MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
+```
+
+## 如何解读结果
+
+快速检查不会执行浏览器交互或加载原生程序。服务测试使用独立配置和临时端口，客户端启动器使用替身。内核测试发生非零差异时先查首个失败的层和窗口宽度。上述命令不包含历史的 632 个 token 回放，也不采集稳定性能基线。
+
+做性能比较时固定 Git 提交、模型版本、提示词 token、分块、采样、草稿策略和缓存条件。先比较输出 ID，再分别记录冷启动、预热和前缀命中的首 token 延迟、生成速度、内存、磁盘和能耗。保留各轮结果，记录同时运行的其他模型及交换活动。

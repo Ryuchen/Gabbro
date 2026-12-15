@@ -117,13 +117,14 @@ ANE 使用系统私有接口。加载时会对照 GPU 检查投影误差，系�
 
 ## 验证改动
 
+只检查脚本和多语言页面时运行 `make check-fast`，无需 SDK 和模型。准备好[两套测试权重](docs/TESTING.md)后，可一次运行完整回归。
+
 ```sh
-make check
-make check-kernels MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
+make check-all MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
 ```
 
-- **服务回归** 覆盖 CLI、鉴权、HTTP 与 HTTPS、管理页、内置基准语料和缓存。将小模型放在 `.dev/cpp/models/Qwen3-0.6B-4bit` 可执行真实推理检查。
-- **内核回归** 检查硬件匹配、GDN 输出和回滚状态。此次使用真实权重检查了 40 层的路由和量化矩阵计算，2、3、4 行窗口的目标 logits 均与参考路径一致。
+- **服务回归** `make check` 覆盖 CLI、鉴权、HTTP 与 HTTPS、管理页、内置基准语料和缓存。此项需要小模型位于 `.dev/cpp/models/Qwen3-0.6B-4bit`。
+- **内核回归** `make check-kernels MODEL=/path/to/model` 检查硬件匹配、GDN 输出和回滚状态。此次使用真实权重检查了 40 层的路由和量化矩阵计算，2、3、4 行窗口的目标 logits 均与参考路径一致。
 - **性能对照** 固定模型、输入 ID、分块、采样和 MTP 策略，分开报告冷启动、预热后和前缀命中结果。先对齐输出 ID，再比较速度、内存、磁盘读写与能耗。更多细节见[本机验证](docs/TESTING.md)。
 
 ## 源码导航
@@ -140,4 +141,4 @@ make check-kernels MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
 
 Gabbro 从 [oMLX](https://github.com/jundot/omlx) 的原生分支演进而来，现独立维护。部分接口、配置变量和缓存请求头保留兼容名称。Qwen4 的部分设计参考了 [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX)。历史版本的实验开关、功能范围和测速条件见[累计研究记录](README.zh.md)与[项目历史](HISTORY.md)，当前构建以 `develop` 为准。
 
-[Apache License 2.0](LICENSE) · [版权与归属](NOTICE) · [第三方组件](third_party)
+[维护指南](docs/CONTRIBUTING.md) · [Apache License 2.0](LICENSE) · [版权与归属](NOTICE) · [第三方组件](third_party)
