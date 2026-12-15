@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `make check-fast` | Node.js、npm 和 shell | 构建和启动脚本语法、JavaScript 语法、每种语言的登录页、管理页和聊天页。页面只在内存中渲染，不替换本机 WebUI |
 | `make check MODEL=目录` | [本机构建环境](../README.md#快速开始)和 Qwen4 | 服务构建、CLI、临时服务、管理接口、真实推理、前缀缓存和重启 |
-| `make check-kernels MODEL=目录` | 本机构建环境和 Qwen4 | 硬件匹配、取消后恢复缓存上限、HC 单行与多行输出、GDN 状态、同分专家路由、量化矩阵计算和目标 logits |
+| `make check-kernels MODEL=目录` | 本机构建环境和 Qwen4 | 硬件匹配、取消后恢复缓存上限、HC 单行与多行输出、GDN 预填充交接、部分接受及回滚后的下一步输出、同分专家路由、量化矩阵计算和目标 logits |
 | `make check-all MODEL=目录` | 以上全部 | 先检查Qwen4 模型目录，串行执行上述三项，共用一次服务构建 |
 
 ## 准备权重

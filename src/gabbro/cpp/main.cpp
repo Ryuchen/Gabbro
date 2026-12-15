@@ -6,9 +6,7 @@
 
 int main(int argc,char** argv){
     try{
-        // MLX reads command buffer limits when it initializes the Metal device.
-        if(setenv("MLX_MAX_OPS_PER_BUFFER","64",0) || setenv("MLX_MAX_MB_PER_BUFFER","512",0))
-            throw runtime_error("Unable to configure MLX command buffers");
+        configure_mlx();
         studio_host();
         umask(0077);
         string model,desktop_home;

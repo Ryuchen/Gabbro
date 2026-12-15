@@ -3,6 +3,7 @@
 #include <IOKit/IOKitLib.h>
 #include <sys/sysctl.h>
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 
@@ -43,4 +44,14 @@ inline const StudioHost& studio_host(){
     if(!host.supported()) throw std::runtime_error(
         "Gabbro requires Mac Studio Mac13,1, M1 Max, 8P+2E CPU, 24-core GPU and 64 GiB");
     return host;
+}
+
+inline void configure_mlx(){
+    // MLX reads command buffer limits when it initializes the Metal device.
+    if(setenv("MLX_MAX_OPS_PER_BUFFER","64",0) || setenv("MLX_MAX_MB_PER_BUFFER","512",0))
+        throw std::runtime_error("Unable to configure MLX command buffers");
+    // MLX otherwise chooses the process-wide GDN path from the first
+    // prompt length. A short warmup must not change later predictions.
+    if(setenv("MLX_GATED_DELTA_CHUNK","16",0))
+        throw std::runtime_error("Unable to configure MLX GDN prefill");
 }

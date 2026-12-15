@@ -56,6 +56,7 @@ static void check_json_lifetime(){
     cout<<"PASS nested JSON allocation lifetime"<<endl;
 }
 int main(int argc,char** argv){
+    configure_mlx();
     auto local=studio_host();
     check_json_lifetime();
     MemoryBudget small{1024,1000};
@@ -242,8 +243,12 @@ int main(int argc,char** argv){
                 if(inject) check(name+"inject",mx::slice(batch.second,{i,0,0},{i+1,4,1}),single.second);
             }
         }
-        mx::eval(seed.forward(prompt));
+        seed.prompt_length=int(prompt.size());
+        mx::eval(seed.forward({prompt.begin(),prompt.end()-1}));
+        mx::eval(seed.forward({prompt.back()}));
+        if(seed.captures) throw runtime_error("Prefill graph captured for decode");
         auto restore=[&](Session& s){
+            s.prompt_length=seed.prompt_length;
             s.offset=seed.offset;
             s.prev=seed.prev;
             s.older=seed.older;
@@ -253,20 +258,37 @@ int main(int argc,char** argv){
         vector<int> ids{813,493,1527,328};
         Session single(w);
         restore(single);
-        vector<A> expected;
+        auto states=[](const Session& session){
+            vector<A> values;
+            for(const auto& layer:session.layers)
+                if(layer.state) values.push_back(*layer.state);
+            return mx::stack(values);
+        };
+        vector<A> expected,saved;
         for(int id:ids){
             auto logits=single.predict(single.forward({id}),w.root);
             mx::eval(logits);
             expected.push_back(logits);
+            saved.push_back(states(single));
         }
         for(int n:{2,3,4}){
-            Session batch(w);
-            restore(batch);
-            auto hidden=batch.forward({ids.begin(),ids.begin()+n},true);
-            auto logits=batch.predict(hidden,w.root);
-            check("target_logits n="+to_string(n),logits,
-                  mx::concatenate(vector<A>(expected.begin(),expected.begin()+n),0));
+            vector<int> window(ids.begin(),ids.begin()+n);
+            for(int keep=1;keep<=n;keep++){
+                Session batch(w);
+                restore(batch);
+                auto hidden=batch.forward(window,true);
+                if(keep==1){
+                    auto logits=batch.predict(hidden,w.root);
+                    check("target_logits n="+to_string(n),logits,
+                          mx::concatenate(vector<A>(expected.begin(),expected.begin()+n),0));
+                }
+                batch.settle(window,keep,seed.prev,seed.older);
+                check("GDN commit "+to_string(keep)+"/"+to_string(n),states(batch),saved[keep-1]);
+                if(keep<int(ids.size()))
+                    check("resume logits",batch.predict(batch.forward({ids[keep]}),w.root),expected[keep]);
+            }
         }
+        check("first decode",seed.predict(seed.forward({ids.front()}),w.root),expected.front());
         for(int n:{2,3,4}){
             auto x=rnd({n,2048},1.7);
             auto idx=mx::astype(mx::abs(fp32(rnd({n,8},255.875))),mx::uint32);

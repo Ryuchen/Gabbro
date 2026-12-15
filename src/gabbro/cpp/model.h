@@ -124,7 +124,9 @@ struct Session {
         auto decay=gate({w.at(p+"A_log"),w.linear(p+"in_proj_a",x),w.at(p+"dt_bias")})[0];
         auto beta=mx::sigmoid(w.linear(p+"in_proj_b",x));
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
-        auto result=gdn_update(q,k,v,decay,beta,*cache.state,verifying?&history.emplace_back():nullptr);
+        auto result=offset<prompt_length
+            ? mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state)
+            : gdn_update(q,k,v,decay,beta,*cache.state,verifying?&history.emplace_back():nullptr);
         cache.state=result[1];
         auto& y=result[0];
         auto z=w.linear(p+"in_proj_z",x,nullopt,verifying);
@@ -293,7 +295,9 @@ struct Session {
         };
         if(!linear) attend();
         int n=h.shape(0);
-        bool trace=n<=4 && offset>0 && (n==1 || verifying);
+        // The last prompt row and the first decode step have the same shape
+        // but use different GDN primitives. Only record generation graphs.
+        bool trace=n<=4 && offset>0 && offset>=prompt_length && (n==1 || verifying);
         auto& program=graphs[i][trace?n-1:0];
         vector<A> args;
         if(trace){
