@@ -93,6 +93,9 @@ inline vector<A> gdn_verify(const A& q,const A& k,const A& v,const A& decay,
     return {mx::concatenate(outputs,1),state};
 }
 
+inline A gdn_replay(const vector<A>& tape,int keep);
+inline constexpr bool lazy_gdn=GABBRO_TRIAL>=9;
+
 // Specialize MLX's chunk recurrence to one valid row per step. Keep the
 // transposed state in registers. Tape saves FP32 innovations, never rounded outputs.
 template<bool Tape>
@@ -132,12 +135,13 @@ inline vector<A> gdn_window(const A& q,const A& k,const A& v,const A& decay,
             simdgroup_multiply_accumulate(out,qk,delta,tmp);
             if(!r)for(int l=0;l<2;l++)y[pos+c+l]=half(out.thread_elements()[l]);
             if constexpr (TAPE) {
-                if(t+1<STEPS && !r){
-                    uint record=32*128*128+gate*129;
+                if((LAZY || t+1<STEPS) && !r){
+                    uint record=(LAZY?0:32*128*128)+gate*129;
                     for(int l=0;l<2;l++)states[record+col+c+l]=delta.thread_elements()[l];
                     if(!col && !c) states[record+128]=g;
                 }
             }
+            if(LAZY && t+1==STEPS) break;
             for(int j=0;j<16;j++){
                 for(int l=0;l<2;l++)ktT.thread_elements()[l]=c+l==0?float(k[base+j*8+r]):0.f;
                 simdgroup_float8x8 kd;
@@ -149,11 +153,13 @@ inline vector<A> gdn_window(const A& q,const A& k,const A& v,const A& decay,
         }
     )metal");
     constexpr int cells=32*128*128;
-    auto shape=Tape?mx::Shape{cells+(n-1)*32*129}:mx::Shape{n,32,128,128};
+    constexpr bool lazy=Tape && lazy_gdn;
+    auto shape=Tape?mx::Shape{lazy?n*32*129:cells+(n-1)*32*129}:mx::Shape{n,32,128,128};
     auto out=run({q,k,v,decay,beta,state},{v.shape(),shape},
-        {mx::float16,mx::float32},{32,16,32},{32,4,1},{{"STEPS",n},{"TAPE",int(Tape)}},nullopt,false,{});
+        {mx::float16,mx::float32},{32,16,32},{32,4,1},{{"STEPS",n},{"TAPE",int(Tape)},{"LAZY",int(lazy)}},nullopt,false,{});
     if constexpr(Tape){
         checkpoints={state,k,out[1]};
+        if constexpr(lazy) return {out[0],gdn_replay(checkpoints,n)};
         return {out[0],mx::reshape(mx::slice(out[1],{0},{cells}),state.shape())};
     }
     auto states=mx::split(out[1],n,0);
@@ -169,7 +175,7 @@ inline const string gdn_replay_body=R"metal(
         uint head=i/(128*128), row=(i/128)%128, col=i%128;
         float value=initial[i];
         for(uint t=0;t<keep;t++){
-            uint base=32*128*128+(t*32+head)*129;
+            uint base=(LAZY?0:32*128*128)+(t*32+head)*129;
             float kd=float(keys[(t*16+head/2)*128+col])*records[base+row];
             value=metal::fma(records[base+128],value,kd);
         }
@@ -198,7 +204,7 @@ inline vector<A> gdn_verify_commit(const vector<A>& tape,const A& window,
     int n=draft.shape(0);
     return verify({tape[0],tape[1],tape[2],window,predictions,draft},
         {tape[0].shape(),{3,8192},{1}},{mx::float32,mx::float16,mx::uint32},
-        {32*128*128,1,1},{256,1,1},{{"STEPS",n}},nullopt,false,{});
+        {32*128*128,1,1},{256,1,1},{{"STEPS",n},{"LAZY",int(lazy_gdn)}},nullopt,false,{});
 }
 
 inline vector<A> gdn_restore_commit(const vector<A>& tape,const A& window,const A& decision){
@@ -210,7 +216,7 @@ inline vector<A> gdn_restore_commit(const vector<A>& tape,const A& window,const 
     )metal"+gdn_restore);
     return restore({tape[0],tape[1],tape[2],window,decision},
         {tape[0].shape(),{3,8192}},{mx::float32,mx::float16},
-        {32*128*128,1,1},{256,1,1},{{"STEPS",tape[1].shape(1)}},nullopt,false,{});
+        {32*128*128,1,1},{256,1,1},{{"STEPS",tape[1].shape(1)},{"LAZY",int(lazy_gdn)}},nullopt,false,{});
 }
 
 inline A gdn_commit(const vector<A>& tape,const A& decision){
@@ -218,13 +224,13 @@ inline A gdn_commit(const vector<A>& tape,const A& decision){
         {"initial","keys","records","decision"},{"result"},R"metal(
         uint i=thread_position_in_grid.x;
         uint keep=decision[0];
-        if(keep==STEPS){
+        if(!LAZY && keep==STEPS){
             result[i]=records[i];
             return;
         }
     )metal"+gdn_replay_body);
     return run({tape[0],tape[1],tape[2],decision},{tape[0].shape()},{mx::float32},{32*128*128,1,1},{256,1,1},
-               {{"STEPS",tape[1].shape(1)}},nullopt,false,{})[0];
+               {{"STEPS",tape[1].shape(1)},{"LAZY",int(lazy_gdn)}},nullopt,false,{})[0];
 }
 
 inline A gdn_replay(const vector<A>& tape,int keep){

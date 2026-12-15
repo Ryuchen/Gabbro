@@ -62,6 +62,9 @@ int main(int argc,char** argv){
         vector<A> tape;
         auto compact=gdn_window<true>(q,k,v,decay,beta,state,tape);
         check("tape_y",compact[0],out[0]);
+        if(lazy_gdn && (compact[1].status()!=A::Status::unscheduled ||
+                        tape.back().size()!=size_t(n*32*129)))
+            throw runtime_error("GDN materialized a speculative state");
         check("tape_final",compact[1],out[1]);
         vector<A> expected;
         for(int i=0;i<n;i++){
@@ -224,6 +227,10 @@ int main(int argc,char** argv){
                 int accepted=batch.verify_gpu(A(predicted.begin(),{n},mx::uint32),input);
                 if(GABBRO_TRIAL>=5 && keep==n && before!=state_ids())
                     throw runtime_error("Full acceptance replaced forward state");
+                if(lazy_gdn && keep==n){
+                    for(int i=0;i<40;i++)if(i%4!=3 && batch.layers[i].state->status()!=A::Status::unscheduled)
+                        throw runtime_error("Full state materialized before consumption");
+                }
                 if(accepted!=keep) throw runtime_error("Unexpected GPU prefix");
                 if(GABBRO_TRIAL>=7 && keep<n && batch.layers[38].state->status()==A::Status::unscheduled)
                     throw runtime_error("Rollback was not submitted");
