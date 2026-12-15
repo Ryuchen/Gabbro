@@ -1,54 +1,143 @@
 # Gabbro · 辉长岩
 
-Gabbro 是为 **Mac Studio · M1 Max · 10 核 CPU · 24 核 GPU · 64 GiB 统一内存** 维护的单机 C++20 推理服务。目标是缩短单请求的首 token 等待时间，提高持续生成速度，同时控制内存、SSD 读写和能耗。项目由 [oMLX](https://github.com/jundot/omlx) 的原生分支演进而来，保留上游许可与贡献归属。
+**给一台 Mac Studio 写的本地大模型推理服务。** Gabbro 关注单个请求的两个指标。提交长提示词后多久看到第一个 token？之后每秒能读到多少个 token？它把模型加载、分词、推理、缓存和 HTTP 服务放在同一个原生进程里，提供浏览器管理页和兼容 OpenAI 常用调用方式的接口。
 
-[使用手册](src/gabbro/README.md) · [接口范围](src/gabbro/routes.csv) · [历次优化与实测](README.zh.md) · [完整研究记录](HISTORY.md)
+[快速开始](#快速开始) · [一次请求如何执行](#一次请求如何执行) · [实测与解读](#实测与解读) · [验证改动](#验证改动) · [源码导航](#源码导航)
 
-## 运行
+## 运行边界
 
-已有本机 SDK 缓存时，执行以下命令。第一次构建需提供含 `include` 和 `lib` 的 MLX 原生 SDK，将第一行改为 `make build MLX_SDK=/path/to/sdk`。依赖见[构建说明](src/gabbro/README.md#构建和边界)。
+| 项目 | 当前实现 |
+| --- | --- |
+| 机器 | Mac Studio `Mac13,1`，Apple M1 Max，8 个性能核和 2 个能效核，24 核 GPU，64 GiB 统一内存 |
+| 执行方式 | 单机，单进程保留一个活跃模型，串行生成。并发参数控制等待队列 |
+| 技术栈 | C++20、Objective-C++、MLX、Metal。Node.js 用于构建 WebUI 和运行测试，推理无需 Python |
+| 主力模型 | `Qwen4-35B-A3B-oQ3e-mtp`，用于验证 MoE、稀疏注意力、MTP 和 ANE |
+| 小模型 | `Qwen3-0.6B-4bit`，用于快速检查服务、接口和缓存 |
+
+构建和启动都会[检查硬件](src/gabbro/cpp/host.h)。相同配置的机器可以通过，程序不读取序列号。检测不到 GPU 核数或任一规格不符时，程序会退出。仓库只维护这套配置。
+
+服务能发现模型目录，实际加载还取决于架构、分词器、量化布局和缓存格式。下文的 Qwen4 专用优化不能直接套用到其他模型。
+
+## 快速开始
+
+### 1. 编译
+
+准备 Xcode 的 C++ 和 Metal 编译器、Node.js 与 npm、原生 MLX SDK、json-c、PCRE2、OpenSSL 3 和 yaml-cpp 0.8。本机验证使用 MLX 0.32.5。SDK 根目录应包含 `include/` 和 `lib/`。首次构建 WebUI 时 npm 可能需要联网。
+
+在仓库根目录执行以下命令，把第一行的路径换成本地 SDK 目录。
 
 ```sh
-make build
+make build MLX_SDK=/path/to/mlx-sdk
 ./gabbro --help
-./gabbro serve --model-dir /Volumes/T1000/models/mlx-community --host 127.0.0.1 --port 8000
+./gabbro serve --help
 ```
 
-`--model-dir` 指向包含各个模型目录的父目录。首次打开 [管理页](http://127.0.0.1:8000/admin) 配置访问密钥。API 根地址为 `http://127.0.0.1:8000/v1`。按 Ctrl-C 结束前台进程。运行时默认数据目录为 `.dev/cpp/home/.gabbro`，可用 `GABBRO_BASE_PATH` 或 `--base-path` 覆盖。仓库不会代管系统服务。
+[构建脚本](src/gabbro/build)将依赖副本、编译缓存、WebUI 和二进制放在 `.dev/cpp/`。已有 SDK 缓存时直接运行 `make build`。模型权重需另行准备。
 
-## 兼容范围
+### 2. 启动本机服务
 
-构建和启动时都要通过 [本机硬件检查](src/gabbro/cpp/host.h)。目标为 Mac Studio `Mac13,1`，Apple M1 Max，8 个性能核、2 个能效核、24 核 GPU 和 64 GiB 统一内存。检测失败或规格不符时程序退出。相同配置的机器也能通过检查，程序不读取序列号。
+```sh
+./gabbro serve --host 127.0.0.1 --port 8000 \
+  --model-dir /Volumes/T1000/models/mlx-community
+```
 
-- 在本机回归的模型为 Qwen4-35B-A3B-oQ3e-mtp 和 Qwen3-0.6B-4bit。新模型要分别确认模型结构、分词器、量化布局和缓存行为。能列出模型不代表能运行。
-- 保留本机 WebUI、聊天、流式 API、模型管理、提示缓存、用量、单请求基准、准确率评测、MCP 和外部客户端启动器。部分媒体功能需要可选依赖。
-- 服务端使用 C++、Objective-C++ 和 Metal。Node.js 用于构建界面和测试。服务只在本机执行推理。
-- MLX 与 ANE 的部分接口、原有提供方标识、`OMLX_*` 环境变量、缓存请求头和配置导入格式保留兼容名称。版本字符串沿用原生基线 0.8.7r4，仓库版本以 Git 提交为准。
+`--model-dir` 指向**包含多个模型子目录的父目录**。例如，上面的路径下可以有一个名为 `Qwen4-35B-A3B-oQ3e-mtp` 的文件夹，里面存放配置、分词器和权重分片。
 
-## 一次请求经过哪些优化
+打开 [管理页](http://127.0.0.1:8000/admin)，完成首次设置并确认模型列表。可在这里管理模型、查看资源和用量、聊天、运行吞吐与准确率测试。按 Ctrl-C 停止前台服务。
 
-| 阶段 | 原生实现 | 解决的问题 |
-|---|---|---|
-| 读取模型 | 映射 SSD 上的 PLE 表，CPU 提前取行，统一内存缓存热点行 | 减少重复读取，让取数与首层计算重叠 |
-| 处理提示词 | 可调分块，QSA 稀疏注意力，按专家分组的量化矩阵乘法 | 控制长提示的临时内存和无效计算 |
-| 产生草稿 | MTP 自适应深度、提示词续写查找、草稿候选词表，可选 ANE 投影 | 缩短提出候选 token 的时间 |
-| 验证草稿 | C++ 计算图回放，GDN 多步递推，共享专家与路由专家跨 token 复用权重 | 减少 GPU 调度和重复解包，目标模型保留完整词表验证 |
-| 接受或回滚 | 保留逐步 FP32 状态，按接受长度恢复上下文，长序列分块追加 KV 和索引 | 草稿被拒绝后，下一步仍读取正确的前缀 |
-| 重复请求 | 按前缀查找不可变快照，按容量回收，支持部分 SSD 缓存场景 | 分开衡量第一次处理和后续复用的成本 |
+默认配置位于 `.dev/cpp/home/.gabbro/`。做实验时可以用 `--base-path` 指定独立目录，避免覆盖常用设置。命令行参数优先于环境变量和配置文件，部分显式参数会写入配置。
 
-## 源码与验证
+### 3. 发出第一条请求
 
-| 路径 | 职责 |
-|---|---|
-| [src/gabbro/cpp](src/gabbro/cpp) | 服务、CLI、模型、Prefill、Decode、MTP 与缓存 |
-| [src/gabbro/metal](src/gabbro/metal) | 本机 QSA 与 MoE 特化内核 |
-| [kernels](kernels) | 上游 MLX、Metal 和 ANE 源码。编译清单见 [build-quant](src/gabbro/build-quant) |
-| [web](web) | 页面、静态资源和 12 种语言的界面文案 |
-| [data](data) | 吞吐语料与评测数据 |
-| [third_party](third_party) | 原始许可和来源说明 |
+在另一终端将管理页配置的密钥放入 `GABBRO_KEY`，用模型列表返回的 ID 替换示例模型名。若本机未启用鉴权，去掉两处 Authorization 请求头。
 
-`make check` 运行界面、CLI 和管理接口检查，需要在 `.dev/cpp/models/Qwen3-0.6B-4bit` 准备测试模型。`make check-kernels MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp` 逐层检验原生内核。模型权重、SDK、缓存与本机配置均不提交。
+```sh
+curl -fsS http://127.0.0.1:8000/v1/models \
+  -H "Authorization: Bearer $GABBRO_KEY"
 
-本次更名在 M1 Max 上验证了默认策略和 `cost` 策略，各 10 条无前缀缓存的贪心请求。合计 2,176 个 token ID 与更名前参考序列一致。此结果只覆盖本次样本，不保证中间张量逐位一致。历史性能表对应各自标注的构建和条件。
+curl -fsS -N http://127.0.0.1:8000/v1/chat/completions \
+  -H "Authorization: Bearer $GABBRO_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "Qwen4-35B-A3B-oQ3e-mtp",
+    "messages": [{"role": "user", "content": "用两句话解释辉长岩是怎样形成的。"}],
+    "temperature": 0,
+    "max_tokens": 128,
+    "stream": true
+  }'
+```
 
-[Apache 2.0](LICENSE) · [版权与归属](NOTICE)
+接入客户端时填写 `http://127.0.0.1:8000/v1`。需要排查接口兼容性时，先查[路由覆盖表](src/gabbro/routes.csv)。开发入口 `src/gabbro/serve` 默认使用端口 `18092`，参数与上面的日常入口不同，详见[原生服务手册](src/gabbro/README.md)。
+
+## 一次请求如何执行
+
+### Prefill · 从提示词到第一个 token
+
+1. **检查前缀。** 对话开头与已有快照匹配时，恢复可复用的状态，只计算余下输入。内存缓存按容量回收，支持的场景还可把前缀检查点写入 SSD。
+2. **准备输入。** PLE 表按行从映射文件读取。CPU 提前取出将用到的行，让 SSD 读取与首层计算重叠。热点行留在统一内存中，减少重复访问。
+3. **分块计算。** 提示词按块送入 GPU。QSA 为长上下文筛选注意力位置，在起始位置达到 16,384 个 token 后对符合条件的长块使用基数选择。MoE 按专家聚合输入行，再把结果映射回原来的 token 顺序。
+
+### Decode · 从草稿到已确认的输出
+
+| 步骤 | Gabbro 做了什么 | 要观察的代价 |
+| --- | --- | --- |
+| 提议 | MTP 生成候选，也可从提示词中寻找重复片段。调度器根据耗时调整提议深度 | 草稿耗时、每轮候选数 |
+| 验证 | 目标模型对候选做完整词表验证。C++ 按窗口宽度回放计算图，减少重复构图 | 验证耗时、图回放次数 |
+| 计算专家 | 同一窗口内命中相同专家的输入可共用一次 3-bit Gate/Up 权重解包，各自累加。共享专家也能复用投影权重 | 重复读取和解包量 |
+| 接受与回滚 | GDN 在一次 Metal 调度中递推 2 至 4 步，保留每一步的 FP32 状态。只提交已接受的前缀，拒绝的部分可以回退 | 实际接受数、状态一致性 |
+| 追加长上下文 | 已处理 16,384 个 token 后，按 128 行扩展 K、V 和 QSA 索引存储。注意力只读取有效区间 | 扩容次数和内存峰值 |
+
+### CPU、GPU 和 ANE 如何分工
+
+CPU 负责请求调度、分词、预取和计算图组织。GPU 承担目标模型推理与验证。Qwen4 的 MTP 草稿路径可将 `mtp.fc_embedding` 投影交给 ANE，通过 IOSurface 传递数据。下方实测使用 `--ane prompt`，只把提示词侧的这项投影交给 ANE。
+
+ANE 使用系统私有接口。加载时会对照 GPU 检查投影误差，系统升级后若编译或检查失败，可用原生入口的 `--ane off` 排查。判断请求是否真的使用了 ANE，要看 `ane_calls` 和 `ane_prompt_rows`。最后一段提示词的草稿计算可能发生在首 token 之后。
+
+## 实测与解读
+
+以下为硬件收敛提交 [728284a0](https://github.com/Ryuchen/Gabbro/commit/728284a0) 的本机回归记录。Qwen4-35B-A3B-oQ3e-mtp 已加载，单请求串行执行，温度为 0，MTP 深度为 3，关闭自适应深度和前缀复用。每行是一条请求，保留运行顺序。权重、内核和热点行可跨请求驻留。
+
+| 输入 / 输出 token | Prefill tok/s | 首 token 秒 | Decode tok/s | 草稿接受 / 提议 | MLX 峰值 GiB | 进程归因能耗 J |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4096 / 24 | 570.09 | 7.18 | 11.85 | 11 / 35 | 17.84 | 5.16 |
+| 512 / 32 | 572.84 | 0.89 | 42.52 | 22 / 24 | 17.50 | 0.39 |
+| 1024 / 128 | 653.88 | 1.57 | 40.00 | 81 / 134 | 17.74 | 1.78 |
+| 512 / 128 | 616.00 | 0.83 | 59.28 | 90 / 108 | 17.50 | 1.49 |
+| 2048 / 64 | 715.95 | 2.86 | 45.79 | 42 / 62 | 17.79 | 1.97 |
+| 512 / 128 | 660.83 | 0.77 | 24.81 | 46 / 240 | 17.50 | 2.15 |
+| 4096 / 128 | 659.56 | 6.21 | 34.92 | 76 / 151 | 17.84 | 4.31 |
+
+**为什么同样是 512 输入、128 输出，生成速度相差一倍多？** 两条提示词内容不同。较快的一条接受了 83% 的候选，验证累计耗时 1.89 秒。另一条只接受了 19%，验证累计耗时 4.45 秒。比较 Decode 优化时，需要固定输入 token，并同时检查提议数、接受数和验证耗时。单次数据无法独立证明某项优化的收益。
+
+这 7 条请求共生成 632 个 token，所有 ID 均与留存的参考序列一致。检查覆盖这些样本，不能推断所有输入的中间张量都逐位相同。
+
+- **计时** 从语言模型推理开始，客户端看到的延迟还包括连接、分词和可能的媒体处理。
+- **内存** 取自 `mlx_peak_bytes`。进程占用另看 `footprint_end_bytes`，两者可能重叠，不能相加。
+- **能耗** 由 `process_energy_nj` 换算为焦耳，反映 macOS 对进程的归因，整机用电需要单独测量。
+
+## 验证改动
+
+```sh
+make check
+make check-kernels MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
+```
+
+- **服务回归** 覆盖 CLI、鉴权、HTTP 与 HTTPS、管理页、内置基准语料和缓存。将小模型放在 `.dev/cpp/models/Qwen3-0.6B-4bit` 可执行真实推理检查。
+- **内核回归** 检查硬件匹配、GDN 输出和回滚状态。此次使用真实权重检查了 40 层的路由和量化矩阵计算，2、3、4 行窗口的目标 logits 均与参考路径一致。
+- **性能对照** 固定模型、输入 ID、分块、采样和 MTP 策略，分开报告冷启动、预热后和前缀命中结果。先对齐输出 ID，再比较速度、内存、磁盘读写与能耗。更多细节见[本机验证](docs/TESTING.md)。
+
+## 源码导航
+
+| 我要查什么 | 从这里开始 |
+| --- | --- |
+| 服务入口、CLI、接口 | [main.cpp](src/gabbro/cpp/main.cpp) · [cli](src/gabbro/cpp/cli) · [api.h](src/gabbro/cpp/api.h) |
+| 模型加载、前缀和注意力 | [weights.h](src/gabbro/cpp/weights.h) · [prefix.h](src/gabbro/cpp/prefix.h) · [qsa.h](src/gabbro/cpp/qsa.h) |
+| 草稿、验证与回滚 | [decode.h](src/gabbro/cpp/decode.h) · [proposals.h](src/gabbro/cpp/proposals.h) · [verify.h](src/gabbro/cpp/verify.h) · [gdn.h](src/gabbro/cpp/gdn.h) |
+| Metal 内核与 ANE 桥接 | [编译清单](src/gabbro/build-quant) · [Metal](src/gabbro/metal) · [ANE](kernels/quant_matmul/csrc/ane) |
+| 管理页和评测 | [WebUI](web) · [语料与数据集](data) · [指标采集](src/gabbro/cpp/activity.h) |
+
+## 项目沿革与许可
+
+Gabbro 从 [oMLX](https://github.com/jundot/omlx) 的原生分支演进而来，现独立维护。部分接口、配置变量和缓存请求头保留兼容名称。Qwen4 的部分设计参考了 [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX)。历史版本的实验开关、功能范围和测速条件见[累计研究记录](README.zh.md)与[项目历史](HISTORY.md)，当前构建以 `develop` 为准。
+
+[Apache License 2.0](LICENSE) · [版权与归属](NOTICE) · [第三方组件](third_party)
