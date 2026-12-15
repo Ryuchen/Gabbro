@@ -374,9 +374,10 @@ struct Service {
                    flag(claude,"desktop_enabled")!=flag(get(get(state.data.get(),"global"),"claude_code"),"desktop_enabled")){
                     if(change_key) throw invalid_argument("Change the key and Desktop integration separately");
                     if(desktop.home.empty() || state.key().empty()) throw invalid_argument("Desktop integration requires a configured home and key");
-                    desktop.configure(flag(claude,"desktop_enabled"),state.port,state.key());
-                }
-                state.commit(std::move(next));
+                    desktop.configure(flag(claude,"desktop_enabled"),state.port,state.key(),[&]{
+                        state.commit(std::move(next));
+                    });
+                }else state.commit(std::move(next));
                 if(rescan) state.discover(models,depot);
                 if(change_key){state.sessions.clear();links.key=state.key();}
                 history.enabled=enabled;

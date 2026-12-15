@@ -21,7 +21,7 @@ inline string quote(const string& s){
     auto j=own(json_object_new_string(s.c_str()));
     return json_object_to_json_string_ext(j.get(),JSON_C_TO_STRING_NOSLASHESCAPE);
 }
-inline void save_config(const fs::path& path,J root){Desktop::save(path,pretty(root)+"\n");}
+inline void save_config(const fs::path& path,J root){publish_config(path,pretty(root)+"\n");}
 inline J array_item(J list){
     J item=json_object_new_object();
     json_object_array_add(list,item);
@@ -201,7 +201,7 @@ struct Launch {
                 out<<line<<"\n";
             }
             out<<"\n[model_providers.omlx]\nname = \"Gabbro\"\nbase_url = "<<quote(url)<<"\nenv_key = \"OMLX_API_KEY\"\n";
-            Desktop::save(path,out.str());cmd.push_back("app");
+            publish_config(path,out.str());cmd.push_back("app");
         }else cmd.insert(cmd.end(),{"-c","model_provider=\"omlx\"","-c","model_providers.omlx.name=\"Gabbro\"",
             "-c","model_providers.omlx.base_url="+quote(url),"-c","model_providers.omlx.env_key=\"OMLX_API_KEY\"",
             "-c","model_catalog_json="+quote(file.string()),"-m",model});
@@ -259,7 +259,7 @@ struct Launch {
         for(auto k:{"base_url","api_key","api","api_mode","transport","context_length","max_tokens"})entry.remove(k);
         if(window)entry["context_length"]=window;
         if(limit)entry["max_tokens"]=limit;
-        Desktop::save(path,YAML::Dump(doc)+"\n");
+        publish_config(path,YAML::Dump(doc)+"\n");
         cmd.insert(cmd.end(),{"chat","--tui","-m",model});
     }
     void vibe(){
@@ -318,10 +318,10 @@ struct Launch {
                 provider["models"].push_back(item);
             }
             if(!model.empty()){auto item=entry("agent-default-model");item["provider"]="omlx";item["model"]=model;}
-            Desktop::save(path,YAML::Dump(doc)+"\n");
+            publish_config(path,YAML::Dump(doc)+"\n");
         }
         auto path=dir/".credentials.yaml";auto credentials=yaml_file(path);credentials["refs"]["OMLX_API_KEY"]=token;
-        Desktop::save(path,YAML::Dump(credentials)+"\n");
+        publish_config(path,YAML::Dump(credentials)+"\n");
         for(auto k:{"DSH_HOME","DSH_PROFILE","DSH_PROFILE_DIR"})unsetenv(k);
         cmd={"open","-a","DeepSeek Harness"};
     }

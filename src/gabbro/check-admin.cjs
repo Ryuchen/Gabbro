@@ -99,9 +99,24 @@ async function run(temp) {
 
         const desktop=path.join(home,'Library/Application Support/Claude/claude_desktop_config.json')
         fs.mkdirSync(path.dirname(desktop),{recursive:true})
-        fs.writeFileSync(desktop,'{"theme":"dark","deploymentMode":"1p"}')
+        fs.writeFileSync(desktop,'{ "theme": "dark", "deploymentMode": "1p" }\n')
         await request('global-settings',{claude_code_desktop_enabled:true,sampling_top_p:2},'POST',400)
         assert.equal(JSON.parse(fs.readFileSync(desktop)).deploymentMode,'1p')
+        // Force the final rename to fail after the desktop profile has been staged.
+        const config=path.join(temp,'state',String(port),'settings.json')
+        const prior=fs.readFileSync(desktop,'utf8')
+        fs.renameSync(config,config+'.old')
+        fs.mkdirSync(config)
+        try {
+            await request('global-settings',{claude_code_desktop_enabled:true},'POST',500)
+            assert.equal(fs.readFileSync(desktop,'utf8'),prior)
+            assert.equal((await request('claude-desktop/status')).configured,false)
+            assert.equal((await request('global-settings')).claude_code?.desktop_enabled??false,false)
+            assert.deepEqual(fs.readdirSync(path.dirname(config)).filter(n=>n.startsWith('.gabbro-config-')),[])
+        } finally {
+            fs.rmdirSync(config)
+            fs.renameSync(config+'.old',config)
+        }
         for(const [op,expected] of [['configure',true],['restore',false]])
             assert.equal((await request('claude-desktop/'+op,{})).configured,expected)
         assert.deepEqual(JSON.parse(fs.readFileSync(desktop)),{theme:'dark',deploymentMode:'1p'})

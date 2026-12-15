@@ -1,4 +1,5 @@
 #pragma once
+#include "config_file.h"
 #include "depot.h"
 #include "registry.h"
 #include <sys/sysctl.h>
@@ -39,16 +40,7 @@ struct NativeState {
         for(auto section:{"models","profiles","templates","global","subkeys"}) object_at(data.get(),section);
     }
     void commit(Json next){
-        auto path=directory/("settings-"+uid());
-        auto serialized=dump(next.get());
-        int fd=open(path.c_str(),O_WRONLY|O_CREAT|O_EXCL,0600);
-        if(fd<0) throw runtime_error("Cannot create settings file");
-        bool ok=write(fd,serialized.data(),serialized.size())==ssize_t(serialized.size()) && fsync(fd)==0;
-        close(fd);
-        if(!ok || rename(path.c_str(),(directory/"settings.json").c_str())){
-            unlink(path.c_str());
-            throw runtime_error("Cannot persist settings");
-        }
+        publish_config(directory/"settings.json",dump(next.get()));
         data=std::move(next);
     }
     string key() const {return external_key.empty()?text_field(data.get(),"api_key"):external_key;}

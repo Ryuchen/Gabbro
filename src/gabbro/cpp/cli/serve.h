@@ -294,7 +294,7 @@ struct Listeners {
             if(!file)throw runtime_error("Unable to open log file");
             if(opt.log!="error"&&opt.log!="warning")file<<"Gabbro "<<native_version<<" listening on port "<<port<<"\n";
         }
-        if(save){Desktop::save(path,pretty(saved.get())+"\n");cout<<"Saved CLI arguments to settings.json\n";}
+        if(save){publish_config(path,pretty(saved.get())+"\n");cout<<"Saved CLI arguments to settings.json\n";}
         cout<<"Base path: "<<opt.base.string()<<"\nModel directories: "<<join(opt.dirs)<<endl;
     }
 };
