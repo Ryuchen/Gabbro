@@ -17,7 +17,11 @@ static rusage_info_v6 usage(){
 }
 
 int main(int argc,char** argv){
-    if(argc!=4) return 2;
+    bool reference=argc==5 && string_view(argv[4])=="--reference";
+    if(argc!=4 && !reference){
+        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference]\n";
+        return 2;
+    }
     int length=stoi(argv[2]),steps=stoi(argv[3]);
     if(length<2 || length>32768 || steps<1 || steps>1024) return 2;
     configure_mlx();
@@ -47,7 +51,8 @@ int main(int argc,char** argv){
         auto start=Clock::now();
         auto hidden=s.forward({token});
         auto built=seconds(start);
-        token=native::Head::get(w).run(w,hidden)[0];
+        token=reference ? mx::argmax(s.predict(hidden,w.root)).item<int>()
+                        : native::Head::get(w).run(w,hidden)[0];
         auto elapsed=seconds(start);
         auto after=usage();
         gpu_mark(0);
