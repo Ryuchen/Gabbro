@@ -183,6 +183,16 @@ int main(int argc,char** argv){
         for(int n:{1,2,3,4}){
             int length=offset+n;
             auto top=mx::broadcast_to(mx::arange(512,mx::uint32),{n,512});
+            int blocks=length/4;
+            if(blocks>512){
+                auto scores=mx::abs(fp32(rnd({n,blocks})));
+                auto cutoff=mx::floor_divide(mx::reshape(mx::arange(offset+1,length+1),{n,1}),A(4));
+                for(auto raw:{scores,mx::zeros_like(scores)}){
+                    auto masked=mx::where(mx::arange(blocks)<cutoff,raw,A(-INFINITY));
+                    auto ids=mx::slice(mx::argpartition(masked,blocks-512,1),{0,blocks-512},{n,blocks});
+                    check("planned sparse mask",native::sparse_mask(raw,offset),qsa_decode_mask(ids,offset));
+                }
+            }
             vector<uint8_t> expected(n*length);
             for(int i=0;i<n;i++){
                 int end=offset+i+1;

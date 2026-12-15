@@ -174,7 +174,9 @@ struct Session {
     }
     optional<A> selection(const string& p,const A& x,Cache& cache,int offset,bool reserve){
         int n=x.shape(0),len=offset+n,blocks=len/4;
-        auto proj=mx::split(w.linear(p+"index_qk_proj",x),mx::Shape{512},1);
+        bool planned=decode_window(n) && w.adapters.empty() && p.starts_with(w.root);
+        auto qk=planned?native::project(w,p+"index_qk_proj",x):w.linear(p+"index_qk_proj",x);
+        auto proj=mx::split(qk,mx::Shape{512},1);
         auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve);
         if(blocks<=512) return nullopt;
         auto q=rotate(norm(p+"q_layernorm",heads(proj[0],4,128)),offset);
@@ -185,6 +187,7 @@ struct Session {
         keys=rotate(keys,0,4);
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
         score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
+        if(planned) return native::sparse_mask(score,offset);
         if(offset>=16384 && n>=16){
             radix_rows+=n;
             auto top=qsa_top_blocks(score,offset);

@@ -1,10 +1,9 @@
 #pragma once
-#include "base.h"
+#include "metal_plan.h"
 
 // FP32 QSA scores are nonnegative. Walk four bytes from high to low to
 // find the cutoff, then order just the selected 512 entries.
-inline A qsa_top_blocks(const A& score,int offset){
-    static auto run=mx::fast::metal_kernel("m1_qsa_radix",{"scores","start","stride"},{"selected"},R"metal(
+inline const string radix_body=R"metal(
         uint row=threadgroup_position_in_grid.y, lane=thread_index_in_threadgroup;
         uint valid=(uint(start)+row+1)/4;
         auto base=scores+row*uint(stride);
@@ -58,7 +57,9 @@ inline A qsa_top_blocks(const A& score,int offset){
             threadgroup_barrier(mem_flags::mem_threadgroup);
             scanned=next;
         }
-    )metal");
+    )metal";
+inline A qsa_top_blocks(const A& score,int offset){
+    static auto run=mx::fast::metal_kernel("m1_qsa_radix",{"scores","start","stride"},{"selected"},radix_body);
     int n=score.shape(0);
     auto top=run({score,A(offset),A(score.shape(1))},{{n,512}},{mx::uint32},
                  {256,n,1},{256,1,1},{},nullopt,false,{})[0];
@@ -67,8 +68,7 @@ inline A qsa_top_blocks(const A& score,int offset){
 }
 
 // Top entries are distinct complete blocks. The causal tail is disjoint.
-inline A qsa_decode_mask(const A& top,int offset){
-    static auto run=mx::fast::metal_kernel("m1_qsa_decode_mask",{"indices","start","stride"},{"mask"},R"metal(
+inline const string mask_body=R"metal(
         uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
         uint end=uint(start)+row+1;
         auto out=mask+row*uint(stride);
@@ -77,8 +77,42 @@ inline A qsa_decode_mask(const A& top,int offset){
         uint base=indices[row*512+lane]*4;
         for(uint i=0;i<4;i++) out[base+i]=true;
         if(lane<end%4) out[end-1-lane]=true;
-    )metal");
+    )metal";
+inline A qsa_decode_mask(const A& top,int offset){
+    static auto run=mx::fast::metal_kernel("m1_qsa_decode_mask",{"indices","start","stride"},{"mask"},mask_body);
     int n=top.shape(0);
     return run({mx::contiguous(top),A(offset),A(offset+n)},{{1,1,n,offset+n}},{mx::bool_},
                {512,n,1},{512,1,1},{},nullopt,false,{})[0];
+}
+
+namespace native {
+inline A sparse_mask(const A& score,int offset){
+    int n=score.shape(0);
+    static thread_local array<shared_ptr<Plan>,4> plans;
+    auto& plan=plans.at(n-1);
+    if(!plan){
+        static Library lib(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void choose_blocks(device const float* scores,device const int& start,
+            device uint* selected,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+            uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
+            uint3 groups [[threadgroups_per_grid]]){
+            uint stride=(start+groups.y)/4;
+        )msl"+radix_body+R"msl(
+        }
+        kernel void causal_mask(device const uint* indices,device const int& start,
+            device bool* mask,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+            uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
+            uint3 groups [[threadgroups_per_grid]]){
+            uint stride=start+groups.y;
+        )msl"+mask_body+"}");
+        size_t rows=n;
+        plan=make_shared<Plan>(vector<Dispatch>{
+            {lib.pipeline("choose_blocks"),{1,rows,1},{256,1,1},{in(0),in(1),tmp(0)}},
+            {lib.pipeline("causal_mask"),{1,rows,1},{512,1,1},{tmp(0),in(1),out(0)}}
+        },initializer_list<size_t>{rows*512*sizeof(uint32_t)});
+    }
+    return A({1,1,n,offset+n},mx::bool_,plan,{mx::contiguous(score),A(offset)});
+}
 }
