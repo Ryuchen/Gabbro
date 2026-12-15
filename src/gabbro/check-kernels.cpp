@@ -264,13 +264,12 @@ int main(int argc,char** argv){
                 if(layer.state) values.push_back(*layer.state);
             return mx::stack(values);
         };
-        native::Head projection;
+        auto& projection=native::Head::get(w);
         auto check_head=[&](Session& session,const A& hidden){
             auto logits=session.predict(hidden,w.root);
             auto ids=mx::argmax(logits,1);
             mx::eval(logits,ids);
-            auto mixed=session.mix(w.root+"hyper_connection_mixer.",hidden,false).first;
-            auto actual=projection.run(w,mixed);
+            auto actual=projection.run(w,hidden);
             if(memcmp(logits.data<uint16_t>(),projection.logits->contents(),logits.nbytes()) ||
                memcmp(ids.data<uint32_t>(),actual,ids.nbytes()))
                 throw runtime_error("Native target head mismatch for "+to_string(hidden.shape(0))+" rows");

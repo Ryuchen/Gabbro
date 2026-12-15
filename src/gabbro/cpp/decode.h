@@ -193,9 +193,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         next.clear();
         optional<A> scores;
         if(options.greedy() && weights.adapters.empty()){
-            static thread_local native::Head projection;
-            auto mixed=s.mix(weights.root+"hyper_connection_mixer.",target,false).first;
-            auto ids=projection.run(weights,mixed);
+            auto ids=native::Head::get(weights).run(weights,target);
             next.assign(ids,ids+input.size());
         }else{
             auto logits=s.predict(target,weights.root);

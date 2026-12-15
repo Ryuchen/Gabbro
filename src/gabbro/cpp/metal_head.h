@@ -4,6 +4,29 @@
 
 namespace native {
 inline const string head_source="#include <metal_stdlib>\n"+hc::projection_math+R"msl(
+using T=half;
+constant constexpr int K=8192,H=2048,R=256,HC=4,INJ=0,RPS=1,NO=32,TGS=320;
+constant constexpr int GS_D=64,GS_I=64,GS_U=64,BITS_I=BITS_D;
+kernel void final_down(device const half* x,device const half* w,
+                       device const uint* down_w,device const half* down_s,device const half* down_b,
+                       device half* xn,device float* parts,
+                       uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                       uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
+                       uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
+                       uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+    constexpr float eps=1e-6f;
+    const device uint* inject_w=down_w;
+    const device half* inject_s=down_s;
+    const device half* inject_b=down_b;
+)msl"+hc::norm_down+R"msl(
+}
+kernel void final_up(device const half* xn,device const float* parts,
+                     device const uint* up_w,device const half* up_s,device const half* up_b,
+                     device half* mixed,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                     uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+    device half* inj=mixed;
+)msl"+hc::up_mix+R"msl(
+}
 kernel void project6(device const half* x,device const uchar* weights,
                      device const half* scales,device const half* biases,
                      device half* logits,uint3 group [[threadgroup_position_in_grid]],
@@ -49,12 +72,13 @@ kernel void top_token(device const half* logits,device uint* ids,
 struct Head {
     NS::SharedPtr<MTL::Device> device=NS::TransferPtr(MTL::CreateSystemDefaultDevice());
     NS::SharedPtr<MTL::CommandQueue> queue=NS::TransferPtr(device->newCommandQueue());
-    NS::SharedPtr<MTL::ComputePipelineState> project,top;
-    NS::SharedPtr<MTL::Buffer> logits,ids;
-    Head(){
+    NS::SharedPtr<MTL::ComputePipelineState> down,up,project,top;
+    NS::SharedPtr<MTL::Buffer> normalized,partials,mixed,logits,ids;
+    explicit Head(pair<int,int> bits){
+        string source="#define BITS_D "+to_string(bits.first)+"\n#define BITS_U "+to_string(bits.second)+"\n"+head_source;
         auto pool=NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
         NS::Error* error=nullptr;
-        auto src=NS::String::string(head_source.c_str(),NS::UTF8StringEncoding);
+        auto src=NS::String::string(source.c_str(),NS::UTF8StringEncoding);
         auto options=NS::TransferPtr(MTL::CompileOptions::alloc()->init());
         // Fast math reassociates the affine dot product before FP16 rounding.
         options->setMathMode(MTL::MathModeSafe);
@@ -66,16 +90,32 @@ struct Head {
             if(!state) throw runtime_error(error->localizedDescription()->utf8String());
             return state;
         };
+        down=pipeline("final_down");
+        up=pipeline("final_up");
         project=pipeline("project6");
         top=pipeline("top_token");
+        normalized=NS::TransferPtr(device->newBuffer(4*8192*2,MTL::ResourceStorageModePrivate));
+        partials=NS::TransferPtr(device->newBuffer(4*4*260*4,MTL::ResourceStorageModePrivate));
+        mixed=NS::TransferPtr(device->newBuffer(4*2048*2,MTL::ResourceStorageModePrivate));
         logits=NS::TransferPtr(device->newBuffer(4*248320*2,MTL::ResourceStorageModeShared));
         ids=NS::TransferPtr(device->newBuffer(4*4,MTL::ResourceStorageModeShared));
-        if(!queue || !logits || !ids) throw runtime_error("Metal head allocation failed");
+        if(!queue || !normalized || !partials || !mixed || !logits || !ids) throw runtime_error("Metal head allocation failed");
+    }
+    static Head& get(const Weights& w){
+        const auto p=w.root+"hyper_connection_mixer.input_mix_weight_";
+        auto bits=pair{w.formats.at(p+"down").second,w.formats.at(p+"up").second};
+        static thread_local pair<int,int> layout{};
+        static thread_local unique_ptr<Head> current;
+        if(layout!=bits){
+            current=make_unique<Head>(bits);
+            layout=bits;
+        }
+        return *current;
     }
     const uint32_t* run(const Weights& w,const A& x){
         const auto& prefix=w.head;
         auto n=x.shape(0);
-        if(n<1 || n>4 || x.shape()!=mx::Shape{n,2048} || x.dtype()!=mx::float16 ||
+        if(n<1 || n>4 || x.shape()!=mx::Shape{n,8192} || x.dtype()!=mx::float16 ||
            !x.flags().row_contiguous || w.formats.at(prefix)!=pair{64,6} ||
            w.at(prefix+".weight").shape()!=mx::Shape{248320,384} ||
            w.at(prefix+".weight").dtype()!=mx::uint32 ||
@@ -87,11 +127,30 @@ struct Head {
         auto pool=NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
         auto cmd=queue->commandBuffer();
         auto enc=cmd->computeCommandEncoder();
-        enc->setComputePipelineState(project.get());
+        enc->setComputePipelineState(down.get());
         auto bind=[&](int i,const A& a){
             enc->setBuffer(static_cast<MTL::Buffer*>(a.buffer().ptr()),a.offset(),i);
         };
+        auto hc=w.root+"hyper_connection_mixer.";
+        auto affine=[&](const string& p){
+            bind(2,w.at(p+".weight"));
+            bind(3,w.at(p+".scales"));
+            bind(4,w.at(p+".biases"));
+        };
         bind(0,x);
+        bind(1,w.at(hc+"hc_norm.weight"));
+        affine(hc+"input_mix_weight_down");
+        enc->setBuffer(normalized.get(),0,5);
+        enc->setBuffer(partials.get(),0,6);
+        enc->dispatchThreadgroups(MTL::Size(1,128,n),MTL::Size(256,1,1));
+        enc->setComputePipelineState(up.get());
+        enc->setBuffer(normalized.get(),0,0);
+        enc->setBuffer(partials.get(),0,1);
+        affine(hc+"input_mix_weight_up");
+        enc->setBuffer(mixed.get(),0,5);
+        enc->dispatchThreadgroups(MTL::Size(1,256,n),MTL::Size(320,1,1));
+        enc->setComputePipelineState(project.get());
+        enc->setBuffer(mixed.get(),0,0);
         bind(1,w.at(prefix+".weight"));
         bind(2,w.at(prefix+".scales"));
         bind(3,w.at(prefix+".biases"));
