@@ -37,13 +37,13 @@ struct StoredResponses {
     }
 };
 
-struct Protocol {
+struct ResponseProtocol {
     Http& client;
     StoredResponses& store;
     bool responses,messages,count,stream=false,started_text=false;
     string id,model,base;
     int sequence=0;
-    explicit Protocol(Http& c,StoredResponses& s):client(c),store(s),
+    explicit ResponseProtocol(Http& c,StoredResponses& s):client(c),store(s),
         responses(c.path=="/v1/responses"),messages(c.path=="/v1/messages" || c.path=="/v1/messages/count_tokens"),
         count(c.path=="/v1/messages/count_tokens"){}
     bool alternate() const {return responses || messages;}

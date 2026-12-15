@@ -1,6 +1,7 @@
 #pragma once
 #include "proposals.h"
 #include "prefix.h"
+#include "metal_head.h"
 #include <random>
 #include <numeric>
 
@@ -18,8 +19,9 @@ struct Sampling {
     bool adaptive=true,store_prefix=true,cost_aware=false;
     int top_k=0,depth=3,limit=128,chunk=1024;
     mt19937 rng{random_device{}()};
+    bool greedy() const {return !temperature && !adjusted() && !constrain && !report;}
     int sample(const A& logits){
-        if(!temperature && !adjusted() && !constrain && !report) return mx::argmax(logits).item<int>();
+        if(greedy()) return mx::argmax(logits).item<int>();
         auto x=mx::contiguous(mx::reshape(fp32(logits),{-1}));
         mx::eval(x);
         const auto* ptr=x.data<float>();
@@ -188,23 +190,37 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         stats.rounds[input.size()-1]++;
         int prev=s.prev,older=s.older;
         auto target=s.forward(input,input.size()>1);
-        auto logits=s.predict(target,weights.root);
         next.clear();
-        if(input.size()==1) next.push_back(options.sample(logits));
-        else{
-            auto ids=mx::argmax(logits,1);
-            mx::eval(ids);
-            auto predictions=ids.data<uint32_t>();
-            optional<A> scores;
-            if(options.report){
-                scores=mx::contiguous(fp32(logits));
-                mx::eval(*scores);
+        optional<A> scores;
+        if(options.greedy() && weights.adapters.empty()){
+            static thread_local native::Head projection;
+            auto mixed=s.mix(weights.root+"hyper_connection_mixer.",target,false).first;
+            auto ids=projection.run(weights,mixed);
+            next.assign(ids,ids+input.size());
+        }else{
+            auto logits=s.predict(target,weights.root);
+            if(input.size()==1) next.push_back(options.sample(logits));
+            else{
+                auto ids=mx::argmax(logits,1);
+                mx::eval(ids);
+                next.assign(ids.data<uint32_t>(),ids.data<uint32_t>()+input.size());
+                if(options.report){
+                    scores=mx::contiguous(fp32(logits));
+                    mx::eval(*scores);
+                }
             }
-            for(size_t j=0;j<input.size();j++){
-                next.push_back(int(predictions[j]));
-                if(scores && stats.generated+int(j)<options.limit)
-                    options.report(scores->data<float>()+j*logits.shape(-1),logits.shape(-1),next.back());
-                if(j+1==input.size() || next.back()!=input[j+1]) break;
+        }
+        if(input.size()>1){
+            for(size_t j=1;j<input.size();j++){
+                if(next[j-1]!=input[j]){
+                    next.resize(j);
+                    break;
+                }
+            }
+            if(scores){
+                int width=scores->shape(-1);
+                for(size_t j=0;j<next.size() && stats.generated+int(j)<options.limit;j++)
+                    options.report(scores->data<float>()+j*width,width,next[j]);
             }
             if(proposed){
                 stats.lookup_drafted+=proposed;

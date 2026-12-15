@@ -279,7 +279,7 @@ struct Service {
         infer(client);
     }
     void infer(Http& client){
-        Protocol wire(client,store);
+        ResponseProtocol wire(client,store);
         bool decision=client.path=="/v1/decisions" || client.path=="/v1/systemone";
         bool chat=wire.alternate() || client.path=="/v1/chat/completions";
         bool tokenize=client.path=="/v1/tokenize" || client.path=="/tokenize";

@@ -264,10 +264,21 @@ int main(int argc,char** argv){
                 if(layer.state) values.push_back(*layer.state);
             return mx::stack(values);
         };
+        native::Head projection;
+        auto check_head=[&](Session& session,const A& hidden){
+            auto logits=session.predict(hidden,w.root);
+            auto ids=mx::argmax(logits,1);
+            mx::eval(logits,ids);
+            auto mixed=session.mix(w.root+"hyper_connection_mixer.",hidden,false).first;
+            auto actual=projection.run(w,mixed);
+            if(memcmp(logits.data<uint16_t>(),projection.logits->contents(),logits.nbytes()) ||
+               memcmp(ids.data<uint32_t>(),actual,ids.nbytes()))
+                throw runtime_error("Native target head mismatch for "+to_string(hidden.shape(0))+" rows");
+            return logits;
+        };
         vector<A> expected,saved;
         for(int id:ids){
-            auto logits=single.predict(single.forward({id}),w.root);
-            mx::eval(logits);
+            auto logits=check_head(single,single.forward({id}));
             expected.push_back(logits);
             saved.push_back(states(single));
         }
@@ -278,7 +289,7 @@ int main(int argc,char** argv){
                 restore(batch);
                 auto hidden=batch.forward(window,true);
                 if(keep==1){
-                    auto logits=batch.predict(hidden,w.root);
+                    auto logits=check_head(batch,hidden);
                     check("target_logits n="+to_string(n),logits,
                           mx::concatenate(vector<A>(expected.begin(),expected.begin()+n),0));
                 }
