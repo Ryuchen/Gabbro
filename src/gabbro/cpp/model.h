@@ -34,6 +34,7 @@ struct Session {
     const Weights& w;
     const Vision* vision=nullptr;
     Cache layers[40];
+    verify::Resident residents[40];
     unique_ptr<replay::Graph> graphs[40][GABBRO_TRIAL>=10?16:4];
     int captures=0,replays=0,fused=0,hot_hits=0,overlaps=0;
 
@@ -213,9 +214,13 @@ struct Session {
         y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
         return w.linear(p+"o_proj",y*mx::sigmoid(mx::reshape(parts[1],y.shape())),nullopt,verifying);
     }
-    A moe(const string& p,const A& x,bool offload=false) const {
+    A moe(const string& p,const A& x,bool offload=false,verify::Resident* resident=nullptr) const {
         int n=x.shape(0);
         auto scores=mx::softmax(w.linear(p+"gate",x,nullopt,verifying),-1,true);
+        if(resident && resident->buffers.empty()){
+            auto id=mx::reshape(mx::argmax(mx::sum(scores,0)),{1});
+            resident->prepare(w,p,id);
+        }
         auto idx=mx::slice(mx::argpartition(scores,248,1),{0,248},{n,256});
         scores=mx::take_along_axis(scores,idx,1);
         scores=scores/mx::sum(scores,1,true);
@@ -224,7 +229,7 @@ struct Session {
 #ifdef M1_KERNELS
             share=verifying && n>=2 && m1max();
 #endif
-            return verify::window(w,p,x,idx,scores,share);
+            return verify::window(w,p,x,idx,scores,share,resident);
         }
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
@@ -377,6 +382,14 @@ struct Session {
         if(!linear) attend();
         int n=h.shape(0);
         bool trace=n<=4 && offset>0 && (n==1 || verifying);
+        verify::Resident* resident=nullptr;
+#ifdef M1_KERNELS
+        if(GABBRO_TRIAL>=12 && verifying && n>=2 && n<=4 && m1max()){
+            resident=&residents[i];
+            // Capture only after the request-local buffers have become constants.
+            if(resident->buffers.empty()) trace=false;
+        }
+#endif
         auto prior=linear && !carry.empty()?&carry.at(history.size()):nullptr;
         int variant=prior?4*(prior->at(1).shape(1)-1):0;
         auto& program=graphs[i][trace?variant+n-1:0];
@@ -404,7 +417,7 @@ struct Session {
         }
         if(linear) attend();
         auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
-        h=write(h,moe(p+"mlp.",in),gate);
+        h=write(h,moe(p+"mlp.",in,false,resident),gate);
         if(trace){
             vector<A> out{h};
             if(linear){

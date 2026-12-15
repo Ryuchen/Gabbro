@@ -272,6 +272,21 @@ int main(int argc,char** argv){
             auto name=w.root+"layers.0.mlp.";
             check("repeated_experts",verify::window(w,name,x,repeated,scores,false),
                   verify::window(w,name,x,repeated,scores,true));
+            if constexpr(GABBRO_TRIAL>=12){
+                verify::Resident hot;
+                hot.prepare(w,name,mx::reshape(A(uint32_t(3)),{1}));
+                mx::eval(hot.buffers);
+                auto id=hot.buffers[1].id();
+                for(int pass=0;pass<2;pass++){
+                    auto a=rnd({n,2048},1.7);
+                    check("resident_hit",verify::window(w,name,a,repeated,scores,true,&hot),
+                          verify::window(w,name,a,repeated,scores,true));
+                }
+                if(hot.buffers[1].id()!=id) throw runtime_error("Expert repacked");
+                hot.prepare(w,name,mx::reshape(A(uint32_t(250)),{1}));
+                check("resident_miss",verify::window(w,name,x,repeated,scores,true,&hot),
+                      verify::window(w,name,x,repeated,scores,true));
+            }
             Session window(w);
             window.verifying=true;
             for(int i=0;i<40;i++){
