@@ -194,6 +194,16 @@ int main(int argc,char** argv){
                   A(expected.begin(),{1,1,n,length},mx::uint8));
         }
     }
+    for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
+        auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
+        for(int n:{1,2,3,4}){
+            auto q=rnd({1,16,n,256});
+            optional<A> mask;
+            if(len>=2052) mask=qsa_decode_mask(mx::broadcast_to(mx::arange(512,mx::uint32),{n,512}),len-n);
+            check("sdpa "+to_string(len)+" x"+to_string(n),native::attention(q,k,v,mask),
+                  mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask));
+        }
+    }
     for(int axis:{0,2}){
         auto shape=[&](int n){return axis?mx::Shape{1,2,n,256}:mx::Shape{n,128};};
         auto prefix=rnd(shape(2174));

@@ -39,7 +39,7 @@ inline A project(const Weights& w,const string& name,const A& x){
        packed.dtype()!=mx::uint32 || packed.shape()!=mx::Shape{outputs,inputs*bits/32} ||
        scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
        scales.shape()!=mx::Shape{outputs,inputs/64} || biases.shape()!=scales.shape())
-        throw invalid_argument("Unexpected GDN affine projection "+name);
+        throw invalid_argument("Unexpected decode affine projection "+name);
     static thread_local map<array<int,3>,array<shared_ptr<Plan>,4>> projections;
     auto& plans=projections[{inputs,outputs,bits}];
     if(!plans[0]){

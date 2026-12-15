@@ -4,6 +4,7 @@
 #include "hc.h"
 #include "metal_projection.h"
 #include "qsa.h"
+#include "metal_attention.h"
 #include "verify.h"
 #include "graph.h"
 #include "vision.h"
@@ -220,10 +221,15 @@ struct Session {
         return mx::concatenate(parts,0);
     }
     A attend_range(const string& p,const A& x,Cache& cache,int offset){
-        auto parts=mx::split(mx::reshape(w.linear(p+"q_proj",x,nullopt,verifying),{-1,16,512}),2,2);
+        bool planned=decode_window(x.shape(0)) && w.adapters.empty() && p.starts_with(w.root);
+        auto projection=[&](const string& key,const A& input,bool verify=false){
+            if(planned) return native::project(w,p+key,input);
+            return w.linear(p+key,input,nullopt,verify);
+        };
+        auto parts=mx::split(mx::reshape(projection("q_proj",x,verifying),{-1,16,512}),2,2);
         auto q=rotate(norm(p+"q_norm",heads(parts[0],16,256)),offset);
-        auto k=rotate(norm(p+"k_norm",heads(w.linear(p+"k_proj",x),2,256)),offset);
-        auto v=heads(w.linear(p+"v_proj",x),2,256);
+        auto k=rotate(norm(p+"k_norm",heads(projection("k_proj",x),2,256)),offset);
+        auto v=heads(projection("v_proj",x),2,256);
         bool reserve=verifying && offset>=16384;
         k=Cache::extend(cache.keys,k,2,offset,reserve);
         v=Cache::extend(cache.values,v,2,offset,reserve);
@@ -231,9 +237,10 @@ struct Session {
         auto y=
             mask && mask->dtype()==mx::uint32 ?
                 omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
+            planned?native::attention(q,k,v,mask):
             mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
         y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
-        return w.linear(p+"o_proj",y*mx::sigmoid(mx::reshape(parts[1],y.shape())),nullopt,verifying);
+        return projection("o_proj",y*mx::sigmoid(mx::reshape(parts[1],y.shape())),verifying);
     }
     A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);
