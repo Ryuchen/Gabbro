@@ -1,5 +1,6 @@
 #pragma once
 #include "base.h"
+#include <map>
 #include <mlx/backend/metal/device.h>
 #include <mlx/primitives.h>
 
@@ -40,16 +41,36 @@ struct Dispatch {
     MTL::Size groups,threads;
     vector<Binding> bindings;
 };
+// One serial stream reuses this workspace. Recurrent state, checkpoints and
+// externally visible outputs must survive the next pass and never alias it.
+struct Workspace {
+    static constexpr size_t capacity=4*(8192*2+4*260*4+2048*2);
+    NS::SharedPtr<MTL::Buffer> buffer;
+    static auto acquire(mx::Stream stream,MTL::Device* device){
+        static thread_local map<mx::Stream,Workspace> pools;
+        auto& pool=pools[stream];
+        if(!pool.buffer){
+            pool.buffer=NS::TransferPtr(device->newBuffer(capacity,MTL::ResourceStorageModePrivate));
+            if(!pool.buffer) throw runtime_error("Metal workspace allocation failed");
+        }
+        return pool.buffer;
+    }
+};
 struct Plan final:mx::Primitive {
     vector<Dispatch> steps;
-    vector<NS::SharedPtr<MTL::Buffer>> scratch;
+    NS::SharedPtr<MTL::Buffer> workspace;
+    vector<size_t> offsets;
     Plan(vector<Dispatch> program,initializer_list<size_t> sizes):
         Primitive(mx::default_stream(mx::Device::gpu)),steps(std::move(program)){
+        size_t used=0;
         for(auto size:sizes){
-            auto buffer=NS::TransferPtr(steps.front().kernel->device()->newBuffer(size,MTL::ResourceStorageModePrivate));
-            if(!buffer) throw runtime_error("Metal plan allocation failed");
-            scratch.push_back(buffer);
+            used=(used+255)&~size_t(255);
+            if(used>Workspace::capacity || size>Workspace::capacity-used)
+                throw length_error("Metal decode workspace exceeded");
+            offsets.push_back(used);
+            used+=size;
         }
+        if(used) workspace=Workspace::acquire(stream(),steps.front().kernel->device());
     }
     const char* name() const override { return "MetalDecode"; }
     void eval_cpu(const vector<A>&,vector<A>&) override {
@@ -65,7 +86,7 @@ struct Plan final:mx::Primitive {
                 switch(b.source){
                     case Binding::Input: encoder.set_input_array(inputs.at(b.index),slot); break;
                     case Binding::Output: encoder.set_output_array(outputs.at(b.index),slot); break;
-                    case Binding::Scratch: encoder.set_buffer(scratch.at(b.index).get(),slot); break;
+                    case Binding::Scratch: encoder.set_buffer(workspace.get(),slot,offsets.at(b.index)); break;
                 }
                 ++slot;
             }
