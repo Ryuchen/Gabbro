@@ -73,9 +73,8 @@ inline vector<A> route_blocks(const A& sorted){
 
 // One group owns the full histogram. The inverse map restores the original
 // top-8 order, independently of the order of tokens within an expert.
-inline vector<A> route_permutation(const A& flat){
-    static auto run=mx::fast::metal_kernel("m1_route_permutation",{"ids","count"},
-        {"experts","tokens","inverse"},R"metal(
+inline vector<A> route_permutation(const A& flat,bool schedule=false){
+    static const string scatter=R"metal(
         uint e=thread_index_in_threadgroup;
         threadgroup atomic_uint cursor[256];
         threadgroup uint totals[8];
@@ -97,8 +96,41 @@ inline vector<A> route_permutation(const A& flat){
             tokens[pos]=i/8;
             inverse[i]=pos;
         }
-    )metal");
+    )metal";
     int n=int(flat.size());
+    if(schedule){
+        static auto grouped=mx::fast::metal_kernel("m1_route_schedule",{"ids","count"},
+            {"experts","tokens","inverse","meta","blocks"},scatter+R"metal(
+            threadgroup uint counts[8];
+            uint tail=n%32, offset=0, base=0;
+            // Each bin owns a disjoint range, preserving row addresses in the scatter.
+            for(uint width=32;width>=8;width/=2){
+                uint size=(width==32?n/32:0)+uint(tail>(width==8?0u:width/2) && tail<=width);
+                uint slot=simd_prefix_exclusive_sum(size);
+                if(e%32==31) counts[e/32]=slot+size;
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                for(uint i=0;i<8;i++){
+                    if(i<e/32) slot+=counts[i];
+                    offset+=counts[i];
+                }
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                for(uint j=0;j<size;j++){
+                    uint row=width==32?32*j:n-tail;
+                    uint at=3*(base+slot+j);
+                    meta[at]=int(start+row);
+                    meta[at+1]=int(e);
+                    meta[at+2]=int(min(32u,n-row));
+                }
+                base=offset;
+            }
+            if(e==0) blocks[0]=int(offset);
+        )metal");
+        return grouped({flat,A(n)},{{n},{n},{n},{(n+31)/32+256,3},{1}},
+                       {mx::uint32,mx::uint32,mx::uint32,mx::int32,mx::int32},
+                       {256,1,1},{256,1,1},{},nullopt,false,{});
+    }
+    static auto run=mx::fast::metal_kernel("m1_route_permutation",{"ids","count"},
+        {"experts","tokens","inverse"},scatter);
     return run({flat,A(n)},{{n},{n},{n}},vector<mx::Dtype>(3,mx::uint32),
                {256,1,1},{256,1,1},{},nullopt,false,{});
 }

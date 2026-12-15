@@ -330,13 +330,17 @@ struct Weights {
         int n=x.shape(0);
         bool ordered=n>=16;
         auto flat=mx::reshape(idx,{-1});
-        auto layout=ordered?route_permutation(flat):vector<A>{};
+        bool blocked=false;
+#ifdef M1_KERNELS
+        blocked=n>=1024 && m1max() && formats.at(p+"gate_up").second==3;
+#endif
+        auto layout=ordered?route_permutation(flat,blocked && GABBRO_TRIAL>=4):vector<A>{};
         auto experts=ordered?layout[0]:idx;
         auto inputs=ordered?mx::expand_dims(mx::take(x,layout[1],0),1):
                             mx::reshape(x,{n,1,1,2048});
 #ifdef M1_KERNELS
         vector<A> blocks;
-        if(n>=1024 && m1max() && formats.at(p+"gate_up").second==3) blocks=route_blocks(experts);
+        if(blocked) blocks=GABBRO_TRIAL>=4?vector<A>{layout[3],layout[4]}:route_blocks(experts);
 #endif
         auto project=[&](const string& name,const A& activation){
             auto& w=at(name+".weight");

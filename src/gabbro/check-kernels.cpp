@@ -136,14 +136,25 @@ int main(int argc,char** argv){
             routes.insert(routes.end(),count,expert++);
         }
         auto blocks=route_blocks(A(routes.begin(),{int(routes.size())},mx::int32));
+        auto scheduled=route_permutation(A(routes.begin(),{int(routes.size())},mx::uint32),true);
+        mx::eval(scheduled);
+        int width=32;
+        for(int i=0;i<scheduled[4].item<int>();i++){
+            int rows=scheduled[3].data<int>()[3*i+2];
+            int tile=rows<=8?8:rows<=16?16:32;
+            if(rows<1 || rows>width) throw runtime_error("Unexpected tile order");
+            width=tile;
+        }
         for(auto side:{"gate_up","down_proj"}){
             string p=w.root+"layers.0.mlp.switch_mlp."+side;
             auto x=rnd({int(routes.size()),1,string(side)=="gate_up"?2048:512});
-            auto run=[&](int variant){
+            auto run=[&](int variant,const vector<A>& plan){
                 return omlx::quant_matmul::affine_gather_qmm_blocks(x,w.at(p+".weight"),
-                    w.at(p+".scales"),w.at(p+".biases"),blocks[0],blocks[1],64,3,variant);
+                    w.at(p+".scales"),w.at(p+".biases"),plan[0],plan[1],64,3,variant);
             };
-            check("small_m "+p,run(37),run(31));
+            auto reference=run(31,blocks);
+            check("small_m "+p,run(37,blocks),reference);
+            check("scheduled "+p,run(37,{scheduled[3],scheduled[4]}),reference);
         }
         vector<int> prompt(64);
         iota(prompt.begin(),prompt.end(),1000);
