@@ -127,7 +127,7 @@ struct Registry : ModelIndex {
                     ",\"ane_fw_tiles\":"+(current && current->projection && ane::ane_fw_events_available()?"true":"false")+
                     ",\"ane_relative_l2\":"+(current && current->projection?to_string(current->projection->relative_error):"null")+
                     ","+(current?current->usage():AneUsage{}).fields({})+
-                    ",\"ple_resident_bytes\":"+to_string(current && current->weights.resident?current->weights.resident->bytes():0)+
+                    ",\"ple_resident_bytes\":"+to_string(current?current->weights.hot.capacity()*sizeof(Weights::HotRow):0)+
                     ",\"memory_budget_bytes\":"+to_string(budget.limit)+
                     ",\"memory_headroom_bytes\":"+to_string(budget.remaining())+
                     ",\"prefix_logical_bytes\":"+to_string(current?current->prefix.bytes:0)+
@@ -174,6 +174,7 @@ struct Registry : ModelIndex {
            (path=="/admin/api/hot-cache/clear" && client.method=="POST")){
             if(current){
                 current->prefix.clear_hot();
+                fill(current->weights.hot.begin(),current->weights.hot.end(),Weights::HotRow{});
             }
             mx::clear_cache();
             client.respond("{\"cleared\":true}");return true;

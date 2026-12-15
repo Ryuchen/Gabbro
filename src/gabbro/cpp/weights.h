@@ -1,36 +1,28 @@
 #pragma once
 #include "metal.h"
 #include "memory_budget.h"
+#include <future>
 
-struct PleShard {
-    int fd;
+// Keep PLE on disk. Each token touches 16 rows across 128 quantized tables.
+struct Mapping {
+    const char* data;
     size_t size;
-    explicit PleShard(const string& path):fd(open(path.c_str(),O_RDONLY|O_CLOEXEC)){
+    explicit Mapping(const string& path) {
+        int fd=open(path.c_str(),O_RDONLY);
         struct stat st{};
         if(fd<0) throw runtime_error("Cannot open "+path);
-        if(fstat(fd,&st) || st.st_size<8){
+        if(fstat(fd,&st) || st.st_size<8) {
             close(fd);
             throw runtime_error("Invalid shard "+path);
         }
         size=st.st_size;
-        // The destination is already resident. Avoid a second copy in the file cache.
-        if(fcntl(fd,F_NOCACHE,1)<0){
-            close(fd);
-            throw runtime_error("Cannot configure PLE reads for "+path);
-        }
+        data=static_cast<const char*>(mmap(nullptr,size,PROT_READ,MAP_PRIVATE,fd,0));
+        close(fd);
+        if(data==MAP_FAILED) throw runtime_error("Cannot map "+path);
+        madvise(const_cast<char*>(data),size,MADV_RANDOM);
     }
-    void read_at(void* dst,size_t offset,size_t len) const {
-        while(len){
-            auto n=pread(fd,dst,len,offset);
-            if(n<0 && errno==EINTR) continue;
-            if(n<=0) throw runtime_error("Incomplete PLE shard read");
-            dst=static_cast<char*>(dst)+n;
-            offset+=n;
-            len-=n;
-        }
-    }
-    ~PleShard(){ close(fd); }
-    PleShard(const PleShard&)=delete;
+    ~Mapping(){ munmap(const_cast<char*>(data),size); }
+    Mapping(const Mapping&)=delete;
 };
 struct Weights {
     static string tensor_name(const string& key){
@@ -44,22 +36,26 @@ struct Weights {
     const string ple=root+"layers.1.ple.ple_embedding.";
     unordered_map<string,A> arrays,prepared;
     unordered_map<string,pair<int,int>> formats;
-    vector<unique_ptr<PleShard>> files;
-    struct Region { const PleShard* shard; size_t offset,length; };
-    unordered_map<string,Region> tables;
-    struct PleTables {
-        A weights,scales,biases;
-        A mult,sizes,offsets;
-        PleTables(int n,const A& m,const A& s,const A& o):
-            weights(mx::allocator::malloc(size_t(n)*64),{n,16},mx::uint32),
-            scales(mx::allocator::malloc(size_t(n)*8),{n,4},mx::uint16),
-            biases(mx::allocator::malloc(size_t(n)*8),{n,4},mx::uint16),
-            mult(mx::view(m,mx::uint64)),sizes(mx::view(s,mx::uint64)),offsets(mx::view(o,mx::uint64)){
-            mx::eval(mult,sizes,offsets);
-        }
-        size_t bytes() const { return weights.nbytes()+scales.nbytes()+biases.nbytes(); }
+    vector<unique_ptr<Mapping>> files;
+    unordered_map<string,pair<const char*,size_t>> tables;
+    vector<int64_t> mult,offsets,sizes;
+    struct Table { const char *weights,*scales,*biases; };
+    vector<Table> parts;
+    vector<size_t> ends;
+    // One CPU producer per session. The inference thread waits for the result
+    // before consuming a block and before starting another read on this model.
+    struct HotRow {
+        uint64_t key=UINT64_MAX;
+        uint32_t weights[16];
+        uint16_t scales[4],biases[4];
     };
-    optional<PleTables> resident;
+    struct Packed {
+        vector<uint32_t> w;
+        vector<uint16_t> s,b;
+        int prev,older,hits=0;
+        Packed(int n,int p,int o):w(n*16),s(n*4),b(n*4),prev(p),older(o){}
+    };
+    mutable vector<HotRow> hot;
 
 
     const A& at(const string& name) const {
@@ -67,14 +63,12 @@ struct Weights {
         if(it==arrays.end()) throw runtime_error("Missing tensor "+name);
         return it->second;
     }
-    void index_tables(const string& path) {
-        auto& f=*files.emplace_back(make_unique<PleShard>(path));
+    void map_tables(const string& path) {
+        auto& f=*files.emplace_back(make_unique<Mapping>(path));
         uint64_t len;
-        f.read_at(&len,0,8);
+        memcpy(&len,f.data,8);
         if(len>f.size-8 || len>64000000) throw runtime_error("Invalid safetensors header");
-        string json(len,'\0');
-        f.read_at(json.data(),8,len);
-        auto header=own(json_tokener_parse(json.c_str()));
+        auto header=own(json_tokener_parse(string(f.data+8,len).c_str()));
         if(!json_object_is_type(header.get(),json_type_object)) throw runtime_error("Invalid shard metadata");
         json_object_object_foreach(header.get(), key, info) {
             string k=key;
@@ -83,7 +77,7 @@ struct Weights {
             size_t lo=json_object_get_uint64(json_object_array_get_idx(pos,0));
             size_t hi=json_object_get_uint64(json_object_array_get_idx(pos,1));
             if(hi<lo || hi>f.size-8-len) throw runtime_error("Invalid table offset");
-            if(!tables.emplace(k,Region{&f,8+len+lo,hi-lo}).second)
+            if(!tables.emplace(k,make_pair(f.data+8+len+lo,hi-lo)).second)
                 throw runtime_error("Duplicate PLE tensor");
         }
     }
@@ -209,10 +203,11 @@ struct Weights {
         if(num(get(quant,"language_model.lm_head"),"bits")!=6 ||
            num(quant,"group_size")!=64 || num(quant,"bits")!=3)
             throw runtime_error("Unsupported output projection or quantization");
+        hot.resize(131072);
         mx::set_cache_limit(1024ULL*1024*1024);
         for(int i=1;i<=7;i++){
             string file=path+"/model-0000"+to_string(i)+"-of-00007.safetensors";
-            index_tables(file);
+            map_tables(file);
             auto shard=mx::load_safetensors(file);
             vector<A> batch;
             for(auto& [stored,v]:shard.first){
@@ -293,44 +288,28 @@ struct Weights {
             values.push_back(value);
         }
         mx::eval(values);
-        auto read64=[&](string key,int n)->const A&{
+        auto read64=[&](string key,int n){
             auto& a=at(ple+key);
             if(a.dtype()!=mx::int64 || a.size()!=size_t(n)) throw runtime_error("Invalid PLE metadata");
-            return a;
+            return vector<int64_t>(a.data<int64_t>(),a.data<int64_t>()+n);
         };
-        auto& mult=read64("layer_multipliers",3);
-        auto& vocab=read64("ngram_heads_vocab_sizes",16);
-        auto& base_offsets=read64("ngram_heads_offsets",16);
-        auto sizes=vocab.data<int64_t>();
-        auto offsets=base_offsets.data<int64_t>();
+        mult=read64("layer_multipliers",3);
+        sizes=read64("ngram_heads_vocab_sizes",16);
+        offsets=read64("ngram_heads_offsets",16);
         size_t end=0;
         for(int i=0;i<128;i++){
             auto base=ple+"ngram_embedding.shards."+to_string(i);
-            size_t n=tables.at(base+".weight").length/64;
-            if(!n || tables.at(base+".weight").length!=64*n || n>INT_MAX-end ||
-               tables.at(base+".scales").length!=8*n || tables.at(base+".biases").length!=8*n)
+            size_t n=tables.at(base+".weight").second/64;
+            if(!n || tables.at(base+".weight").second!=64*n || n>INT_MAX-end ||
+               tables.at(base+".scales").second!=8*n || tables.at(base+".biases").second!=8*n)
                 throw runtime_error("Invalid PLE quantization");
-            end+=n;
-        }
-        for(int i=0;i<16;i++) if(sizes[i]<=0 || offsets[i]<0 ||
-            uint64_t(offsets[i])+sizes[i]>end) throw runtime_error("Invalid PLE dimensions");
-        MemoryBudget::current().check("PLE",end*80);
-        auto& dst=resident.emplace(int(end),mult,vocab,base_offsets);
-        size_t row=0;
-        for(int i=0;i<128;i++){
-            auto base=ple+"ngram_embedding.shards."+to_string(i);
-            auto copy=[&](const string& suffix,auto* out){
-                auto [shard,offset,len]=tables.at(base+suffix);
-                shard->read_at(out,offset,len);
-            };
-            copy(".weight",dst.weights.data<uint32_t>()+16*row);
-            copy(".scales",dst.scales.data<uint16_t>()+4*row);
-            copy(".biases",dst.biases.data<uint16_t>()+4*row);
-            row+=tables.at(base+".weight").length/64;
+            parts.push_back({tables.at(base+".weight").first,tables.at(base+".scales").first,
+                             tables.at(base+".biases").first});
+            ends.push_back(end+=n);
         }
         tables.clear();
-        files.clear();
-        MemoryBudget::current().check("PLE");
+        for(int i=0;i<16;i++) if(sizes[i]<=0 || offsets[i]<0 ||
+            uint64_t(offsets[i])+sizes[i]>end) throw runtime_error("Invalid PLE dimensions");
     }
     A linear(const string& p,const A& x,optional<A> experts={},bool verifying=false) const {
         auto y=base_linear(p,x,experts,verifying);
@@ -396,14 +375,42 @@ struct Weights {
         auto take=[&](string k){return mx::take(at(p+k),idx,0);};
         return mx::dequantize(take(".weight"),take(".scales"),take(".biases"),gs,bits);
     }
-    A ple_embedding(const vector<int>& ids,int prev,int older) const {
-        vector<int> tokens{older,prev};
-        tokens.insert(tokens.end(),ids.begin(),ids.end());
-        auto& t=*resident;
-        auto rows=ple_gather(A(tokens.begin(),{int(tokens.size())},mx::int32),
-                             t.mult,t.sizes,t.offsets,t.weights,t.scales,t.biases);
-        auto bf=[](const A& v){ return fp16(mx::view(v,mx::bfloat16)); };
-        auto values=mx::dequantize(rows[0],bf(rows[1]),bf(rows[2]),32,4);
+    Packed read_rows(const vector<int>& ids,int prev,int older) const {
+        Packed packed(int(ids.size())*16,prev,older);
+
+        int r=0;
+        for(uint64_t id:ids){
+            auto hash=id*mult[0] ^ uint64_t(prev)*mult[1];
+            for(int j=0;j<16;j++,r++){
+                if(j==8) hash^=uint64_t(older)*mult[2];
+                size_t index=offsets[j]+hash%sizes[j];
+                auto& slot=hot[(uint64_t(index)*0x9e3779b97f4a7c15ULL)>>47];
+                if(slot.key!=index){
+                    auto part=upper_bound(ends.begin(),ends.end(),index)-ends.begin();
+                    auto row=index-(part?ends[part-1]:0);
+                    auto& table=parts[part];
+                    memcpy(slot.weights,table.weights+64*row,64);
+                    memcpy(slot.scales,table.scales+8*row,8);
+                    memcpy(slot.biases,table.biases+8*row,8);
+                    slot.key=index;
+                }else packed.hits++;
+                memcpy(packed.w.data()+16*r,slot.weights,64);
+                memcpy(packed.s.data()+4*r,slot.scales,8);
+                memcpy(packed.b.data()+4*r,slot.biases,8);
+            }
+            older=id==248044?248044:prev;
+            prev=id;
+        }
+        packed.prev=prev;packed.older=older;
+        return packed;
+    }
+    A unpack(Packed& packed) const {
+        auto& w=packed.w;
+        auto& s=packed.s;
+        auto& b=packed.b;
+        int n=int(w.size()/16);
+        auto bf=[&](auto& v){ return fp16(mx::view(A(v.begin(),{n,4},mx::uint16),mx::bfloat16)); };
+        auto values=mx::dequantize(A(w.begin(),{n,16},mx::uint32),bf(s),bf(b),32,4);
         return mx::reshape(values*at(ple+"ngram_embedding.weight_scale"),{-1,2048});
     }
 };

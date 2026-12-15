@@ -56,7 +56,7 @@ struct Sampling {
     }
 };
 struct Stats {
-    int cached=0,overlaps=0;
+    int cached=0,hot_hits=0,overlaps=0;
 
     int captures=0,replays=0,fused=0;
     int generated=0,drafted=0,accepted=0;
@@ -128,7 +128,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     auto send_token=[&](int id){
         stats.captures=s.captures;stats.replays=s.replays;stats.fused=s.fused;
         stats.radix_rows=s.radix_rows;
-        stats.overlaps=s.overlaps;
+        stats.hot_hits=s.hot_hits;stats.overlaps=s.overlaps;
         if(options.adjusted()) options.counts[id]++;
         stats.generated++;
         if(stats.generated==1) stats.ttft=seconds(start);

@@ -18,25 +18,20 @@ void check(string name,A a,A b){
     cout<<name<<" "<<mismatch<<"/"<<a.size()<<" max="<<mx::max(diff).item<float>()<<endl;
     if(mismatch) errors++;
 }
-static void check_ple(const Weights::PleTables& p){
+static void check_ple(const Weights& w){
     vector<int> ids{248319,813,493,1527,248044,328,9};
     for(int i=0;i<512;i++) ids.push_back(i*479);
-    auto packed=ple_gather(A(ids.begin(),{int(ids.size())},mx::int32),
-                           p.mult,p.sizes,p.offsets,p.weights,p.scales,p.biases);
-    mx::eval(packed);
-    auto mult=p.mult.data<uint64_t>();
-    int prev=ids[1],older=ids[0];
-    size_t r=0;
-    for(size_t t=2;t<ids.size();t++){
-        uint64_t hash=ids[t]*mult[0] ^ prev*mult[1];
-        for(int h=0;h<16;h++,r++){
-            if(h==8) hash^=older*mult[2];
-            size_t row=p.offsets.data<uint64_t>()[h]+hash%p.sizes.data<uint64_t>()[h];
-            if(memcmp(packed[0].data<uint32_t>()+16*r,p.weights.data<uint32_t>()+16*row,64) ||
-               memcmp(packed[1].data<uint16_t>()+4*r,p.scales.data<uint16_t>()+4*row,8) ||
-               memcmp(packed[2].data<uint16_t>()+4*r,p.biases.data<uint16_t>()+4*row,8))
-                throw runtime_error("PLE row mismatch at "+to_string(r));
-        }
+    auto packed=w.read_rows(ids,77,31);
+    auto cached=w.read_rows(ids,77,31);
+    if(!cached.hits || packed.w!=cached.w || packed.s!=cached.s || packed.b!=cached.b)
+        throw runtime_error("PLE cache changed packed rows");
+    int prev=77,older=31;
+    for(size_t t=0;t<ids.size();t++){
+        auto row=w.read_rows({ids[t]},prev,older);
+        if(memcmp(row.w.data(),packed.w.data()+256*t,1024) ||
+           memcmp(row.s.data(),packed.s.data()+64*t,128) ||
+           memcmp(row.b.data(),packed.b.data()+64*t,128))
+            throw runtime_error("PLE row mismatch at token "+to_string(t));
         older=ids[t]==248044?248044:prev;
         prev=ids[t];
     }
@@ -61,11 +56,11 @@ int main(int argc,char** argv){
     MemoryBudget small{1024,1000};
     if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
         throw runtime_error("Incorrect memory headroom");
-    small.check("PLE",23);
+    small.check("Model load",23);
     bool rejected=false;
-    try{ small.check("PLE",24); }
+    try{ small.check("Model load",24); }
     catch(const invalid_argument&){ rejected=true; }
-    if(!rejected) throw runtime_error("Accepted oversized PLE allocation");
+    if(!rejected) throw runtime_error("Accepted oversized allocation");
     for(auto field:{&StudioHost::gpu,&StudioHost::performance,&StudioHost::efficiency}){
         auto other=local;
         ++(other.*field);
@@ -186,10 +181,7 @@ int main(int argc,char** argv){
     }
     if(argc==3){
         Weights w(argv[2]);
-        if(!w.resident || !w.files.empty() || !w.tables.empty() ||
-           w.resident->bytes()!=size_t(w.resident->weights.shape(0))*80)
-            throw runtime_error("PLE residency mismatch");
-        check_ple(*w.resident);
+        check_ple(w);
         vector<int> prompt(64);
         iota(prompt.begin(),prompt.end(),1000);
         Session seed(w);

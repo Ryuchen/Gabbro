@@ -29,7 +29,7 @@ src/gabbro/serve --version
 src/gabbro/serve --lazy
 ~~~
 
-本地控制台位于 http://127.0.0.1:18092/admin ，支持查看资源、管理模型、清空前缀缓存、测试文字或图片。客户端 API 地址为 http://127.0.0.1:18092/v1 。加载默认 Qwen4 后，在无密钥、启用用量历史时可在另一终端执行以下检查。
+本地控制台位于 http://127.0.0.1:18092/admin ，支持查看资源、管理模型、清空前缀和 PLE 热点缓存、测试文字或图片。客户端 API 地址为 http://127.0.0.1:18092/v1 。加载默认 Qwen4 后，在无密钥、启用用量历史时可在另一终端执行以下检查。
 
 ~~~sh
 src/gabbro/check-native
@@ -85,7 +85,7 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 | POST /v1/embeddings | 末位置的归一化隐藏向量，Qwen4 为 2048 维，实测 Qwen3 为 1024 维，未针对向量检索训练 |
 | POST /v1/rerank | 根据 Qwen4 对 yes 和 no 的条件概率排序 |
 | POST /v1/decisions、/v1/systemone | 文字谓词、选择和评分读出，使用单 token 标签 |
-| DELETE /api/cache | 清空当前模型的前缀缓存，保留 PLE 权重，不删除已保存的 Responses |
+| DELETE /api/cache | 清空当前模型的前缀和热点行缓存，不删除已保存的 Responses |
 
 支持 temperature、top_p、top_k、min_p、seed、logit_bias、presence_penalty、frequency_penalty、repetition_penalty、max_tokens、stop。非零温度或分数调整走单步采样。聊天默认关闭思考。chat_template_kwargs.enable_thinking 可开启。工具支持 auto、none、required 和指定函数，强制工具模式需关闭思考。工具调用由客户端执行。声明工具时，服务先收集结果再发送结构化调用。
 
@@ -151,7 +151,7 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 
 ### 性能对照
 
-原生吞吐测试默认以第一块提示词预热，最多生成 4 个 token。使用 warmup_mode=none 可以跳过预热。请求不复用前缀，但模型权重、Metal 内核和 PLE 全表可以驻留。比较冷启动和重复请求时要分开报告。不同分块可能改变舍入。若要检查优化前后逐 token 一致性，应固定输入 ID、分块与 MTP 深度，设置 temperature=0、adaptive_mtp=false、cache_prompt=false、return_token_ids=true。
+原生吞吐测试默认以第一块提示词预热，最多生成 4 个 token。使用 warmup_mode=none 可以跳过预热。请求不复用前缀，但模型权重、Metal 内核和 PLE 热点行可以驻留。比较冷启动和重复请求时要分开报告。不同分块可能改变舍入。若要检查优化前后逐 token 一致性，应固定输入 ID、分块与 MTP 深度，设置 temperature=0、adaptive_mtp=false、cache_prompt=false、return_token_ids=true。
 
 性能页结果和非流式推理 metrics 中的 depth_counts 依次统计实际提议 0、1、2、3 个候选的轮数。drafted 和 accepted 包含原文查找候选。draft_wall_ms 包含首 token 后补算的提示词草稿，verify_wall_ms 从目标前向开始到完成验收及状态回滚。两项均为主机计时，可能包含排队或等待此前提交的 GPU 任务。磁盘字段 disk_read_bytes、disk_write_bytes 为进程计数差值，系统不提供计数时省略。
 
@@ -159,7 +159,7 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 
 在项目根目录运行 `src/gabbro/check-kernels` 检查预填充后的 GDN 输出与全部回滚状态。用 `src/gabbro/check-kernels --cold` 单独检查冷启动路径。用 `src/gabbro/check-kernels --model .dev/checkpoints/Qwen4-35B-A3B-oQ3e-mtp` 加载本地权重，比较 40 层在 2、3、4 行窗口的 MoE 输出。
 
-C++ 直接加载 MLX 和 Metal。Qwen4 的 PLE 表随权重加载到 MLX 缓冲，当前 oQ3e 检查点占用约 11.92 GiB。表的生命周期与模型相同，macOS 仍可换页。GDN 使用 r8/h16，长文本使用 QSA 72 和排序路由 GEMM 31。D30 vec/prevec 将 3-bit 路由专家解包、Gate/Up、SwiGLU、共享专家及 Down 合并为两次 Metal 调度。D8 图回放按请求、层号和窗口宽度隔离，位置相关注意力和 PLE 数据保持动态。根据验证成本和接受率调度 0 至 3 个草稿，候选词表只用于草稿，目标模型保留完整词表验证。
+C++ 直接加载 MLX 和 Metal。Qwen4 的 PLE 表通过只读文件映射按需读取，CPU 异步取行与首层计算重叠。热点缓存最多保存 131072 行（含行索引和对齐共 11 MiB）。冷请求可能触发随机读盘。GDN 使用 r8/h16，长文本使用 QSA 72 和排序路由 GEMM 31。D30 vec/prevec 将 3-bit 路由专家解包、Gate/Up、SwiGLU、共享专家及 Down 合并为两次 Metal 调度。D8 图回放按请求、层号和窗口宽度隔离，位置相关注意力和 PLE 数据保持动态。根据验证成本和接受率调度 0 至 3 个草稿，候选词表只用于草稿，目标模型保留完整词表验证。
 
 metrics 包括模型内首 token 时间、Decode 速度、图捕获与回放次数、融合层数、缓存与预取计数、MLX 分配峰值、进程结束时的内存占用、进程 CPU 时间、macOS 进程归因能耗。计时从语言模型推理起算，不含连接、分词和视觉编码。进程归因能耗不代表整机电量。return_token_ids=true 可查看非流式输出的 token ID。浮点路径与旧累计版仍存在分叉，不保证逐 token 等价。
 
@@ -169,9 +169,9 @@ metrics 包括模型内首 token 时间、Decode 速度、图捕获与回放次�
 
 切换前先解析目标分词器。此步骤失败时保留原模型。随后释放原模型再加载目标权重，避免同时驻留两套大模型。若加载权重时失败，服务保留空闲状态，原模型需要重新加载。
 
-状态中的 `memory_budget_bytes` 取 Metal 建议工作集、MLX 内存限制和已启用的 `--memory-guard-gb` 阈值（GiB）中的最小值。`memory_headroom_bytes` 为预算减去 MLX 活跃分配，最小为零。`ple_resident_bytes` 已计入活跃分配。`prefix_logical_bytes` 是内存前缀快照的逻辑大小，快照可能共享底层张量，不能再与活跃分配相加。
+状态中的 `memory_budget_bytes` 取 Metal 建议工作集、MLX 内存限制和已启用的 `--memory-guard-gb` 阈值（GiB）中的最小值。`memory_headroom_bytes` 为预算减去 MLX 活跃分配，最小为零。`ple_resident_bytes` 是 CPU 热点行缓存的分配容量，不计入 MLX 活跃分配，也不包含系统可回收的映射页。`prefix_logical_bytes` 是内存前缀快照的逻辑大小，快照可能共享底层张量，不能再与活跃分配相加。
 
-加载 Qwen4 时，服务在分配三个 PLE 缓冲之前检查完整表的需求。分片数据直接读入目标缓冲，文件描述符启用 F_NOCACHE。可回收的 MLX 缓存超过余量时清空。使用 `serve --memory-guard off` 可关闭超限拒绝，缓存和上下文探测仍使用预算。服务会在权重批次或分片求值后、模型初始化完成时、预填充分块和生成循环中检查。单次分配可在下个检查点之前超过阈值，此选项无法限制整个进程的 RSS，也不能保证系统不发生交换。加载超限时会释放未完成的模型并清理 MLX 缓存。
+可回收的 MLX 缓存超过余量时清空。使用 `serve --memory-guard off` 可关闭超限拒绝，缓存和上下文探测仍使用预算。服务会在权重批次或分片求值后、模型初始化完成时、预填充分块和生成循环中检查。单次分配可在下个检查点之前超过阈值，此选项无法限制整个进程的 RSS，也不能保证系统不发生交换。加载超限时会释放未完成的模型并清理 MLX 缓存。
 
 ## 构建和边界
 

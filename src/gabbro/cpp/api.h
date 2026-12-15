@@ -563,7 +563,7 @@ struct Service {
         string metrics="\"metrics\":{\"ttft_s\":"+to_string(stats.ttft)+",\"elapsed_s\":"+to_string(stats.total)+
             ","+engine.usage().fields(before_ane)+
             ",\"cached_tokens\":"+to_string(stats.cached)+
-            ",\"ple_hot_rows\":0,\"ple_prefetches\":"+to_string(stats.overlaps)+
+            ",\"ple_hot_rows\":"+to_string(stats.hot_hits)+",\"ple_prefetches\":"+to_string(stats.overlaps)+
             ",\"graph_captures\":"+to_string(stats.captures)+",\"graph_replays\":"+to_string(stats.replays)+
             ",\"qsa_radix_rows\":"+to_string(stats.radix_rows)+
             ",\"lookup_drafted\":"+to_string(stats.lookup_drafted)+",\"lookup_accepted\":"+to_string(stats.lookup_accepted)+

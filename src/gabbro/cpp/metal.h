@@ -3,29 +3,6 @@
 #include "sparse_gqa_attention.h"
 #include "gather_qmm.h"
 
-inline vector<A> ple_gather(const A& tokens,const A& multipliers,const A& sizes,const A& offsets,
-                            const A& weights,const A& scales,const A& biases){
-    static auto kernel=mx::fast::metal_kernel("m1_ple_gather",
-        {"ids","mult","vocab","base","w","s","b"},{"out_w","out_s","out_b"},R"metal(
-        uint r=thread_position_in_grid.x;
-        uint t=r>>4, head=r&15;
-        ulong prev=ids[t+1];
-        ulong older=t && prev==248044 ? prev : ids[t];
-        ulong hash=ulong(ids[t+2])*mult[0] ^ prev*mult[1];
-        if(head>=8) hash^=older*mult[2];
-        ulong row=base[head]+hash%vocab[head];
-        for(uint i=0;i<16;i++) out_w[16*r+i]=w[16*row+i];
-        for(uint i=0;i<4;i++){
-            out_s[4*r+i]=s[4*row+i];
-            out_b[4*r+i]=b[4*row+i];
-        }
-    )metal");
-    int n=(tokens.shape(0)-2)*16;
-    return kernel({tokens,multipliers,sizes,offsets,weights,scales,biases},
-                  {{n,16},{n,4},{n,4}},{mx::uint32,mx::uint16,mx::uint16},
-                  {n,1,1},{min(n,256),1,1},{},nullopt,false,{});
-}
-
 // Sorted route block layout matches the oMLX affine gather kernel.
 inline vector<A> route_blocks(const A& sorted){
     static auto builder=mx::fast::metal_kernel("m1_routes",{"indices"},{"block_meta","block_count"},R"metal(

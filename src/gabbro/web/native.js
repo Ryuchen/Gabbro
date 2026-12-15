@@ -175,7 +175,7 @@
     dialog.oncancel = event => { if (cancel.disabled) event.preventDefault() }
     cancel.onclick = () => dialog.close()
     clear.onclick = async () => {
-        if (!confirm(label('清空前缀缓存？', 'Clear prefix cache?'))) return
+        if (!confirm(label('清空前缀和 PLE 热点缓存？', 'Clear prefix and PLE caches?'))) return
         try {
             await request('/api/cache', undefined, 'DELETE')
             message.textContent = label('缓存已清空', 'Cache cleared')
