@@ -1,4 +1,5 @@
 #include "decode.h"
+#include "host.h"
 #include <random>
 static int errors=0;
 A rnd(mx::Shape shape,float scale=1.f){
@@ -17,6 +18,20 @@ void check(string name,A a,A b){
     if(mismatch) errors++;
 }
 int main(int argc,char** argv){
+    auto local=studio_host();
+    for(auto field:{&StudioHost::gpu,&StudioHost::performance,&StudioHost::efficiency}){
+        auto other=local;
+        ++(other.*field);
+        if(other.supported()) return 1;
+    }
+    local.memory/=2;
+    if(local.supported()) return 1;
+    local=studio_host();
+    local.model.clear();
+    if(local.supported()) return 1;
+    local=studio_host();
+    local.chip.clear();
+    if(local.supported()) return 1;
     for(string prefix:{"language_model.model.","model.language_model.","language_model.","model.",""}){
         if(Weights::tensor_name(prefix+"mtp.fc_embedding.scales")!="mtp.fc_embedding.scales") return 1;
     }

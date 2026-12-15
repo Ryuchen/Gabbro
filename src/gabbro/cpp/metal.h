@@ -1,13 +1,7 @@
 #pragma once
 #include "base.h"
-#ifdef M1_KERNELS
 #include "sparse_gqa_attention.h"
 #include "gather_qmm.h"
-
-inline bool m1max(){
-    static bool supported=get<string>(mx::gpu::device_info().at("device_name"))=="Apple M1 Max";
-    return supported;
-}
 
 // Sorted route block layout matches the oMLX affine gather kernel.
 inline vector<A> route_blocks(const A& sorted){
@@ -69,7 +63,6 @@ inline vector<A> route_blocks(const A& sorted){
                    {256,1,1},{256,1,1},{{"NUM_EXPERTS",256},{"BM",32},{"M",n},{"MAX_BLOCKS",limit}},
                    nullopt,false,{});
 }
-#endif
 
 // One group owns the full histogram. The inverse map restores the original
 // top-8 order, independently of the order of tokens within an expert.

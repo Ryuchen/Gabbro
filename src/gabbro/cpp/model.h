@@ -54,9 +54,7 @@ struct Session {
     }
     A grouped(const string& p,const A& x) const {
         auto scale=mx::reshape(w.prepared.at(p+".weight"),{4,2048});
-#ifdef M1_KERNELS
-        if(m1max() && x.dtype()==mx::float16) return hc::grouped_norm(x,scale);
-#endif
+        if(x.dtype()==mx::float16) return hc::grouped_norm(x,scale);
         auto groups=mx::reshape(fp32(x),{-1,4,2048});
         return fp16(mx::fast::rms_norm(groups,nullopt,1e-6)*scale);
     }
@@ -120,10 +118,8 @@ struct Session {
         auto beta=mx::sigmoid(w.linear(p+"in_proj_b",x));
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
         auto verify_fn=&gdn_verify;
-#ifdef M1_KERNELS
-        if(verifying && m1max() && q.shape(1)>=2 && q.shape(1)<=4 && gdn_steps_compatible())
+        if(verifying && q.shape(1)>=2 && q.shape(1)<=4 && gdn_steps_compatible())
             verify_fn=&gdn_steps;
-#endif
         auto result=verifying?verify_fn(q,k,v,decay,beta,*cache.state,history.emplace_back()):
             mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state);
         cache.state=result[1];
@@ -151,24 +147,20 @@ struct Session {
         keys=vision?vision->rotate(keys,0,4):mx::fast::rope(keys,64,false,1e7f,4.f,0);
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
         score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
-#ifdef M1_KERNELS
-        if(m1max() && offset>=16384 && n>=16){
+        if(offset>=16384 && n>=16){
             radix_rows+=n;
             auto top=qsa_top_blocks(score,offset);
             return mx::contiguous(mx::reshape(top,{1,1,n,512}));
         }
-#endif
         auto ends=mx::reshape(mx::arange(offset+1,len+1),{n,1});
         auto complete=mx::floor_divide(ends,A(4));
         score=mx::where(mx::arange(blocks)<complete,score,A(-INFINITY));
         auto top=mx::slice(mx::argpartition(score,blocks-512,1),{0,blocks-512},{n,blocks});
-#ifdef M1_KERNELS
         // At 16K the two- and three-row windows are faster with the MLX mask.
-        if(m1max() && n<=4 && (offset<16384 || n==1 || n==4))
+        if(n<=4 && (offset<16384 || n==1 || n==4))
             return qsa_decode_mask(top,offset);
-        if(m1max() && offset>=2048 && n>=16)
+        if(offset>=2048 && n>=16)
             return mx::contiguous(mx::reshape(top,{1,1,n,512}));
-#endif
         auto hits=mx::put_along_axis(mx::zeros({n,blocks+1},mx::bool_),top,A(true),1);
         auto positions=mx::arange(len);
         auto selected=mx::take(hits,mx::floor_divide(positions,A(4)),1);
@@ -195,18 +187,13 @@ struct Session {
         auto q=rotate(norm(p+"q_norm",heads(parts[0],16,256)),offset);
         auto k=rotate(norm(p+"k_norm",heads(w.linear(p+"k_proj",x),2,256)),offset);
         auto v=heads(w.linear(p+"v_proj",x),2,256);
-        bool reserve=false;
-#ifdef M1_KERNELS
-        reserve=verifying && offset>=16384 && m1max();
-#endif
+        bool reserve=verifying && offset>=16384;
         k=Cache::extend(cache.keys,k,2,offset,reserve);
         v=Cache::extend(cache.values,v,2,offset,reserve);
         auto mask=selection(p+"indexer.",x,cache,offset,reserve);
         auto y=
-#ifdef M1_KERNELS
             mask && mask->dtype()==mx::uint32 ?
                 omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
-#endif
             mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
         y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
         return w.linear(p+"o_proj",y*mx::sigmoid(mx::reshape(parts[1],y.shape())),nullopt,verifying);
@@ -218,10 +205,7 @@ struct Session {
         scores=mx::take_along_axis(scores,idx,1);
         scores=scores/mx::sum(scores,1,true);
         if(n<=4 && p.starts_with(w.root)){
-            bool share=false;
-#ifdef M1_KERNELS
-            share=verifying && n>=2 && m1max();
-#endif
+            bool share=verifying && n>=2;
             return verify::window(w,p,x,idx,scores,share);
         }
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);

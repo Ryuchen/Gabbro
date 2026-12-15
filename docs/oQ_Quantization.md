@@ -53,7 +53,7 @@ Size in GB is about parameters × bits per weight ÷ 8. A 9B model at oQ4 is abo
 - It refits the scales by least squares.
 - After writing, it checks each layer's output and fixes a few values.
 
-The imatrix is saved in `.oqe_imatrix` and reused by later builds. On an M3 Ultra, Qwen3.5-9B takes about 7 minutes.
+The imatrix is saved in `.oqe_imatrix` and reused by later builds.
 
 **oQh** uses the same bit plan but stores weights as trellis codes:
 
@@ -63,7 +63,7 @@ The imatrix is saved in `.oqe_imatrix` and reused by later builds. On an M3 Ultr
 - Each planned width maps to a code of the same size, from 2 to 6 bits.
 - Tensors planned at 8-bit become 6-bit codes. The saved bytes go to sensitive layers.
 
-The file stays the size of the plan. Building takes longer than oQe, under an hour for Qwen3.5-9B on an M5 Ultra.
+The file stays the size of the plan. Building takes longer than oQe.
 
 ### What gets protected
 
@@ -97,8 +97,6 @@ The code types follow the FITQ specification.
 - **Spare bytes:** when targets reach the top trellis code with bytes to spare, as at oQ6h, those bytes turn whole blocks into 8-bit, affine or the source's own 8-bit format. Attention blocks go first, then the MoE blocks of the most sensitive layers.
 - **FP4 sources:** DeepSeek V4.1 and ERNIE 5.5 Flash take oQh below oQ4 only.
 - **Inkling 2 Mini:** only the routed experts change. From oQ4 up, the experts the release ships in NVFP4 stay as they are.
-- [MoE expert offload](experimental/MoE_Expert_Offload.md#supported-models) supports oQh v2 builds with trellis experts, including Qwen4 builds with affine expert layers and Inkling 2 builds with NVFP4 expert layers.
-- **Not supported:** mlx-lm, mlx-vlm, Splash, A8 prefill, ANE prefill and cluster tensor parallel.
 - **Older builds:** oQh version 1 models still load.
 
 | Model | Level | Size | oQh v1 KL | oQh KL |

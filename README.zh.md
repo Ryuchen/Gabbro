@@ -4,7 +4,7 @@
 
 [项目首页](README.md) · [操作手册](src/gabbro/README.md) · [接口覆盖表](src/gabbro/routes.csv) · [历史 Python 中文文档](https://github.com/Ryuchen/Gabbro/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md)
 
-这个 fork 从 [jundot/omlx 的 5872dbca](https://github.com/jundot/omlx/tree/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f) 保留了通用服务和客户端，在 [local/m1max](src/gabbro/) 下建立了一条可以独立启动的原生推理路径。研究对象是单台 Mac 上的单个生成请求。首 token 延迟、后续生成速度和生成结果是否改变，需要分开验证。
+以下记录描述历史版本。当前构建和支持范围见 [Gabbro 主页](README.md)。研究对象是单台 Mac 上的单个生成请求。首 token 延迟、后续生成速度和生成结果是否改变，需要分开验证。
 
 ## 从研究到可用服务
 
