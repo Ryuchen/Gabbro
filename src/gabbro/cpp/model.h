@@ -99,7 +99,7 @@ struct Session {
 
         auto keys=grouped(p+"norm_key",w.linear(p+"key_proj",emb,nullopt,verifying));
         auto q=grouped(p+"norm_query",h);
-        auto gate=mx::sum(keys*q,-1,true)*halfval(1.f/sqrtf(2048));
+        auto gate=mx::sum(keys*q,-1,true)/halfval(sqrtf(2048));
         gate=mx::sign(gate)*mx::sqrt(mx::maximum(mx::abs(gate),halfval(1e-6)));
         auto val=mx::expand_dims(w.linear(p+"value_proj",emb,nullopt,verifying),1);
         auto gated=mx::reshape(mx::sigmoid(gate)*val,h.shape());
@@ -113,15 +113,15 @@ struct Session {
         auto parts=gdn_inputs(qkv,previous,w.at(p+"conv1d.weight"));
         auto q=parts[0],k=parts[1],v=parts[2];
         cache.conv=parts[3];
-        auto a=w.linear(p+"in_proj_a",x)+w.at(p+"dt_bias");
-        auto decay=mx::exp(w.prepared.at(p+"A_log")*mx::logaddexp(a,halfval(0)));
+        // Keep the FP16 softplus rounding of the compiled reference gate.
+        static auto gate=mx::compile([](const vector<A>& args)->vector<A>{
+            auto softplus=mx::logaddexp(args[1]+args[2],halfval(0));
+            return {mx::exp(-mx::exp(fp32(args[0]))*softplus)};
+        },true);
+        auto decay=gate({w.at(p+"A_log"),w.linear(p+"in_proj_a",x),w.at(p+"dt_bias")})[0];
         auto beta=mx::sigmoid(w.linear(p+"in_proj_b",x));
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
-        auto verify_fn=&gdn_verify;
-        if(verifying && q.shape(1)>=2 && q.shape(1)<=4 && gdn_steps_compatible())
-            verify_fn=&gdn_steps;
-        auto result=verifying?verify_fn(q,k,v,decay,beta,*cache.state,history.emplace_back()):
-            mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state);
+        auto result=gdn_update(q,k,v,decay,beta,*cache.state,verifying?&history.emplace_back():nullptr);
         cache.state=result[1];
         auto& y=result[0];
         auto z=w.linear(p+"in_proj_z",x,nullopt,verifying);
@@ -130,9 +130,20 @@ struct Session {
     A heads(const A& x,int count,int width) const {
         return mx::transpose(mx::reshape(x,{1,-1,count,width}),{0,2,1,3});
     }
-    A rotate(const A& x,int offset) const {
-        if(vision) return vision->rotate(x,offset);
-        return mx::fast::rope(x,64,false,1e7f,1.f,offset);
+    A rotate(const A& x,int offset,int stride=1) const {
+        if(vision) return vision->rotate(x,offset,stride);
+        static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},R"metal(
+            uint i=thread_position_in_grid.x,j=i%WIDTH;
+            if(j>=64){y[i]=x[i];return;}
+            if(j>=32)return;
+            float a=float(offset+STRIDE*((i/WIDTH)%n))*freq[j],c=metal::cos(a),s=metal::sin(a);
+            float l=x[i],r=x[i+32];
+            y[i]=half(l*c-r*s);y[i+32]=half(r*c+l*s);
+        )metal");
+        // Round the positive power before taking its reciprocal, as in MRoPE.
+        static const A freq=mx::reciprocal(mx::power(A(1e7f),mx::arange(32,mx::float32)/A(32.f)));
+        return run({x,freq,A(offset),A(x.shape(2))},{x.shape()},{x.dtype()},
+                   {int(x.size()),1,1},{256,1,1},{{"WIDTH",x.shape(3)},{"STRIDE",stride}},nullopt,false,{})[0];
     }
     optional<A> selection(const string& p,const A& x,Cache& cache,int offset,bool reserve){
         int n=x.shape(0),len=offset+n,blocks=len/4;
@@ -144,7 +155,7 @@ struct Session {
         auto keys=norm(p+"k_layernorm",fp16(pool));
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
         keys=mx::reshape(keys,{1,1,blocks,128});
-        keys=vision?vision->rotate(keys,0,4):mx::fast::rope(keys,64,false,1e7f,4.f,0);
+        keys=rotate(keys,0,4);
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
         score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
         if(offset>=16384 && n>=16){

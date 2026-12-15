@@ -29,9 +29,6 @@ class Templates extends nj.FileSystemLoader {
     getSource(name){
         const tpl=super.getSource(name)
         tpl.src=tpl.src.replace(/\{[%{][\s\S]*?(?:%\}|\}\})/g, pairs)
-        if(name.endsWith('_recommendations.html')){
-            tpl.src=tpl.src.replace("'oQ' + {{ item }}.level + 'e'", "{{ item }}.quant_label || ('oQ' + {{ item }}.level + 'e')")
-        }
         if(name==='dashboard.html'){
             tpl.src=tpl.src.replace(/(<script src=.*js\/dashboard\.js.*<\/script>)/,
                 '$1\n<script src="{{ static(\'js/native.js\') }}"></script>')

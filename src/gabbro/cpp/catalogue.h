@@ -34,9 +34,10 @@ struct Catalogue {
     vector<Item> fetch(string order,bool recommend){
         auto q=params["q"];
         if(q.size()>256) throw invalid_argument("Search query too long");
+        if(q.empty()) q=Weights::repository;
         auto format=params["model_format"];
         if(format.empty()) format=params["mlx_only"]=="false"?"all":"mlx";
-        if(format!="all" && format!="mlx" && format!="gguf") throw invalid_argument("Unknown model format");
+        if(format!="all" && format!="mlx") throw invalid_argument("Unknown model format");
         auto doc=own(json_object_new_object());
         J records;
         if(hf){
@@ -44,7 +45,7 @@ struct Catalogue {
             string url=server_options.hf+"/api/models?limit=100&direction=-1&sort="+sort;
             if(format!="all") url+="&filter="+format;
             if(!q.empty()) url+="&search="+encode_url(q);
-            for(auto field:{"safetensors","downloads","likes","createdAt","lastModified","trendingScore","gguf"})
+            for(auto field:{"safetensors","downloads","likes","createdAt","lastModified","trendingScore"})
                 url+="&expand%5B%5D="+string(field);
             doc=Transfer::meta(url,token);
             records=doc.get();
@@ -80,7 +81,6 @@ struct Catalogue {
                 // Quantized tensors may be counted as logical parameters under U32.
                 // The list API has no reliable packed byte count for these tensors.
                 if(get(sizes,"U32")) m.size=0;
-                if(!m.params) m.params=number(get(row,"gguf"),"total");
             }else{
                 auto owner=text_field(row,"Path",text_field(row,"Owner"));
                 if(format=="mlx" && owner!="mlx-community") continue;
@@ -89,7 +89,7 @@ struct Catalogue {
                 m.created=History::local(number(row,"CreatedTime"),"%FT%T%z");
                 m.updated=History::local(number(row,"LastUpdatedTime"),"%FT%T%z");
             }
-            if(m.repo.empty() || m.name.empty()) continue;
+            if(m.repo.empty() || m.name!=Weights::repository) continue;
             if(m.params<input("min_params",0) || m.params>input("max_params",INT64_MAX) ||
                m.size<input("min_size",0) || m.size>input("max_size",INT64_MAX)) continue;
             result.push_back(m);

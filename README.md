@@ -11,13 +11,11 @@
 | 机器 | Mac Studio `Mac13,1`，Apple M1 Max，8 个性能核和 2 个能效核，24 核 GPU，64 GiB 统一内存 |
 | 执行方式 | 单机，单进程保留一个活跃模型，串行生成。并发参数控制等待队列 |
 | 技术栈 | C++20、Objective-C++、MLX、Metal。Node.js 用于构建 WebUI 和运行测试，推理无需 Python |
-| 主力模型 | `Qwen4-35B-A3B-oQ3e-mtp`，用于验证 MoE、稀疏注意力、MTP 和 ANE |
-| 循环多模态模型 | `Inkling-2-Mini-oQ4e-mtp`，支持文本、图片和可选的 DSpark 草稿验证 |
-| 小模型 | `Qwen3-0.6B-4bit`，用于快速检查服务、接口和缓存 |
+| 唯一模型 | `Qwen4-35B-A3B-oQ3e-mtp`，用于验证 MoE、稀疏注意力、MTP 和 ANE |
 
 构建和启动都会[检查硬件](src/gabbro/cpp/host.h)。相同配置的机器可以通过，程序不读取序列号。检测不到 GPU 核数或任一规格不符时，程序会退出。仓库只维护这套配置。
 
-服务能发现模型目录，实际加载还取决于架构、分词器、量化布局和缓存格式。下文的 Qwen4 专用优化不能直接套用到其他模型。
+只支持 **Qwen4-35B-A3B**。当前 C++ 内核要求 MLX oQ3e-MTP 布局、7 个原始 safetensors 分片、40 层、256 个专家（每次激活 8 个）、128 个 PLE 分区和 6-bit 输出投影。目录还须包含 `config.json`、`tiktoken.model` 和 `tokenizer_config.json`。自动发现按配置和文件检查，重命名其他模型不会使其兼容。
 
 ## 快速开始
 
@@ -42,17 +40,7 @@ make build MLX_SDK=/path/to/mlx-sdk
   --model-dir /Volumes/T1000/models/mlx-community
 ```
 
-`--model-dir` 指向**包含多个模型子目录的父目录**。例如，上面的路径下可以有一个名为 `Qwen4-35B-A3B-oQ3e-mtp` 的文件夹，里面存放配置、分词器和权重分片。
-
-如果已经在 oMLX 的默认目录下载了 Inkling，可直接让 Gabbro 读取已有权重。以下命令使用独立的服务配置，保留原来的模型目录设置。
-
-```sh
-./gabbro serve --host 127.0.0.1 --port 8000 \
-  --base-path "$PWD/.dev/cpp/home/inkling" \
-  --model-dir "$HOME/.omlx/models/mlx-community"
-```
-
-请求的 `model` 填写 `Inkling-2-Mini-oQ4e-mtp`。当前上下文上限为 16,384 token。详见[模型边界和回归测试](src/gabbro/README.md#inkling-2-mini)。
+`--model-dir` 指向**包含 Qwen4 检查点的父目录**。例如，上面的路径下可以有一个名为 `Qwen4-35B-A3B-oQ3e-mtp` 的文件夹，里面存放配置、分词器和权重分片。
 
 打开 [管理页](http://127.0.0.1:8000/admin)，完成首次设置并确认模型列表。可在这里管理模型、查看资源和用量、聊天、运行吞吐与准确率测试。按 Ctrl-C 停止前台服务。
 
@@ -128,13 +116,13 @@ ANE 使用系统私有接口。加载时会对照 GPU 检查投影误差，系�
 
 ## 验证改动
 
-只检查脚本和多语言页面时运行 `make check-fast`，无需 SDK 和模型。准备好[两套测试权重](docs/TESTING.md)后，可一次运行完整回归。
+只检查脚本和多语言页面时运行 `make check-fast`，无需 SDK 和模型。准备好[Qwen4 测试权重](docs/TESTING.md)后，可一次运行完整回归。
 
 ```sh
 make check-all MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
 ```
 
-- **服务回归** `make check` 覆盖 CLI、鉴权、HTTP 与 HTTPS、管理页、内置基准语料和缓存。此项需要小模型位于 `.dev/cpp/models/Qwen3-0.6B-4bit`。
+- **服务回归** `make check MODEL=/path/to/model` 覆盖 CLI、鉴权、HTTP 与 HTTPS、管理页、内置基准语料和缓存。使用同一个 `MODEL` 目录，另测不兼容架构的拒绝和过滤行为。
 - **内核回归** `make check-kernels MODEL=/path/to/model` 检查硬件匹配、GDN 输出和回滚状态。此次使用真实权重检查了 40 层的路由和量化矩阵计算，2、3、4 行窗口的目标 logits 均与参考路径一致。
 - **性能对照** 固定模型、输入 ID、分块、采样和 MTP 策略，分开报告冷启动、预热后和前缀命中结果。先对齐输出 ID，再比较速度、内存、磁盘读写与能耗。更多细节见[本机验证](docs/TESTING.md)。
 

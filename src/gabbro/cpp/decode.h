@@ -1,7 +1,6 @@
 #pragma once
 #include "proposals.h"
 #include "prefix.h"
-#include "inkling_draft.h"
 #include <random>
 #include <numeric>
 
@@ -76,117 +75,6 @@ struct Stats {
 
 template<class Emit>
 Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr,DraftProjection* accelerator=nullptr){
-    if(weights.inkling){
-        int depth=options.temperature || options.adjusted() || options.constrain || options.report?0:options.depth;
-        if(!weights.arrays.contains("draft.mask_embed")) depth=0;
-        InklingSession session(weights);
-        InklingDraft draft(weights);
-        Stats stats;
-        auto start=Clock::now();
-        optional<A> tail;
-        vector<A> taps;
-        int chunk=min(options.chunk,128);
-        for(int i=0;i<int(prompt.size());i+=chunk){
-            if(options.poll) options.poll();
-            int end=min(i+chunk,int(prompt.size()));
-            MemoryBudget::current().check("Prefill");
-            auto h=session.forward({prompt.begin()+i,prompt.begin()+end},vision,depth?&taps:nullptr);
-            tail=rows(h,end-i-1,end-i);
-            if(depth) draft.commit(taps);
-        }
-        auto send=[&](int id){
-            if(!stats.generated) stats.ttft=seconds(start);
-            stats.generated++;
-            if(id==weights.end_id || id==weights.stop_id || !emit(id)){
-                stats.stopped=true;return false;
-            }
-            if(options.adjusted()) options.counts[id]++;
-            return stats.generated<options.limit;
-        };
-        int id=options.sample(session.logits(*tail));
-        while(send(id)){
-            MemoryBudget::current().check("Decode");
-            if(options.poll) options.poll();
-            int n=min(depth,options.limit-stats.generated-1);
-            if(!n){
-                id=options.sample(session.logits(session.forward({id})));
-                continue;
-            }
-            auto t=Clock::now();
-            auto block=draft.propose(id,n);
-            stats.draft_s+=seconds(t);
-            stats.drafted+=n;stats.rounds[n]++;
-            block.insert(block.begin(),id);
-            t=Clock::now();
-            auto trial=session;
-            auto hidden=trial.forward(block,nullptr,&taps);
-            auto predictions=mx::argmax(session.logits(hidden),1);
-            mx::eval(predictions);
-            int accepted=0;
-            while(accepted<n && predictions.data<uint32_t>()[accepted]==uint32_t(block[accepted+1]))
-                accepted++;
-            id=int(predictions.data<uint32_t>()[accepted]);
-            stats.accepted+=accepted;
-            bool done=false;
-            for(int j=1;j<=accepted;j++){
-                if(!send(block[j])){done=true;break;}
-            }
-            if(done) break;
-            if(accepted==n){
-                swap(session.cache,trial.cache);
-                session.offset=trial.offset;
-            }else{
-                block.resize(accepted+1);
-                session.forward(block,nullptr,&taps);
-            }
-            draft.commit(taps);
-            stats.verify_s+=seconds(t);
-        }
-        stats.total=seconds(start);
-        return stats;
-    }
-    if(weights.dense){
-        if(vision) throw invalid_argument("Text-only model");
-        DenseSession dense(weights);
-        Stats stats;
-        auto start=Clock::now();
-        optional<A> tail;
-        if(prefix){
-            if(auto hit=prefix->lookup(prompt,false)){
-                stats.cached=dense.offset=int(hit->tokens.size());
-                dense.layers=hit->layers;
-                tail=hit->hidden;
-            }
-        }
-        for(int i=dense.offset;i<int(prompt.size());i+=options.chunk){
-            if(options.poll) options.poll();
-            int end=min(i+options.chunk,int(prompt.size()));
-            MemoryBudget::current().check("Prefill");
-            tail=dense.forward({prompt.begin()+i,prompt.begin()+end});
-            if(prefix && options.store_prefix && Prefix::checkpoint(end,int(prompt.size()),options.chunk)){
-                Prefix::Snapshot item;
-                item.tokens.assign(prompt.begin(),prompt.begin()+end);
-                item.hidden=tail;
-                item.layers=dense.layers;
-                prefix->store(std::move(item));
-            }
-        }
-        for(int i=0;i<options.limit;i++){
-            MemoryBudget::current().check("Decode");
-            if(options.poll) options.poll();
-            auto logits=weights.linear(weights.head,*tail);
-            int id=options.sample(logits);
-            if(i==0) stats.ttft=seconds(start);
-            stats.generated++;
-            if(id==weights.end_id || id==weights.stop_id || id==151645 || !emit(id)){
-                stats.stopped=true;break;
-            }
-            if(options.adjusted()) options.counts[id]++;
-            if(i+1<options.limit) tail=dense.forward({id});
-        }
-        stats.total=seconds(start);
-        return stats;
-    }
     Session s(weights);
     s.accelerator=accelerator;
     s.prompt_length=int(prompt.size());
@@ -229,10 +117,11 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             }
         }
     }
-    for(int i=s.offset;i<size;i+=options.chunk){
+    // Match the single-row projection used for the final prompt token.
+    for(int i=s.offset;i<size;){
 
         if(options.poll) options.poll();
-        int end=min(i+options.chunk,size),n=end-i;
+        int end=i==size-1?size:min(i+options.chunk,size-1),n=end-i;
         MemoryBudget::current().check("Prefill");
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
         mx::eval(*hidden);
@@ -250,6 +139,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                 s.draft_offset+=n;
             }
         }
+        i=end;
     }
     DepthPolicy policy(depth);
     CompletionPolicy budget(depth,size);

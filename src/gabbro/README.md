@@ -2,7 +2,7 @@
 
 [项目首页](../../README.md) · [累计改动与实测](../../README.zh.md) · [接口覆盖表](routes.csv)
 
-当前服务面向本机 Mac Studio 的 Apple M1 Max、10 核 CPU、24 核 GPU 和 64 GiB 统一内存。已实测 Qwen4-35B-A3B-oQ3e-mtp、Inkling-2-Mini-oQ4e-mtp 和 Qwen3-0.6B-4bit。每次处理一个请求，单进程只保留一个活跃模型。启动、分词、视觉编码、预填充、解码和接口处理都不调用 Python。
+当前服务面向本机 Mac Studio 的 Apple M1 Max、10 核 CPU、24 核 GPU 和 64 GiB 统一内存。仅支持 Qwen4-35B-A3B-oQ3e-mtp。每次处理一个请求，单进程只保留一个活跃模型。启动、分词、视觉编码、预填充、解码和接口处理都不调用 Python。
 
 ## 命令行接口
 
@@ -18,7 +18,7 @@
 - 原生引擎仍然串行执行生成任务，`--max-concurrent-requests` 控制等待队列。内存保护使用各档预留量和自定义上限。SSD 保存整个前缀检查点，缓存目录下的 native-v1 与上游分页缓存分开。
 - 外部工具的首次安装、登录、权限和交互仍由客户端负责。原生 OpenClaw 集成设置工具配置档，保留用户已有的执行审批策略。MCP 支持 stdio 和 HTTP 请求响应，未覆盖旧版独立 SSE 传输。原生 CLI 并不扩展模型架构支持范围。
 
-重新构建可运行 `src/gabbro/build`。除原有 SDK 外，构建需要 OpenSSL 3 和 yaml-cpp 0.8，可以通过 `OPENSSL_ROOT`、`YAML_CPP_ROOT` 指向本地前缀。构建脚本只在项目内放置所需文件。运行 `node src/gabbro/check-cli.cjs` 验证命令、临时服务和客户端替身。测试使用独立 HOME，存在 `.dev/cpp/models/Qwen3-0.6B-4bit` 时还会验证推理、批量嵌入和跨进程缓存。
+重新构建可运行 `src/gabbro/build`。除原有 SDK 外，构建需要 OpenSSL 3 和 yaml-cpp 0.8，可以通过 `OPENSSL_ROOT`、`YAML_CPP_ROOT` 指向本地前缀。构建脚本只在项目内放置所需文件。运行 `make check MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp` 验证命令、临时服务、推理和跨进程缓存。
 
 ## 原生专用入口与检查
 
@@ -58,29 +58,13 @@ gabbro serve 默认入口为 http://127.0.0.1:8000/admin 。控制台和聊天�
 | --chunk N | 预填充分块 32 到 8192，默认 1024。速度优先时至少 2048。分块可能影响浮点舍入和生成序列。 |
 | --depth N | MTP 深度上限 0 到 3，默认 3。设为 0 使用单步解码 |
 | --ane prompt | 默认。MTP 提示词投影使用 ANE。on 还包括逐步草稿解码，off 完全关闭 |
-| --lazy | 首次使用时才加载主模型，适合前端转发进程 |
-| --speech-model FILE | 默认使用包内 .dev/cpp/models/ggml-tiny.bin |
-| --peer MODEL=PORT | 将指定模型的推理请求转发到另一台本机回环服务，需要其注册相同模型 ID |
+| --lazy | 首次使用时才加载主模型 |
 | --mcp NAME=PORT | 注册本机回环地址下的 /mcp HTTP 服务 |
 | --searxng PORT | 使用本机 SearXNG 的 /search JSON 接口 |
 | --fetch-host DOMAIN | 允许 /v1/web/fetch 访问该 HTTPS 主机，不跟随跳转。只配置可信公开域名 |
 | --native-loop | 兼容旧启动命令，始终进入 C++ |
 
-Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区、3-bit 路由专家、4-bit MTP 路由专家和 6-bit 输出投影。稠密路径支持部分 Qwen2 和 Qwen3 的普通或 affine 分组量化 MLX 权重，不支持 RoPE 缩放和滑窗模型。Qwen2 尚无实机验证。Qwen3 实测使用 mlx-community/Qwen3-0.6B-4bit，版本 73e3e38d981303bc594367cd910ea6eb48349da8。稠密模型走 GPU，不使用 Qwen4 的 ANE 草稿投影。切换模型需要重新加载权重。
-
-### Inkling-2-Mini
-
-支持 mlx-community 的 `Inkling-2-Mini-oQ4e-mtp` 四分片检查点。用 `--model-dir` 指定模型父目录，客户端使用子目录名作为模型 ID。分词使用检查点的字节词表与切分表达式。默认直接生成正文，`enable_thinking=true` 时可输出带思考标签的文本。图像使用聊天接口的 `image_url` 和 base64 数据 URL，最多四张，解码长边上限为 1024 像素。
-
-[目标模型](cpp/inkling.h)按顺序访问 24 层，索引 6 到 17 的核心重复三次。48 次访问分别持有注意力键值和短卷积历史。滑动窗口为 1024 个位置。前 20 层专家使用 NVFP4，最后 4 层使用 affine 4-bit。当前服务上下文上限为 16,384 个 token，输入和输出合计计算。此路径不复用跨请求前缀，不使用 Qwen4 的 ANE 投影，不支持工具调用或视频。
-
-[图像编码](cpp/inkling_vision.h)按 40 像素分块。[DSpark](cpp/inkling_draft.h)使用同目录的 `mtp.safetensors`。聊天和补全请求默认关闭草稿，普通贪心请求可显式设置 `mtp_depth` 为 1 到 3。模型用第 5、23、41 次访问（从 0 开始）的输入和最终输出构造草稿上下文。目标模型验证草稿，部分命中时重新计算确认前缀。低接受率下会增加耗时。
-
-编译后可单独验证本机模型。测试服务使用临时配置和回环端口。
-
-```sh
-node src/gabbro/check-cli.cjs "$HOME/.omlx/models/mlx-community/Inkling-2-Mini-oQ4e-mtp"
-```
+Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区、3-bit 路由专家、4-bit MTP 路由专家和 6-bit 输出投影。模型发现、注册和加载均检查架构和量化布局。
 
 ## 接口范围
 
@@ -96,28 +80,26 @@ node src/gabbro/check-cli.cjs "$HOME/.omlx/models/mlx-community/Inkling-2-Mini-o
 | POST /v1/responses | 单轮生成、流式事件和 previous_response_id 续接 |
 | GET、DELETE /v1/responses/{id} | 查询和删除当前进程中保存的响应 |
 | POST /tokenize、/v1/tokenize、/detokenize、/v1/detokenize | 文本与聊天分词、ID 解码 |
-| POST /v1/embeddings | 末位置的归一化隐藏向量，Qwen4 为 2048 维，Inkling 为 2304 维，实测 Qwen3 为 1024 维，未针对向量检索训练 |
+| POST /v1/embeddings | 末位置的归一化隐藏向量，Qwen4 为 2048 维，未针对向量检索训练 |
 | POST /v1/rerank | 根据 Qwen4 对 yes 和 no 的条件概率排序 |
 | POST /v1/decisions、/v1/systemone | 文字谓词、选择和评分读出，使用单 token 标签 |
 | DELETE /api/cache | 清空当前模型的前缀和热点行缓存，不删除已保存的 Responses |
 
 支持 temperature、top_p、top_k、min_p、seed、logit_bias、presence_penalty、frequency_penalty、repetition_penalty、max_tokens、stop。非零温度或分数调整走单步采样。聊天默认关闭思考。chat_template_kwargs.enable_thinking 可开启。工具支持 auto、none、required 和指定函数，强制工具模式需关闭思考。工具调用由客户端执行。声明工具时，服务先收集结果再发送结构化调用。
 
-图片通过 chat 的 image_url 或 Responses 的 input_image 传入 base64 data URL，Messages 支持 base64 image。每条请求最多 4 张，HTTP 请求体上限 12 MiB。图像使用 ImageIO 解码为 sRGB，并经过 27 层视觉编码、空间合并及多维旋转位置编码。不读取任意本机文件，也不自动下载远程 URL。聊天还接受 video_url 的 MP4 或 MOV data URL。最多十分钟，每段均匀采样至多八对帧，按两帧卷积及时间戳编码，每个请求合计最多八个视觉片段。视频不提取音轨。聊天 input_audio 接受 base64 音频，使用 Whisper 转成文本后交给语言模型。
+图片通过 chat 的 image_url 或 Responses 的 input_image 传入 base64 data URL，Messages 支持 base64 image。每条请求最多 4 张，HTTP 请求体上限 12 MiB。图像使用 ImageIO 解码为 sRGB，并经过 27 层视觉编码、空间合并及多维旋转位置编码。不读取任意本机文件，也不自动下载远程 URL。聊天还接受 video_url 的 MP4 或 MOV data URL。最多十分钟，每段均匀采样至多八对帧，按两帧卷积及时间戳编码，每个请求合计最多八个视觉片段。视频不提取音轨。
 
 Qwen4 贪心生成沿用默认 MTP 调度。在单次请求中设置 `"mtp_strategy":"cost"`、`"adaptive_mtp":true` 和大于零的 `mtp_depth`，可启用按剩余生成时间选择验证深度的实验路径。启用 ANE 且硬件支持固件事件时，这条路径还会将至少 32 行的 MTP 共享专家 Gate/Up 投影交给 ANE。该模式与默认模式共享模型权重，额外的 ANE 程序在首次使用时加载。
 
-Qwen4 文本请求的输入与输出合计最多 65,536 token，稠密模型最多 16,384。实际限制取决于检查点和保存的上下文设置。单次输出最多 8192。cache_prompt=false 绕过前缀缓存。前缀按 token 压缩树找到同一生成模式下最长的已保存快照，包含 GDN、PLE、KV 和草稿状态。直接用 --model 启动时最多保留八个快照，逻辑总量取 2 GiB 和内存预算的 1/16 中较小者。serve 使用配置的上限。写入时还受当前预算余量约束。图片不参与前缀复用。Responses 默认存于进程内，最多 32 条且合计不超过 32 MiB，store=false 关闭当次保存。退出进程后清除。
+Qwen4 文本请求的输入与输出合计最多 65,536 token。实际限制取决于检查点和保存的上下文设置。单次输出最多 8192。cache_prompt=false 绕过前缀缓存。前缀按 token 压缩树找到同一生成模式下最长的已保存快照，包含 GDN、PLE、KV 和草稿状态。直接用 --model 启动时最多保留八个快照，逻辑总量取 2 GiB 和内存预算的 1/16 中较小者。serve 使用配置的上限。写入时还受当前预算余量约束。图片不参与前缀复用。Responses 默认存于进程内，最多 32 条且合计不超过 32 MiB，store=false 关闭当次保存。退出进程后清除。
 
 ## 原生接口扩展
 
 - 非流式 Chat 可请求 logprobs=true、top_logprobs=0 至 20。概率取目标模型经惩罚和偏置调整后的 logits，位于温度和截断采样之前。工具和 stop 不支持同时启用此项。
 - response_format 支持 text、json_object 和 json_schema 的常见对象子集。字段须全部列入 required，支持嵌套对象、数组、字符串、数字、布尔、null、枚举与常量。使用 PCRE2 约束贪心单步解码。不要同时启用工具、思考、非零温度或 stop。达到长度上限时可能只有部分 JSON。
-- GET /v1/audio/voices 列出本机声音。POST /v1/audio/speech 使用 macOS 已安装语音，默认中文，输出 WAV 或原采样率 PCM。没有调用扬声器。POST /v1/audio/transcriptions 接收 multipart 的 file、language、prompt、response_format 和 stream，支持 text、json、verbose_json 和分段 SSE。最长十分钟。POST /v1/audio/process 使用 model=native-filter 对上传音频做高通和峰值调整，输出 16 kHz 单声道 WAV。
-- WebSocket /v1/audio/transcriptions/realtime 接收 start、16 kHz 单声道 PCM16 二进制帧和 stop。每八秒或结束时提交一段。/v1/realtime 接收 24 kHz 单声道 PCM16，支持 session.update、input_audio_buffer.append、clear、commit 和 response.create。语音回答由 Whisper、Qwen4 和系统语音合成串联完成，先输出文字，再输出语音。此连接占用单请求进程，支持 response.cancel 在 token 或音频分片边界取消当前回复。系统同步合成时须等待返回。暂不支持自动断句、声控抢话和实时工具调用。
+- GET /v1/audio/voices 列出本机声音。POST /v1/audio/speech 使用 macOS 已安装语音，默认中文，输出 WAV 或原采样率 PCM。没有调用扬声器。POST /v1/audio/process 提供本地音频滤波。
 - GET /v1/mcp/servers、/v1/mcp/tools 和 POST /v1/mcp/execute 支持本机 MCP HTTP 的初始化、工具列表和调用，名称使用 server__tool。/v1/web/search 支持 DuckDuckGo、带密钥的 Brave 以及本机 SearXNG。未配置搜索服务时，显式搜索请求默认使用 DuckDuckGo。/v1/web/fetch 只处理明确允许的 HTTPS 主机，返回简单去标签文本。服务不执行模型生成的命令。向已配置的提供方发送请求可能使数据离开本机。
 - GET /admin/api/usage 按小时、日期和模型聚合。POST /admin/api/stats/clear 清除当前进程的近期记录和生成计数，保留 SQLite 历史。
-- 仅有手动配置的本机模型路由。转发支持流式响应，工作进程须自行配置模型。不能将启用密钥的工作进程作为无密钥的转发目标，客户端密钥不转发。暂不跨进程查询历史响应。
 
 ## 本机管理及测试
 
@@ -125,20 +107,19 @@ Qwen4 文本请求的输入与输出合计最多 65,536 token，稠密模型最�
 
 - 配置与集成。可修改 model_dirs、idle_timeout_seconds、prefill_priority、模型采样参数及部分客户端映射。目录变更会重新扫描，只有托管目录中已卸载、未固定的非默认模型可从面板删除。配方导入和联网获取的最佳设置只应用原生引擎支持的字段。服务重启复用当前程序和启动参数，登录会话失效。
 - 桌面集成。项目版默认无权写入桌面客户端目录。显式提供 --desktop-home DIR 后，可从管理页配置或恢复 Claude Desktop。写入操作由管理员触发。会备份已有设置，需手动重启客户端。API 密钥和提供方令牌可能保存在本机配置文件中。
-- 模型目录。支持 Hugging Face 和 ModelScope 的搜索及列表。M1 Max 推荐页按六个 MLX 社区 Qwen3 4-bit 版本的真实权重分片大小、KV 需求、Metal 内存上限和磁盘空间筛选。估算速度采用 400 GB/s 标称带宽和 75% 利用率，仅供排序。通用搜索不推测 U32 量化张量的文件大小。
+- 模型目录。远端下载和推荐仅提供 Qwen4-35B-A3B-oQ3e-mtp。提交到本地目录前检查文件和模型结构。
 - 上传。HF 仓库创建、LFS basic 上传、提交、任务查询与取消通过本机模拟服务测试。没有真实发布测试，不支持分片 multipart 传输。取消无法撤销服务端已经接收的数据。请核对目标仓库及可见性。
 - 评测。单请求准确率队列使用仓库内 13 个非代码数据集，支持进度、取消和逐题结果。HumanEval、MBPP、LiveCodeBench 需要独立的代码执行沙箱，当前未启用。上下文验证会实际预填充并生成一个 token，成功后写入模型设置，受模型上限和可用内存约束。
 - ANE。加载 Qwen4 并启用 MTP 后，从 #native 比较关闭、仅预填充和全程使用 ANE 投影。默认输入 1,024 token，最多生成 32 token。每种模式预热一次，正反序各测一次。按总耗时从输出与 GPU 一致的选项中推荐，需手动保存。峰值为 MLX 分配器统计，能量为进程归因值，整机功耗需另测。
-- 回归检查。用 Node.js 运行 `node src/gabbro/check-admin.cjs /path/to/Qwen3-0.6B-4bit`，测试在 .dev/cpp/tmp 下创建临时服务、独立密钥和桌面目录，结束时清理。每个数据集只抽一题检查执行链路，结果不用于衡量模型质量。
+- 回归检查。用 Node.js 运行 `node src/gabbro/check-admin.cjs /path/to/Qwen4-35B-A3B-oQ3e-mtp`，测试在 .dev/cpp/tmp 下创建临时服务、独立密钥和桌面目录，结束时清理。每个数据集只抽一题检查执行链路，结果不用于衡量模型质量。
 - 菜单栏登录。/admin/auto-login 只接受主密钥，成功后跳转到控制台或聊天页，临时会话有效期一天。兼容入口会从查询参数读取密钥，可能在浏览器历史中留下记录。日常登录建议使用表单。
 - 安全与状态。可用 --key-file，也可通过 POST /admin/api/setup-api-key 提交相同的 api_key 和 api_key_confirm。登录、退出使用 /admin/api/login 和 /admin/api/logout。子密钥通过 /admin/api/sub-keys 添加或撤销。会话限本进程。设置文件 .dev/cpp/state/端口/settings.json 的权限为 0600，包含从后台创建的明文主密钥和子密钥，不要共享。外部密钥文件内容不写入该文件。
 - 配置。/admin/api/global-settings 支持 chunk、mtp_depth、adaptive_mtp、usage_history。按端口持久化，保存的参数在启动时覆盖命令行默认值。模型设置用 PUT /admin/api/models/{id}/settings，支持温度、采样、长度、model_alias、is_default 和 lora_adapter 等字段。/profiles 和 /profile-templates 支持各自的增删改与应用。公开配置用 model:api_name 请求。请求参数优先。
-- 适配器。将 adapter_config.json 与 adapters.safetensors 或 adapter_model.safetensors 放入 .dev/cpp/adapters/名称/，刷新模型列表后选择。仅支持普通 MLX 或 PEFT LoRA 的受支持二维线性层，不支持专家矩阵与变体。Qwen3 使用两套合成低秩权重验证输出变化、错误回滚及卸载恢复，未验证真实微调质量。
+- 适配器。将 adapter_config.json 与 adapters.safetensors 或 adapter_model.safetensors 放入 .dev/cpp/adapters/名称/，刷新模型列表后选择。仅支持普通 MLX 或 PEFT LoRA 的受支持二维线性层，不支持专家矩阵与变体。
 - 聊天速度。流式请求指定 stream_options.include_usage 后，最后的用量块和非流式结果均包含官方页面读取的速度字段。usage.prompt_tokens_per_second 按未命中的输入 token 数除以首 token 用时估计。usage.generation_tokens_per_second 沿用上游统计方式，按全部输出 token 数除以首 token 后的生成时间。原生 metrics.decode_tps 和调优页按首 token 后新增的 token 数计算，短回答时两种数值会有明显差异。
 - 用量。GET /admin/api/usage?range=7d&include_details=true 支持 model 筛选和 today、yesterday、month、7d、30d、90d。usage.sqlite3 保存 400 天内的常规生成聚合值，不写入原始提示词。/admin/api/logs 可查看最近 128 条进程内生成指标。关闭 usage_history 后暂停记录、清空近期记录、隐藏历史，重新开启可以查询既有历史。语音、基准测试、工具和向量端点不计入。能耗为进程归因数据。
 - 任务。GET /admin/api/activity 查看运行请求，POST /admin/api/models/{id}/requests/{request_id}/abort 请求中止。流式中止后发送错误和结束标记。控制请求在计算分块和 token 边界处理，不能立即抢占已提交的 Metal 工作。
 - 基准。POST /admin/api/bench/start 接收 model_id、prompt_lengths、generation_length 和 context_profile，默认使用上游 code_python 语料。可查询 /admin/api/bench/active、/{bench_id}/results、/{bench_id}/stream。最多 16 个等待任务，DELETE /admin/api/bench/queue/{queue_id} 移除排队项。POST /admin/api/bench/{bench_id}/cancel 取消当前基准并清空等待队列。仅支持单请求本机引擎。每轮结果含首 token、预填充、生成、内存、CPU 和能耗。
-- 转换。/admin/api/oq 下的 models、estimate、start、tasks、cancel 和 task 支持部分稠密 Qwen2/3 分组 affine 转换。可用 2、3、4、5、6、8 位，部分敏感层提高位宽。这套策略与官方 OQ、OQe 有差异。已经量化的权重默认拒绝再次转换。显式 allow_requantize 会有损失，实测 Qwen3 从 4 位转为 3 位后能加载，但在首都问题上复述了问题。测试产物已移出模型目录。
 
 ## ANE 范围与检查
 
@@ -157,7 +138,7 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 ## 原生执行路径
 
 - 贪心 MTP 请求在输出末尾找到 16 到 64 个与输入相同的 token 后，可从原文提议后续 token。候选数仍受 MTP 深度限制。目标模型逐位验收，响应 metrics 中的 lookup_drafted 和 lookup_accepted 分别记录提议数和接受数。
-- M1 Max 上，MTP 验证窗口包含 2 至 4 个 token 时，GDN 在一次 Metal 调度中依次递推，保留每一步的 FP32 状态供部分接受时回滚。首次验证时使用独立输入与 MLX 逐步路径比较，输出或状态不一致则沿用逐步路径。共享专家的 8-bit Gate 和 Up 投影在窗口内复用权重，逐个 token 保留原归约顺序。计算图按验证宽度复用。MoE 预填充按 256 个专家计数分组，逆序映射与 top-8 归约融合。HC 仅在 1 至 4 行的小窗口内合并兼容的 5-bit 或 6-bit 投影。更大的输入保留 256 行和 4 行两次独立投影，以保持与 0.8.7 相同的量化矩阵乘法舍入结果。
+- M1 Max 上，MTP 验证窗口包含 2 至 4 个 token 时，GDN 在一次 Metal 调度中依次递推，保留每一步的 FP32 状态供部分接受时回滚。预填充、单步生成和验证采用相同的 FP32 归约顺序，每个 SIMD 通道负责连续四个键分量。共享专家的 8-bit Gate 和 Up 投影在窗口内复用权重，逐个 token 保留原归约顺序。计算图按验证宽度复用。MoE 预填充按 256 个专家计数分组，逆序映射与 top-8 归约融合。HC 仅在 1 至 4 行的小窗口内合并兼容的 5-bit 或 6-bit 投影。更大的输入保留 256 行和 4 行两次独立投影，以保持与 0.8.7 相同的量化矩阵乘法舍入结果。
 - 同一窗口内多次命中相同路由专家时，Gate 和 Up 投影将两次命中配对，解包一次 3-bit 权重并分别累加。未配对的命中沿用单行计算，Down 和 top-8 合并顺序不变。
 - 在 M1 Max 已处理至少 16,384 个 token 后，目标模型验证按 128 行扩展 K、V 和 QSA 索引存储。注意力只读取当前有效长度，拒绝的草稿行由下一次写入覆盖，前缀快照保持独立。
 - M1 Max 从 16,384 的起始位置启用长块 QSA 基数选择，qsa_radix_rows 按层累计处理的查询行数。短块沿用常规选择。
@@ -194,5 +175,3 @@ src/gabbro/build
 ~~~
 
 首次构建用 `make build MLX_SDK=/path/to/sdk`。需要 Xcode 的 C++ 和 Metal 编译器、Node.js、npm、原生 MLX SDK（本机使用 0.32.5）、CMake、PCRE2、OpenSSL 3 与 yaml-cpp 0.8。构建脚本复用已有依赖，使用项目内的 .dev/cpp 存放头文件、库和编译缓存。QSA、MoE 与 ANE 内核从仓库源码构建。
-
-语音识别为可选功能。使用 `src/gabbro/build-speech /path/to/whisper.cpp` 构建静态库后重新构建服务，并将 ggml-tiny.bin 放到 .dev/cpp/models 下。

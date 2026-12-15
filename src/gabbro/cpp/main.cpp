@@ -7,7 +7,7 @@ int main(int argc,char** argv){
     try{
         studio_host();
         umask(0077);
-        string model,speech,desktop_home;
+        string model,desktop_home;
         bool lazy=false;
         AneMode mode=AneMode::prompt;
         Integrations links;
@@ -26,8 +26,6 @@ int main(int argc,char** argv){
                 catch(const exception& e){cout<<e.what()<<"\n";return 1;}
             }
             lazy=true;
-            auto resources=cli::self().parent_path();
-            speech=(resources/"models"/"ggml-tiny.bin").string();
             try{listeners.configure(a,links,port,extra);}
             catch(const exception& e){cout<<"Configuration error: "<<e.what()<<"\n";return 1;}
         }else for(int i=1;i<argc;i++){
@@ -36,12 +34,11 @@ int main(int argc,char** argv){
             if(key=="--lazy"){lazy=true;continue;}
             if(key=="--native-loop") continue;
             if(key=="--help"){
-                cout<<"serve [--version] [--model DIR] [--register ID=DIR] [--ane on|prompt|off] [--lazy] [--speech-model FILE] [--desktop-home DIR] [--key-file FILE] [--mcp NAME=PORT] [--searxng PORT] [--fetch-host DOMAIN] [--port 18092] [--depth 0..3] [--chunk 32..8192]\n";
+                cout<<"serve [--version] [--model DIR] [--register ID=DIR] [--ane on|prompt|off] [--lazy] [--desktop-home DIR] [--key-file FILE] [--mcp NAME=PORT] [--searxng PORT] [--fetch-host DOMAIN] [--port 18092] [--depth 0..3] [--chunk 32..8192]\n";
                 return 0;
             }
             if(++i==argc) throw invalid_argument("Missing value for "+key);
             if(key=="--desktop-home"){desktop_home=fs::canonical(argv[i]).string();continue;}
-            if(key=="--speech-model"){speech=argv[i];continue;}
             if(key=="--model"){model=argv[i];continue;}
             string value=argv[i];
             if(key=="--ane"){
@@ -94,7 +91,6 @@ int main(int argc,char** argv){
         Service service(model,options,extra,mode,lazy,links,cli::self().parent_path(),port);
         service.maintenance.args=argv;
         service.desktop.home=desktop_home;
-        service.speech.path=speech;
         ListenerGroup readers(service.activity.inbox);
         for(auto [fd,ctx]:listeners.sockets) readers.start(fd,ctx);
         if(!legacy)cout<<"Server ready on port "<<port<<endl;

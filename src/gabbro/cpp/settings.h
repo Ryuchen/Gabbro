@@ -308,7 +308,7 @@ struct NativeState {
                 commit(std::move(next));
             }catch(...){engine.weights.adapters=std::move(old);throw;}
             engine.prefix=Prefix{};
-            engine.prefix.configure(r.paths.at(id),adapter,engine.weights.qwen4()?40:engine.weights.blocks,int(r.mode));
+            engine.prefix.configure(r.paths.at(id),adapter,40,int(r.mode));
         }else commit(std::move(next));
         r.aliases=std::move(names);r.adapters[id]=adapter;
         c.respond(body);

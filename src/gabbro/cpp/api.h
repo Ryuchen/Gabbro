@@ -12,15 +12,6 @@ struct Text {
     vector<string> stops;
     string pending,output;
     function<void(const string&)> emit;
-    bool ink_thinking=false;
-    bool append(const Tokenizer& tokenizer,int token){
-        if(tokenizer.inkling && token>=tokenizer.first_special){
-            if(token==200008) pending+="<think>";
-            if(token==200010 && ink_thinking) pending+="</think>";
-            if(token==200008 || token==200010) ink_thinking=token==200008;
-        }else pending+=tokenizer.tokens.at(token);
-        return flush();
-    }
     bool flush(bool final=false){
         size_t end=pending.size();
         bool hit=false;
@@ -77,15 +68,15 @@ struct Resources {
 
 #include "features.h"
 #include "integrations.h"
-#include "realtime.h"
+#include "audio_filter.h"
 #include "structured.h"
-#include "convert.h"
+#include "activity.h"
 #include "usage.h"
 #include "device.h"
 #include "console.h"
 #include "maintenance.h"
 #include "global_settings.h"
-#include "recommend.h"
+#include "catalogue.h"
 #include "recipes.h"
 #include "search.h"
 #include "upload.h"
@@ -98,7 +89,6 @@ struct Service {
     Maintenance maintenance;
     Uploads uploads;
     Desktop desktop;
-    Converter converter;
     NativeState state;
     Console console;
     History history;
@@ -106,7 +96,6 @@ struct Service {
     ContextBench context_bench;
     AneTuning tuning;
     Accuracy accuracy;
-    Speech speech;
     Integrations& links;
     deque<string> recent;
     StoredResponses store;
@@ -129,7 +118,7 @@ struct Service {
             if(tuning.route(c,activity,models,defaults)) return true;
             if(accuracy.route(c,activity,models,defaults)) return true;
             if(context_bench.route(c,activity,models,defaults)) return true;
-            return converter.control(c);
+            return false;
         };
         depot.root=server_options.dirs.empty()?directory/"models":fs::path(server_options.dirs.front());
         state.discover(models,depot);
@@ -149,24 +138,6 @@ struct Service {
             client.respond("{\"status\":\"healthy\",\"version\":"+json_quote(native_version)+",\"default_model\":"+json_quote(state.primary(models))+"}");return;
         }
         if(!server_options.headless&&console.route(client,state)) return;
-#ifdef NATIVE_SPEECH
-        bool transcription=client.path=="/v1/audio/transcriptions/realtime";
-        if(client.method=="GET" && (transcription || client.path=="/v1/realtime" || client.path.starts_with("/v1/realtime?model="))){
-            if(!transcription && !state.is_admin(client) && !get(get(state.data.get(),"subkeys"),client.credential)){
-                client.error("Authentication required","401 Unauthorized");return;
-            }
-            if(!filesystem::is_regular_file(speech.path)){client.error("No speech model","503 Service Unavailable");return;}
-            WebSocket socket(client);
-            try{
-                if(transcription) transcribe_socket(socket,speech,state.is_admin(client)?string{}:links.key);
-                else voice_socket(socket,speech,models,defaults);
-            }catch(const exception& e){
-                socket.send("{\"type\":\"error\",\"detail\":"+json_quote(e.what())+"}");
-                socket.send(string("\x03\xf3",2),8);
-            }
-            return;
-        }
-#endif
         if(state.auth(client)){links.key=state.key();return;}
         if(desktop.route(client,state)) return;
         if(client.path.starts_with("/admin/api/hf/") || client.path.starts_with("/admin/api/upload/")){
@@ -194,12 +165,6 @@ struct Service {
             state.discover(models,depot);
         }
         if(Recipes::route(client,state,models,maintenance,activity.incoming)) return;
-        if(client.method=="GET" && client.path=="/admin/api/hf/recommendations"){
-            maintenance.submit(activity.incoming,[dir=depot.root,limit=MemoryBudget::current().limit]{
-                return Recommendations::list(dir,limit);
-            });
-            return;
-        }
         if(Catalogue::remove(client,models,depot,state)) return;
         if(client.method=="GET" && (client.path.starts_with("/admin/api/hf/") || client.path.starts_with("/admin/api/ms/")) &&
            (client.path.ends_with("/search") || client.path.ends_with("/recommended"))){
@@ -207,7 +172,6 @@ struct Service {
                 recommended=client.path.ends_with("/recommended")]() mutable {return query.list(recommended);});
             return;
         }
-        if(converter.route(client,models,depot,activity)) return;
         if(client.path=="/admin/api/bench/start" && client.method=="POST"){
             activity.benchmark(client,models,inference_defaults());return;
         }
@@ -243,7 +207,7 @@ struct Service {
             auto tokens=engine.tokenizer.chat(get(doc.get(),"messages"),flag(doc.get(),"enable_thinking"),
                                               nullptr,get(doc.get(),"tools"));
             auto& cache=engine.prefix;
-            bool mtp=engine.weights.qwen4() && integer(doc.get(),"mtp_depth",defaults.depth,0,3)>0;
+            bool mtp=integer(doc.get(),"mtp_depth",defaults.depth,0,3)>0;
             size_t hot=cache.probe(tokens,mtp),disk=cache.disk_probe(tokens,mtp);
             client.respond(head+",\"model_loaded\":true,\"total_tokens\":"+to_string(tokens.size())+
                 ",\"block_size\":1,\"total_blocks\":"+to_string(tokens.size())+
@@ -299,8 +263,8 @@ struct Service {
             client.respond(settings.describe(depot.root));
             return;
         }
-        if(client.method=="POST" && (client.path=="/v1/audio/transcriptions" || client.path=="/v1/audio/process")){
-            speech.route(client);return;
+        if(client.method=="POST" && client.path=="/v1/audio/process"){
+            filter_audio(client);return;
         }
         if(client.method=="GET" && client.path=="/v1/audio/voices"){
             string voices;
@@ -388,7 +352,7 @@ struct Service {
         auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):"default";
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
         opts.cost_aware=strategy=="cost";
-        opts.depth=integer(req,"mtp_depth",weights.inkling?0:defaults.depth,0,3);
+        opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
         opts.temperature=real_option(req,"temperature",0,0,2);
@@ -431,25 +395,6 @@ struct Service {
         Vision media(weights);
         vector<int> ids;
         if(chat || (tokenize && get(req,"messages"))){
-#ifdef NATIVE_SPEECH
-            auto messages=get(req,"messages");
-            for(size_t i=0;i<length(messages);i++){
-                auto parts=get(element(messages,i),"content");
-                if(!json_object_is_type(parts,json_type_array)) continue;
-                for(size_t k=0;k<length(parts);k++){
-                    auto part=element(parts,k);
-                    if(str(get(part,"type"))!="input_audio") continue;
-                    if(!filesystem::is_regular_file(speech.path)) throw invalid_argument("No speech model");
-                    auto audio=get(part,"input_audio");
-                    auto bytes=Tokenizer::unbase64(str(get(audio,"data")));
-                    auto lang=get(audio,"language");
-                    auto text=speech.recognize(read_audio(bytes),lang?str(lang):"auto","");
-                    set_json(part,"type","\"text\"");
-                    set_json(part,"text",json_quote(text));
-                    json_object_object_del(part,"input_audio");
-                }
-            }
-#endif
             auto kwargs=get(req,"chat_template_kwargs");
             bool thinking=flag(kwargs,"enable_thinking",flag(req,"enable_thinking"));
             ids=tokenizer.chat(get(req,"messages"),thinking,&media,tools,flag(req,"add_generation_prompt",true));
@@ -543,7 +488,9 @@ struct Service {
         auto stats=generate(weights,ids,opts,[&](int token){
             activity.current->generated++;
             if(return_ids) token_list+=(token_list.empty()?"":",")+to_string(token);
-            return text.append(tokenizer,token);
+            text.pending+=tokenizer.tokens.at(token);
+
+            return text.flush();
         },media.spans.empty()?nullptr:&media,client.cache_read&&server_options.cache&&flag(req,"cache_prompt",true)?&engine.prefix:nullptr,engine.projection.get());
         models.requests++;
         models.generated+=stats.generated;

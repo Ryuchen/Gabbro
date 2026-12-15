@@ -5,7 +5,7 @@ const {spawn,spawnSync,execFile}=require("node:child_process")
 const {promisify}=require("node:util"),run=promisify(execFile)
 const net=require("node:net"),http=require("node:http")
 const root=path.resolve(".dev/cpp"),bin=root+"/gabbro",tmp=fs.mkdtempSync(root+"/cli-check-")
-const home=tmp+"/home",base=tmp+"/config",mock=tmp+"/bin",models=root+"/models"
+const home=tmp+"/home",base=tmp+"/config",mock=tmp+"/bin",models=tmp+"/models"
 const env={HOME:home,CFFIXED_USER_HOME:home,OMLX_BASE_PATH:base,TMPDIR:tmp,PATH:mock+":/usr/bin:/bin",NO_PROXY:"*",LC_ALL:"C"}
 const mkdir=p=>fs.mkdirSync(p,{recursive:true})
 const write=(file,s)=>{mkdir(path.dirname(file));fs.writeFileSync(file,s,{mode:0o700})}
@@ -50,44 +50,6 @@ async function stop(){
     active.kill("SIGTERM");await done
   }
   active=null
-}
-async function checkInkling(dir){
-  const model=path.basename(dir),port=await freePort(),url="http://127.0.0.1:"+port
-  const headers={Authorization:"Bearer fake-token","Content-Type":"application/json"}
-  await serve(["--model-dir",path.dirname(dir),"--headless","--api-key","fake-token"],port)
-  const models=await (await fetch(url+"/v1/models",{headers})).json()
-  assert.ok(models.data.some(item=>item.id===model))
-  const request=async(data,endpoint="/v1/chat/completions")=>{
-    const body=JSON.stringify({model,temperature:0,return_token_ids:true,max_tokens:48,...data})
-    const response=await fetch(url+endpoint,{method:"POST",headers,body,signal:AbortSignal.timeout(180000)})
-    const result=await response.json()
-    assert.equal(response.status,200,result.detail)
-    return result
-  }
-  const ask=(content,opts)=>request({messages:[{role:"user",content}],...opts})
-  const prompt="List the first ten prime numbers in ascending order, separated by commas."
-  const plain=await ask(prompt),draft=await ask(prompt,{mtp_depth:3})
-  assert.equal(plain.metrics.drafted,0)
-  assert.ok(draft.metrics.drafted>0 && draft.metrics.accepted>0)
-  assert.deepEqual(draft.token_ids,plain.token_ids)
-  assert.equal(plain.choices[0].message.content.trim(),"2, 3, 5, 7, 11, 13, 17, 19, 23, 29")
-  assert.equal((await ask("1+1等于几？只回答数字。")).choices[0].message.content.trim(),"2")
-  const encoded=await request({prompt:"Hello 123"},"/v1/tokenize")
-  const decoded=await request({tokens:encoded.tokens},"/v1/detokenize")
-  assert.equal(decoded.prompt,"Hello 123")
-  assert.equal((await (await fetch(url+"/api/status",{headers})).json()).ane_enabled,false)
-  for(const [color,channel] of [["Red",2],["Blue",0]]){
-    const bitmap=Buffer.alloc(54+160*160*3)
-    bitmap.write("BM")
-    for(const [at,value] of [[2,bitmap.length],[10,54],[14,40],[18,160],[22,160]])bitmap.writeUInt32LE(value,at)
-    bitmap.writeUInt16LE(1,26)
-    bitmap.writeUInt16LE(24,28)
-    for(let i=54+channel;i<bitmap.length;i+=3)bitmap[i]=255
-    const url="data:image/bmp;base64,"+bitmap.toString("base64")
-    const result=await ask([{type:"image_url",image_url:{url}},{type:"text",text:"What color is the image? Answer with one word."}])
-    assert.equal(result.choices[0].message.content.trim(),color)
-  }
-  console.log("PASS Inkling Mini discovery, text, images, tokenizer and greedy DSpark verification")
 }
 async function check(){
   const fixtureDir=tmp+"/model with spaces"
@@ -171,7 +133,21 @@ async function check(){
   assert.equal(invoke(["launch","claude_desktop"],1).includes("not enabled"),true)
   assert(!fs.existsSync(base+"/settings.json"))
   console.log("PASS CLI help for "+count+" options, parsing, invalid settings, excluded commands")
-  const localModel=models+"/Qwen3-0.6B-4bit"
+  const source=path.resolve(process.argv[2])
+  const id=path.basename(source)
+  const localModel=path.join(models,id)
+  mkdir(localModel)
+  for(const name of fs.readdirSync(source))fs.symlinkSync(path.join(source,name),path.join(localModel,name))
+  const config=json(source+"/config.json")
+  for(const [name,type] of [["legacy","qwen3"],["other","inkling2_loop"],["future","qwen4_future"],["wrong-size","qwen4_moe"]]){
+    const dir=path.join(models,name)
+    write(dir+"/config.json",JSON.stringify({...config,model_type:type,text_config:{...config.text_config,num_experts:name==="wrong-size"?64:256}}))
+    for(const file of fs.readdirSync(source).filter(x=>x.endsWith(".safetensors")||x==="tiktoken.model"||x==="tokenizer_config.json"))
+      fs.symlinkSync(path.join(source,file),path.join(dir,file))
+    const result=spawnSync(bin,["--model",dir,"--lazy"],{env,encoding:"utf8",timeout:10000})
+    assert.equal(result.status,1,result.stderr)
+    assert.match(result.stderr,/Expected Qwen4-35B-A3B-oQ3e-mtp/)
+  }
   const tools=invoke(["launch","list"]).split("\n").filter(x=>x.startsWith("  ")).map(x=>x.trim().split(" ")[0])
   assert.equal(tools.length,11)
   for(const tool of [...tools,"open"])write(mock+"/"+tool,'#!/bin/sh\nprintf "%s\\n" "$@"\nprintf "context=%s\\n" "$CLAUDE_CODE_MAX_CONTEXT_TOKENS"\n')
@@ -256,15 +232,15 @@ async function check(){
   const reply=await (await fetch(url+"/v1/mcp/execute",{method:"POST",headers,body:JSON.stringify({tool_name:"mock__echo",arguments:{}})})).json()
   assert.equal(reply.content[0].text,"hello")
   console.log("PASS HTTP + HTTPS/IPv4/IPv6, auth, headless, configuration precedence")
-  if(fs.existsSync(localModel)){
+  {
     const updateChunk=chunk=>fetch(url+"/admin/api/global-settings",{
-      method:"POST",headers,body:JSON.stringify({chunk})
+      method:"POST",headers,body:JSON.stringify({chunk,mtp_depth:0})
     })
     for(const chunk of [2048,4096,8192]) assert.equal((await updateChunk(chunk)).status,200)
     assert.equal((await updateChunk(8193)).status,400)
     assert.equal((await updateChunk(1024)).status,200)
     const benchmark=async profile=>fetch(url+"/admin/api/bench/start",{
-      method:"POST",headers,body:JSON.stringify({model_id:"Qwen3-0.6B-4bit",context_profile:profile,
+      method:"POST",headers,body:JSON.stringify({model_id:id,context_profile:profile,
         prompt_lengths:[64,128],generation_length:4,batch_sizes:[],external:null})
     })
     for(const profile of ["missing","../code_python"]){
@@ -284,18 +260,18 @@ async function check(){
       assert.deepEqual(results.results.map(e=>e.pp),[64,128])
       for(const row of results.results){
         assert.equal(row.chunk,1024)
-        assert.deepEqual(row.depth_counts,[0,0,0,0])
+        assert.deepEqual(row.depth_counts,[3,0,0,0])
         assert.equal(row.drafted,0)
         assert.equal(row.accepted,0)
       }
     }
     console.log("PASS throughput benchmark with five bundled corpora, SSE and separate state")
-    const embeddings=await fetch(url+"/v1/embeddings",{method:"POST",headers,body:JSON.stringify({model:"Qwen3-0.6B-4bit",input:["a","b","c"]})})
+    const embeddings=await fetch(url+"/v1/embeddings",{method:"POST",headers,body:JSON.stringify({model:id,input:["a","b","c"]})})
     const encoded=await embeddings.json()
     assert.equal(encoded.data?.length,3,encoded.detail)
     assert.deepEqual(encoded.data.map(item=>item.index),[0,1,2])
-    assert(list.data.some(x=>x.id==="Qwen3-0.6B-4bit"))
-    const payload={model:"Qwen3-0.6B-4bit",prompt:"Paris is the capital of",temperature:0,max_tokens:5}
+    assert.deepEqual(list.data.map(x=>x.id),[id])
+    const payload={model:id,mtp_depth:0,prompt:"Paris is the capital of",temperature:0,max_tokens:5}
     const infer=async()=>{const r=await fetch(url+"/v1/completions",{method:"POST",headers,body:JSON.stringify(payload)})
       const data=await r.json();assert(r.ok,JSON.stringify(data));return data}
     const first=await infer(),second=await infer()
@@ -311,10 +287,10 @@ async function check(){
     await serve(["--api-key","fake-token","--no-cache"],port)
     assert.equal((await infer()).metrics.cached_tokens,0)
     assert.equal((await infer()).metrics.cached_tokens,0)
-    console.log("PASS real Qwen3 inference, RAM, SSD restart and disabled cache")
+    console.log("PASS real Qwen4 inference, RAM, SSD restart and disabled cache")
     await stop()
     await serve(["--api-key","fake-token","--memory-guard-gb","0.1"],port)
-    const rejected=await fetch(url+"/v1/models/Qwen3-0.6B-4bit/load",{method:"POST",headers,body:"{}"})
+    const rejected=await fetch(url+"/v1/models/"+id+"/load",{method:"POST",headers,body:"{}"})
     assert.equal(rejected.status,400)
     assert.match(await rejected.text(),/Model load memory guard exceeded/)
     const idle=await (await fetch(url+"/api/status",{headers})).json()
@@ -325,9 +301,9 @@ async function check(){
     assert.equal(idle.memory_headroom_bytes,idle.memory_budget_bytes)
     assert.equal(idle.mlx_cache_bytes,0)
     await stop()
-    await serve(["--api-key","fake-token","--memory-guard-gb","2"],port)
+    await serve(["--api-key","fake-token","--memory-guard-gb","20.5"],port)
     assert.deepEqual((await infer()).choices,first.choices)
     console.log("PASS model load guard releases weights and permits recovery with a higher limit")
-  }else console.log("SKIP inference: missing "+localModel)
+  }
 }
-(process.argv[2]?checkInkling(path.resolve(process.argv[2])):check()).then(async()=>{await stop();fs.rmSync(tmp,{recursive:true});console.log("PASS")}).catch(async e=>{await stop();console.error(tmp,e);process.exitCode=1})
+check().then(async()=>{await stop();fs.rmSync(tmp,{recursive:true});console.log("PASS")}).catch(async e=>{await stop();console.error(tmp,e);process.exitCode=1})

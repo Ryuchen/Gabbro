@@ -13,8 +13,8 @@ struct Engine {
     Engine(Tokenizer&& prepared,const string& path,AneMode mode,const string& adapter):
         tokenizer(std::move(prepared)),weights(path){
         weights.apply_adapter(adapter);
-        prefix.configure(path,adapter,weights.qwen4()?40:weights.blocks,int(mode));
-        if(weights.qwen4() && mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
+        prefix.configure(path,adapter,40,int(mode));
+        if(mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
         MemoryBudget::current().check("Model load");
     }
     AneUsage usage() const {return projection?projection->usage:AneUsage{};}
@@ -32,11 +32,7 @@ struct ModelIndex {
                 available_adapters.emplace(id,entry.path().string());
                 continue;
             }
-            if(!filesystem::is_regular_file(entry.path()/"config.json")) continue;
-            auto config=own(json_object_from_file((entry.path()/"config.json").c_str()));
-            J type=get(config.get(),"model_type");
-            if(type && (str(type)=="inkling2_loop" || str(type)=="qwen2" || str(type)=="qwen3" || str(type).starts_with("qwen4")))
-            {
+            if(Weights::available(entry.path())){
                 paths.emplace(id,entry.path().string());
                 if(primary.empty()) primary=id;
             }
@@ -62,6 +58,7 @@ struct Registry : ModelIndex {
             if(id.empty() || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=string::npos ||
                !filesystem::is_regular_file(path+"/config.json"))
                 throw invalid_argument("Invalid registered model "+id);
+            if(!Weights::available(path)) throw invalid_argument(Weights::requirement);
         }
         if(primary.empty() && !paths.empty()) primary=paths.begin()->first;
         registered=paths;startup=primary;
@@ -159,7 +156,7 @@ struct Registry : ModelIndex {
             if(prompt && !json_object_is_type(prompt,json_type_boolean)) throw invalid_argument("Invalid prompt_only");
             auto requested=!json_object_get_boolean(value)?AneMode::off:
                            json_object_get_boolean(prompt)?AneMode::prompt:AneMode::on;
-            if(current && current->weights.qwen4() && mode!=requested){
+            if(current && mode!=requested){
                 if(requested==AneMode::off) current->projection.reset();
                 else if(current->projection) current->projection->prompt_only=requested==AneMode::prompt;
                 else current->projection=make_unique<DraftProjection>(current->weights,requested);

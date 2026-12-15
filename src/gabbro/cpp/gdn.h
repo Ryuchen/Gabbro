@@ -69,99 +69,43 @@ inline A gdn_output(const A& y,const A& z,const A& weight){
                {32,16,1},{},nullopt,false,{})[0];
 }
 
-// Use the same primitive as single-token decode. A standalone Metal
-// recurrence can round differently after MLX has processed a long prompt.
-inline vector<A> gdn_verify(const A& q,const A& k,const A& v,const A& decay,
-                            const A& beta,A state,vector<A>& checkpoints){
-    int n=q.shape(1);
-    auto step=[](const A& t,int i){
-        auto end=t.shape();
-        mx::Shape start(end.size(),0);
-        start[1]=i;
-        end[1]=i+1;
-        return mx::contiguous(mx::slice(t,start,end));
-    };
-    vector<A> outputs;
-    auto g=mx::expand_dims(decay,0),b=mx::expand_dims(beta,0);
-    for(int i=0;i<n;i++){
-        auto result=mx::fast::gated_delta_update(step(q,i),step(k,i),step(v,i),
-                                                step(g,i),step(b,i),state);
-        state=result[1];
-        outputs.push_back(result[0]);
-        if(i+1<n) checkpoints.push_back(state);
-    }
-    return {mx::concatenate(outputs,1),state};
-}
-
-// Specialize MLX's chunk recurrence to one valid row per step. Keep the
-// transposed state in registers and publish each prefix for MTP rollback.
-inline vector<A> gdn_steps(const A& q,const A& k,const A& v,const A& decay,
-                           const A& beta,A state,vector<A>& checkpoints){
-    int n=q.shape(1);
-    static auto run=mx::fast::metal_kernel("m1_delta_paired",
-        {"q","k","v","decay","beta","state"},{"y","states"},R"metal(
-        uint head=thread_position_in_grid.z, col=thread_position_in_grid.y*8;
+// Keep four consecutive key components per SIMD lane. Changing the reduction
+// order changes FP32 state even when all projections agree in FP16.
+inline vector<A> gdn_update(const A& q,const A& k,const A& v,const A& decay,const A& beta,
+                            const A& state,vector<A>* checkpoints=nullptr){
+    static auto run=mx::fast::metal_kernel("m1_gdn_update",
+        {"q","k","v","decay","beta","initial","n"},{"y","states"},R"metal(
+        uint head=thread_position_in_grid.z,channel=thread_position_in_grid.y;
         uint lane=thread_index_in_simdgroup;
-        // Lane coordinates for the two adjacent elements of an 8x8 SIMD tile.
-        uint r=((lane/4)&4)+((lane/2)%4), c=((lane/4)&2)*2+(lane%2)*2;
-        uint cell=(head*128+col)*128;
-        simdgroup_float8x8 h[16];
-        for(int j=0;j<16;j++) simdgroup_load(h[j],state+cell+j*8,128,ulong2(0),true);
-        for(int t=0;t<STEPS;t++){
-            uint base=(t*16+head/2)*128,gate=t*32+head,pos=gate*128+col;
-            // Preserve MLX's log-space prefix scan, including its rounding.
-            float g=metal::fast::exp(simd_prefix_inclusive_sum(lane?0.f:metal::fast::log(max(float(decay[gate]),1.e-6f))));
-            float b=float(beta[gate]);
-            auto tmp=make_filled_simdgroup_matrix<float,8>(0.f),qk=tmp;
-            simdgroup_float8x8 qt,ktT,delta,out;
-            for(int j=0;j<16;j++){
-                for(int l=0;l<2;l++){
-                    qt.thread_elements()[l]=r==0?float(q[base+j*8+c+l]):0.f;
-                    ktT.thread_elements()[l]=c+l==0?float(k[base+j*8+r]):0.f;
-                }
-                simdgroup_multiply_accumulate(qk,qt,ktT,qk);
-                // Rows 0 and 1 share the state tile for the query and key products.
-                for(int l=0;l<2;l++)qt.thread_elements()[l]=r==1?float(k[base+j*8+c+l])*b*g:qt.thread_elements()[l]*g;
-                simdgroup_multiply_accumulate(tmp,qt,h[j],tmp);
+        uint base=(128*head+channel)*128+4*lane;
+        float s[4];
+        for(int j=0;j<4;j++) s[j]=initial[base+j];
+        for(int t=0;t<n;t++){
+            uint h=t*32+head,value=h*128+channel,key=(h/2)*128+lane*4;
+            float dot=0;
+            for(int j=0;j<4;j++){
+                s[j]*=decay[h];
+                dot+=s[j]*k[key+j];
             }
-            for(int l=0;l<2;l++){
-                float ws=simd_shuffle_xor(tmp.thread_elements()[l],ushort(2));
-                delta.thread_elements()[l]=r==0?float(v[pos+c+l])*b-ws:0.f;
+            float delta=(v[value]-simd_sum(dot))*beta[h];
+            float out=0;
+            for(int j=0;j<4;j++){
+                s[j]+=delta*k[key+j];
+                out+=s[j]*q[key+j];
+                if(SAVE) states[t*32*128*128+base+j]=s[j];
             }
-            simdgroup_multiply_accumulate(out,qk,delta,tmp);
-            if(!r)for(int l=0;l<2;l++)y[pos+c+l]=half(out.thread_elements()[l]);
-            for(int j=0;j<16;j++){
-                for(int l=0;l<2;l++)ktT.thread_elements()[l]=c+l==0?float(k[base+j*8+r]):0.f;
-                simdgroup_float8x8 kd;
-                simdgroup_multiply(kd,ktT,delta);
-                for(int l=0;l<2;l++)h[j].thread_elements()[l]=metal::fma(g,h[j].thread_elements()[l],kd.thread_elements()[l]);
-                simdgroup_store(h[j],states+t*32*128*128+cell+j*8,128,ulong2(0),true);
-            }
+            out=simd_sum(out);
+            if(!lane) y[value]=half(out);
         }
+        if(!SAVE) for(int j=0;j<4;j++) states[base+j]=s[j];
     )metal");
-    auto out=run({q,k,v,decay,beta,state},{v.shape(),{n,32,128,128}},
-        {mx::float16,mx::float32},{32,16,32},{32,4,1},{{"STEPS",n}},nullopt,false,{});
-    auto states=mx::split(out[1],n,0);
-    checkpoints.assign(states.begin(),states.end()-1);
-    return {out[0],states.back()};
-}
-
-// MLX 0.32.5 can select a different recurrence when the first call is
-// short. Check the active arithmetic once, after prefill, on isolated data.
-inline bool gdn_steps_compatible(){
-    static const bool compatible=[](){
-        auto q=mx::full({1,2,16,128},halfval(.071f));
-        auto k=mx::full(q.shape(),halfval(-.043f));
-        auto v=mx::full({1,2,32,128},halfval(.37f));
-        auto g=mx::reshape(mx::arange(1,65,mx::float32)/A(65.f),{2,32});
-        auto b=mx::full(g.shape(),halfval(.63f));
-        auto h=mx::full({1,32,128,128},A(.29f));
-        vector<A> a,c;
-        auto ref=gdn_verify(q,k,v,g,b,h,a);
-        auto fused=gdn_steps(q,k,v,g,b,h,c);
-        return mx::array_equal(ref[0],fused[0]).item<bool>() &&
-               mx::array_equal(a[0],c[0]).item<bool>() &&
-               mx::array_equal(ref[1],fused[1]).item<bool>();
-    }();
-    return compatible;
+    int n=q.shape(1);
+    auto result=run({q,k,v,decay,beta,state,A(n)},{v.shape(),{checkpoints?n:1,32,128,128}},
+        {v.dtype(),state.dtype()},{32,128,32},{32,4,1},{{"SAVE",int(checkpoints!=nullptr)}},nullopt,false,{});
+    if(checkpoints){
+        auto states=mx::split(result[1],n,0);
+        checkpoints->assign(states.begin(),states.end()-1);
+        result[1]=states.back();
+    }
+    return result;
 }

@@ -1,5 +1,5 @@
 #pragma once
-#include "dense.h"
+#include "model.h"
 #include <list>
 #include <bit>
 #include <CommonCrypto/CommonDigest.h>
@@ -41,7 +41,7 @@ struct Prefix {
     void configure(const string& model,const string& adapter,size_t count,int mode){
         if(!server_options.disk)return;
         expected_layers=count;
-        string identity="v1:"+to_string(mode);
+        string identity="qwen4-ple-gdn-rope-v3:"+to_string(mode);
         for(auto& path:{model,adapter}){
             if(path.empty())continue;
             identity+=filesystem::canonical(path).string();

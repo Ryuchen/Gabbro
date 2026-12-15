@@ -1,80 +1,12 @@
-    // OCR model types that require temperature=0.0 (deterministic output)
-    const OCR_CONFIG_MODEL_TYPES = new Set([
-        'deepseekocr', 'deepseekocr_2', 'dots_ocr', 'glm_ocr',
-    ]);
-    const DSA_MODEL_TYPES = new Set([
-        'deepseek_v32', 'glm_moe_dsa',
-    ]);
-    const DIFFUSION_CONFIG_MODEL_TYPES = new Set([
-        'diffusion_gemma',
-    ]);
     // The API accepts fractions outside the UI range.
     const MOE_EXPERT_OFFLOAD_MIN_PERCENT = 5;
     const MOE_EXPERT_OFFLOAD_MAX_PERCENT = 95;
-    const DIFFUSION_UNSUPPORTED_PROFILE_FIELDS = new Set([
-        'top_p',
-        'top_k',
-        'min_p',
-        'repetition_penalty',
-        'presence_penalty',
-        'force_sampling',
-        'enable_thinking',
-        'preserve_thinking',
-        'thinking_budget_enabled',
-        'thinking_budget_tokens',
-        'reasoning_parser',
-        'guided_grammar_enabled',
-        'guided_grammar',
-        'max_tool_result_tokens',
-        'index_cache_freq',
-        'turboquant_kv_enabled',
-        'turboquant_kv_scheme',
-        'turboquant_kv_bits',
-        'turboquant_skip_last',
-        'moe_expert_offload_enabled',
-        'moe_expert_offload_resident_fraction',
-        'specprefill_enabled',
-        'specprefill_draft_model',
-        'specprefill_keep_pct',
-        'specprefill_threshold',
-        'dflash_enabled',
-        'dflash_draft_model',
-        'dflash_draft_quant_enabled',
-        'dflash_draft_quant_weight_bits',
-        'dflash_draft_quant_group_size',
-        'dflash_draft_window_size',
-        'dflash_block_size',
-        'dflash_verify_mode',
-        'mtp_enabled',
-        'mtp_adaptive_max_depth',
-        'mtp_fixed_depth',
-        'vlm_mtp_enabled',
-        'vlm_mtp_draft_model',
-        'vlm_mtp_draft_block_size',
-        'lora_adapter',
-    ]);
-    const DIFFUSION_UNSUPPORTED_CT_KWARGS = new Set([
-        'enable_thinking',
-        'reasoning_effort',
-        'preserve_thinking',
-    ]);
     const REASONING_EFFORT_PRESETS = new Set([
         'low', 'medium', 'high', 'xhigh', 'max',
     ]);
-    const VLM_MTP_DRAFTER_CONFIG_MODEL_TYPES = new Set([
-        'gemma4_assistant',
-        'gemma4_unified_assistant',
-        'qwen3_5_mtp',
-    ]);
-    // DFlash drafters that carry no "dflash" name token. Meta ships the Muse
-    // Glimmer DFlash drafter as "-assistant", which Gabbro's name heuristics
-    // would otherwise route to the MTP/spec-prefill buckets.
-    const DFLASH_DRAFTER_CONFIG_MODEL_TYPES = new Set([
-        'muse_glimmer_assistant',
-    ]);
     const DASHBOARD_MAIN_TABS = new Set(['status', 'settings', 'models', 'logs', 'bench']);
     const DASHBOARD_SETTINGS_TABS = new Set(['global', 'integrations', 'models', 'theme']);
-    const DASHBOARD_MODELS_TABS = new Set(['manager', 'downloader', 'quantizer', 'uploader']);
+    const DASHBOARD_MODELS_TABS = new Set(['manager', 'downloader', 'uploader']);
     const DASHBOARD_BENCH_TABS = new Set(['throughput', 'accuracy', 'context']);
     const DASHBOARD_DOWNLOADER_SOURCES = new Set(['hf', 'ms', 'recommended']);
     const THEME_STORAGE_KEY = 'omlx-chat-theme';
@@ -271,7 +203,6 @@
                 enableToolResultLimit: false,
                 max_tool_result_tokens: null,
                 ctKwargEntries: [],
-                is_diffusion_model: false,
                 moe_expert_offload_enabled: false,
                 moe_expert_offload_resident_fraction: 0.25,
                 model_format: null,
@@ -441,9 +372,6 @@
             hfRecommendedLoaded: false,
             hfRecommendedLoading: false,
             hfRecommendedTab: 'trending',
-            // Downloader repo filter: 'mlx', 'gguf' or 'all'.
-            hfModelFormat: ['mlx', 'gguf', 'oqh', 'all'].includes(localStorage.getItem('hfModelFormat'))
-                ? localStorage.getItem('hfModelFormat') : 'mlx',
 
             // Pagination state
             hfPage: { trending: 1, popular: 1, search: 1 },
@@ -481,13 +409,6 @@
             hfDetailTab: 'card',
             // File name -> picked for download, for the detail modal's Files tab.
             hfSelectedFiles: {},
-
-            // Recommended (hardware-aware oQ picks) state
-            recommendations: null,
-            recommendationsLoading: false,
-            recommendationsError: '',
-            recommendationsApplying: false,
-            recommendationsUnlockOpen: true,
 
             // First-run banner. Only shown when the first model list was empty;
             // dismissing hides it until the next page load.
@@ -531,31 +452,6 @@
             // MS Model detail modal
             msModelDetail: null,
             msModelDetailLoading: false,
-
-            // oQ Quantizer state
-            oqModels: [],
-            oqAllModels: [],
-            oqModelsLoaded: false,
-            oqSelectedModelPath: '',
-            oqLevel: 4,
-            oqStarting: false,
-            oqTasks: [],
-            oqError: '',
-            oqSuccess: '',
-            _oqRefreshTimer: null,
-            // oQ Advanced Settings
-            oqAdvancedOpen: false,
-            oqTextOnly: false,
-            oqDtype: 'bfloat16',
-            oqSensitivityModelPath: '',
-            oqPreserveMtp: false,
-            _oqMtpDefaultSource: '',
-            oqPreserveNgram: false,
-            oqMtpAssistantPath: '',
-            oqPrecision: 'oqe',
-            oqeReuseImatrixCache: true,
-            oqeImatrixCachePath: '',
-            oqeStrictImatrix: false,
 
             // oQ Uploader state
             uploadHfUsername: '',
@@ -769,18 +665,6 @@
                     }
                 });
 
-                this.$watch('hfModelFormat', (value) => {
-                    localStorage.setItem('hfModelFormat', value);
-                    this.hfRecommended = { trending: [], popular: [] };
-                    this.hfRecommendedLoaded = false;
-                    this.hfSearchResults = [];
-                    this.hfSearchLoaded = false;
-                    this.loadRecommendedModels();
-                    if (this.hfSearchQuery.trim()) {
-                        this.searchHFModels();
-                    }
-                });
-
                 this.$watch('msMlxOnly', () => {
                     this.msRecommended = { trending: [], popular: [] };
                     this.msRecommendedLoaded = false;
@@ -826,16 +710,10 @@
                     this.stopLogRefresh();
                 }
                 if (value === 'models') {
-                    const loads = [this.loadModels(), this.loadHFModels(), this.loadHFTasks(), this.loadOQTasks()];
+                    const loads = [this.loadModels(), this.loadHFModels(), this.loadHFTasks()];
                     this.startManagerStatusRefresh();
                     if (this.modelsTab === 'downloader' && !this.hfRecommendedLoaded) {
                         loads.push(this.loadRecommendedModels());
-                    }
-                    if (this.modelsTab === 'downloader' && this.downloaderSource === 'recommended') {
-                        loads.push(this.loadRecommendations());
-                    }
-                    if (this.modelsTab === 'quantizer') {
-                        loads.push(this.loadOQModels());
                     }
                     if (this.modelsTab === 'uploader' && !this.uploadTokenValidated) {
                         loads.push(this.validateUploadToken());
@@ -850,13 +728,9 @@
                     const hasMsActive = this.msTasks.some(t =>
                         t.status === 'pending' || t.status === 'downloading');
                     if (hasMsActive) this.startMSRefresh();
-                    const hasOqActive = this.oqTasks.some(t =>
-                        ['pending', 'loading', 'quantizing', 'saving'].includes(t.status));
-                    if (hasOqActive) this.startOQRefresh();
                 } else {
                     this.stopHFRefresh();
                     this.stopMSRefresh();
-                    this.stopOQRefresh();
                     this.stopManagerStatusRefresh();
                 }
                 if (value === 'bench') {
@@ -1093,16 +967,10 @@
                 this.modelsTab = tab;
                 this.mainTab = 'models';
                 this.syncTabStateToUrl();
-                if (tab === 'quantizer') {
-                    this.loadOQModels();
-                }
                 if (tab === 'uploader') {
                     if (!this.uploadTokenValidated) this.validateUploadToken();
                     if (!this.uploadOqModelsLoaded) this.loadUploadOqModels();
                     this.loadUploadTasks();
-                }
-                if (tab === 'downloader' && this.downloaderSource === 'recommended') {
-                    this.loadRecommendations();
                 }
             },
 
@@ -1111,7 +979,6 @@
                 this.downloaderSource = source;
                 this.syncTabStateToUrl();
                 if (source === 'ms') this.initMsDownloader();
-                if (source === 'recommended') this.loadRecommendations();
             },
 
             openRecommendations() {
@@ -1654,12 +1521,10 @@
             formValuesForProfile() {
                 const ms = this.modelSettings;
                 const out = {};
-                const isDiffusion = !!ms.is_diffusion_model;
 
                 for (const k of this.profileFields.universal.concat(this.profileFields.model_specific)) {
                     if (k === 'enable_thinking' && this.selectedModel?.thinking_forced) continue;
                     if (k === 'chat_template_kwargs' || k === 'forced_ct_kwargs') continue;  // handle below
-                    if (isDiffusion && this.isDiffusionUnsupportedProfileField(k)) continue;
                     if (k === 'thinking_budget_enabled') {
                         if (ms.enableThinkingBudget) out.thinking_budget_enabled = true;
                         continue;
@@ -1703,11 +1568,9 @@
                 const forced = [];
                 for (const e of (ms.ctKwargEntries || [])) {
                     if (e.type === 'enable_thinking') {
-                        if (isDiffusion) continue;
                         ctk.enable_thinking = e.value === 'true';
                         if (e.force) forced.push('enable_thinking');
                     } else if (e.type === 'reasoning_effort') {
-                        if (isDiffusion) continue;
                         const rawEffort = e.custom ? e.customValue : e.value;
                         const effort = this.coerceKwargValue(rawEffort);
                         if (String(effort).trim() !== '') {
@@ -1715,9 +1578,6 @@
                             if (e.force) forced.push('reasoning_effort');
                         }
                     } else if (e.type === 'custom' && e.key && e.key.trim()) {
-                        if (isDiffusion && this.isDiffusionUnsupportedCtKwarg(e.key.trim())) {
-                            continue;
-                        }
                         ctk[e.key.trim()] = this.coerceKwargValue(e.value);
                         if (e.force) forced.push(e.key.trim());
                     }
@@ -1949,83 +1809,6 @@
                 this.tip.visible = false;
             },
 
-            isDiffusionModel(model) {
-                const modelType = String(model?.config_model_type || '')
-                    .toLowerCase()
-                    .replace(/-/g, '_');
-                return DIFFUSION_CONFIG_MODEL_TYPES.has(modelType);
-            },
-
-            isDiffusionUnsupportedProfileField(field) {
-                return DIFFUSION_UNSUPPORTED_PROFILE_FIELDS.has(field);
-            },
-
-            isDiffusionUnsupportedCtKwarg(key) {
-                return DIFFUSION_UNSUPPORTED_CT_KWARGS.has(key);
-            },
-
-            draftModelSearchText(model) {
-                return [
-                    model?.id,
-                    model?.name,
-                    model?.model_path,
-                    model?.source_repo_id,
-                    model?.config_model_type,
-                ].filter(Boolean).join(' ').toLowerCase();
-            },
-
-            isDraftModelBaseCandidate(model) {
-                if (!model || model.virtual) return false;
-                if (model.id === this.selectedModel?.id) return false;
-                return model.model_type === 'llm' || model.model_type === 'vlm' || !model.model_type;
-            },
-
-            isDflashDraftModel(model) {
-                const configType = String(model?.config_model_type || '').toLowerCase();
-                if (DFLASH_DRAFTER_CONFIG_MODEL_TYPES.has(configType)) {
-                    return true;
-                }
-                // DFlash 2 checkpoints are versioned ("-DFlash2"), so allow an
-                // optional numeric suffix after the "dflash" token.
-                return /(^|[-_/\s])dflash[0-9]*($|[-_/\s])/i.test(this.draftModelSearchText(model));
-            },
-
-            isVlmMtpDraftModel(model) {
-                const configType = String(model?.config_model_type || '').toLowerCase();
-                if (configType) {
-                    return VLM_MTP_DRAFTER_CONFIG_MODEL_TYPES.has(configType);
-                }
-                return /assistant|(^|[-_/\s])mtp($|[-_/\s])/i.test(this.draftModelSearchText(model));
-            },
-
-            isSpecPrefillDraftModel(model) {
-                return !this.isDflashDraftModel(model)
-                    && !this.isVlmMtpDraftModel(model);
-            },
-
-            draftModelCandidates(filterFn, { fallbackToBase = true } = {}) {
-                const base = (this.models || []).filter((model) => (
-                    this.isDraftModelBaseCandidate(model)
-                ));
-                const filtered = base.filter(filterFn);
-                return (filtered.length > 0 || !fallbackToBase) ? filtered : base;
-            },
-
-            specPrefillDraftModelCandidates() {
-                return this.draftModelCandidates((model) => this.isSpecPrefillDraftModel(model));
-            },
-
-            dflashDraftModelCandidates() {
-                return this.draftModelCandidates((model) => this.isDflashDraftModel(model));
-            },
-
-            vlmMtpDraftModelCandidates() {
-                return this.draftModelCandidates(
-                    (model) => this.isVlmMtpDraftModel(model),
-                    { fallbackToBase: false },
-                );
-            },
-
             // Settings that materialize as per-request logits processors,
             // which the VLM MTP decode path cannot apply (#2399). Mirrors
             // vlm_mtp_processor_conflicts() in model_settings.py; neutral
@@ -2080,14 +1863,11 @@
                 return String(detail);
             },
 
-            buildCtKwargEntries(chatTemplateKwargs, forcedCtKwargs, isDiffusion = false) {
+            buildCtKwargEntries(chatTemplateKwargs, forcedCtKwargs) {
                 const ctk = chatTemplateKwargs || {};
                 const forced = new Set(forcedCtKwargs || []);
                 const entries = [];
                 for (const [key, value] of Object.entries(ctk)) {
-                    if (isDiffusion && this.isDiffusionUnsupportedCtKwarg(key)) {
-                        continue;
-                    }
                     if (key === 'enable_thinking') {
                         entries.push({
                             type: 'enable_thinking',
@@ -2118,19 +1898,16 @@
 
             buildModelSettingsState(model, settings) {
                 const s = settings || {};
-                const isDiffusion = this.isDiffusionModel(model);
                 const ctKwargEntries = this.buildCtKwargEntries(
                     s.chat_template_kwargs,
                     s.forced_ct_kwargs,
-                    isDiffusion,
                 );
-                const isOcr = OCR_CONFIG_MODEL_TYPES.has(model?.config_model_type || '');
                 return {
                     model_alias: s.model_alias || '',
                     model_type_override: s.model_type_override || '',
                     max_context_window: s.max_context_window || null,
                     max_tokens: s.max_tokens || null,
-                    temperature: isOcr ? 0.0 : (s.temperature ?? null),
+                    temperature: s.temperature ?? null,
                     top_p: s.top_p ?? null,
                     top_k: s.top_k ?? null,
                     repetition_penalty: s.repetition_penalty ?? null,
@@ -2148,20 +1925,6 @@
                     qwen4_ple_ssd_offload_forced:
                         model?.qwen4_ple_ssd_offload_forced === true,
                     // Unset means on; only a saved false is off.
-                    deepseek_v41_ced_prefill_enabled:
-                        s.deepseek_v41_ced_prefill_enabled !== false,
-                    deepseek_v41_ced_prefill_supported:
-                        String(model?.config_model_type || '').toLowerCase().replaceAll('-', '_') === 'deepseek_v41',
-                    deepseek_v41_engram_ssd_offload: model?.deepseek_v41_engram_ssd_offload_forced === true
-                        || s.deepseek_v41_engram_ssd_offload === true,
-                    deepseek_v41_engram_ssd_offload_requested:
-                        s.deepseek_v41_engram_ssd_offload === true,
-                    deepseek_v41_engram_ssd_offload_supported:
-                        model?.deepseek_v41_engram_ssd_offload_supported === true,
-                    deepseek_v41_engram_ssd_offload_forced:
-                        model?.deepseek_v41_engram_ssd_offload_forced === true,
-                    hy4_engram_ssd_offload: s.hy4_engram_ssd_offload === true,
-                    hy4_engram_ssd_offload_supported: model?.hy4_engram_ssd_offload_supported === true,
                     enableThinkingBudget: !!(s.thinking_budget_tokens),
                     thinking_budget_tokens: s.thinking_budget_tokens || null,
                     guided_grammar_enabled: s.guided_grammar_enabled || false,
@@ -2172,13 +1935,13 @@
                     ttl_seconds: s.ttl_seconds ?? null,
                     enableIndexCache: !!(s.index_cache_freq),
                     index_cache_freq: s.index_cache_freq || null,
-                    turboquant_kv_enabled: !isDiffusion && !model?.is_paroquant
+                    turboquant_kv_enabled: !model?.is_paroquant
                         && (s.turboquant_kv_enabled || false),
-                    turboquant_kv_scheme: isDiffusion || model?.is_paroquant
+                    turboquant_kv_scheme: model?.is_paroquant
                         ? 'turboquant' : (s.turboquant_kv_scheme || 'turboquant'),
-                    turboquant_kv_bits: isDiffusion || model?.is_paroquant
+                    turboquant_kv_bits: model?.is_paroquant
                         ? 4 : (s.turboquant_kv_bits || 4),
-                    moe_expert_offload_enabled: !isDiffusion && model?.moe_expert_offload_supported === true && !!s.moe_expert_offload_enabled,
+                    moe_expert_offload_enabled: model?.moe_expert_offload_supported === true && !!s.moe_expert_offload_enabled,
                     moe_expert_offload_resident_fraction: s.moe_expert_offload_resident_fraction ?? 0.25,
                     moe_expert_offload_resident_percent: Number(((s.moe_expert_offload_resident_fraction ?? 0.25) * 100).toPrecision(15)),
                     moe_expert_offload_resident_touched: false,
@@ -2207,11 +1970,10 @@
                     vlm_mtp_enabled: s.vlm_mtp_enabled || false,
                     vlm_mtp_draft_model: s.vlm_mtp_draft_model || '',
                     vlm_mtp_draft_block_size: s.vlm_mtp_draft_block_size ?? null,
-                    lora_adapter: isDiffusion ? '' : (s.lora_adapter || ''),
+                    lora_adapter: s.lora_adapter || '',
                     loopcd_enabled: s.loopcd_enabled === true,
                     loopcd_skip_thinking: s.loopcd_skip_thinking === true,
                     ctKwargEntries,
-                    is_diffusion_model: isDiffusion,
                     model_format: model?.model_format || null,
                     embedding_audio_enabled: s.embedding_audio_enabled || false,
                     embedding_audio_max_seconds: s.embedding_audio_max_seconds ?? null,
@@ -2284,14 +2046,7 @@
                 this._resetPresetApplicableFields();
                 const s = preset.settings || {};
                 const ms = this.modelSettings;
-                const isDiffusion = !!ms.is_diffusion_model;
                 for (const k of Object.keys(s)) {
-                    if (isDiffusion
-                        && k !== 'chat_template_kwargs'
-                        && k !== 'forced_ct_kwargs'
-                        && this.isDiffusionUnsupportedProfileField(k)) {
-                        continue;
-                    }
                     if (k === 'thinking_budget_enabled') {
                         ms.enableThinkingBudget = !!s[k];
                     } else if (k === 'max_tool_result_tokens') {
@@ -2305,7 +2060,6 @@
                         ms.ctKwargEntries = this.buildCtKwargEntries(
                             s.chat_template_kwargs,
                             s.forced_ct_kwargs,
-                            isDiffusion,
                         );
                     } else {
                         ms[k] = s[k];
@@ -2623,27 +2377,18 @@
                 this.editingTemplate = null;
                 this.profileDeleteConfirm = null;
                 this.templateDeleteConfirm = null;
-                const isDiffusion = this.isDiffusionModel(model);
-                this.activeProfileName = isDiffusion
-                    ? null
-                    : ((model.settings && model.settings.active_profile_name) || null);
-                if (isDiffusion) {
-                    this.profiles = [];
-                    this.templates = [];
-                    this.profilesDrift = false;
-                } else {
-                    try {
-                        const saved = localStorage.getItem('omlx_profile_scope');
-                        if (saved === 'preset' || saved === 'global' || saved === 'model') {
-                            this.profileScope = saved;
-                        }
-                    } catch (e) {}
-                    await Promise.all([
-                        this.loadProfilesForModel(model.id),
-                        this.loadTemplates(),
-                        this.loadLoraAdapters(model.id),
-                    ]);
-                }
+                this.activeProfileName = model.settings?.active_profile_name || null;
+                try {
+                    const saved = localStorage.getItem('omlx_profile_scope');
+                    if (saved === 'preset' || saved === 'global' || saved === 'model') {
+                        this.profileScope = saved;
+                    }
+                } catch (e) {}
+                await Promise.all([
+                    this.loadProfilesForModel(model.id),
+                    this.loadTemplates(),
+                    this.loadLoraAdapters(model.id),
+                ]);
                 if (seq !== this._applySeq) return;
                 if (preservingEdits && (!this.showModelSettingsModal
                     || this.selectedModel?.id !== model.id
@@ -2654,11 +2399,7 @@
                     model,
                     model.settings || {},
                 );
-                if (isDiffusion) {
-                    this.profilesDrift = false;
-                } else {
-                    this.computeDrift();
-                }
+                this.computeDrift();
                 this._modelSettingsBaseline = JSON.stringify(this.modelSettings);
                 this.showModelSettingsModal = true;
                 // Sync on the next frame: sections have no layout until the dialog opens.
@@ -2672,28 +2413,20 @@
             },
 
 
-            // Qwen4 PLE and DeepSeek V4.1 Engram share one row; a model supports at most one.
             ssdNgramOffloadKey() {
                 if (this.modelSettings.qwen4_ple_ssd_offload_supported) return 'qwen4_ple_ssd_offload';
-                if (this.modelSettings.deepseek_v41_engram_ssd_offload_supported) {
-                    return 'deepseek_v41_engram_ssd_offload';
-                }
-                if (this.modelSettings.hy4_engram_ssd_offload_supported) return 'hy4_engram_ssd_offload';
                 return null;
             },
 
             buildModelSettingsPayload(ms) {
-                const isDiffusion = !!ms.is_diffusion_model;
                 // Build chat_template_kwargs and forced_ct_kwargs from ctKwargEntries
                 const chatTemplateKwargs = {};
                 const forcedCtKwargs = [];
                 for (const entry of ms.ctKwargEntries) {
                     if (entry.type === 'enable_thinking') {
-                        if (isDiffusion) continue;
                         chatTemplateKwargs.enable_thinking = entry.value === 'true';
                         if (entry.force) forcedCtKwargs.push('enable_thinking');
                     } else if (entry.type === 'reasoning_effort') {
-                        if (isDiffusion) continue;
                         const rawEffort = entry.custom
                             ? entry.customValue
                             : entry.value;
@@ -2705,9 +2438,6 @@
                     } else if (entry.type === 'custom' && entry.key && entry.key.trim()) {
                         const val = this.coerceKwargValue(entry.value);
                         const key = entry.key.trim();
-                        if (isDiffusion && this.isDiffusionUnsupportedCtKwarg(key)) {
-                            continue;
-                        }
                         chatTemplateKwargs[key] = val;
                         if (entry.force) forcedCtKwargs.push(key);
                     }
@@ -2734,11 +2464,6 @@
                         ms.qwen4_ple_ssd_offload_forced
                             ? !!ms.qwen4_ple_ssd_offload_requested
                             : !!ms.qwen4_ple_ssd_offload,
-                    deepseek_v41_engram_ssd_offload:
-                        ms.deepseek_v41_engram_ssd_offload_forced
-                            ? !!ms.deepseek_v41_engram_ssd_offload_requested
-                            : !!ms.deepseek_v41_engram_ssd_offload,
-                    hy4_engram_ssd_offload: !!ms.hy4_engram_ssd_offload,
                     thinking_budget_enabled: ms.enableThinkingBudget,
                     thinking_budget_tokens: ms.enableThinkingBudget
                         ? (ms.thinking_budget_tokens || null)
@@ -2761,7 +2486,7 @@
                         : ms.turboquant_kv_scheme === 'affine4' ? 4
                         : ms.turboquant_kv_enabled ? (parseFloat(ms.turboquant_kv_bits) || 4)
                         : 4,
-                    moe_expert_offload_enabled: !isDiffusion && this.selectedModel?.moe_expert_offload_supported === true && !!ms.moe_expert_offload_enabled,
+                    moe_expert_offload_enabled: this.selectedModel?.moe_expert_offload_supported === true && !!ms.moe_expert_offload_enabled,
                     moe_expert_offload_resident_fraction: ms.moe_expert_offload_resident_fraction ?? 0.25,
                     specprefill_enabled: ms.specprefill_enabled,
                     specprefill_draft_model: ms.specprefill_draft_model || null,
@@ -2810,58 +2535,6 @@
                     loopcd_enabled: !!ms.loopcd_enabled,
                     loopcd_skip_thinking: !!ms.loopcd_skip_thinking,
                 };
-                // Sent only where the toggle shows, so a hidden setting stays unset.
-                if (ms.deepseek_v41_ced_prefill_supported) {
-                    payload.deepseek_v41_ced_prefill_enabled = !!ms.deepseek_v41_ced_prefill_enabled;
-                }
-                if (isDiffusion) {
-                    Object.assign(payload, {
-                        top_p: null,
-                        top_k: null,
-                        repetition_penalty: null,
-                        min_p: null,
-                        presence_penalty: null,
-                        force_sampling: false,
-                        reasoning_parser: null,
-                        index_cache_freq: 0,
-                        enable_thinking: null,
-                        thinking_budget_enabled: false,
-                        thinking_budget_tokens: 0,
-                        guided_grammar_enabled: false,
-                        guided_grammar: null,
-                        max_tool_result_tokens: 0,
-                        turboquant_kv_enabled: false,
-                        turboquant_kv_scheme: 'turboquant',
-                        turboquant_kv_bits: 4,
-                        specprefill_enabled: false,
-                        specprefill_draft_model: null,
-                        specprefill_keep_pct: null,
-                        specprefill_threshold: null,
-                        dflash_enabled: false,
-                        dflash_draft_model: null,
-                        dflash_draft_quant_enabled: null,
-                        dflash_draft_quant_weight_bits: null,
-                        dflash_draft_quant_group_size: null,
-                        dflash_draft_window_size: null,
-                        dflash_block_size: null,
-                        dflash_verify_mode: null,
-                        mtp_enabled: false,
-                        mtp_adaptive_max_depth: null,
-                        mtp_fixed_depth: null,
-                        vlm_mtp_enabled: false,
-                        vlm_mtp_draft_model: null,
-                        vlm_mtp_draft_block_size: null,
-                        lora_adapter: null,
-                    });
-                }
-                if (this.selectedModel?.embedding_audio_supported) {
-                    const audioSeconds = Number(ms.embedding_audio_max_seconds);
-                    Object.assign(payload, {
-                        embedding_audio_enabled: !!ms.embedding_audio_enabled,
-                        // Empty keeps the 30 s processor default.
-                        embedding_audio_max_seconds: audioSeconds > 0 ? audioSeconds : null,
-                    });
-                }
                 return payload;
             },
 
@@ -3059,7 +2732,7 @@
                 if (data.settings && this.selectedModel) {
                     this.modelSettings = this.buildModelSettingsState(this.selectedModel, data.settings);
                     this.activeProfileName = data.settings.active_profile_name || null;
-                    if (!this.modelSettings.is_diffusion_model) this.computeDrift();
+                    this.computeDrift();
                 }
                 await this.loadModels();
                 if (this.selectedModel) {
@@ -7277,314 +6950,6 @@
             },
 
             // =================================================================
-            // oQ Quantization Functions
-            // =================================================================
-
-            async loadOQModels() {
-                try {
-                    const response = await fetch('/admin/api/oq/models');
-                    if (response.ok) {
-                        const data = await response.json();
-                        this.oqModels = data.models || [];
-                        this.oqAllModels = data.all_models || [];
-                        this.oqModelsLoaded = true;
-                    }
-                } catch (err) {
-                    console.error('Failed to load quantizable models:', err);
-                }
-            },
-
-            oqOutputOptions() {
-                return {
-                    model_path: this.oqSelectedModelPath,
-                    oq_level: this.oqLevel,
-                    group_size: 64,
-                    text_only: this.oqTextOnly,
-                    dtype: this.oqDtype,
-                    preserve_mtp: this.oqSelectedModelHasMtp() && this.oqPreserveMtp,
-                    mtp_assistant_model_path: this.oqMtpAssistantCandidates().some(m => m.path === this.oqMtpAssistantPath)
-                        ? this.oqMtpAssistantPath : '',
-                    preserve_ngram_table: this.oqPreservesNgram(),
-                };
-            },
-
-            async startOQQuantization() {
-                if (!this.oqSelectedModelPath || this.oqStarting) return;
-                this.oqError = '';
-                this.oqSuccess = '';
-                this.oqStarting = true;
-                try {
-                    const payload = {
-                        ...this.oqOutputOptions(),
-                        sensitivity_model_path: this.oqSensitivityModelPath,
-                    };
-                    if (this.oqPrecision !== 'oq') {
-                        payload.enhanced = true;
-                        payload.hadamard = this.oqPrecision === 'oqh';
-                        payload.imatrix_reuse_cache = this.oqeReuseImatrixCache;
-                        payload.imatrix_cache_path = this.oqeImatrixCachePath.trim();
-                        payload.imatrix_strict = this.oqeStrictImatrix;
-                    }
-                    const response = await fetch('/admin/api/oq/start', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(payload),
-                    });
-                    const data = await response.json().catch(() => ({}));
-                    if (response.ok) {
-                        const model = this.oqModels.find(m => m.path === this.oqSelectedModelPath);
-                        const name = model ? model.name : this.oqSelectedModelPath;
-                        this.oqSuccess = window.t('models.oq.quantization_started').replace('{name}', name).replace('{model}', this.oqLevelLabel(this.oqLevel));
-                        await this.loadOQTasks();
-                        this.startOQRefresh();
-                        setTimeout(() => { this.oqSuccess = ''; }, 5000);
-                    } else {
-                        this.oqError = data.detail || window.t('js.error.start_quantization_failed');
-                    }
-                } catch (err) {
-                    this.oqError = window.t('js.error.connection_error');
-                } finally {
-                    this.oqStarting = false;
-                }
-            },
-
-            async loadOQTasks() {
-                try {
-                    const response = await fetch('/admin/api/oq/tasks');
-                    if (response.ok) {
-                        const data = await response.json();
-                        this.oqTasks = data.tasks || [];
-                        const hasActive = this.oqTasks.some(t =>
-                            ['pending', 'loading', 'quantizing', 'saving'].includes(t.status));
-                        if (!hasActive) {
-                            this.stopOQRefresh();
-                            if (this.oqTasks.some(t => t.status === 'completed')) {
-                                await this.loadHFModels();
-                                await this.loadModels();
-                                await this.loadOQModels();
-                            }
-                        }
-                    }
-                } catch (err) {
-                    console.error('Failed to load oQ tasks:', err);
-                }
-            },
-
-            async cancelOQTask(taskId) {
-                try {
-                    await fetch(`/admin/api/oq/cancel/${taskId}`, { method: 'POST' });
-                    await this.loadOQTasks();
-                } catch (err) {
-                    console.error('Failed to cancel oQ task:', err);
-                }
-            },
-
-            async removeOQTask(taskId) {
-                try {
-                    await fetch(`/admin/api/oq/task/${taskId}`, { method: 'DELETE' });
-                    await this.loadOQTasks();
-                } catch (err) {
-                    console.error('Failed to remove oQ task:', err);
-                }
-            },
-
-            startOQRefresh() {
-                this.stopOQRefresh();
-                this._oqRefreshTimer = setInterval(() => {
-                    this.loadOQTasks();
-                }, 2000);
-            },
-
-            stopOQRefresh() {
-                if (this._oqRefreshTimer) {
-                    clearInterval(this._oqRefreshTimer);
-                    this._oqRefreshTimer = null;
-                }
-            },
-
-            formatOQProgress(task) {
-                const pct = Math.round(task.progress || 0);
-                const label = task.progress_detail || task.phase || task.status;
-                return `${pct}% · ${label}`;
-            },
-
-            formatOQElapsed(task) {
-                if (!task.started_at) return '';
-                const now = task.completed_at || (Date.now() / 1000);
-                const elapsed = now - task.started_at;
-                const mins = Math.floor(elapsed / 60);
-                const secs = Math.floor(elapsed % 60);
-                return `${mins}:${String(secs).padStart(2, '0')}`;
-            },
-
-            oqSensitivityModelCandidates() {
-                if (!this.oqSelectedModelPath) return [];
-                const source = this.oqModels.find(m => m.path === this.oqSelectedModelPath);
-                if (!source) return [];
-                return this.oqAllModels.filter(m =>
-                    m.path !== this.oqSelectedModelPath &&
-                    m.is_quantized &&
-                    m.model_type === source.model_type
-                );
-            },
-
-            oqMtpAssistantCandidates() {
-                // Gemma 4 ships its MTP head as a separate gemma4_assistant
-                // checkpoint; offer to merge it into the quantized output.
-                // Qwen3.5/3.6 recipients can instead graft the native mtp.*
-                // head out of a same-geometry donor checkpoint (e.g. the
-                // base model of a fine-tune). Loose filter here; strict
-                // tokenizer/geometry validation happens server-side at
-                // submit.
-                if (!this.oqSelectedModelPath) return [];
-                const source = this.oqModels.find(m => m.path === this.oqSelectedModelPath);
-                if (!source) return [];
-                if (source.model_type === 'gemma4') {
-                    return this.oqAllModels.filter(m => m.model_type === 'gemma4_assistant');
-                }
-                const family = this.oqMtpFamily(source.model_type);
-                if (!family) return [];
-                if (this.oqSelectedModelHasMtp() && this.oqPreserveMtp) return [];
-                return this.oqAllModels.filter(m =>
-                    m.path !== source.path &&
-                    m.has_mtp_heads &&
-                    this.oqMtpFamily(m.model_type) === family &&
-                    (!m.hidden_size || !source.hidden_size || m.hidden_size === source.hidden_size)
-                );
-            },
-
-            oqMtpFamily(modelType) {
-                if (!modelType) return null;
-                if (modelType.startsWith('qwen3_6')) return 'qwen3_6';
-                if (modelType.startsWith('qwen3_5')) return 'qwen3_5';
-                return null;
-            },
-
-            oqSelectedModelType() {
-                const model = this.oqModels.find(m => m.path === this.oqSelectedModelPath);
-                return model?.model_type || '';
-            },
-
-            oqSelectedModelHasNgramTable() {
-                const type = (this.oqSelectedModelType() || '')
-                    .toLowerCase().replace(/-/g, '_').replace(/_text$/, '');
-                return type === 'deepseek_v41' || type === 'qwen4_exp' || type === 'qwen4_moe';
-            },
-
-            oqPreservesNgram() {
-                return this.oqSelectedModelHasNgramTable() && this.oqPreserveNgram;
-            },
-
-            oqAvailableLevels() {
-                return this.oqSelectedModelType() === 'deepseek_v41'
-                    ? [2, 2.5, 2.7, 3, 4] : [2, 2.5, 2.7, 3, 3.5, 4, 5, 6, 8];
-            },
-
-            oqApplyModelPolicy() {
-                if (this.oqSelectedModelType() !== 'deepseek_v41') return;
-                if (!this.oqAvailableLevels().includes(this.oqLevel)) this.oqLevel = 4;
-                this.oqDtype = 'bfloat16';
-                this.oqTextOnly = false;
-                if (this.oqLevel === 4) this.oqSensitivityModelPath = '';
-            },
-
-            oqLevelLabel(level) {
-                return `oQ${level}${{oq: '', oqe: 'e', oqh: 'h'}[this.oqPrecision]}`;
-            },
-
-            oqSelectedModelSupportsOqh() {
-                const model = this.oqModels.find(m => m.path === this.oqSelectedModelPath);
-                if (!model?.oqh_supported) return false;
-                return model.oqh_max_level == null || this.oqLevel < model.oqh_max_level;
-            },
-
-            oqApplyPrecisionSupport() {
-                if (this.oqPrecision === 'oqh' && !this.oqSelectedModelSupportsOqh()) this.oqPrecision = 'oqe';
-            },
-
-
-            oqSelectedModelIsVLM() {
-                const model = this.oqModels.find(m => m.path === this.oqSelectedModelPath);
-                return model?.is_vlm || false;
-            },
-
-            oqSelectedModelHasMtp() {
-                const model = this.oqModels.find(m => m.path === this.oqSelectedModelPath);
-                return model?.has_mtp_heads || false;
-            },
-
-            oqApplyMtpDefault() {
-                if (this._oqMtpDefaultSource === this.oqSelectedModelPath) return;
-                this._oqMtpDefaultSource = this.oqSelectedModelPath;
-                this.oqPreserveMtp = this.oqSelectedModelHasMtp();
-            },
-
-            oqSelectedModelHasBundledDspark() {
-                const model = this.oqModels.find(m => m.path === this.oqSelectedModelPath);
-                return model?.has_bundled_dspark || false;
-            },
-
-            oqEstimatedMemory() {
-                // Use precise estimate from API if available
-                if (this.oqEstimate) {
-                    // If sensitivity model selected, memory ≈ sensitivity model size × 1.5
-                    if (this.oqSensitivityModelPath) {
-                        const sensModel = this.oqAllModels.find(m => m.path === this.oqSensitivityModelPath);
-                        if (sensModel) {
-                            const bytes = Math.round(sensModel.size * 1.5) + 5 * 1024 * 1024 * 1024;
-                            if (bytes > 1024 * 1024 * 1024) return (bytes / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
-                            return (bytes / (1024 * 1024)).toFixed(0) + ' MB';
-                        }
-                    }
-                    return this.oqEstimate.memory_streaming_formatted || '';
-                }
-                // Fallback to rough model-level estimate
-                const model = this.oqModels.find(m => m.path === this.oqSelectedModelPath);
-                if (!model) return '';
-                return model.memory_streaming?.peak_formatted || '';
-            },
-
-            oqEstimate: null,
-            oqEstimateError: '',
-            _oqEstimateTimer: null,
-
-            oqEstimatedBpw() {
-                return this.oqEstimate?.effective_bpw?.toFixed(1) || '';
-            },
-
-            oqEstimatedOutputSize() {
-                return this.oqEstimate?.output_size_formatted || '';
-            },
-
-            oqRefreshEstimate(options = this.oqOutputOptions()) {
-                // Debounce: wait 300ms after last change
-                if (this._oqEstimateTimer) clearTimeout(this._oqEstimateTimer);
-                const revision = (this._oqEstimateRevision || 0) + 1;
-                this._oqEstimateRevision = revision;
-                this.oqEstimate = null;
-                this.oqEstimateError = '';
-                if (!options.model_path) return;
-                const params = new URLSearchParams(options);
-                this._oqEstimateTimer = setTimeout(async () => {
-                    try {
-                        const resp = await fetch(`/admin/api/oq/estimate?${params}`);
-                        const result = await resp.json();
-                        if (this._oqEstimateRevision !== revision) return;
-                        if (resp.ok) {
-                            this.oqEstimate = result;
-                        } else {
-                            this.oqEstimateError = result.detail || resp.statusText
-                                || window.t('js.error.connection_error');
-                        }
-                    } catch (e) {
-                        if (this._oqEstimateRevision === revision) {
-                            this.oqEstimateError = window.t('js.error.connection_error');
-                        }
-                    }
-                }, 300);
-            },
-
-            // =================================================================
             // oQ Uploader Functions
             // =================================================================
 
@@ -7739,7 +7104,7 @@
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 15000);
                 try {
-                    const response = await fetch(`/admin/api/hf/recommended?model_format=${this.hfModelFormat}`, { signal: controller.signal });
+                    const response = await fetch(`/admin/api/hf/recommended?model_format=mlx`, { signal: controller.signal });
                     if (response.ok) {
                         const data = await response.json();
                         this.hfTokenInvalid = !!data.hf_token_invalid;
@@ -7824,227 +7189,6 @@
             get onboardingReadyName() {
                 const model = this.models.find(m => !m.virtual && !m.is_helper);
                 return model ? (model.display_name || model.id) : '';
-            },
-
-            // =================================================================
-            // Recommended models (hardware-aware oQ picks)
-            // =================================================================
-
-            async loadRecommendations(force = false) {
-                if (this.recommendationsLoading || (this.recommendations && !force)) return;
-                this.recommendationsLoading = true;
-                this.recommendationsError = '';
-                try {
-                    const response = await fetch('/admin/api/hf/recommendations');
-                    if (response.ok) {
-                        this.recommendations = await response.json();
-                    } else if (response.status === 401) {
-                        window.location.href = '/admin';
-                    } else {
-                        const data = await response.json().catch(() => ({}));
-                        this.recommendationsError = data.detail || window.t('models.recommend.error');
-                    }
-                } catch (err) {
-                    this.recommendationsError = window.t('models.recommend.error');
-                    console.error('Failed to load recommendations:', err);
-                } finally {
-                    this.recommendationsLoading = false;
-                }
-            },
-
-            recGB(bytes) {
-                const gb = (bytes || 0) / 1024 ** 3;
-                return (gb >= 100 ? Math.round(gb) : gb.toFixed(1)) + ' GB';
-            },
-
-            recContext(tokens) {
-                if (tokens >= 1024 * 1024) return Math.round(tokens / (1024 * 1024)) + 'M';
-                return Math.round(tokens / 1024) + 'K';
-            },
-
-            recParams(count) {
-                const b = count / 1e9;
-                return (b >= 10 ? Math.round(b) : b.toFixed(1)) + 'B';
-            },
-
-            recArch(item) {
-                if (!item.moe) {
-                    return window.t('models.recommend.arch.dense').replace('{total}', this.recParams(item.total_params));
-                }
-                return window.t('models.recommend.arch.moe')
-                    .replace('{total}', this.recParams(item.total_params))
-                    .replace('{active}', this.recParams(item.active_params));
-            },
-
-            recDownloadsText(item) {
-                return window.t('models.recommend.meta.downloads').replace('{count}', this.formatDownloads(item.downloads));
-            },
-
-            recDots(level) {
-                return [1, 2, 3, 4, 5].map(i => (i <= level ? 'full' : (i - 0.5 === level ? 'half' : 'empty')));
-            },
-
-            // Share of the budget a row's weights take. Unlock rows use the raised budget.
-            recMemoryShare(item) {
-                const scenarios = this.recommendations.memory.scenarios;
-                const usable = (item.kind ? scenarios.both : scenarios.now).usable_bytes;
-                return usable > 0 ? Math.min(100, Math.round(item.resident_bytes / usable * 100)) : 100;
-            },
-
-            // Roomy, getting full, tight.
-            recMemoryBarClass(item) {
-                const share = this.recMemoryShare(item);
-                if (share >= 85) return 'bg-red-400';
-                if (share >= 60) return 'bg-orange-300';
-                return 'bg-emerald-400';
-            },
-
-            recSpeedVs(item) {
-                const ratio = item.relative_speed;
-                const fmt = r => (r >= 10 ? r.toFixed(0) : r.toFixed(1));
-                if (ratio > 1.1) {
-                    return window.t('models.recommend.relative.faster')
-                        .replace('{ratio}', fmt(ratio)).replace('{name}', item.base_name);
-                }
-                if (ratio < 0.9) {
-                    return window.t('models.recommend.relative.slower')
-                        .replace('{ratio}', fmt(1 / ratio)).replace('{name}', item.base_name);
-                }
-                return window.t('models.recommend.relative.similar').replace('{name}', item.base_name);
-            },
-
-            recNote(group, item) {
-                if (group === 'bigger') {
-                    return window.t('models.recommend.note.bigger')
-                        .replace('{total}', this.recParams(item.total_params)).replace('{speed}', this.recSpeedVs(item));
-                }
-                if (group === 'precise') {
-                    return window.t('models.recommend.note.precise').replace('{speed}', this.recSpeedVs(item));
-                }
-                if (group === 'faster') {
-                    return window.t('models.recommend.note.faster').replace('{speed}', this.recSpeedVs(item));
-                }
-                if (item.kind === 'table_in_memory') {
-                    return window.t('models.recommend.note.table_in_memory').replace('{speed}', this.recSpeedVs(item));
-                }
-                const best = this.recommendations.sections.best;
-                const smartest = Math.max(...best.map(b => b.smarts), -Infinity);
-                return window.t(item.smarts > smartest
-                    ? 'models.recommend.note.smarter_than_best'
-                    : 'models.recommend.note.larger_build');
-            },
-
-            recBiggerEmptyText() {
-                const best = this.recommendations.sections.best;
-                const smartest = Math.max(...best.map(b => b.smarts), -Infinity);
-                const names = this.recommendations.sections.unlock
-                    .filter(u => u.kind === 'fits' && u.smarts > smartest && !best.some(b => b.name === u.name))
-                    .map(u => `${u.name} oQ${u.level}e`);
-                if (!names.length) return window.t('models.recommend.bigger.empty');
-                return window.t('models.recommend.bigger.empty_unlock').replace('{models}', names.join(', '));
-            },
-
-            recTask(repoId) {
-                const wanted = repoId.toLowerCase();
-                return this.hfTasks.findLast(t => t.repo_id?.toLowerCase() === wanted);
-            },
-
-            recState(repoId) {
-                const task = this.recTask(repoId);
-                if (task && (task.status === 'pending' || task.status === 'downloading')) return 'downloading';
-                return this.isModelDownloaded(repoId) ? 'downloaded' : 'idle';
-            },
-
-            recDiskShort(item) {
-                const free = this.recommendations?.disk?.free_bytes || 0;
-                return free > 0 && item.download_bytes > free;
-            },
-
-            recChipLine() {
-                const device = this.recommendations.device;
-                if (!device.gpu_cores) return device.chip;
-                return device.chip + ' · ' + window.t('models.recommend.gpu_cores').replace('{cores}', device.gpu_cores);
-            },
-
-            recMemoryLine() {
-                return window.t('models.recommend.memory_line')
-                    .replace('{memory}', this.recGB(this.recommendations.memory.total_bytes))
-                    .replace('{bandwidth}', this.recommendations.device.bandwidth_gbps);
-            },
-
-            recGpuLimitText() {
-                const memory = this.recommendations.memory;
-                const key = memory.wired_limit_set ? 'models.recommend.chip.gpu_limit_set' : 'models.recommend.chip.gpu_limit_default';
-                return window.t(key).replace('{size}', this.recGB(memory.scenarios.now.metal_cap_bytes));
-            },
-
-            // Total RAM split into what models get and what holds them back.
-            recMemorySegments() {
-                const memory = this.recommendations.memory;
-                const now = memory.scenarios.now;
-                return [
-                    { key: 'usable', bytes: now.usable_bytes, cls: 'bg-emerald-500', label: 'models.recommend.bar.usable' },
-                    { key: 'headroom', bytes: now.ceiling_bytes - now.usable_bytes, cls: 'bg-emerald-500/30', label: 'models.recommend.bar.headroom' },
-                    { key: 'gpu', bytes: memory.static_ceiling_bytes - now.ceiling_bytes, cls: 'bg-amber-500/40', label: 'models.recommend.bar.gpu_limit' },
-                    // A custom memory guard ceiling below what the tier reserve allows.
-                    { key: 'custom', bytes: memory.total_bytes - memory.reserve_bytes - memory.static_ceiling_bytes, cls: 'bg-neutral-200', label: 'models.recommend.bar.custom_limit' },
-                    { key: 'reserve', bytes: memory.reserve_bytes, cls: 'bg-neutral-300', label: 'models.recommend.bar.reserve' },
-                ]
-                    .filter(segment => segment.bytes > 64 * 1024 ** 2)
-                    .map(segment => ({ ...segment, percent: segment.bytes / memory.total_bytes * 100 }));
-            },
-
-            recUnlockGain(key) {
-                const scenarios = this.recommendations.memory.scenarios;
-                const gain = scenarios[key].usable_bytes - scenarios.now.usable_bytes;
-                return gain > 256 * 1024 ** 2 ? gain : 0;
-            },
-
-            recAggressiveReserve() {
-                return this.recommendations.memory.aggressive_reserve_bytes;
-            },
-
-            recMetalPercent() {
-                const memory = this.recommendations.memory;
-                return Math.round(memory.scenarios.now.metal_cap_bytes / memory.total_bytes * 100);
-            },
-
-            recWiredCommand() {
-                const memory = this.recommendations.memory;
-                const mb = memory.suggested_wired_limit_mb;
-                if (!memory.guard_enabled || mb * 1024 ** 2 <= memory.scenarios.now.metal_cap_bytes) return '';
-                return `sudo sysctl iogpu.wired_limit_mb=${mb}`;
-            },
-
-            recUnlockSummary() {
-                const memory = this.recommendations.memory;
-                const both = memory.scenarios.both;
-                return window.t('models.recommend.unlock.summary')
-                    .replace('{usable}', this.recGB(both.usable_bytes))
-                    .replace('{now}', this.recGB(memory.scenarios.now.usable_bytes))
-                    .replace('{free}', this.recGB(memory.total_bytes - both.ceiling_bytes));
-            },
-
-            async recSetAggressive() {
-                this.recommendationsApplying = true;
-                try {
-                    const response = await fetch('/admin/api/global-settings', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ memory_guard_tier: 'aggressive' }),
-                    });
-                    if (response.ok) {
-                        this.globalSettings.memory.memory_guard_tier = 'aggressive';
-                        await this.loadRecommendations(true);
-                    } else {
-                        const data = await response.json().catch(() => ({}));
-                        this.hfError = data.detail || window.t('models.recommend.error');
-                    }
-                } catch (err) {
-                    console.error('Failed to switch the memory guard tier:', err);
-                } finally {
-                    this.recommendationsApplying = false;
-                }
             },
 
             getMemoryFitStatus(sizeBytes) {
@@ -8156,7 +7300,7 @@
                         q: this.hfSearchQuery,
                         sort: this.hfSearchSort,
                         limit: '100',
-                        model_format: this.hfModelFormat,
+                        model_format: 'mlx',
                     });
                     // Add filter parameters if set. Sizes use binary GiB to match
                     // _format_model_size on the backend.

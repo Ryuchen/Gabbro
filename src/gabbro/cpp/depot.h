@@ -159,7 +159,8 @@ struct Depot {
         auto slash=repo.find('/');
         if(slash==string::npos || !component(repo.substr(0,slash)) || !component(repo.substr(slash+1)))
             throw invalid_argument("Expected organization/model");
-        return repo.substr(slash+1);
+        if(repo.substr(slash+1)!=Weights::repository) throw invalid_argument(Weights::requirement);
+        return Weights::repository;
     }
     static Info info(const string& repo,const string& provider,const string& token){
         basename(repo);
@@ -238,6 +239,7 @@ struct Depot {
                 origin<<t.repo<<"\n"<<data.revision<<"\n"<<t.provider<<"\n";
                 origin.close();
                 if(!origin || t.cancel || fs::exists(root/name)) throw runtime_error("Cannot publish model");
+                if(!Weights::available(stage)) throw invalid_argument(Weights::requirement);
                 fs::rename(stage,root/name);
                 lock_guard guard(t.lock);t.status="completed";t.finished=time(nullptr);
             }catch(const exception& ex){

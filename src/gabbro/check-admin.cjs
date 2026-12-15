@@ -7,8 +7,8 @@ const assert = require('node:assert/strict')
 const {randomBytes} = require('node:crypto')
 const {deflateSync} = require('node:zlib')
 const runtime = path.resolve(__dirname, '../../.dev/cpp')
-const model_id = 'Qwen3-0.6B-4bit'
-const model = path.resolve(process.argv[2] || path.join(runtime, 'models', model_id))
+const model = path.resolve(process.argv[2])
+const model_id = path.basename(model)
 const key = randomBytes(32).toString('hex')
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -46,7 +46,7 @@ async function run(temp) {
         return response.json()
     }
     try {
-        const deadline=Date.now()+30000
+        const deadline=Date.now()+120000
         while(!logs.includes('ready at '+base+'/v1')){
             if(child.exitCode!==null || Date.now()>deadline) throw Error('Startup failed '+logs)
             await wait(100)
@@ -69,6 +69,10 @@ async function run(temp) {
             assert.equal(page.status,200,route)
             const html=await page.text()
             assert.match(html,/Gabbro/)
+            if(route==='/admin/dashboard'){
+                assert.match(html,/mlx-community\/Qwen4-35B-A3B-oQ3e-mtp/)
+                assert.doesNotMatch(html,/inkling2_loop|setModelsTab\('quantizer'\)|dflashDraftModelCandidates/)
+            }
             assert.doesNotMatch(html,/gpu_power_limit|qwen35_ane_prefill|oq_a8_prefill|activation_fp16_enabled/)
             for(const [,attrs,script] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)){
                 if(script.trim() && !/json|module/.test(attrs)) new (require('node:vm').Script)(script,{filename:route})
@@ -78,6 +82,7 @@ async function run(temp) {
         for(const route of ['/api/cluster/node_id','/admin/api/cluster/deployments','/admin/api/update-check']){
             assert.equal((await fetch(base+route,{headers:{cookie}})).status,404,route)
         }
+        await request('hf/download',{repo_id:'mlx-community/Qwen3-0.6B-4bit'},'POST',400)
         console.log('PASS Gabbro dashboard, chat and removed routes')
         async function filterAudio(bytes,status){
             const form=new FormData()
@@ -116,7 +121,10 @@ async function run(temp) {
         await request('global-settings',{chunk:settings.chunk,sampling_top_p:settings.sampling.top_p,adaptive_mtp:settings.adaptive_mtp})
         const dir=path.join(temp,'other-models')
         fs.mkdirSync(path.join(dir,'sample'),{recursive:true})
-        fs.writeFileSync(path.join(dir,'sample','config.json'),'{"model_type":"qwen3"}')
+        const sample=path.join(dir,'sample')
+        fs.copyFileSync(path.join(model,'config.json'),path.join(sample,'config.json'))
+        for(const file of fs.readdirSync(model).filter(x=>x.endsWith('.safetensors')||x==='tiktoken.model'||x==='tokenizer_config.json'))
+            fs.writeFileSync(path.join(sample,file),'invalid')
         const modelSettings='models/'+model_id+'/settings'
         await request(modelSettings,{model_alias:'sample'},'PUT')
         const persisted=path.join(temp,'state',String(port),'settings.json')
@@ -184,7 +192,7 @@ async function run(temp) {
         assert.deepEqual((await request('upload/tasks')).tasks,[])
         console.log('PASS desktop rollback, recipe validation and credential checks')
 
-        await request('bench/ane-tune/start',{model_id},'POST',400)
+        await request('bench/ane-tune/start',{model_id,sequence_length:1025},'POST',400)
         const bench='bench/accuracy/'
         const cases='arc_challenge truthfulqa winogrande hellaswag mmlu cmmlu jmmlu kmmlu mmlu_pro safetybench bbq mathqa gsm8k'.split(' ')
         const benchmarks=Object.fromEntries(cases.map(name=>[name,1]))
@@ -238,8 +246,7 @@ async function run(temp) {
     }
 }
 async function main(){
-    assert.equal(path.basename(model),model_id)
-    assert.ok(fs.existsSync(path.join(model,'config.json')),'Provide a local Qwen3-0.6B-4bit directory')
+    assert.ok(fs.existsSync(path.join(model,'config.json')),'Provide a local Qwen4-35B-A3B-oQ3e-mtp directory')
     const temp=fs.mkdtempSync(path.join(runtime,'tmp/admin-'))
     try { await run(temp) } finally { fs.rmSync(temp,{recursive:true,force:true}) }
 }

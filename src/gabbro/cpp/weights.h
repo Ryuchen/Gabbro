@@ -81,68 +81,40 @@ struct Weights {
                 throw runtime_error("Duplicate PLE tensor");
         }
     }
+    static constexpr auto requirement="Expected Qwen4-35B-A3B-oQ3e-mtp (7 MLX shards)";
+    static constexpr auto repository="Qwen4-35B-A3B-oQ3e-mtp";
+    static bool supported(J config){
+        auto type=get(config,"model_type");
+        auto text=get(config,"text_config"),quant=get(config,"quantization");
+        return json_object_is_type(type,json_type_string) && str(type)=="qwen4_moe" &&
+            num(text,"hidden_size")==2048 && num(text,"num_hidden_layers")==40 &&
+            num(text,"num_attention_heads")==16 && num(text,"num_key_value_heads")==2 &&
+            num(text,"head_dim")==256 && num(text,"vocab_size")==248320 &&
+            num(text,"num_experts")==256 && num(text,"num_experts_per_tok")==8 &&
+            num(text,"moe_intermediate_size")==512 && num(text,"split_ngram_parts")==128 &&
+            num(text,"mtp_num_hidden_layers")==1 && num(quant,"group_size")==64 &&
+            num(quant,"bits")==3 && num(get(quant,"language_model.lm_head"),"bits")==6;
+    }
+    static string shard(int i){
+        return "model-0000"+to_string(i)+"-of-00007.safetensors";
+    }
+    static bool available(const filesystem::path& dir){
+        Json config(json_object_from_file((dir/"config.json").c_str()),json_object_put);
+        if(!supported(config.get()) || !filesystem::is_regular_file(dir/"tiktoken.model") ||
+           !filesystem::is_regular_file(dir/"tokenizer_config.json")) return false;
+        for(int i=1;i<=7;i++) if(!filesystem::is_regular_file(dir/shard(i))) return false;
+        return true;
+    }
     static constexpr int max_context=65536;
     static int context_limit(J config){
         auto text=get(config,"text_config");
         int native=num(text?text:config,"max_position_embeddings");
-        int limit=get(config,"model_type") && str(get(config,"model_type")).starts_with("qwen4")?max_context:16384;
-        return native>0?min(native,limit):16384;
+        return native>0?min(native,max_context):16384;
     }
     int context=16384;
-    bool dense=false,inkling=false;
-    bool qwen4() const { return !dense && !inkling; }
-    int width=2048,heads=0,kv_heads=0,head_dim=0,blocks=0,end_id=248046,stop_id=248044;
-    float epsilon=0,theta=0;
+    static constexpr int width=2048,end_id=248046,stop_id=248044;
     string head="language_model.lm_head";
     unordered_map<string,pair<A,A>> adapters;
-
-    void load_dense(const string& path,J cfg){
-        dense=true;
-        root="model.";
-        width=num(cfg,"hidden_size");
-        heads=num(cfg,"num_attention_heads");
-        kv_heads=num(cfg,"num_key_value_heads");
-        blocks=num(cfg,"num_hidden_layers");
-        if(width<=0 || heads<=0 || kv_heads<=0 || heads%kv_heads || blocks<=0 || blocks>256 ||
-           get(cfg,"rope_scaling") || json_object_get_boolean(get(cfg,"use_sliding_window")))
-            throw invalid_argument("Unsupported dense architecture");
-        head_dim=get(cfg,"head_dim")?num(cfg,"head_dim"):width/heads;
-        theta=json_object_get_double(get(cfg,"rope_theta"));
-        epsilon=json_object_get_double(get(cfg,"rms_norm_eps"));
-        end_id=num(cfg,"eos_token_id");stop_id=num(cfg,"bos_token_id");
-        if(head_dim<=0 || theta<=0 || epsilon<=0 || !end_id) throw invalid_argument("Invalid attention configuration");
-        auto quant=get(cfg,"quantization");
-        for(auto& f:filesystem::directory_iterator(path)){
-            auto name=f.path().filename().string();
-            if(!f.is_regular_file() || !(name=="model.safetensors" ||
-               (name.starts_with("model-") && name.ends_with(".safetensors")))) continue;
-            auto shard=mx::load_safetensors(f.path().string());
-            vector<A> values;
-            for(auto& [key,v]:shard.first){
-                if(key.ends_with(".scales")){
-                    string prefix=key.substr(0,key.size()-7);
-                    auto q=get(quant,prefix);
-                    if(!q) q=quant;
-                    if(!q || (get(q,"mode") && str(get(q,"mode"))!="affine") ||
-                       num(q,"bits")<2 || num(q,"bits")>8 || num(q,"group_size")<=0)
-                        throw invalid_argument("Unsupported dense quantization");
-                    formats.emplace(prefix,make_pair(num(q,"group_size"),num(q,"bits")));
-                }
-                if(!arrays.emplace(key,v).second) throw invalid_argument("Duplicate tensor");
-                values.push_back(v);
-            }
-            if(!values.empty()) mx::eval(values);
-            MemoryBudget::current().check("Model load");
-        }
-        head=arrays.contains("lm_head.weight")?"lm_head":"model.embed_tokens";
-        if(at("model.embed_tokens.weight").shape(0)!=num(cfg,"vocab_size") ||
-           at("model.norm.weight").size()!=size_t(width)) throw invalid_argument("Invalid dense dimensions");
-        for(int i=0;i<blocks;i++){
-            string p="model.layers."+to_string(i)+".";
-            for(auto name:{"self_attn.q_proj","self_attn.k_proj","self_attn.v_proj","self_attn.o_proj",
-                           "mlp.up_proj","mlp.gate_proj","mlp.down_proj"}) at(p+name+".weight");
-        }
-    }
 
     void apply_adapter(const string& path){
         if(path.empty()) return;
@@ -167,7 +139,7 @@ struct Weights {
             if(!tensors.contains(name+right)) throw invalid_argument("Missing LoRA B");
             auto b=tensors.at(name+right);
             if(name.starts_with("base_model.model.")) name.erase(0,17);
-            if(qwen4() && name.starts_with("model.")) name="language_model."+name;
+            if(name.starts_with("model.")) name="language_model."+name;
             if(!arrays.contains(name+".weight") || name.ends_with("embed_tokens") || name.starts_with("mtp.") ||
                name.find(".switch_mlp.")!=string::npos) throw invalid_argument("Unsupported adapter target "+name);
             auto& base=at(name+".weight");
@@ -189,96 +161,15 @@ struct Weights {
         if(adapters.empty() || adapters.size()*2!=tensors.size()) throw invalid_argument("Incomplete LoRA tensor pairs");
     }
 
-    void load_inkling(const string& path,J cfg){
-        auto text=get(cfg,"text_config"),loop=get(text,"loop_config"),quant=get(cfg,"quantization");
-        if(num(cfg,"eos_token_id")!=200006 || num(text,"n_layers_per_attn_res_block")!=6 ||
-           num(text,"sconv_kernel_size")!=4 || num(text,"d_rel")!=16 || num(text,"rel_extent")!=1024 ||
-           num(text,"intermediate_size")!=1152 || num(loop,"gate_rank")!=64 ||
-           num(text,"hidden_size")!=2304 || num(text,"num_hidden_layers")!=24 ||
-           num(text,"vocab_size")!=201024 || num(text,"n_routed_experts")!=128 ||
-           num(text,"num_experts_per_tok")!=8 || num(text,"sliding_window_size")!=1024 ||
-           num(loop,"core_start")!=6 || num(loop,"core_end")!=18 || num(loop,"num_passes")!=3 ||
-           num(text,"head_dim")!=128 || num(text,"num_key_value_heads")!=8 ||
-           num(text,"num_attention_heads")!=24 || num(text,"unpadded_vocab_size")!=200058 ||
-           num(quant,"bits")!=4 || num(quant,"group_size")!=64)
-            throw invalid_argument("Expected Inkling-2-Mini-oQ4e");
-        auto locals=get(text,"local_layer_ids");
-        int idx=0;
-        for(int i=0;i<24;i++) if((i+1)%6){
-            if(!json_object_is_type(locals,json_type_array) || json_object_array_length(locals)!=20 ||
-               json_object_get_int(json_object_array_get_idx(locals,idx++))!=i)
-                throw invalid_argument("Unsupported Inkling sliding window layout");
-        }
-        inkling=true;
-        root="model.";head="lm_head";width=2304;blocks=48;
-        heads=24;kv_heads=8;head_dim=128;epsilon=1e-6f;
-        end_id=200006;stop_id=199999;
-        mx::set_cache_limit(1ULL<<30);
-        for(int i=1;i<=4;i++){
-            auto shard=mx::load_safetensors(path+"/model-0000"+to_string(i)+"-of-00004.safetensors");
-            vector<A> batch;
-            for(auto& [key,v]:shard.first){
-                if(key.ends_with(".scales")){
-                    auto name=key.substr(0,key.size()-7);
-                    J q=get(quant,name);
-                    if(!q) q=quant;
-                    bool nv=str(get(q,"mode"))=="nvfp4";
-                    bool expert=name.find(".experts.")!=string::npos;
-                    if(num(q,"group_size")!=(nv?16:64) || num(q,"bits")!=(expert?4:8) ||
-                       (nv && !expert) || (!nv && str(get(q,"mode"))!="affine"))
-                        throw invalid_argument("Unsupported Inkling quantization: "+name);
-                    formats.emplace(name,make_pair(num(q,"group_size"),num(q,"bits")));
-                }
-                if(!arrays.emplace(key,v).second) throw invalid_argument("Duplicate tensor "+key);
-                if(!key.starts_with("vision_tower.")) batch.push_back(v);
-                if(batch.size()==32){
-                    mx::eval(batch);batch.clear();
-                    MemoryBudget::current().check("Model load");
-                }
-            }
-            if(!batch.empty()) mx::eval(batch);
-            MemoryBudget::current().check("Model load");
-        }
-        for(auto& [name,fmt]:formats){
-            auto& wt=at(name+".weight");
-            auto& scales=at(name+".scales");
-            if(wt.dtype()!=mx::uint32 || wt.shape(-1)*32!=scales.shape(-1)*fmt.first*fmt.second ||
-               (fmt.first==16?(scales.dtype()!=mx::uint8 || at(name+".global_scale").size()!=128):
-                at(name+".biases").shape()!=scales.shape()))
-                throw invalid_argument("Invalid Inkling tensor "+name);
-        }
-        for(int i=0;i<24;i++){
-            string p="model.layers."+to_string(i)+".";
-            at(p+((i+1)%6?"attn.in_proj.weight":"attn.q_proj.weight"));
-            at(p+"mlp.experts.w13.weight");at(p+"mlp.experts.w2.weight");
-        }
-        at("model.embed.weight");at("lm_head.weight");
-        if(filesystem::is_regular_file(path+"/mtp.safetensors")){
-            auto draft=mx::load_safetensors(path+"/mtp.safetensors");
-            for(auto& [key,v]:draft.first) arrays.emplace("draft."+key,v);
-        }
-    }
-
     explicit Weights(const string& path) {
         auto config=own(json_object_from_file((path+"/config.json").c_str()));
+        if(!supported(config.get())) throw invalid_argument(requirement);
         context=context_limit(config.get());
-        auto type=get(config.get(),"model_type");
-        if(type && str(type)=="inkling2_loop"){ load_inkling(path,config.get());return; }
-        if(type && (str(type)=="qwen2" || str(type)=="qwen3")){
-            load_dense(path,config.get());
-            return;
-        }
-        auto text=get(config.get(),"text_config"), quant=get(config.get(),"quantization");
-        if(num(text,"hidden_size")!=2048 || num(text,"num_hidden_layers")!=40 ||
-           num(text,"vocab_size")!=248320 || num(text,"split_ngram_parts")!=128 || !quant)
-            throw runtime_error("Expected Qwen4-35B-A3B-oQ3e-mtp");
-        if(num(get(quant,"language_model.lm_head"),"bits")!=6 ||
-           num(quant,"group_size")!=64 || num(quant,"bits")!=3)
-            throw runtime_error("Unsupported output projection or quantization");
+        auto quant=get(config.get(),"quantization");
         hot.resize(131072);
         mx::set_cache_limit(1024ULL*1024*1024);
         for(int i=1;i<=7;i++){
-            string file=path+"/model-0000"+to_string(i)+"-of-00007.safetensors";
+            string file=path+"/"+shard(i);
             map_tables(file);
             auto shard=mx::load_safetensors(file);
             vector<A> batch;
@@ -354,8 +245,8 @@ struct Weights {
             bool norm=key.ends_with(".weight") && key.find("norm")!=string::npos &&
                       !key.starts_with("vision_tower.") && v.size()<=8192 &&
                       (v.dtype()==mx::float16 || v.dtype()==mx::float32);
-            if(!norm && !key.ends_with(".A_log")) continue;
-            auto value=norm?fp32(v)+A(1.f):-mx::exp(fp32(v));
+            if(!norm) continue;
+            auto value=fp32(v)+A(1.f);
             prepared.emplace(key,value);
             values.push_back(value);
         }
@@ -440,7 +331,7 @@ struct Weights {
         return mx::sum(mx::reshape(out,{n,8,2048})*mx::expand_dims(scores,2),1);
     }
     A embed(const vector<int>& ids) const {
-        auto p=root+(inkling?"embed":"embed_tokens");
+        auto p=root+"embed_tokens";
         A idx(ids.begin(),{int(ids.size())},mx::int32);
         if(!formats.contains(p)) return mx::take(at(p+".weight"),idx,0);
         auto [gs,bits]=formats.at(p);
@@ -481,8 +372,9 @@ struct Weights {
         auto& s=packed.s;
         auto& b=packed.b;
         int n=int(w.size()/16);
-        auto bf=[&](auto& v){ return fp16(mx::view(A(v.begin(),{n,4},mx::uint16),mx::bfloat16)); };
+        // Dequantize in the checkpoint dtype before converting rows to the activation dtype.
+        auto bf=[&](auto& v){ return mx::view(A(v.begin(),{n,4},mx::uint16),mx::bfloat16); };
         auto values=mx::dequantize(A(w.begin(),{n,16},mx::uint32),bf(s),bf(b),32,4);
-        return mx::reshape(values*at(ple+"ngram_embedding.weight_scale"),{-1,2048});
+        return mx::reshape(fp16(values)*at(ple+"ngram_embedding.weight_scale"),{-1,2048});
     }
 };

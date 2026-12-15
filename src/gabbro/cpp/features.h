@@ -21,20 +21,6 @@ struct Readout {
     A hidden(const vector<int>& ids){
         if(ids.empty() || ids.size()>16384) throw invalid_argument("Invalid input length");
         used+=int(ids.size());
-        if(engine.weights.inkling){
-            InklingSession session(engine.weights);
-            optional<A> out;
-            for(int i=0;i<int(ids.size());i+=128)
-                out=session.forward({ids.begin()+i,ids.begin()+min(i+128,int(ids.size()))});
-            return rows(*out,out->shape(0)-1,out->shape(0));
-        }
-        if(engine.weights.dense){
-            DenseSession s(engine.weights);
-            optional<A> tail;
-            for(int i=0;i<int(ids.size());i+=1024)
-                tail=s.forward({ids.begin()+i,ids.begin()+min(i+1024,int(ids.size()))});
-            return *tail;
-        }
         Session session(engine.weights);
         optional<A> tail;
         for(int i=0;i<int(ids.size());i+=1024){
@@ -79,7 +65,7 @@ struct Readout {
     vector<float> probabilities(const string& prompt,const vector<string>& labels){
         auto messages=own(json_tokener_parse(("[{\"role\":\"user\",\"content\":"+json_quote(prompt)+"}]").c_str()));
         auto x=hidden(engine.tokenizer.chat(messages.get()));
-        auto logits=engine.weights.inkling?InklingSession(engine.weights).logits(x):engine.weights.linear(engine.weights.head,x);
+        auto logits=engine.weights.linear(engine.weights.head,x);
         vector<int> ids;
         for(auto& label:labels){
             vector<int> token;

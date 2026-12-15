@@ -145,10 +145,7 @@ inline void discover_hub(map<string,string>& extra){
         ifstream(entry.path()/"refs/main")>>revision;
         if(revision.empty()||revision.find_first_not_of("0123456789abcdefABCDEF")!=string::npos)continue;
         auto path=entry.path()/"snapshots"/revision;
-        if(!fs::is_regular_file(path/"config.json"))continue;
-        auto doc=own(json_object_from_file((path/"config.json").c_str()));
-        if(!value(doc.get(),"model_type").starts_with("qwen"))continue;
-        for(auto& file:fs::directory_iterator(path))if(file.path().extension()==".safetensors"){extra.emplace(id,path.string());break;}
+        if(Weights::available(path)) extra.emplace(id,path.string());
     }
 }
 struct Listeners {
@@ -250,7 +247,7 @@ struct Listeners {
             string selected;
             if(getline(ifstream(resources/"default-model"),selected)&&!trim(selected).empty()){
                 auto dir=expand(trim(selected));
-                if(fs::is_regular_file(dir/"config.json"))extra.emplace(dir.filename().string(),dir.string());
+                if(Weights::available(dir))extra.emplace(dir.filename().string(),dir.string());
             }
         }
         if(opt.dirs.empty())opt.dirs.push_back(expand(value(model,"model_dir",(opt.base/"models").string())).string());

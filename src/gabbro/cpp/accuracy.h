@@ -147,7 +147,8 @@ struct Accuracy {
             answer.emit=[](const string&){};
             auto stats=generate(engine.weights,prompt,options,[&](int token){
                 a.current->generated++;
-                return answer.append(engine.tokenizer,token);
+                answer.pending+=engine.tokenizer.tokens.at(token);
+                return answer.flush();
             },nullptr,nullptr,engine.projection.get());
             answer.flush(true);
             auto predicted=q.extract(answer.output);

@@ -42,16 +42,14 @@
                      x-ref="modelSettingsBody"
                      @scroll.passive="modelSettingsOnScroll($el)">
                 {% set ms_llm = "!selectedModel?.model_type || selectedModel.model_type === 'llm' || selectedModel.model_type === 'vlm'" %}
-                {% set ms_llm_non_diffusion = "(" ~ ms_llm ~ ") && !modelSettings.is_diffusion_model" %}
                 {% set ms_rail = [
-                        ('ms-profiles', t('modal.model_settings.profiles.section_label'), "!modelSettings.is_diffusion_model"),
+                        ('ms-profiles', t('modal.model_settings.profiles.section_label'), "true"),
                         ('ms-basic', t('modal.model_settings.basic_label'), "true"),
                         ('ms-generation', t('modal.model_settings.generation_label'), ms_llm),
-                        ('ms-acceleration', t('modal.model_settings.acceleration_label'), ms_llm_non_diffusion),
-                        ('ms-memory', t('modal.model_settings.memory_label'), ms_llm_non_diffusion),
-                        ('ms-adapter', t('modal.model_settings.lora_adapter'), ms_llm_non_diffusion),
-                        ('ms-advanced', t('modal.model_settings.advanced_label'), ms_llm ~ " || selectedModel?.embedding_audio_supported"),
-                        ('ms-experimental', t('modal.model_settings.experimental_label'), ms_llm_non_diffusion)
+                        ('ms-acceleration', t('modal.model_settings.acceleration_label'), ms_llm),
+                        ('ms-memory', t('modal.model_settings.memory_label'), ms_llm),
+                        ('ms-adapter', t('modal.model_settings.lora_adapter'), ms_llm),
+                        ('ms-advanced', t('modal.model_settings.advanced_label'), ms_llm),
                 ] %}
                 <div class="model-settings-layout">
                     <nav class="settings-rail" aria-label="{{ t('modal.model_settings.section_label') }}">
@@ -65,7 +63,7 @@
                 <div class="min-w-0">
                 <!-- Profiles / Templates / Presets section -->
                 <div id="ms-profiles" class="model-settings-section mb-6 p-4 bg-neutral-50 rounded-xl border border-neutral-200"
-                     x-show="!modelSettings.is_diffusion_model" x-cloak
+                     x-cloak
                      @input.stop="computeDrift()"
                      @change.stop="computeDrift()">
                     <div class="flex items-center justify-between mb-3 gap-3 flex-wrap">
@@ -354,38 +352,6 @@
                                    :placeholder="selectedModel?.id"
                                    class="{{ ms_field }}">
                         </label>
-                        <label class="{{ ms_row }}" x-show="!isGgufModel()">
-                            <span class="{{ ms_row_label }}">{{ t('modal.model_settings.model_type') }}</span>
-                            <select x-model="modelSettings.model_type_override" class="{{ ms_field_short }}">
-                                <option value="">{{ t('modal.model_settings.model_type_auto') }}</option>
-                                <option value="llm">LLM</option>
-                                <option value="vlm">VLM</option>
-                                <option value="embedding">{{ t('modal.model_settings.model_type_embedding') }}</option>
-                                <option value="reranker">{{ t('modal.model_settings.model_type_reranker') }}</option>
-                                <option value="audio_stt">{{ t('modal.model_settings.model_type_audio_stt') }}</option>
-                                <option value="audio_tts">{{ t('modal.model_settings.model_type_audio_tts') }}</option>
-                                <option value="audio_sts">{{ t('modal.model_settings.model_type_audio_sts') }}</option>
-                                <option value="decision">{{ t('modal.model_settings.model_type_decision') }}</option>
-                            </select>
-                        </label>
-                        <!-- Embedding context window -->
-                        <label class="{{ ms_row }}" x-show="selectedModel?.model_type === 'embedding'" x-cloak>
-                            <span class="min-w-0">
-                                <span class="block {{ ms_row_label }}">{{ t('modal.model_settings.max_context_window') }}</span>
-                                <span class="{{ ms_row_hint }}">{{ t('modal.model_settings.embedding_context_window_hint') }}</span>
-                            </span>
-                            <input type="number" x-model.number="modelSettings.max_context_window" placeholder="{{ t('modal.model_settings.placeholder_default') }}" min="1"
-                                   class="{{ ms_field_short }}">
-                        </label>
-                        <!-- Reranker context window -->
-                        <label class="{{ ms_row }}" x-show="selectedModel?.model_type === 'reranker'" x-cloak>
-                            <span class="min-w-0">
-                                <span class="block {{ ms_row_label }}">{{ t('modal.model_settings.max_context_window') }}</span>
-                                <span class="{{ ms_row_hint }}">{{ t('modal.model_settings.reranker_context_window_hint') }}</span>
-                            </span>
-                            <input type="number" x-model.number="modelSettings.max_context_window" placeholder="{{ t('modal.model_settings.placeholder_default') }}" min="1"
-                                   class="{{ ms_field_short }}">
-                        </label>
                         <label class="{{ ms_row }}">
                             <span class="min-w-0">
                                 <span class="block {{ ms_row_label }}">{{ t('modal.model_settings.ttl_seconds') }}</span>
@@ -401,7 +367,7 @@
 
                         <!-- Enable Thinking -->
                         <div class="px-4 py-3.5 space-y-3"
-                             x-show="{{ ms_llm_non_diffusion }}" x-cloak>
+                             x-show="{{ ms_llm }}" x-cloak>
                             <div class="flex items-start justify-between gap-3">
                                 <div class="min-w-0">
                                     <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.enable_thinking') }}</span>
@@ -445,7 +411,7 @@
                             </button>
                         </div>
                         <div class="{{ ms_rows }}">
-                            <label class="{{ ms_row }}" x-show="!modelSettings.is_diffusion_model">
+                            <label class="{{ ms_row }}">
                                 <span class="min-w-0">
                                     <span class="block {{ ms_row_label }}">{{ t('modal.model_settings.max_context_window') }}</span>
                                     <span class="{{ ms_row_hint }}">{{ t('modal.model_settings.max_context_window_hint') }}</span>
@@ -453,7 +419,7 @@
                                 <input type="number" x-model.number="modelSettings.max_context_window" placeholder="{{ t('modal.model_settings.placeholder_default') }}" min="1"
                                        class="{{ ms_field_short }}">
                             </label>
-                            <label class="{{ ms_row }}" x-show="!modelSettings.is_diffusion_model">
+                            <label class="{{ ms_row }}">
                                 <span class="min-w-0">
                                     <span class="block {{ ms_row_label }}">{{ t('modal.model_settings.max_tokens') }}</span>
                                     <span class="{{ ms_row_hint }}">{{ t('modal.model_settings.max_tokens_hint') }}</span>
@@ -464,7 +430,7 @@
                             <div class="px-4 py-3.5">
                                 <span class="block {{ ms_row_label }} mb-2">{{ t('modal.model_settings.sampling_parameters') }}</span>
                                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-2">
-                                    <label class="block min-w-0" x-show="!modelSettings.is_diffusion_model">
+                                    <label class="block min-w-0">
                                         <span class="block text-xs text-neutral-500 mb-1">{{ t('modal.model_settings.temperature') }}</span>
                                         <input type="number" x-model.number="modelSettings.temperature" step="0.1" min="0" max="2" placeholder="{{ t('modal.model_settings.placeholder_default') }}"
                                                class="{{ ms_field_compact }}">
@@ -484,14 +450,14 @@
                                         <input type="number" x-model.number="modelSettings.min_p" step="0.01" min="0" max="1" placeholder="{{ t('modal.model_settings.placeholder_default') }}"
                                                class="{{ ms_field_compact }}">
                                     </label>
-                                    <label class="block min-w-0" x-show="!modelSettings.is_diffusion_model">
+                                    <label class="block min-w-0">
                                         <span class="block text-xs text-neutral-500 mb-1">{{ t('modal.model_settings.repetition_penalty') }}</span>
                                         <input type="number" x-model.number="modelSettings.repetition_penalty" step="0.05" min="0" placeholder="{{ t('modal.model_settings.placeholder_default') }}"
                                                :disabled="modelSettings.vlm_mtp_enabled"
                                                :class="modelSettings.vlm_mtp_enabled ? 'opacity-40 cursor-not-allowed' : ''"
                                                class="{{ ms_field_compact }}">
                                     </label>
-                                    <label class="block min-w-0" x-show="!modelSettings.is_diffusion_model">
+                                    <label class="block min-w-0">
                                         <span class="block text-xs text-neutral-500 mb-1">{{ t('modal.model_settings.presence_penalty') }}</span>
                                         <input type="number" x-model.number="modelSettings.presence_penalty" step="0.05" min="-2" max="2" placeholder="{{ t('modal.model_settings.placeholder_default') }}"
                                                :disabled="modelSettings.vlm_mtp_enabled"
@@ -500,12 +466,10 @@
                                     </label>
                                 </div>
                             </div>
-                            <p x-show="!modelSettings.is_diffusion_model && modelSettings.vlm_mtp_enabled"
-                               class="px-4 py-3 text-xs text-amber-700">{{ t('modal.model_settings.vlm_mtp_processor_locked') }}</p>
 
                             <!-- Force Sampling -->
                             <div class="px-4 py-3.5"
-                                 x-show="!modelSettings.is_diffusion_model" x-cloak>
+                                 x-cloak>
                                 <div class="flex items-start justify-between gap-3">
                                     <div class="min-w-0">
                                         <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.force_sampling') }}</span>
@@ -526,7 +490,7 @@
                 </template>
 
                 <!-- Acceleration -->
-                <section id="ms-acceleration" class="model-settings-section mt-8" x-show="{{ ms_llm_non_diffusion }}" x-cloak>
+                <section id="ms-acceleration" class="model-settings-section mt-8" x-show="{{ ms_llm }}" x-cloak>
                     <h3 class="text-xs font-bold uppercase tracking-widest text-neutral-400 mb-3">{{ t('modal.model_settings.acceleration_label') }}</h3>
                     <div class="{{ ms_rows }}">
                         <!-- Lightning MTP (built-in MTP head speculative decoding) -->
@@ -578,135 +542,14 @@
                             </div>
                         </div>
 
-                        <!-- DFlash -->
-                        <div class="px-4 py-3.5 space-y-3">
-                            <div class="flex items-start justify-between gap-3">
-                                <div class="min-w-0">
-                                    <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.dflash') }}</span>
-                                    <p class="text-xs text-neutral-500 mt-0.5">{{ t('modal.model_settings.dflash_hint') }}</p>
-                                    <p x-show="!modelSettings.dflash_compatible && modelSettings.dflash_compatibility_reason"
-                                       class="text-xs text-amber-700 mt-1"
-                                       x-text="modelSettings.dflash_compatibility_reason"></p>
-                                    <p x-show="modelSettings.dflash_compatible && modelSettings.mtp_enabled"
-                                       class="text-xs text-amber-700 mt-1">{{ t('modal.model_settings.dflash_conflict_mtp') }}</p>
-                                    <p x-show="modelSettings.dflash_compatible && !modelSettings.mtp_enabled && modelSettings.vlm_mtp_enabled"
-                                       class="text-xs text-amber-700 mt-1">{{ t('modal.model_settings.dflash_conflict_vlm_mtp') }}</p>
-                                </div>
-                                <button type="button"
-                                        @click="if (!modelSettings.moe_expert_offload_enabled && (modelSettings.dflash_compatible && !modelSettings.mtp_enabled && !modelSettings.vlm_mtp_enabled)) modelSettings.dflash_enabled = !modelSettings.dflash_enabled"
-                                        :disabled="modelSettings.moe_expert_offload_enabled || !modelSettings.dflash_compatible || modelSettings.mtp_enabled || modelSettings.vlm_mtp_enabled"
-                                        :title="modelSettings.dflash_compatible
-                                                    ? (modelSettings.mtp_enabled
-                                                        ? '{{ t('modal.model_settings.dflash_conflict_mtp')|replace('\\', '\\\\')|replace("'", "\\'") }}'
-                                                        : (modelSettings.vlm_mtp_enabled
-                                                            ? '{{ t('modal.model_settings.dflash_conflict_vlm_mtp')|replace('\\', '\\\\')|replace("'", "\\'") }}'
-                                                            : ''))
-                                                    : (modelSettings.dflash_compatibility_reason || 'Unsupported model')"
-                                        :class="[
-                                            modelSettings.dflash_enabled ? 'bg-black' : 'bg-neutral-200',
-                                            (modelSettings.moe_expert_offload_enabled || !modelSettings.dflash_compatible || modelSettings.mtp_enabled || modelSettings.vlm_mtp_enabled) ? 'opacity-40 cursor-not-allowed' : ''
-                                        ]"
-                                        role="switch"
-                                        :aria-checked="modelSettings.dflash_enabled ? 'true' : 'false'"
-                                        class="relative flex-shrink-0 w-11 h-6 mt-0.5 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
-                                    <span :class="modelSettings.dflash_enabled ? 'translate-x-5' : 'translate-x-0'"
-                                          class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
-                                </button>
-                            </div>
-                            <div x-show="modelSettings.dflash_enabled" x-transition class="space-y-3 pt-1">
-                                <div>
-                                    <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-2">{{ t('modal.model_settings.draft_model') }}</label>
-                                    <select x-model="modelSettings.dflash_draft_model"
-                                            class="w-full px-4 py-2.5 border border-neutral-200 rounded-lg text-sm focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all bg-white">
-                                        <option value="">{{ t('modal.model_settings.draft_model_placeholder') }}</option>
-                                        <template x-for="m in dflashDraftModelCandidates()" :key="m.id">
-                                            <option :value="m.model_path || m.id" x-text="m.display_name || m.id" :selected="modelSettings.dflash_draft_model === (m.model_path || m.id)"></option>
-                                        </template>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label class="flex items-center gap-2 text-sm font-medium text-neutral-700">
-                                        <input type="checkbox" x-model="modelSettings.dflash_draft_quant_enabled" class="rounded border-neutral-300">
-                                        <span>{{ t('modal.model_settings.dflash_draft_quant') }}</span>
-                                    </label>
-                                    <p class="text-xs text-neutral-400 mt-1">{{ t('modal.model_settings.dflash_draft_quant_help') }}</p>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- VLM MTP (mlx-vlm 191d7c8+, gemma4_assistant drafter) -->
-                        <div class="px-4 py-3.5 space-y-3">
-                            <div class="flex items-start justify-between gap-3">
-                                <div class="min-w-0">
-                                    <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.vlm_mtp') }}</span>
-                                    <p class="text-xs text-neutral-500 mt-0.5">{{ t('modal.model_settings.vlm_mtp_hint') | safe }}</p>
-                                    <p x-show="modelSettings.dflash_enabled || modelSettings.specprefill_enabled || modelSettings.mtp_enabled || modelSettings.turboquant_kv_enabled"
-                                       class="text-xs text-amber-700 mt-1">{{ t('modal.model_settings.vlm_mtp_conflict') }}</p>
-                                    <p x-show="vlmMtpProcessorConflict()"
-                                       class="text-xs text-amber-700 mt-1">{{ t('modal.model_settings.vlm_mtp_processor_conflict') }}</p>
-                                </div>
-                                <button type="button"
-                                        @click="if (!modelSettings.moe_expert_offload_enabled && (!modelSettings.is_paroquant && !modelSettings.dflash_enabled && !modelSettings.specprefill_enabled && !modelSettings.mtp_enabled && !modelSettings.turboquant_kv_enabled && !vlmMtpProcessorConflict())) modelSettings.vlm_mtp_enabled = !modelSettings.vlm_mtp_enabled"
-                                        :disabled="modelSettings.moe_expert_offload_enabled || modelSettings.is_paroquant || modelSettings.dflash_enabled || modelSettings.specprefill_enabled || modelSettings.mtp_enabled || modelSettings.turboquant_kv_enabled || vlmMtpProcessorConflict()"
-                                        :title="modelSettings.is_paroquant ? modelSettings.paroquant_reason : ''"
-                                        :class="[
-                                            modelSettings.vlm_mtp_enabled ? 'bg-black' : 'bg-neutral-200',
-                                            (modelSettings.moe_expert_offload_enabled || modelSettings.is_paroquant || modelSettings.dflash_enabled || modelSettings.specprefill_enabled || modelSettings.mtp_enabled || modelSettings.turboquant_kv_enabled || vlmMtpProcessorConflict()) ? 'opacity-40 cursor-not-allowed' : ''
-                                        ]"
-                                        role="switch"
-                                        :aria-checked="modelSettings.vlm_mtp_enabled ? 'true' : 'false'"
-                                        class="relative flex-shrink-0 w-11 h-6 mt-0.5 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
-                                    <span :class="modelSettings.vlm_mtp_enabled ? 'translate-x-5' : 'translate-x-0'"
-                                          class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
-                                </button>
-                            </div>
-                            <div x-show="modelSettings.vlm_mtp_enabled" class="space-y-2">
-                                <label class="block text-xs font-medium text-neutral-600">{{ t('modal.model_settings.vlm_mtp_draft_model') }}</label>
-                                <select x-model="modelSettings.vlm_mtp_draft_model"
-                                        class="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-black bg-white">
-                                    <option value="">{{ t('modal.model_settings.vlm_mtp_draft_model_placeholder') }}</option>
-                                    <template x-for="m in vlmMtpDraftModelCandidates()" :key="m.id">
-                                        <option :value="m.id" x-text="m.display_name || m.id"></option>
-                                    </template>
-                                </select>
-                                <label class="block text-xs font-medium text-neutral-600 mt-2">{{ t('modal.model_settings.vlm_mtp_block_size') }}</label>
-                                <input type="number"
-                                       min="1"
-                                       max="16"
-                                       x-model.number="modelSettings.vlm_mtp_draft_block_size"
-                                       placeholder="4"
-                                       class="w-full px-3 py-2 text-sm border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-black" />
-                            </div>
-                        </div>
-
-                        <!-- DeepSeek V4.1 CED Prefill -->
-                        <div class="px-4 py-3.5"
-                             x-show="modelSettings.deepseek_v41_ced_prefill_supported" x-cloak>
-                            <div class="flex items-start justify-between gap-3">
-                                <div class="min-w-0">
-                                    <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.deepseek_v41_ced_prefill') }}</span>
-                                    <p class="text-xs text-neutral-500 mt-0.5">{{ t('modal.model_settings.deepseek_v41_ced_prefill_hint') }}</p>
-                                </div>
-                                <button type="button" role="switch"
-                                        aria-label="{{ t('modal.model_settings.deepseek_v41_ced_prefill') }}"
-                                        :aria-checked="!!modelSettings.deepseek_v41_ced_prefill_enabled"
-                                        @click="modelSettings.deepseek_v41_ced_prefill_enabled = !modelSettings.deepseek_v41_ced_prefill_enabled"
-                                        :class="modelSettings.deepseek_v41_ced_prefill_enabled ? 'bg-black' : 'bg-neutral-200'"
-                                        class="relative flex-shrink-0 w-11 h-6 mt-0.5 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
-                                    <span :class="modelSettings.deepseek_v41_ced_prefill_enabled ? 'translate-x-5' : 'translate-x-0'"
-                                          class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
-                                </button>
-                            </div>
-                        </div>
-
                     </div>
                 </section>
 
                 <!-- Memory Saving -->
-                <section id="ms-memory" class="model-settings-section mt-8" x-show="{{ ms_llm_non_diffusion }}" x-cloak>
+                <section id="ms-memory" class="model-settings-section mt-8" x-show="{{ ms_llm }}" x-cloak>
                     <h3 class="text-xs font-bold uppercase tracking-widest text-neutral-400 mb-3">{{ t('modal.model_settings.memory_label') }}</h3>
                     <div class="{{ ms_rows }}">
-                        <!-- SSD N-gram Offload (Qwen4 PLE or DeepSeek V4.1 Engram) -->
+                        <!-- SSD N-gram Offload (Qwen4 PLE) -->
                         <div class="px-4 py-3.5 space-y-2"
                              x-show="ssdNgramOffloadKey()" x-cloak>
                             <div class="flex items-start justify-between gap-3">
@@ -828,7 +671,7 @@
                 </section>
 
                 <!-- LoRA Adapter -->
-                <section id="ms-adapter" class="model-settings-section mt-8" x-show="{{ ms_llm_non_diffusion }}" x-cloak>
+                <section id="ms-adapter" class="model-settings-section mt-8" x-show="{{ ms_llm }}" x-cloak>
                     <h3 class="text-xs font-bold uppercase tracking-widest text-neutral-400 mb-3">{{ t('modal.model_settings.lora_adapter') }}</h3>
                     <div class="{{ ms_rows }}">
                         <div class="px-4 py-3.5 space-y-2">
@@ -862,7 +705,7 @@
                     <div class="{{ ms_rows }}" x-show="{{ ms_llm }}">
                         <!-- Thinking Budget -->
                         <div class="px-4 py-3.5 space-y-3"
-                             x-show="!modelSettings.is_diffusion_model" x-cloak>
+                             x-cloak>
                             <div class="flex items-start justify-between gap-3">
                                 <div class="min-w-0">
                                     <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.thinking_budget') }}</span>
@@ -885,7 +728,7 @@
 
                         <!-- Limit Tool Result Tokens -->
                         <div class="px-4 py-3.5 space-y-3"
-                             x-show="!modelSettings.is_diffusion_model" x-cloak>
+                             x-cloak>
                             <div class="flex items-start justify-between gap-3">
                                 <div class="min-w-0">
                                     <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.limit_tool_result') }}</span>
@@ -908,7 +751,7 @@
 
                         <!-- Guided Grammar -->
                         <div class="px-4 py-3.5 space-y-3"
-                             x-show="!modelSettings.is_diffusion_model" x-cloak>
+                             x-cloak>
                             <div class="flex items-start justify-between gap-3">
                                 <div class="min-w-0">
                                     <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.guided_grammar') }}</span>
@@ -952,11 +795,11 @@
                                     <div x-show="addOpen" @click.away="addOpen = false" x-transition
                                          class="absolute right-0 mt-1 w-44 bg-white border border-neutral-200 rounded-lg shadow-lg z-10 py-1">
                                         <button type="button"
-                                                x-show="!modelSettings.is_diffusion_model && !selectedModel?.thinking_forced && !modelSettings.ctKwargEntries.some(e => e.type === 'enable_thinking')"
+                                                x-show="!selectedModel?.thinking_forced && !modelSettings.ctKwargEntries.some(e => e.type === 'enable_thinking')"
                                                 @click="modelSettings.ctKwargEntries.push({type: 'enable_thinking', value: 'true', force: false}); addOpen = false"
                                                 class="w-full text-left px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-50 transition-colors">{{ t('modal.model_settings.kwarg_enable_thinking') }}</button>
                                         <button type="button"
-                                                x-show="!modelSettings.is_diffusion_model && !modelSettings.ctKwargEntries.some(e => e.type === 'reasoning_effort' || (e.type === 'custom' && e.key && e.key.trim() === 'reasoning_effort'))"
+                                                x-show="!modelSettings.ctKwargEntries.some(e => e.type === 'reasoning_effort' || (e.type === 'custom' && e.key && e.key.trim() === 'reasoning_effort'))"
                                                 @click="modelSettings.ctKwargEntries.push({type: 'reasoning_effort', value: selectedModel.reasoning_effort_default, custom: false, customValue: '', force: false}); addOpen = false"
                                                 class="w-full text-left px-3 py-1.5 text-sm text-neutral-700 hover:bg-neutral-50 transition-colors">{{ t('modal.model_settings.kwarg_reasoning_effort') }}</button>
                                         <button type="button"
@@ -1053,157 +896,8 @@
                     </div>
 
 
-                    <!-- Embedding audio input (EmbeddingGemma 2) -->
-                    <div class="{{ ms_rows }}" x-show="selectedModel?.embedding_audio_supported" x-cloak>
-                        <div class="px-4 py-3.5 space-y-3">
-                            <div class="flex items-start justify-between gap-3">
-                                <div class="min-w-0">
-                                    <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.embedding_audio') }}</span>
-                                    <p class="text-xs text-neutral-500 mt-0.5">{{ t('modal.model_settings.embedding_audio_hint') }}</p>
-                                </div>
-                                <button type="button" @click="modelSettings.embedding_audio_enabled = !modelSettings.embedding_audio_enabled"
-                                        :class="modelSettings.embedding_audio_enabled ? 'bg-black' : 'bg-neutral-200'"
-                                        role="switch"
-                                        :aria-checked="modelSettings.embedding_audio_enabled ? 'true' : 'false'"
-                                        class="relative flex-shrink-0 w-11 h-6 mt-0.5 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
-                                    <span :class="modelSettings.embedding_audio_enabled ? 'translate-x-5' : 'translate-x-0'"
-                                          class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
-                                </button>
-                            </div>
-                            <div x-show="modelSettings.embedding_audio_enabled" x-transition class="pt-1">
-                                <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-2">{{ t('modal.model_settings.embedding_audio_max_seconds') }}</label>
-                                <input type="number" x-model.number="modelSettings.embedding_audio_max_seconds" placeholder="30" min="1" step="1"
-                                       class="w-full px-4 py-2.5 border border-neutral-200 rounded-lg text-sm focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
-                                <p class="text-xs text-neutral-400 mt-1">{{ t('modal.model_settings.embedding_audio_max_seconds_hint') }}</p>
-                            </div>
-                        </div>
-                    </div>
                 </section>
 
-                <!-- Experimental Features -->
-                <section id="ms-experimental" class="model-settings-section mt-8" x-show="{{ ms_llm_non_diffusion }}" x-cloak>
-                    <h3 class="text-xs font-bold uppercase tracking-widest text-neutral-400 mb-3">{{ t('modal.model_settings.experimental_label') }}</h3>
-                    <div class="{{ ms_rows }}">
-                        <!-- IndexCache (DSA models only) -->
-                        <template x-if="DSA_MODEL_TYPES.has(selectedModel?.config_model_type || '')">
-                            <div class="px-4 py-3.5 space-y-3">
-                                <div class="flex items-start justify-between gap-3">
-                                    <div class="min-w-0">
-                                        <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.index_cache') }}</span>
-                                        <p class="text-xs text-neutral-500 mt-0.5">{{ t('modal.model_settings.index_cache_hint') }} (<a href="https://github.com/THUDM/IndexCache" target="_blank" rel="noopener" class="text-neutral-700 hover:text-neutral-900 underline">{{ t('modal.model_settings.github') }}</a>)</p>
-                                    </div>
-                                    <button type="button"
-                                            @click="if (!modelSettings.is_paroquant) { modelSettings.enableIndexCache = !modelSettings.enableIndexCache; if (!modelSettings.enableIndexCache) modelSettings.index_cache_freq = null; }"
-                                            :disabled="modelSettings.is_paroquant"
-                                            :title="modelSettings.is_paroquant ? modelSettings.paroquant_reason : ''"
-                                            :class="[
-                                                modelSettings.enableIndexCache ? 'bg-black' : 'bg-neutral-200',
-                                                modelSettings.is_paroquant ? 'opacity-40 cursor-not-allowed' : ''
-                                            ]"
-                                            role="switch"
-                                            :aria-checked="modelSettings.enableIndexCache ? 'true' : 'false'"
-                                            class="relative flex-shrink-0 w-11 h-6 mt-0.5 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
-                                        <span :class="modelSettings.enableIndexCache ? 'translate-x-5' : 'translate-x-0'"
-                                              class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
-                                    </button>
-                                </div>
-                                <div x-show="modelSettings.enableIndexCache" x-transition class="pt-1">
-                                    <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-2">{{ t('modal.model_settings.index_cache_freq') }}</label>
-                                    <input type="number" x-model.number="modelSettings.index_cache_freq" min="2" max="16" step="1" placeholder="4"
-                                           class="w-full px-4 py-2.5 border border-neutral-200 rounded-lg text-sm focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
-                                </div>
-                            </div>
-                        </template>
-
-                        <template x-if="selectedModel?.config_model_type === 'inkling2_loop'">
-                            <div class="px-4 py-3.5 space-y-3">
-                                <div class="flex items-start justify-between gap-3">
-                                    <div class="min-w-0">
-                                        <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.loopcd') }}</span>
-                                        <p class="text-xs text-neutral-500 mt-0.5">{{ t('modal.model_settings.loopcd_hint') }} (<a href="https://arxiv.org/abs/2610.02185" target="_blank" rel="noopener" class="text-neutral-700 hover:text-neutral-900 underline">arXiv</a>)</p>
-                                    </div>
-                                    <button type="button" @click="modelSettings.loopcd_enabled = !modelSettings.loopcd_enabled"
-                                            :class="modelSettings.loopcd_enabled ? 'bg-black' : 'bg-neutral-200'"
-                                            role="switch"
-                                            :aria-checked="modelSettings.loopcd_enabled ? 'true' : 'false'"
-                                            class="relative flex-shrink-0 w-11 h-6 mt-0.5 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
-                                        <span :class="modelSettings.loopcd_enabled ? 'translate-x-5' : 'translate-x-0'"
-                                              class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
-                                    </button>
-                                </div>
-                                <div x-show="modelSettings.loopcd_enabled" x-transition class="flex items-start justify-between gap-3 pt-1">
-                                    <div class="min-w-0">
-                                        <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.loopcd_skip_thinking') }}</span>
-                                        <p class="text-xs text-neutral-500 mt-0.5">{{ t('modal.model_settings.loopcd_skip_thinking_hint') }}</p>
-                                    </div>
-                                    <button type="button" @click="modelSettings.loopcd_skip_thinking = !modelSettings.loopcd_skip_thinking"
-                                            :class="modelSettings.loopcd_skip_thinking ? 'bg-black' : 'bg-neutral-200'"
-                                            role="switch"
-                                            :aria-checked="modelSettings.loopcd_skip_thinking ? 'true' : 'false'"
-                                            class="relative flex-shrink-0 w-11 h-6 mt-0.5 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
-                                        <span :class="modelSettings.loopcd_skip_thinking ? 'translate-x-5' : 'translate-x-0'"
-                                              class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
-                                    </button>
-                                </div>
-                            </div>
-                        </template>
-
-                        <!-- SpecPrefill -->
-                        <div class="px-4 py-3.5 space-y-3">
-                            <div class="flex items-start justify-between gap-3">
-                                <div class="min-w-0">
-                                    <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.specprefill') }}</span>
-                                    <p class="text-xs text-neutral-500 mt-0.5">{{ t('modal.model_settings.specprefill_hint') }} (<a href="https://arxiv.org/abs/2502.02789" target="_blank" rel="noopener" class="text-neutral-700 hover:text-neutral-900 underline">{{ t('modal.model_settings.specprefill_paper') }}</a>) (<a href="https://huggingface.co/spaces/Thump604/specprefill-paper" target="_blank" rel="noopener" class="text-neutral-700 hover:text-neutral-900 underline">{{ t('modal.model_settings.huggingface') }}</a>)</p>
-                                </div>
-                                <button type="button"
-                                        @click="if (!modelSettings.is_paroquant && !modelSettings.vlm_mtp_enabled) modelSettings.specprefill_enabled = !modelSettings.specprefill_enabled"
-                                        :disabled="modelSettings.is_paroquant || modelSettings.vlm_mtp_enabled"
-                                        :title="modelSettings.is_paroquant ? modelSettings.paroquant_reason : (modelSettings.vlm_mtp_enabled ? '{{ t('modal.model_settings.vlm_mtp_conflict')|replace('\\', '\\\\')|replace("'", "\\'") }}' : '')"
-                                        :class="[
-                                            modelSettings.specprefill_enabled ? 'bg-black' : 'bg-neutral-200',
-                                            (modelSettings.is_paroquant || modelSettings.vlm_mtp_enabled) ? 'opacity-40 cursor-not-allowed' : ''
-                                        ]"
-                                        role="switch"
-                                        :aria-checked="modelSettings.specprefill_enabled ? 'true' : 'false'"
-                                        class="relative flex-shrink-0 w-11 h-6 mt-0.5 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
-                                    <span :class="modelSettings.specprefill_enabled ? 'translate-x-5' : 'translate-x-0'"
-                                          class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
-                                </button>
-                            </div>
-                            <div x-show="modelSettings.specprefill_enabled" x-transition class="space-y-3 pt-1">
-                                <div>
-                                    <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-2">{{ t('modal.model_settings.draft_model') }}</label>
-                                    <select x-model="modelSettings.specprefill_draft_model"
-                                            class="w-full px-4 py-2.5 border border-neutral-200 rounded-lg text-sm focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all bg-white">
-                                        <option value="">{{ t('modal.model_settings.draft_model_placeholder') }}</option>
-                                        <template x-for="m in specPrefillDraftModelCandidates()" :key="m.id">
-                                            <option :value="m.model_path || m.id" x-text="m.display_name || m.id" :selected="modelSettings.specprefill_draft_model === (m.model_path || m.id)"></option>
-                                        </template>
-                                    </select>
-                                    <p class="text-xs text-neutral-400 mt-1">{{ t('modal.model_settings.specprefill_draft_model_hint') }}</p>
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-2">{{ t('modal.model_settings.specprefill_keep_rate') }}</label>
-                                    <select x-model="modelSettings.specprefill_keep_pct"
-                                            class="w-full px-4 py-2.5 border border-neutral-200 rounded-lg text-sm focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all bg-white">
-                                        <option value="0.1">{{ t('modal.model_settings.specprefill_keep_rate_10') }}</option>
-                                        <option value="0.2">{{ t('modal.model_settings.specprefill_keep_rate_20') }}</option>
-                                        <option value="0.25">{{ t('modal.model_settings.specprefill_keep_rate_25') }}</option>
-                                        <option value="0.3">{{ t('modal.model_settings.specprefill_keep_rate_30') }}</option>
-                                        <option value="0.4">{{ t('modal.model_settings.specprefill_keep_rate_40') }}</option>
-                                        <option value="0.5">{{ t('modal.model_settings.specprefill_keep_rate_50') }}</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label class="block text-xs font-bold uppercase tracking-wider text-neutral-500 mb-2">{{ t('modal.model_settings.specprefill_threshold') }}</label>
-                                    <input type="number" x-model.number="modelSettings.specprefill_threshold" min="1024" max="131072" step="1024" placeholder="8192"
-                                           class="w-full px-4 py-2.5 border border-neutral-200 rounded-lg text-sm focus:ring-2 focus:ring-neutral-900 focus:border-transparent transition-all">
-                                    <p class="text-xs text-neutral-400 mt-1">{{ t('modal.model_settings.specprefill_threshold_hint') }}</p>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </section>
                 </div>
                 </div>
 

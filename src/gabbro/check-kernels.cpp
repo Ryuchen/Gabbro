@@ -25,6 +25,11 @@ static void check_ple(const Weights& w){
     auto cached=w.read_rows(ids,77,31);
     if(!cached.hits || packed.w!=cached.w || packed.s!=cached.s || packed.b!=cached.b)
         throw runtime_error("PLE cache changed packed rows");
+    int count=int(packed.w.size()/16);
+    auto scales=mx::view(A(packed.s.begin(),{count,4},mx::uint16),mx::bfloat16);
+    auto biases=mx::view(A(packed.b.begin(),{count,4},mx::uint16),mx::bfloat16);
+    auto rows=mx::dequantize(A(packed.w.begin(),{count,16},mx::uint32),scales,biases,32,4);
+    check("PLE BF16 rows",w.unpack(packed),mx::reshape(fp16(rows)*w.at(w.ple+"ngram_embedding.weight_scale"),{-1,2048}));
     int prev=77,older=31;
     for(size_t t=0;t<ids.size();t++){
         auto row=w.read_rows({ids[t]},prev,older);
@@ -83,26 +88,32 @@ int main(int argc,char** argv){
         cerr<<"Usage: check-kernels [--cold | --model PATH]\n";
         return 2;
     }
-    // Start with a prompt, as the server does. MLX 0.32.5 can produce
-    // different single-step rounding when a short update runs first.
-    auto warm=mx::fast::gated_delta_update(
-        rnd({1,53,16,128},.1),rnd({1,53,16,128},.1),rnd({1,53,32,128}),
-        mx::sigmoid(fp32(rnd({1,53,32}))),mx::sigmoid(rnd({1,53,32})),
-        mx::zeros({1,32,128,128},mx::float32));
-    if(!cold) mx::eval(warm);
-    bool fused=gdn_steps_compatible();
-    cout<<"GDN fused "<<fused<<endl;
-    if(!cold && !fused) return 1;
+    if(!cold){
+        auto q=rnd({1,53,16,128},.1),v=rnd({1,53,32,128});
+        auto out=gdn_update(q,q,v,mx::ones({53,32},mx::float32),
+                            mx::zeros({53,32},mx::float16),mx::zeros({1,32,128,128},mx::float32));
+        check("zero beta",out[0],mx::zeros_like(v));
+    }
+    // With unit q/k and zero initial state every lane receives the same
+    // update. This also checks the two value heads sharing each key head.
+    {
+        auto q=mx::ones({1,1,16,128},mx::float16);
+        auto v=rnd({1,1,32,128});
+        auto out=gdn_update(q,q,v,mx::ones({1,32},mx::float32),
+                            mx::full({1,32},halfval(.5f)),mx::zeros({1,32,128,128},mx::float32));
+        check("unit query",out[0],v*halfval(64));
+        check("unit key",out[1],mx::broadcast_to(mx::reshape(fp32(v)*A(.5f),{1,32,128,1}),out[1].shape()));
+    }
     for(int n:{2,3,4}){
         auto q=rnd({1,n,16,128},0.1),k=rnd({1,n,16,128},.1),v=rnd({1,n,32,128});
         auto decay=mx::sigmoid(fp32(rnd({n,32}))),beta=mx::sigmoid(rnd({n,32}));
         auto state=fp32(rnd({1,32,128,128}));
         vector<A> checkpoints;
-        auto out=(fused?gdn_steps:gdn_verify)(q,k,v,decay,beta,state,checkpoints);
+        auto out=gdn_update(q,k,v,decay,beta,state,&checkpoints);
         vector<A> expected;
         for(int i=0;i<n;i++){
             auto row=[&](A t){auto end=t.shape();auto start=end;fill(start.begin(),start.end(),0);start[1]=i;end[1]=i+1;return mx::contiguous(mx::slice(t,start,end));};
-            auto result=mx::fast::gated_delta_update(row(q),row(k),row(v),row(mx::expand_dims(decay,0)),row(mx::expand_dims(beta,0)),state);
+            auto result=gdn_update(row(q),row(k),row(v),row(mx::expand_dims(decay,0)),row(mx::expand_dims(beta,0)),state);
             state=result[1];expected.push_back(result[0]);
             check("state",state,i==n-1?out[1]:checkpoints.at(i));
         }
@@ -185,6 +196,18 @@ int main(int argc,char** argv){
         vector<int> prompt(64);
         iota(prompt.begin(),prompt.end(),1000);
         Session seed(w);
+        for(int width:{128,256}){
+            auto x=rnd({1,2,7,width});
+            auto rotated=seed.rotate(x,2048,4);
+            vector<A> separate;
+            for(int i=0;i<7;i++){
+                auto row=mx::slice(x,{0,0,i,0},{1,2,i+1,width});
+                separate.push_back(seed.rotate(row,2048+4*i));
+            }
+            check("RoPE block positions",rotated,mx::concatenate(separate,2));
+            check("RoPE passthrough",mx::slice(rotated,{0,0,0,64},{1,2,7,width}),
+                  mx::slice(x,{0,0,0,64},{1,2,7,width}));
+        }
         mx::eval(seed.forward(prompt));
         auto restore=[&](Session& s){
             s.offset=seed.offset;

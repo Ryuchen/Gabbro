@@ -1,6 +1,5 @@
 #pragma once
 #include "weights.h"
-#include "inkling_vision.h"
 #include "media.h"
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
@@ -96,16 +95,8 @@ struct Vision {
         double scale=sqrt(clamp(w*h,65536.,second?262144.:1048576.)/(w*h));
         if(server_options.side)scale=min(scale,double(server_options.side)/max(w,h));
         int height=32*max(1,int(round(h*scale/32))),width=32*max(1,int(round(w*scale/32)));
-        if(weights.inkling){
-            height=max(1,int(round(h*min(scale,1.))));
-            width=max(1,int(round(w*min(scale,1.))));
-        }
         auto render=[&](CGImageRef frame){
             vector<uint8_t> rgb(width*height*4,255);
-            if(weights.inkling){
-                for(int y=0;y<height;y++) for(int x=0;x<width;x++)
-                    fill_n(rgb.data()+(y*width+x)*4,3,(x/8+y/8)%2?153:204);
-            }
             auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
             auto ctx=CGBitmapContextCreate(rgb.data(),width,height,8,width*4,space,kCGImageAlphaNoneSkipLast);
             CGColorSpaceRelease(space);
@@ -116,12 +107,6 @@ struct Vision {
             return rgb;
         };
         auto rgb=render(image);
-        if(weights.inkling){
-            int rows=(height+39)/40,cols=(width+39)/40;
-            spans.push_back({int(ids.size()),rows,cols,inkling_image(weights,rgb,height,width)});
-            ids.insert(ids.end(),rows*cols,200054);
-            return;
-        }
         auto other=second?render(second):vector<uint8_t>{};
         ids.push_back(248053);
         spans.push_back({int(ids.size()),height/32,width/32,encode(rgb,height,width,second?other:rgb)});
@@ -144,7 +129,7 @@ struct Vision {
         for(auto& span:spans){
             int lo=max(start,span.start),hi=min(start+text.shape(0),span.start+span.w*span.h);
             if(lo<hi) result=mx::slice_update(result,rows(span.embeddings,lo-span.start,hi-span.start),
-                                               {lo-start,0},{hi-start,text.shape(1)});
+                                               {lo-start,0},{hi-start,2048});
         }
         return result;
     }
