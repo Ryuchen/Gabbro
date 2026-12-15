@@ -104,6 +104,8 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 
 图片通过 chat 的 image_url 或 Responses 的 input_image 传入 base64 data URL，Messages 支持 base64 image。每条请求最多 4 张，HTTP 请求体上限 12 MiB。图像使用 ImageIO 解码为 sRGB，并经过 27 层视觉编码、空间合并及多维旋转位置编码。不读取任意本机文件，也不自动下载远程 URL。聊天还接受 video_url 的 MP4 或 MOV data URL。最多十分钟，每段均匀采样至多八对帧，按两帧卷积及时间戳编码，每个请求合计最多八个视觉片段。视频不提取音轨。聊天 input_audio 接受 base64 音频，使用 Whisper 转成文本后交给语言模型。
 
+Qwen4 贪心生成沿用默认 MTP 调度。在单次请求中设置 `"mtp_strategy":"cost"`、`"adaptive_mtp":true` 和大于零的 `mtp_depth`，可启用按剩余生成时间选择验证深度的实验路径。启用 ANE 且硬件支持固件事件时，这条路径还会将至少 32 行的 MTP 共享专家 Gate/Up 投影交给 ANE。该模式与默认模式共享模型权重，额外的 ANE 程序在首次使用时加载。
+
 Qwen4 文本请求的输入与输出合计最多 65,536 token，稠密模型最多 16,384。实际限制取决于检查点和保存的上下文设置。单次输出最多 8192。cache_prompt=false 绕过前缀缓存。前缀按 token 压缩树找到同一生成模式下最长的已保存快照，包含 GDN、PLE、KV 和草稿状态。每个引擎最多保留八个快照，按张量逻辑大小估算不超过 2 GiB 或 MLX 内存上限的 1/16，取较小值。图片不参与前缀复用。Responses 默认存于进程内，最多 32 条且合计不超过 32 MiB，store=false 关闭当次保存。退出进程后清除。
 
 ## 原生接口扩展

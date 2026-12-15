@@ -1343,7 +1343,7 @@ public:
   }
 
   void submit_fw_async(int slot, void *shared_ready_event, uint64_t ready_value,
-                       int profile_category, bool is_die1) {
+                       int profile_category, bool is_die1, bool reuse) {
     slot &= (kAneAsyncSlots - 1);
     @autoreleasepool {
       id<MTLSharedEvent> ready_ev =
@@ -1377,7 +1377,7 @@ public:
           NSClassFromString(@"_ANESharedEvents"),
           @selector(sharedEventsWithSignalEvents:waitEvents:), @[ sig_ev ],
           @[ wait_ev ]);
-      id req =
+      id req = reuse ? request_[slot] :
           ((id (*)(Class, SEL, id, id, id, id, id, id, id, id))objc_msgSend)(
               NSClassFromString(@"_ANERequest"),
               @selector(requestWithInputs:inputIndices:outputs:outputIndices:
@@ -1385,6 +1385,9 @@ public:
               @[ input_object_[slot] ], @[ @(input_index_) ],
               @[ output_object_[slot] ], @[ @(output_index_) ], nil, nil,
               @(procedure_index_), shared_events);
+      if (reuse) {
+        ((void (*)(id, SEL, id))objc_msgSend)(req, @selector(setSharedEvents:), shared_events);
+      }
       if (!req) {
         throw std::runtime_error("Failed to build async FW ANE request.");
       }
@@ -1704,9 +1707,9 @@ void AneLinearModel::encode_signal_merge(MTL::CommandBuffer *command_buffer,
 }
 void AneLinearModel::submit_fw_async(int slot, void *shared_ready_event,
                                      uint64_t ready_value,
-                                     int profile_category, bool is_die1) {
+                                     int profile_category, bool is_die1, bool reuse) {
   impl_->submit_fw_async(slot, shared_ready_event, ready_value,
-                         profile_category, is_die1);
+                         profile_category, is_die1, reuse);
 }
 void *AneLinearModel::alloc_ready_signal(uint64_t &out_ready_value) {
   return impl_->alloc_ready_signal(out_ready_value);
@@ -2265,6 +2268,95 @@ array AneLinearModel::project_tiles(const array &x) {
     result.insert(result.end(), outputs.begin(), outputs.end());
   }
   return concatenate(result, 0);
+}
+
+class SharedExpertTile : public Primitive {
+ public:
+  SharedExpertTile(Stream stream, std::shared_ptr<AneLinearModel> model, int slot,
+                   bool launch)
+      : Primitive(stream), model_(std::move(model)), slot_(slot), launch_(launch) {}
+
+  void eval_cpu(const std::vector<array> &, std::vector<array> &) override {
+    throw std::runtime_error("Shared expert requires Metal");
+  }
+
+  void eval_gpu(const std::vector<array> &xs, std::vector<array> &ys) override {
+    auto &device = metal::device(stream().device);
+    auto &enc = metal::get_command_encoder(stream());
+    auto lib = device.get_library("omlx_quant_matmul_kernels", binary_dir());
+    auto kernel = device.get_kernel(launch_ ? "mtp_pack_scaled" : "mtp_unpack_scaled", lib);
+    auto &y = ys[0];
+    y.set_data(allocator::malloc(y.nbytes()));
+    uint32_t rows = xs[0].shape(0);
+    uint32_t channels = launch_ ? model_->input_dim() : model_->output_dim();
+    uint32_t width = model_->sequence_length();
+    const uint32_t shape[4] = {rows, channels, width, 0};
+    enc.end_encoding();
+    auto *cb = enc.get_command_buffer();
+    if (launch_) model_->wait_slot_ready_for_reuse(slot_);
+    else model_->encode_wait_done(cb, slot_);
+    enc.set_compute_pipeline_state(kernel);
+    if (launch_) {
+      enc.set_input_array(xs[0], 0);
+      enc.set_buffer(model_->input_buffer(slot_), 1);
+    } else {
+      enc.set_buffer(model_->output_buffer(slot_), 0);
+      enc.set_output_array(y, 1);
+    }
+    enc.set_input_array(xs[1], 2);
+    enc.set_bytes(shape, 4, 3);
+    enc.dispatch_threads(launch_ ? MTL::Size(channels, width, 1)
+                                 : MTL::Size(width, channels, 1),
+                         MTL::Size(16, 16, 1));
+    enc.end_encoding();
+    if (launch_) {
+      uint64_t value;
+      void *event = model_->alloc_ready_signal(value);
+      model_->encode_signal_ready(cb, event, value);
+      model_->attach_pack_error_guard(cb, event, value);
+      model_->submit_fw_async(slot_, event, value, 0, false, true);
+    } else {
+      model_->encode_signal_merge(cb, slot_);
+    }
+    cb->addCompletedHandler(MTL::HandlerFunction([model = model_](MTL::CommandBuffer *) {}));
+  }
+
+  DEFINE_NAME(SharedExpertTile)
+  bool is_equivalent(const Primitive &) const override { return false; }
+
+ private:
+  std::shared_ptr<AneLinearModel> model_;
+  int slot_;
+  bool launch_;
+};
+
+array AneLinearModel::project_shared(const array &x, const array &scale,
+                                     const array &routed) {
+  const int width = sequence_length();
+  if (x.ndim() != 2 || x.dtype() != float16 || x.shape(1) != input_dim() ||
+      x.shape(0) == 0 || scale.dtype() != float32 || scale.shape() != Shape{x.shape(0), 1} ||
+      input_dim() % 16 || output_dim() % 16 || width % 16 || impl_->shared_program_) {
+    throw std::invalid_argument("Invalid scaled projection");
+  }
+  std::vector<array> outputs;
+  auto stream = default_stream(Device::gpu);
+  for (int i = 0; i < x.shape(0); i += width) {
+    const int end = std::min(i + width, x.shape(0));
+    const int slot = next_async_slot();
+    auto factors = contiguous(slice(scale, {i, 0}, {end, 1}));
+    auto input = contiguous(slice(x, {i, 0}, {end, input_dim()}));
+    auto launch = array({end - i, 1}, mlx::core::uint8,
+        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, true),
+        {input, factors});
+    async_eval({launch});
+    if (i == 0) async_eval({routed});
+    outputs.emplace_back(Shape{end - i, output_dim()}, float16,
+        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, false),
+        std::vector<array>{launch, factors});
+    // Schedule reads before the next write to the same IOSurface.
+    if (outputs.size() % kAneAsyncSlots == 0) eval(outputs);
+  }
+  return concatenate(outputs, 0);
 }
 
 class AnePlanarPrimitive : public Primitive {

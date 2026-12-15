@@ -39,6 +39,7 @@ struct Session {
 
     optional<A> ple_state;
     DraftProjection* accelerator=nullptr;
+    bool shared_expert=false;
     int prompt_length=0,radix_rows=0;
     Cache draft_cache;
     int draft_offset=0;
@@ -210,7 +211,7 @@ struct Session {
         y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
         return w.linear(p+"o_proj",y*mx::sigmoid(mx::reshape(parts[1],y.shape())),nullopt,verifying);
     }
-    A moe(const string& p,const A& x) const {
+    A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);
         auto scores=mx::softmax(w.linear(p+"gate",x,nullopt,verifying),-1,true);
         auto idx=mx::slice(mx::argpartition(scores,248,1),{0,248},{n,256});
@@ -225,7 +226,14 @@ struct Session {
         }
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
-        auto shared=w.linear(name+"down_proj",silu(w.linear(name+"gate_proj",x))*w.linear(name+"up_proj",x));
+        auto gated=[&]{
+            if(offload && n>=32){
+                auto pair=mx::split(accelerator->project_shared(w,x,routed),2,1);
+                return silu(pair[0])*pair[1];
+            }
+            return silu(w.linear(name+"gate_proj",x))*w.linear(name+"up_proj",x);
+        };
+        auto shared=w.linear(name+"down_proj",gated());
         return routed+mx::sigmoid(w.linear(p+"shared_expert_gate",x))*shared;
     }
     // Restore every state at the accepted prefix, including the PLE convolution.
@@ -271,7 +279,7 @@ struct Session {
         offset=target;
         h=write(h,branch,scale);
         auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
-        return write(h,moe(p+"mlp.",in),gate);
+        return write(h,moe(p+"mlp.",in,shared_expert && offload),gate);
     }
     // Attention positions and PLE depend on this invocation. Only trace the
     // fixed-shape portion of a layer. State and rollback windows are outputs.

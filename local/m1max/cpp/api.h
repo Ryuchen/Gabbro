@@ -520,6 +520,9 @@ struct Service {
         integer(req,"n",1,1,1);
         Sampling opts=inference_defaults();
         opts.store_prefix=client.cache_write;
+        auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):"default";
+        if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
+        opts.cost_aware=strategy=="cost";
         opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);

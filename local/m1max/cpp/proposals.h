@@ -45,6 +45,66 @@ struct DraftHead {
     }
 };
 
+// Time in seconds. Priors come from the isolated M1 Max 0..3 verification sweep.
+struct CompletionPolicy {
+    int limit,round=0,pause=0,backoff=24,off=0;
+    double cost[4]={.0242,.0365,.049,.0615};
+    double hit[3]={3,3,3},seen[3]={4,4,4};
+    bool probing=false;
+    CompletionPolicy(int maximum,int context):limit(std::clamp(maximum,0,3)){
+        double extra=.001*std::min(8.,std::max(0.,(context-512)/1024.));
+        for(auto& c:cost)c+=extra;
+    }
+    int choose(int left){
+        probing=false;
+        if(left<=1||!limit)return 0;
+        if(pause>0){--pause;return 0;}
+        if(off){
+            if(left<12)return 0;
+            probing=true;
+            return std::min(limit,2);
+        }
+        if(!round)return std::min({limit,2,left-1});
+        // Expected completion time. A rejection at position j advances j+1 tokens.
+        int n=std::min(left,32);
+        double value[33]={};
+        int choice=0;
+        for(int r=1;r<=n;r++){
+            int best=0;
+            double v=cost[0]+value[r-1],survive=1,failed=0;
+            for(int d=1;d<=limit&&d<r;d++){
+                double p=hit[d-1]/seen[d-1];
+                failed+=survive*(1-p)*value[r-d];
+                survive*=p;
+                double t=cost[d]+failed+survive*value[r-d-1];
+                if(t<v){best=d;v=t;}
+            }
+            value[r]=v;choice=best;
+        }
+        if(!choice&&left>3)pause=backoff-1;
+        return choice;
+    }
+    void record(int d,int accepted,double elapsed,bool lookup){
+        if(lookup)return;
+        if(round++ && !probing)
+            cost[d]+=.15*(std::clamp(elapsed,.65*cost[d],1.45*cost[d])-cost[d]);
+        if(!d){off++;return;}
+        if(probing){
+            if(accepted<d){
+                backoff=std::min(96,2*backoff);pause=backoff-1;
+            }else{
+                for(int j=0;j<3;j++){hit[j]=1.5;seen[j]=2;}
+                backoff=24;
+            }
+        }
+        off=0;
+        for(int j=0;j<d&&j<=accepted;j++){
+            hit[j]=hit[j]*.90+(j<accepted);
+            seen[j]=seen[j]*.90+1;
+        }
+    }
+};
+
 // Estimate useful tokens per second for each verification depth.
 // Reprice using this request's recent timings and conditional acceptance rates.
 struct DepthPolicy {

@@ -50,7 +50,7 @@ public:
   void encode_wait_done(MTL::CommandBuffer *command_buffer, int slot);
   void encode_signal_merge(MTL::CommandBuffer *command_buffer, int slot);
   void submit_fw_async(int slot, void *shared_ready_event, uint64_t ready_value,
-                       int profile_category, bool is_die1);
+                       int profile_category, bool is_die1, bool reuse = false);
   void *alloc_ready_signal(uint64_t &out_ready_value);
   void encode_signal_ready(MTL::CommandBuffer *command_buffer,
                            void *ready_event, uint64_t ready_value);
@@ -74,6 +74,8 @@ public:
   // irrelevant; the output is discarded.
   void warmup();
   mlx::core::array project_tiles(const mlx::core::array &x);
+  mlx::core::array project_shared(const mlx::core::array &x, const mlx::core::array &scale,
+                                  const mlx::core::array &routed);
   void project_rows(const void *src, void *dst, int rows);
   void end(MTL::CommandBuffer *command_buffer, Ticket ticket);
 
