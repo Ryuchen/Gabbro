@@ -35,7 +35,7 @@ struct Session {
     const Vision* vision=nullptr;
     Cache layers[40];
     unique_ptr<replay::Graph> graphs[40][4];
-    int captures=0,replays=0,fused=0,hot_hits=0,overlaps=0;
+    int captures=0,replays=0,fused=0,overlaps=0;
 
     optional<A> ple_state;
     DraftProjection* accelerator=nullptr;
@@ -93,9 +93,7 @@ struct Session {
         auto result=mx::conv1d(mx::expand_dims(seq,0),w.at(p+"conv1d.weight"),1,0,dilation,8192);
         return silu(mx::squeeze(result,0));
     }
-    A ple(const string& p,const A& h,Weights::Packed packed){
-        prev=packed.prev;older=packed.older;hot_hits+=packed.hits;
-        auto emb=w.unpack(packed);
+    A ple(const string& p,const A& h,const A& emb){
 
         auto keys=grouped(p+"norm_key",w.linear(p+"key_proj",emb,nullopt,verifying));
         auto q=grouped(p+"norm_query",h);
@@ -319,21 +317,20 @@ struct Session {
 
         verifying=verify;
 
-        future<Weights::Packed> pending;
+        auto gathered=w.ple_embedding(ids,prev,older);
         if(ids.size()>=32){
-            pending=async(launch::async,[this,&ids,p=prev,o=older]{return w.read_rows(ids,p,o);});
+            mx::async_eval({gathered});
             overlaps++;
         }
+        older=ids.back()==248044?248044:ids.size()==1?prev:ids[ids.size()-2];
+        prev=ids.back();
         auto embeddings=w.embed(ids);
 
         if(vision) embeddings=vision->embed(embeddings,offset);
         auto h=mx::tile(embeddings,vector<int>{1,4});
         for(int i=0;i<40;i++){
             auto p=w.root+"layers."+to_string(i)+".";
-            if(i==1){
-                if(pending.valid()) mx::async_eval({h});
-                h=ple(p+"ple.",h,pending.valid()?pending.get():w.read_rows(ids,prev,older));
-            }
+            if(i==1) h=ple(p+"ple.",h,gathered);
 
             h=layer(p,i,h);
             if(ids.size()<=4) fused++;

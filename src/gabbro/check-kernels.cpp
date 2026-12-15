@@ -18,6 +18,29 @@ void check(string name,A a,A b){
     cout<<name<<" "<<mismatch<<"/"<<a.size()<<" max="<<mx::max(diff).item<float>()<<endl;
     if(mismatch) errors++;
 }
+static void check_ple(const Weights::PleTables& p){
+    vector<int> ids{248319,813,493,1527,248044,328,9};
+    for(int i=0;i<512;i++) ids.push_back(i*479);
+    auto packed=ple_gather(A(ids.begin(),{int(ids.size())},mx::int32),
+                           p.mult,p.sizes,p.offsets,p.weights,p.scales,p.biases);
+    mx::eval(packed);
+    auto mult=p.mult.data<uint64_t>();
+    int prev=ids[1],older=ids[0];
+    size_t r=0;
+    for(size_t t=2;t<ids.size();t++){
+        uint64_t hash=ids[t]*mult[0] ^ prev*mult[1];
+        for(int h=0;h<16;h++,r++){
+            if(h==8) hash^=older*mult[2];
+            size_t row=p.offsets.data<uint64_t>()[h]+hash%p.sizes.data<uint64_t>()[h];
+            if(memcmp(packed[0].data<uint32_t>()+16*r,p.weights.data<uint32_t>()+16*row,64) ||
+               memcmp(packed[1].data<uint16_t>()+4*r,p.scales.data<uint16_t>()+4*row,8) ||
+               memcmp(packed[2].data<uint16_t>()+4*r,p.biases.data<uint16_t>()+4*row,8))
+                throw runtime_error("PLE row mismatch at "+to_string(r));
+        }
+        older=ids[t]==248044?248044:prev;
+        prev=ids[t];
+    }
+}
 static void check_json_lifetime(){
     // A reference count reaching zero does not prove that nested containers were freed.
     auto parse=[]{
@@ -158,6 +181,7 @@ int main(int argc,char** argv){
         if(!w.resident || !w.files.empty() || !w.tables.empty() ||
            w.resident->bytes()!=size_t(w.resident->weights.shape(0))*80)
             throw runtime_error("PLE residency mismatch");
+        check_ple(*w.resident);
         vector<int> prompt(64);
         iota(prompt.begin(),prompt.end(),1000);
         Session seed(w);

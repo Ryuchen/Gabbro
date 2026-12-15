@@ -1,6 +1,5 @@
 #pragma once
 #include "metal.h"
-#include <future>
 
 struct Mapping {
     const char* data;
@@ -39,22 +38,19 @@ struct Weights {
     unordered_map<string,pair<int,int>> formats;
     vector<unique_ptr<Mapping>> files;
     unordered_map<string,pair<const char*,size_t>> tables;
-    vector<int64_t> mult,offsets,sizes;
     struct PleTables {
         A weights,scales,biases;
-        explicit PleTables(int n):
+        A mult,sizes,offsets;
+        PleTables(int n,const A& m,const A& s,const A& o):
             weights(mx::allocator::malloc(size_t(n)*64),{n,16},mx::uint32),
             scales(mx::allocator::malloc(size_t(n)*8),{n,4},mx::uint16),
-            biases(mx::allocator::malloc(size_t(n)*8),{n,4},mx::uint16){}
+            biases(mx::allocator::malloc(size_t(n)*8),{n,4},mx::uint16),
+            mult(mx::view(m,mx::uint64)),sizes(mx::view(s,mx::uint64)),offsets(mx::view(o,mx::uint64)){
+            mx::eval(mult,sizes,offsets);
+        }
         size_t bytes() const { return weights.nbytes()+scales.nbytes()+biases.nbytes(); }
     };
     optional<PleTables> resident;
-    struct Packed {
-        vector<uint32_t> w;
-        vector<uint16_t> s,b;
-        int prev,older,hits=0;
-        Packed(int n,int p,int o):w(n*16),s(n*4),b(n*4),prev(p),older(o){}
-    };
 
 
     const A& at(const string& name) const {
@@ -285,14 +281,16 @@ struct Weights {
             values.push_back(value);
         }
         mx::eval(values);
-        auto read64=[&](string key,int n){
+        auto read64=[&](string key,int n)->const A&{
             auto& a=at(ple+key);
             if(a.dtype()!=mx::int64 || a.size()!=size_t(n)) throw runtime_error("Invalid PLE metadata");
-            return vector<int64_t>(a.data<int64_t>(),a.data<int64_t>()+n);
+            return a;
         };
-        mult=read64("layer_multipliers",3);
-        sizes=read64("ngram_heads_vocab_sizes",16);
-        offsets=read64("ngram_heads_offsets",16);
+        auto& mult=read64("layer_multipliers",3);
+        auto& vocab=read64("ngram_heads_vocab_sizes",16);
+        auto& base_offsets=read64("ngram_heads_offsets",16);
+        auto sizes=vocab.data<int64_t>();
+        auto offsets=base_offsets.data<int64_t>();
         size_t end=0;
         for(int i=0;i<128;i++){
             auto base=ple+"ngram_embedding.shards."+to_string(i);
@@ -306,7 +304,7 @@ struct Weights {
             uint64_t(offsets[i])+sizes[i]>end) throw runtime_error("Invalid PLE dimensions");
         if(server_options.guard && mx::get_active_memory()+end*80>=server_options.guard)
             throw invalid_argument("PLE memory guard exceeded");
-        auto& dst=resident.emplace(int(end));
+        auto& dst=resident.emplace(int(end),mult,vocab,base_offsets);
         size_t row=0;
         for(int i=0;i<128;i++){
             auto base=ple+"ngram_embedding.shards."+to_string(i);
@@ -387,32 +385,14 @@ struct Weights {
         auto take=[&](string k){return mx::take(at(p+k),idx,0);};
         return mx::dequantize(take(".weight"),take(".scales"),take(".biases"),gs,bits);
     }
-    Packed read_rows(const vector<int>& ids,int prev,int older) const {
-        Packed packed(int(ids.size())*16,prev,older);
-
-        int r=0;
-        for(uint64_t id:ids){
-            auto hash=id*mult[0] ^ uint64_t(prev)*mult[1];
-            for(int j=0;j<16;j++,r++){
-                if(j==8) hash^=uint64_t(older)*mult[2];
-                size_t index=offsets[j]+hash%sizes[j];
-                memcpy(packed.w.data()+16*r,resident->weights.data<uint32_t>()+16*index,64);
-                memcpy(packed.s.data()+4*r,resident->scales.data<uint16_t>()+4*index,8);
-                memcpy(packed.b.data()+4*r,resident->biases.data<uint16_t>()+4*index,8);
-            }
-            older=id==248044?248044:prev;
-            prev=id;
-        }
-        packed.prev=prev;packed.older=older;
-        return packed;
-    }
-    A unpack(Packed& packed) const {
-        auto& w=packed.w;
-        auto& s=packed.s;
-        auto& b=packed.b;
-        int n=int(w.size()/16);
-        auto bf=[&](auto& v){ return fp16(mx::view(A(v.begin(),{n,4},mx::uint16),mx::bfloat16)); };
-        auto values=mx::dequantize(A(w.begin(),{n,16},mx::uint32),bf(s),bf(b),32,4);
+    A ple_embedding(const vector<int>& ids,int prev,int older) const {
+        vector<int> tokens{older,prev};
+        tokens.insert(tokens.end(),ids.begin(),ids.end());
+        auto& t=*resident;
+        auto rows=ple_gather(A(tokens.begin(),{int(tokens.size())},mx::int32),
+                             t.mult,t.sizes,t.offsets,t.weights,t.scales,t.biases);
+        auto bf=[](const A& v){ return fp16(mx::view(v,mx::bfloat16)); };
+        auto values=mx::dequantize(rows[0],bf(rows[1]),bf(rows[2]),32,4);
         return mx::reshape(values*at(ple+"ngram_embedding.weight_scale"),{-1,2048});
     }
 };
