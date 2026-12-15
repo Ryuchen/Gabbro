@@ -44,7 +44,10 @@ struct Session {
     const Weights& w;
     const Vision* vision=nullptr;
     Cache layers[40];
-    unique_ptr<replay::Graph> graphs[40][4];
+    struct LayerPlan {
+        unique_ptr<replay::Graph> projections,body;
+    };
+    LayerPlan graphs[40][4];
     int captures=0,replays=0,fused=0,hot_hits=0,overlaps=0;
 
     optional<A> ple_state;
@@ -181,10 +184,8 @@ struct Session {
         return run({x,freq,A(offset),A(x.shape(2))},{x.shape()},{x.dtype()},
                    {int(x.size()),1,1},{256,1,1},{{"WIDTH",x.shape(3)},{"STRIDE",stride}},nullopt,false,{})[0];
     }
-    optional<A> selection(const string& p,const A& x,Cache& cache,int offset,bool reserve){
-        int n=x.shape(0),len=offset+n,blocks=len/4;
-        bool planned=decode_window(n) && w.adapters.empty() && p.starts_with(w.root);
-        auto qk=planned?native::project(w,p+"index_qk_proj",x):w.linear(p+"index_qk_proj",x);
+    optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,bool reserve,bool planned){
+        int n=qk.shape(0),len=offset+n,blocks=len/4;
         auto proj=mx::split(qk,mx::Shape{512},1);
         auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve);
         if(blocks<=512) return nullopt;
@@ -233,26 +234,28 @@ struct Session {
         return mx::concatenate(parts,0);
     }
     A attend_range(const string& p,const A& x,Cache& cache,int offset){
-        bool planned=decode_window(x.shape(0)) && w.adapters.empty() && p.starts_with(w.root);
-        auto projection=[&](const string& key,const A& input,bool verify=false){
-            if(planned) return native::project(w,p+key,input);
-            return w.linear(p+key,input,nullopt,verify);
-        };
-        auto parts=mx::split(mx::reshape(projection("q_proj",x,verifying),{-1,16,512}),2,2);
+        auto gated=attend_projected(p,w.linear(p+"q_proj",x,nullopt,verifying),
+            w.linear(p+"k_proj",x),w.linear(p+"v_proj",x),w.linear(p+"indexer.index_qk_proj",x),
+            cache,offset,false);
+        return w.linear(p+"o_proj",gated,nullopt,verifying);
+    }
+    A attend_projected(const string& p,const A& query,const A& key,const A& value,
+                       const A& index,Cache& cache,int offset,bool planned){
+        auto parts=mx::split(mx::reshape(query,{-1,16,512}),2,2);
         auto q=rotate(norm(p+"q_norm",heads(parts[0],16,256)),offset);
-        auto k=rotate(norm(p+"k_norm",heads(projection("k_proj",x),2,256)),offset);
-        auto v=heads(projection("v_proj",x),2,256);
+        auto k=rotate(norm(p+"k_norm",heads(key,2,256)),offset);
+        auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
         k=Cache::extend(cache.keys,k,2,offset,reserve);
         v=Cache::extend(cache.values,v,2,offset,reserve);
-        auto mask=selection(p+"indexer.",x,cache,offset,reserve);
+        auto mask=selection(p+"indexer.",index,cache,offset,reserve,planned);
         auto y=
             mask && mask->dtype()==mx::uint32 ?
                 omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
             planned?native::attention(q,k,v,mask):
             mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
         y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
-        return projection("o_proj",y*mx::sigmoid(mx::reshape(parts[1],y.shape())),verifying);
+        return y*mx::sigmoid(mx::reshape(parts[1],y.shape()));
     }
     A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);
@@ -324,8 +327,8 @@ struct Session {
         auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
         return write(h,moe(p+"mlp.",in,shared_expert && offload),gate);
     }
-    // Attention positions and PLE depend on this invocation. Only trace the
-    // fixed-shape portion of a layer. State and rollback windows are outputs.
+    // Attention positions, page lengths and QSA masks must be rebound between
+    // the two static programs. Capturing them would replay the first offset.
     A layer(const string& p,int i,A h){
         auto& cache=layers[i];
         bool linear=i%4!=3;
@@ -348,13 +351,28 @@ struct Session {
                                attention(p+"self_attn.",x,cache);
             h=combine(branch,scale);
         };
-        if(!linear) attend();
         int n=h.shape(0);
         // The last prompt row and the first decode step have the same shape
         // but use different GDN primitives. Only record generation graphs.
         bool trace=offset>0 && decode_window(n);
-        auto& program=graphs[i][trace?n-1:0];
+        auto& plan=graphs[i][trace?n-1:0];
+        auto& program=plan.body;
         vector<A> args;
+        bool split=!linear && trace && w.adapters.empty();
+        if(split){
+            vector<A> front;
+            auto prefix=p+"self_attn.";
+            if(plan.projections) front=plan.projections->run({h});
+            else{
+                auto [x,scale]=mix(p+"attn_hyper_connection.",h);
+                front.push_back(scale);
+                for(auto key:{"q_proj","k_proj","v_proj","indexer.index_qk_proj"})
+                    front.push_back(native::project(w,prefix+key,x));
+                plan.projections=make_unique<replay::Graph>(vector<A>{h},front);
+            }
+            auto gated=attend_projected(prefix,front[1],front[2],front[3],front[4],cache,offset,true);
+            args={front[0],gated};
+        }else if(!linear) attend();
         if(trace){
             args.push_back(h);
             if(linear) args.insert(args.end(),{*cache.conv,*cache.state});
@@ -373,6 +391,7 @@ struct Session {
             }
         }
         if(linear) attend();
+        if(split) h=combine(native::project(w,p+"self_attn.o_proj",args[1]),args[0]);
         auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
         h=combine(moe(p+"mlp.",in),gate);
         if(trace){
