@@ -1,4 +1,7 @@
 #pragma once
+#ifndef GABBRO_TRIAL
+#define GABBRO_TRIAL 0
+#endif
 #include "cli/runtime.h"
 #include <json-c/json.h>
 #include <mlx/mlx.h>

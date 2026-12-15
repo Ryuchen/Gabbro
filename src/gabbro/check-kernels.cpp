@@ -124,6 +124,22 @@ int main(int argc,char** argv){
     }
     if(argc==3){
         Weights w(argv[2]);
+        // Cover both sides of each tile boundary, plus a second block for one expert.
+        vector<int> routes;
+        int expert=0;
+        for(int count:{1,7,8,9,15,16,17,31,32,33,48,64}){
+            routes.insert(routes.end(),count,expert++);
+        }
+        auto blocks=route_blocks(A(routes.begin(),{int(routes.size())},mx::int32));
+        for(auto side:{"gate_up","down_proj"}){
+            string p=w.root+"layers.0.mlp.switch_mlp."+side;
+            auto x=rnd({int(routes.size()),1,string(side)=="gate_up"?2048:512});
+            auto run=[&](int variant){
+                return omlx::quant_matmul::affine_gather_qmm_blocks(x,w.at(p+".weight"),
+                    w.at(p+".scales"),w.at(p+".biases"),blocks[0],blocks[1],64,3,variant);
+            };
+            check("small_m "+p,run(37),run(31));
+        }
         vector<int> prompt(64);
         iota(prompt.begin(),prompt.end(),1000);
         Session seed(w);

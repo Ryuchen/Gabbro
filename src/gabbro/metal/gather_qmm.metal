@@ -1218,26 +1218,13 @@ template <
     int WN,
     int GROUP_SIZE,
     int BITS>
-[[kernel]] void qwen4_q3_gemm(
-    const device T* x [[buffer(0)]],
-    const device uint32_t* w [[buffer(1)]],
-    const device T* scales [[buffer(2)]],
-    const device T* biases [[buffer(3)]],
-    const device int32_t* block_meta [[buffer(4)]],
-    const device int32_t* block_count [[buffer(5)]],
-    device T* y [[buffer(6)]],
-    const constant int& max_blocks [[buffer(7)]],
-    const constant int& M [[buffer(8)]],
-    const constant int& N [[buffer(9)]],
-    const constant int& K [[buffer(10)]],
-    uint3 tid [[threadgroup_position_in_grid]],
-    uint simd_group_id [[simdgroup_index_in_threadgroup]],
-    uint simd_lane_id [[thread_index_in_simdgroup]]) {
-  (void)M;
-  constexpr int pack_factor = deepseek_affine_pack_factor<BITS, 8>();
-  constexpr int bytes_per_pack = deepseek_affine_bytes_per_pack<BITS, 8>();
-  constexpr int BK_padded = (BK + 16 / sizeof(T));
-
+inline void qwen4_tile(const device T* xl, device T* yl, const device uint8_t* wl,
+                       const device T* sl, const device T* bl, threadgroup T* Xs,
+                       threadgroup T* Ws, int K, int N, int rows, uint simd_group_id,
+                       uint simd_lane_id) {
+  constexpr int BK_padded = BK + 16 / sizeof(T);
+  const short tgp_bm = short(rows);
+  const int K_it = K / BK;
   using mma_t = mlx::steel::BlockMMA<
       T,
       T,
@@ -1262,6 +1249,49 @@ template <
       GROUP_SIZE,
       BITS>;
 
+  thread mma_t mma_op(simd_group_id, simd_lane_id);
+  thread loader_x_t loader_x(xl, K, Xs, simd_group_id, simd_lane_id);
+  thread loader_w_t loader_w(wl, sl, bl, K, Ws, simd_group_id, simd_lane_id);
+
+
+  if(rows==BM){
+    gemm_loop_aligned(Xs, Ws, mma_op, loader_x, loader_w, K_it);
+    mma_op.store_result(yl,N);
+  }else{
+    gemm_loop_unaligned<false,true,true>(Xs, Ws, mma_op, loader_x, loader_w, K_it, tgp_bm, BN, BK);
+    mma_op.store_result_slice(yl,N,short2(0,0),short2(BN,tgp_bm));
+  }
+}
+
+template <
+    typename T,
+    int BM,
+    int BN,
+    int BK,
+    int WM,
+    int WN,
+    int GROUP_SIZE,
+    int BITS, bool SMALL = false>
+[[kernel]] void qwen4_q3_gemm(
+    const device T* x [[buffer(0)]],
+    const device uint32_t* w [[buffer(1)]],
+    const device T* scales [[buffer(2)]],
+    const device T* biases [[buffer(3)]],
+    const device int32_t* block_meta [[buffer(4)]],
+    const device int32_t* block_count [[buffer(5)]],
+    device T* y [[buffer(6)]],
+    const constant int& max_blocks [[buffer(7)]],
+    const constant int& M [[buffer(8)]],
+    const constant int& N [[buffer(9)]],
+    const constant int& K [[buffer(10)]],
+    uint3 tid [[threadgroup_position_in_grid]],
+    uint simd_group_id [[simdgroup_index_in_threadgroup]],
+    uint simd_lane_id [[thread_index_in_simdgroup]]) {
+  (void)M;
+  constexpr int pack_factor = deepseek_affine_pack_factor<BITS, 8>();
+  constexpr int bytes_per_pack = deepseek_affine_bytes_per_pack<BITS, 8>();
+  constexpr int BK_padded = (BK + 16 / sizeof(T));
+
   threadgroup T Xs[BM * BK_padded];
   threadgroup T Ws[BN * BK_padded];
 
@@ -1283,8 +1313,6 @@ template <
     return;
   }
 
-  const short tgp_bm = short(min(BM, rows));
-  const int K_it=K/BK;
   const int K_w = K * bytes_per_pack / pack_factor;
   const int K_g = K / GROUP_SIZE;
   const size_t stride_w = size_t(N) * K_w;
@@ -1300,18 +1328,21 @@ template <
   const device T* bl =
       biases + size_t(expert) * stride_s + size_t(y_col) * K_g;
 
-  thread mma_t mma_op(simd_group_id, simd_lane_id);
-  thread loader_x_t loader_x(xl, K, Xs, simd_group_id, simd_lane_id);
-  thread loader_w_t loader_w(wl, sl, bl, K, Ws, simd_group_id, simd_lane_id);
-
-
-  if(rows==BM){
-    gemm_loop_aligned(Xs, Ws, mma_op, loader_x, loader_w, K_it);
-    mma_op.store_result(yl,N);
-  }else{
-    gemm_loop_unaligned<false,true,true>(Xs, Ws, mma_op, loader_x, loader_w, K_it, tgp_bm, BN, BK);
-    mma_op.store_result_slice(yl,N,short2(0,0),short2(BN,tgp_bm));
+  // All lanes in a threadgroup share one expert tile. Keep the same K traversal.
+  if constexpr (SMALL) {
+    if (rows <= 8) {
+      qwen4_tile<T, 8, BN, BK, WM, WN, GROUP_SIZE, BITS>(
+          xl, yl, wl, sl, bl, Xs, Ws, K, N, rows, simd_group_id, simd_lane_id);
+      return;
+    }
+    if (rows <= 16) {
+      qwen4_tile<T, 16, BN, BK, WM, WN, GROUP_SIZE, BITS>(
+          xl, yl, wl, sl, bl, Xs, Ws, K, N, rows, simd_group_id, simd_lane_id);
+      return;
+    }
   }
+  qwen4_tile<T, BM, BN, BK, WM, WN, GROUP_SIZE, BITS>(
+          xl, yl, wl, sl, bl, Xs, Ws, K, N, rows, simd_group_id, simd_lane_id);
 }
 
 instantiate_kernel("d31_q3_31",qwen4_q3_gemm,float16_t,32,32,32,1,2,64,3);
@@ -1320,3 +1351,4 @@ instantiate_kernel("d31_q3_33",qwen4_q3_gemm,float16_t,32,64,32,2,2,64,3);
 instantiate_kernel("d31_q3_34",qwen4_q3_gemm,float16_t,32,64,64,2,2,64,3);
 instantiate_kernel("d31_q3_35",qwen4_q3_gemm,float16_t,64,32,32,2,2,64,3);
 instantiate_kernel("d31_q3_36",qwen4_q3_gemm,float16_t,64,64,32,2,2,64,3);
+instantiate_kernel("d31_q3_37",qwen4_q3_gemm,float16_t,32,32,32,1,2,64,3,true);

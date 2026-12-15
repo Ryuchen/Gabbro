@@ -343,9 +343,11 @@ struct Weights {
             auto& s=at(name+".scales");
             auto& b=at(name+".biases");
 #ifdef M1_KERNELS
-            if(!blocks.empty())
+            if(!blocks.empty()){
+                constexpr int tile_variant=GABBRO_TRIAL>=1?37:31;
                 return omlx::quant_matmul::affine_gather_qmm_blocks(
-                    mx::contiguous(activation),w,s,b,blocks[0],blocks[1],64,3,31);
+                    mx::contiguous(activation),w,s,b,blocks[0],blocks[1],64,3,tile_variant);
+            }
 #endif
             return mx::gather_qmm(activation,w,s,b,nullopt,experts,true,64,formats.at(name).second,"affine",nullopt,ordered);
         };
