@@ -1,4 +1,5 @@
 #include "api.h"
+#include "listeners.h"
 #include "cli/serve.h"
 #include "cli/launch.h"
 
@@ -94,9 +95,10 @@ int main(int argc,char** argv){
         service.maintenance.args=argv;
         service.desktop.home=desktop_home;
         service.speech.path=speech;
+        ListenerGroup readers(service.activity.inbox);
+        for(auto [fd,ctx]:listeners.sockets) readers.start(fd,ctx);
         if(!legacy)cout<<"Server ready on port "<<port<<endl;
         if(legacy)cerr<<"C++/MLX ready at http://127.0.0.1:"<<port<<"/v1\n";
-        for(auto [fd,ctx]:listeners.sockets)thread([&,fd,ctx]{service.activity.inbox.read(fd,ctx);}).detach();
         while(true){
             auto connection=service.activity.inbox.next(false,service.state.expiry(service.models));
             if(!connection){service.models.unload();continue;}

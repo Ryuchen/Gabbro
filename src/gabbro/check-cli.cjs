@@ -177,6 +177,21 @@ async function check(){
   const url="http://127.0.0.1:"+port
   const flags=["--host","127.0.0.1,::1","--model-dir",models+","+tmp+"/extra","--headless","--log-level","debug","--api-key","fake-token","--max-image-upload-size","10MB","--max-audio-upload-size","1MB","--max-image-side-length","0","--embedding-batch-size","2","--max-concurrent-requests","3","--sse-keepalive-mode","comment","--memory-guard-gb","20.5","--paged-ssd-cache-dir",tmp+"/ssd","--paged-ssd-cache-max-size","512MB","--initial-cache-blocks","8","--hot-cache-max-size","4MB","--hot-cache-write-through","--mcp-config",tmp+"/mcp.yml","--hf-endpoint","https://example.invalid","--ms-endpoint","https://example.invalid","--no-hf-cache","--no-proxy","localhost","--tls-port",String(tls),"--tls-cert",cert,"--tls-key",key]
   await serve(flags,port,{OMLX_PORT:"1234",OMLX_HTTP_PROXY:"http://example.invalid"})
+  const preconnect=net.createConnection({host:"127.0.0.1",port})
+  const expired=new Promise((resolve,reject)=>{
+    preconnect.once("error",reject)
+    preconnect.once("end",resolve)
+    preconnect.setTimeout(10000,()=>reject(Error("Idle preconnection was not reclaimed")))
+    preconnect.resume()
+  })
+  try{
+    await new Promise((ok,no)=>preconnect.once("connect",ok).once("error",no))
+    const health=await fetch(url+"/health",{signal:AbortSignal.timeout(3000)})
+    assert.equal((await health.json()).status,"healthy")
+    await expired
+    assert.equal((await (await fetch(url+"/health")).json()).status,"healthy")
+  }finally{preconnect.destroy()}
+  console.log("PASS idle preconnection expires without blocking other clients")
   const saved=json(base+"/settings.json")
   assert.equal(saved.server.port,port)
   assert.equal(saved.memory.memory_guard_tier,"custom")
