@@ -2,6 +2,48 @@
 #include "metal_plan.h"
 
 namespace native {
+struct CacheWrite final:mx::Primitive {
+    int start;
+    explicit CacheWrite(int offset):Primitive(mx::default_stream(mx::Device::gpu)),start(offset){}
+    const char* name() const override{return "DecodeCacheWrite";}
+    void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Cache write requires Metal");}
+    void eval_gpu(const vector<A>& x,vector<A>& y) override{
+        static auto write=Library(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void cache_rows(device const half* old,device const half* rows,device half* dst,
+            constant uint& start,constant uint& count,constant uint& capacity,
+            constant uint& head_stride,constant uint& row_stride,constant uint& first,
+            uint3 gid [[thread_position_in_grid]],uint3 grid [[threads_per_grid]]){
+            uint row=first+gid.y;
+            uint index=(gid.z*capacity+row)*grid.x+gid.x;
+            if(row>=start && row<start+count)
+                dst[index]=rows[(gid.z*count+row-start)*grid.x+gid.x];
+            else if(row<start)
+                dst[index]=old[gid.z*head_stride+row*row_stride+gid.x];
+            else dst[index]=0;
+        })msl").pipeline("cache_rows");
+        auto& e=mx::metal::get_command_encoder(stream());
+        auto& old=x[0];
+        auto& dst=y[0];
+        int axis=old.ndim()-2,width=old.shape(axis+1),count=x[1].shape(axis),capacity=dst.shape(axis);
+        bool reuse=old.shape()==dst.shape() && old.flags().row_contiguous && old.is_donatable();
+        if(reuse) dst.copy_shared_buffer(old);
+        else dst.set_data(mx::allocator::malloc(dst.nbytes()));
+        e.set_compute_pipeline_state(write.get());
+        e.set_input_array(old,0);
+        e.set_input_array(x[1],1);
+        e.set_output_array(dst,2);
+        e.set_bytes(start,3);
+        e.set_bytes(count,4);
+        e.set_bytes(capacity,5);
+        e.set_bytes(axis?int(old.strides(1)):0,6);
+        e.set_bytes(int(old.strides(axis)),7);
+        e.set_bytes(reuse?start:0,8);
+        e.dispatch_threadgroups({1,size_t(reuse?count:capacity),axis?2ul:1ul},{size_t(width),1,1});
+    }
+};
+
 // MLX 0.32.5 metallib ABI. Partition boundaries affect FP16 partial rounding.
 struct Attention final:mx::Primitive {
     int blocks;

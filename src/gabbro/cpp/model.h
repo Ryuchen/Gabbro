@@ -16,7 +16,15 @@ struct Cache {
         return *slot;
     }
     static A extend(optional<A>& slot,const A& x,int axis,int offset,bool reserve){
-        if(!slot || (!reserve && slot->shape(axis)==offset)) return append(slot,x,axis);
+        if(!slot) return append(slot,x,axis);
+        if(reserve && x.shape(axis)<=4){
+            auto shape=slot->shape(),end=x.shape();
+            end[axis]+=offset;
+            shape[axis]=max(shape[axis],((end[axis]+127)/128)*128);
+            slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(offset),{*slot,mx::contiguous(x)});
+            return mx::slice(*slot,mx::Shape(end.size(),0),end);
+        }
+        if(!reserve && slot->shape(axis)==offset) return append(slot,x,axis);
         auto end=x.shape();
         end[axis]+=offset;
         if(slot->shape(axis)<end[axis]){
@@ -233,7 +241,7 @@ struct Session {
         auto q=rotate(norm(p+"q_norm",heads(parts[0],16,256)),offset);
         auto k=rotate(norm(p+"k_norm",heads(projection("k_proj",x),2,256)),offset);
         auto v=heads(projection("v_proj",x),2,256);
-        bool reserve=verifying && offset>=16384;
+        bool reserve=planned || (verifying && offset>=16384);
         k=Cache::extend(cache.keys,k,2,offset,reserve);
         v=Cache::extend(cache.values,v,2,offset,reserve);
         auto mask=selection(p+"indexer.",x,cache,offset,reserve);
