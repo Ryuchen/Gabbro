@@ -65,3 +65,20 @@ inline A qsa_top_blocks(const A& score,int offset){
     auto order=mx::argsort(mx::take_along_axis(score,top,1),1);
     return mx::take_along_axis(top,order,1);
 }
+
+// Top entries are distinct complete blocks. The causal tail is disjoint.
+inline A qsa_decode_mask(const A& top,int offset){
+    static auto run=mx::fast::metal_kernel("m1_qsa_decode_mask",{"indices","start","stride"},{"mask"},R"metal(
+        uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
+        uint end=uint(start)+row+1;
+        auto out=mask+row*uint(stride);
+        for(uint i=lane;i<uint(stride);i+=512) out[i]=false;
+        threadgroup_barrier(mem_flags::mem_device);
+        uint base=indices[row*512+lane]*4;
+        for(uint i=0;i<4;i++) out[base+i]=true;
+        if(lane<end%4) out[end-1-lane]=true;
+    )metal");
+    int n=top.shape(0);
+    return run({mx::contiguous(top),A(offset),A(offset+n)},{{1,1,n,offset+n}},{mx::bool_},
+               {512,n,1},{512,1,1},{},nullopt,false,{})[0];
+}

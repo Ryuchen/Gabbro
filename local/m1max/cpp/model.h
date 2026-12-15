@@ -39,6 +39,7 @@ struct Session {
 
     optional<A> ple_state;
     DraftProjection* accelerator=nullptr;
+    bool shared_expert=false;
     int prompt_length=0,radix_rows=0;
     Cache draft_cache;
     int draft_offset=0;
@@ -98,17 +99,17 @@ struct Session {
         prev=packed.prev;older=packed.older;hot_hits+=packed.hits;
         auto emb=w.unpack(packed);
 
-        auto keys=grouped(p+"norm_key",w.linear(p+"key_proj",emb));
+        auto keys=grouped(p+"norm_key",w.linear(p+"key_proj",emb,nullopt,verifying));
         auto q=grouped(p+"norm_query",h);
         auto gate=mx::sum(keys*q,-1,true)*halfval(1.f/sqrtf(2048));
         gate=mx::sign(gate)*mx::sqrt(mx::maximum(mx::abs(gate),halfval(1e-6)));
-        auto val=mx::expand_dims(w.linear(p+"value_proj",emb),1);
+        auto val=mx::expand_dims(w.linear(p+"value_proj",emb,nullopt,verifying),1);
         auto gated=mx::reshape(mx::sigmoid(gate)*val,h.shape());
         auto x=mx::reshape(grouped(p+"norm_conv",gated),h.shape());
         return h+(gated+convolution(p,x,ple_state,3));
     }
     A recurrent(const string& p,const A& x,Cache& cache){
-        auto qkv=w.linear(p+"in_proj_qkv",x);
+        auto qkv=w.linear(p+"in_proj_qkv",x,nullopt,verifying);
         auto previous=cache.conv?*cache.conv:mx::zeros({3,8192},mx::float16);
         if(verifying) windows.push_back(mx::concatenate({previous,qkv},0));
         auto parts=gdn_inputs(qkv,previous,w.at(p+"conv1d.weight"));
@@ -127,8 +128,8 @@ struct Session {
             mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state);
         cache.state=result[1];
         auto& y=result[0];
-        auto z=w.linear(p+"in_proj_z",x);
-        return w.linear(p+"out_proj",gdn_output(y,z,w.at(p+"norm.weight")));
+        auto z=w.linear(p+"in_proj_z",x,nullopt,verifying);
+        return w.linear(p+"out_proj",gdn_output(y,z,w.at(p+"norm.weight")),nullopt,verifying);
     }
     A heads(const A& x,int count,int width) const {
         return mx::transpose(mx::reshape(x,{1,-1,count,width}),{0,2,1,3});
@@ -162,6 +163,9 @@ struct Session {
         score=mx::where(mx::arange(blocks)<complete,score,A(-INFINITY));
         auto top=mx::slice(mx::argpartition(score,blocks-512,1),{0,blocks-512},{n,blocks});
 #ifdef M1_KERNELS
+        // At 16K the two- and three-row windows are faster with the MLX mask.
+        if(m1max() && n<=4 && (offset<16384 || n==1 || n==4))
+            return qsa_decode_mask(top,offset);
         if(m1max() && offset>=2048 && n>=16)
             return mx::contiguous(mx::reshape(top,{1,1,n,512}));
 #endif
@@ -187,7 +191,7 @@ struct Session {
         return mx::concatenate(parts,0);
     }
     A attend_range(const string& p,const A& x,Cache& cache,int offset){
-        auto parts=mx::split(mx::reshape(w.linear(p+"q_proj",x),{-1,16,512}),2,2);
+        auto parts=mx::split(mx::reshape(w.linear(p+"q_proj",x,nullopt,verifying),{-1,16,512}),2,2);
         auto q=rotate(norm(p+"q_norm",heads(parts[0],16,256)),offset);
         auto k=rotate(norm(p+"k_norm",heads(w.linear(p+"k_proj",x),2,256)),offset);
         auto v=heads(w.linear(p+"v_proj",x),2,256);
@@ -205,11 +209,11 @@ struct Session {
 #endif
             mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
         y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
-        return w.linear(p+"o_proj",y*mx::sigmoid(mx::reshape(parts[1],y.shape())));
+        return w.linear(p+"o_proj",y*mx::sigmoid(mx::reshape(parts[1],y.shape())),nullopt,verifying);
     }
-    A moe(const string& p,const A& x) const {
+    A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);
-        auto scores=mx::softmax(w.linear(p+"gate",x),-1,true);
+        auto scores=mx::softmax(w.linear(p+"gate",x,nullopt,verifying),-1,true);
         auto idx=mx::slice(mx::argpartition(scores,248,1),{0,248},{n,256});
         scores=mx::take_along_axis(scores,idx,1);
         scores=scores/mx::sum(scores,1,true);
@@ -222,7 +226,14 @@ struct Session {
         }
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
-        auto shared=w.linear(name+"down_proj",silu(w.linear(name+"gate_proj",x))*w.linear(name+"up_proj",x));
+        auto gated=[&]{
+            if(offload && n>=32){
+                auto pair=mx::split(accelerator->project_shared(w,x,routed),2,1);
+                return silu(pair[0])*pair[1];
+            }
+            return silu(w.linear(name+"gate_proj",x))*w.linear(name+"up_proj",x);
+        };
+        auto shared=w.linear(name+"down_proj",gated());
         return routed+mx::sigmoid(w.linear(p+"shared_expert_gate",x))*shared;
     }
     // Restore every state at the accepted prefix, including the PLE convolution.
@@ -238,11 +249,8 @@ struct Session {
                 auto& c=layers[i];
                 if(i==1) ple_state=mx::contiguous(rows(windows.at(window++),keep,keep+9));
                 if(i%4==3){
-                    // Reserved storage is addressed by logical offset, including after rejection.
-                    if(c.keys->shape(2)>offset+n-keep) continue;
-                    c.keys=mx::slice(*c.keys,{0,0,0,0},{1,2,offset,256});
-                    c.values=mx::slice(*c.values,{0,0,0,0},{1,2,offset,256});
-                    c.index=rows(*c.index,0,offset);
+                    // KV and QSA use the accepted offset. The next write replaces rejected rows.
+                    continue;
                 }else{
                     c.conv=mx::contiguous(rows(windows.at(window++),keep,keep+3));
                     c.state=history.at(layer++).at(keep-1);
@@ -254,7 +262,7 @@ struct Session {
         verifying=false;
     }
     A predict(const A& h,const string& prefix) const {
-        return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first);
+        return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first,nullopt,verifying);
     }
     A draft(const vector<int>& next,const A& hidden,Cache& cache,int start){
         auto input=norm("mtp.pre_fc_norm_embedding",w.embed(next));
@@ -271,7 +279,7 @@ struct Session {
         offset=target;
         h=write(h,branch,scale);
         auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
-        return write(h,moe(p+"mlp.",in),gate);
+        return write(h,moe(p+"mlp.",in,shared_expert && offload),gate);
     }
     // Attention positions and PLE depend on this invocation. Only trace the
     // fixed-shape portion of a layer. State and rollback windows are outputs.

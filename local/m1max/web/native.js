@@ -109,6 +109,7 @@
             <option value="prompt">${label('仅预填充','Prefill only')}</option>
             <option value="on">${label('开启','On')}</option>
           </select></label>
+        <small class="text-neutral-500" id="native-tiles"></small>
         <p role="status" class="text-neutral-500 text-xs whitespace-pre-line"></p>
         <div class="flex items-center justify-end gap-3">
           <button type="button" class="mr-auto text-neutral-600">${label('清空缓存','Clear cache')}</button>
@@ -206,6 +207,8 @@
             fields.mtp_depth.value = settings.mtp_depth
             fields.adaptive_mtp.checked = settings.adaptive_mtp
             fields.ane.value = form.dataset.mode = status.ane_mode
+            form.querySelector("#native-tiles").textContent = status.ane_fw_tiles ?
+                label("MTP 预填充支持四槽 ANE 流水线","Four-slot ANE pipeline available for MTP prefill") : ""
             form.dataset.model = status.active_model
             tune.hidden = !status.ready || !settings.mtp_depth || !status.active_model?.toLowerCase().includes('qwen4')
             save.disabled = false

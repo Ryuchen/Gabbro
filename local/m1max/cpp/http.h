@@ -24,7 +24,7 @@ struct Disconnected {};
 struct Http {
     int fd;
     bool started=false,forwarded=false;
-    bool upgrade=false;
+    bool upgrade=false,cache_read=true,cache_write=true;
     string credential,content_type,ws_key,ws_version;
     string method,path,body,hf_token,cookie,set_cookie;
     map<string,string> params;
@@ -118,6 +118,13 @@ struct Http {
                 if(!credential.empty()) throw invalid_argument("Duplicate key");
                 if(key=="authorization" && value.starts_with("Bearer ")) credential=value.substr(7);
                 else if(key=="x-api-key") credential=value;
+            }
+            if(key=="x-omlx-cache" || key=="x-omlx-cache-store"){
+                value.erase(value.find_last_not_of(" \t")+1);
+                if(!strcasecmp(value.c_str(),"off")){
+                    cache_write=false;
+                    if(key=="x-omlx-cache") cache_read=false;
+                }
             }
             if(key=="x-omlx-forwarded") forwarded=true;
             if(key=="cookie") cookie=value;

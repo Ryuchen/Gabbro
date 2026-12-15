@@ -11,7 +11,9 @@ inline bool loopback(const string& host){
     in_addr v4{};
     in6_addr v6{};
     if(inet_pton(AF_INET,host.c_str(),&v4)==1)return (ntohl(v4.s_addr)>>24)==127;
-    if(inet_pton(AF_INET6,host.c_str(),&v6)!=1)throw invalid_argument("Invalid bind host: "+host);
+    auto zone=host.find("%");
+    if(inet_pton(AF_INET6,host.substr(0,zone).c_str(),&v6)!=1 ||
+       (zone!=string::npos && (!IN6_IS_ADDR_LINKLOCAL(&v6) || zone+1==host.size())))throw invalid_argument("Invalid bind host: "+host);
     return IN6_IS_ADDR_LOOPBACK(&v6)||(IN6_IS_ADDR_V4MAPPED(&v6)&&v6.s6_addr[12]==127);
 }
 inline int listen_on(string host,int port,bool optional){

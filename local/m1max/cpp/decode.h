@@ -15,7 +15,7 @@ struct Sampling {
 
     function<int(const float*,int)> constrain;
     function<void(const float*,int,int)> report;
-    bool adaptive=true;
+    bool adaptive=true,store_prefix=true,cost_aware=false;
     int top_k=0,depth=3,limit=128,chunk=1024;
     mt19937 rng{random_device{}()};
     int sample(const A& logits){
@@ -97,7 +97,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             int end=min(i+options.chunk,int(prompt.size()));
             check_memory();
             tail=dense.forward({prompt.begin()+i,prompt.begin()+end});
-            if(prefix && Prefix::checkpoint(end,int(prompt.size()),options.chunk)){
+            if(prefix && options.store_prefix && Prefix::checkpoint(end,int(prompt.size()),options.chunk)){
                 Prefix::Snapshot item;
                 item.tokens.assign(prompt.begin(),prompt.begin()+end);
                 item.hidden=tail;
@@ -140,6 +140,8 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         return !stats.stopped && stats.generated<options.limit;
     };
     int size=int(prompt.size()),depth=(options.temperature || options.adjusted() || options.constrain)?0:options.depth;
+    bool use_cost=options.cost_aware && options.adaptive && depth;
+    s.shared_expert=use_cost && accelerator && ane::ane_fw_events_available();
     int current=-1;
     optional<A> hidden;
     vector<int> next;
@@ -167,7 +169,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         check_memory();
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
         mx::eval(*hidden);
-        if(prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
+        if(prefix && options.store_prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
         if(end==size){
             current=options.sample(s.predict(rows(*hidden,n-1,n),weights.root));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
@@ -183,14 +185,25 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         }
     }
     DepthPolicy policy(depth);
+    CompletionPolicy budget(depth,size);
+    vector<int> delayed;
+    vector<A> states;
     while(stats.generated<options.limit){
         if(options.poll) options.poll();
         auto cycle=Clock::now();
-        int count=min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
+        int count=use_cost?budget.choose(options.limit-stats.generated):min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 
         vector<int> input{current};
         int proposed=depth && !vision?lookup.propose(input,min(depth,options.limit-stats.generated-1)):0;
-        if(depth){
+        bool defer=use_cost && !count;
+        if(defer){
+            delayed.insert(delayed.end(),next.begin(),next.end());states.push_back(*hidden);
+        }else if(!states.empty()){
+            delayed.insert(delayed.end(),next.begin(),next.end());next.swap(delayed);delayed.clear();
+            states.push_back(*hidden);hidden=mx::concatenate(states,0);states.clear();
+            if(hidden->shape(0)!=int(next.size()) || s.draft_offset+int(next.size())!=s.offset)throw runtime_error("draft alignment");
+        }
+        if(depth && !defer){
             // Only confirmed target states enter the persistent draft cache.
             auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset);
             s.draft_offset+=int(next.size());
@@ -240,7 +253,8 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         double elapsed=seconds(cycle);
         stats.draft_s+=draft_time;
         stats.verify_s+=elapsed-draft_time;
-        if(!proposed) policy.record(int(input.size())-1,int(next.size())-1,elapsed);
+        if(use_cost) budget.record(int(input.size())-1,int(next.size())-1,elapsed,proposed!=0);
+        else if(!proposed) policy.record(int(input.size())-1,int(next.size())-1,elapsed);
         hidden=rows(target,0,int(next.size()));
         for(int id:next){
             current=id;
