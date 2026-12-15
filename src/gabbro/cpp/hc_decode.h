@@ -3,6 +3,7 @@
 // Modified for native MLX launch arguments and M1 Max decode windows.
 #pragma once
 #include "weights.h"
+#include "metal_plan.h"
 
 namespace hc {
 inline const string projection_math=R"msl(
@@ -386,6 +387,71 @@ inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject)
     auto result=up(parts,{{n,2048},{n,4,1}},{mx::float16,mx::float16},{320,256,n},{320,1,1},
         {{"T",mx::float16},{"BITS_U",ub},{"GS_U",ug},{"K",8192},{"R",256},{"HC",4},
          {"H",2048},{"INJ",int(inject)},{"NO",32},{"TGS",320}},nullopt,false,{});
+    return {result[0],result[1]};
+}
+}
+
+namespace native {
+inline const string mix_source="#include <metal_stdlib>\n"+hc::projection_math+R"msl(
+using T=half;
+constant constexpr int K=8192,H=2048,R=256,HC=4,RPS=1,NO=32,TGS=320;
+constant constexpr int GS_D=64,GS_I=64,GS_U=64;
+kernel void hc_down(device const half* x,device const half* w,
+                       device const uint* down_w,device const half* down_s,device const half* down_b,
+                       device half* xn,device float* parts,
+#if INJ
+                       device const uint* inject_w,device const half* inject_s,device const half* inject_b,
+#endif
+                       uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                       uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
+                       uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
+                       uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+    constexpr float eps=1e-6f;
+#if !INJ
+    const device uint* inject_w=down_w;
+    const device half* inject_s=down_s;
+    const device half* inject_b=down_b;
+#endif
+)msl"+hc::norm_down+R"msl(
+}
+kernel void hc_up(device const half* xn,device const float* parts,
+                     device const uint* up_w,device const half* up_s,device const half* up_b,
+                     device half* mixed,
+#if INJ
+                     device half* inj,
+#endif
+                     uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                     uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+#if !INJ
+    device half* inj=mixed;
+#endif
+)msl"+hc::up_mix+R"msl(
+}
+)msl";
+inline string mix_program(int down,int up,int inject){
+    return "#define BITS_D "+to_string(down)+"\n#define BITS_U "+to_string(up)+
+        "\n#define BITS_I "+to_string(inject?inject:down)+"\n#define INJ "+to_string(int(inject!=0))+"\n"+mix_source;
+}
+
+inline pair<A,A> mix_layer(const Weights& w,const string& prefix,const A& h){
+    auto d=prefix+"input_mix_weight_down",u=prefix+"input_mix_weight_up",b=prefix+"block_inject_weight";
+    int n=h.shape(0);
+    int db=w.formats.at(d).second,ub=w.formats.at(u).second,ib=w.formats.at(b).second;
+    static thread_local map<array<int,3>,array<shared_ptr<Plan>,4>> layouts;
+    auto& plans=layouts[{db,ub,ib}];
+    if(!plans[0]){
+        Library lib(mix_program(db,ub,ib));
+        auto down=lib.pipeline("hc_down"),up=lib.pipeline("hc_up");
+        for(size_t rows=1;rows<=4;rows++){
+            plans[rows-1]=make_shared<Plan>(vector<Dispatch>{
+                {down,{1,132,rows},{256,1,1},{in(0),in(1),in(2),in(3),in(4),tmp(0),tmp(1),in(8),in(9),in(10)}},
+                {up,{1,256,rows},{320,1,1},{tmp(0),tmp(1),in(5),in(6),in(7),out(0),out(1)}}
+            },initializer_list<size_t>{rows*8192*2,rows*4*260*4});
+        }
+    }
+    vector<A> inputs{h,w.at(prefix+"hc_norm.weight")};
+    for(auto& key:{d,u,b}) for(auto suffix:{".weight",".scales",".biases"}) inputs.push_back(w.at(key+suffix));
+    auto result=A::make_arrays({{n,2048},{n,4,1}},{mx::float16,mx::float16},plans.at(n-1),inputs);
     return {result[0],result[1]};
 }
 }

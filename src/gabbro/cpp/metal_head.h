@@ -3,30 +3,7 @@
 #include "metal_plan.h"
 
 namespace native {
-inline const string head_source="#include <metal_stdlib>\n"+hc::projection_math+R"msl(
-using T=half;
-constant constexpr int K=8192,H=2048,R=256,HC=4,INJ=0,RPS=1,NO=32,TGS=320;
-constant constexpr int GS_D=64,GS_I=64,GS_U=64,BITS_I=BITS_D;
-kernel void final_down(device const half* x,device const half* w,
-                       device const uint* down_w,device const half* down_s,device const half* down_b,
-                       device half* xn,device float* parts,
-                       uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
-                       uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
-                       uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
-                       uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
-    constexpr float eps=1e-6f;
-    const device uint* inject_w=down_w;
-    const device half* inject_s=down_s;
-    const device half* inject_b=down_b;
-)msl"+hc::norm_down+R"msl(
-}
-kernel void final_up(device const half* xn,device const float* parts,
-                     device const uint* up_w,device const half* up_s,device const half* up_b,
-                     device half* mixed,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
-                     uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
-    device half* inj=mixed;
-)msl"+hc::up_mix+R"msl(
-}
+inline const string head_source=R"msl(
 kernel void project6(device const half* x,device const uchar* weights,
                      device const half* scales,device const half* biases,
                      device half* logits,uint3 group [[threadgroup_position_in_grid]],
@@ -73,8 +50,8 @@ struct Head {
     shared_ptr<Plan> plans[4];
     optional<A> logits,ids;
     explicit Head(pair<int,int> bits){
-        Library lib("#define BITS_D "+to_string(bits.first)+"\n#define BITS_U "+to_string(bits.second)+"\n"+head_source);
-        auto down=lib.pipeline("final_down"),up=lib.pipeline("final_up");
+        Library lib(mix_program(bits.first,bits.second,0)+head_source);
+        auto down=lib.pipeline("hc_down"),up=lib.pipeline("hc_up");
         auto project=lib.pipeline("project6"),top=lib.pipeline("top_token");
         for(size_t n=1;n<=4;n++){
             plans[n-1]=make_shared<Plan>(vector<Dispatch>{

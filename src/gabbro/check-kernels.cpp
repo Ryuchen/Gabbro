@@ -254,6 +254,18 @@ int main(int argc,char** argv){
                 if(inject) check(name+"inject",mx::slice(batch.second,{i,0,0},{i+1,4,1}),single.second);
             }
         }
+        for(int i=0;i<40;i++) for(string side:{"attn","mlp"}){
+            auto p=w.root+"layers."+to_string(i)+"."+side+"_hyper_connection.";
+            for(int n:{1,2,3,4}){
+                auto h=rows(streams,0,n);
+                auto [mixed,scale]=native::mix_layer(w,p,h);
+                auto [x,gate]=hc::decode(w,p,h,true);
+                auto label=p+to_string(n);
+                check(label+" mix",mixed,x);
+                check(label+" scale",scale,gate);
+                check(label+" residual",native::residual(h,mixed,scale),hc::residual(h,x,gate));
+            }
+        }
         seed.prompt_length=int(prompt.size());
         mx::eval(seed.forward({prompt.begin(),prompt.end()-1}));
         mx::eval(seed.forward({prompt.back()}));

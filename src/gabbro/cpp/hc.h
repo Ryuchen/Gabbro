@@ -1,5 +1,6 @@
 #pragma once
 #include "weights.h"
+#include "metal_plan.h"
 
 namespace hc {
 inline const string math=R"msl(
@@ -69,13 +70,31 @@ inline pair<A,A> combine(const A& x,const A& up,const A& inject){
     return {result[0],result[1]};
 }
 
-inline A residual(const A& h,const A& branch,const A& scale){
-    static auto run=mx::fast::metal_kernel("m1_hc_write",{"h","branch","scale"},{"out"},R"msl(
+inline const string residual_body=R"msl(
         uint i=thread_position_in_grid.x;
         uint b=(i/8192)*2048+i%2048;
         half delta=half(float(branch[b])*float(scale[i/2048]));
         out[i]=half(float(h[i])+float(delta));
-    )msl");
+    )msl";
+inline A residual(const A& h,const A& branch,const A& scale){
+    static auto run=mx::fast::metal_kernel("m1_hc_write",{"h","branch","scale"},{"out"},residual_body);
     return run({h,branch,scale},{h.shape()},{mx::float16},{int(h.size()),1,1},{256,1,1},{},nullopt,false,{})[0];
+}
+}
+
+namespace native {
+inline A residual(const A& h,const A& branch,const A& scale){
+    static thread_local auto pipeline=Library(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void hc_residual(device const half* h,device const half* branch,
+            device const half* scale,device half* out,uint3 thread_position_in_grid [[thread_position_in_grid]]){
+    )msl"+hc::residual_body+"}").pipeline("hc_residual");
+    static thread_local array<shared_ptr<Plan>,4> plans;
+    auto& plan=plans.at(h.shape(0)-1);
+    if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
+        {pipeline,{h.size()/256,1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A(h.shape(),mx::float16,plan,{h,branch,scale});
 }
 }

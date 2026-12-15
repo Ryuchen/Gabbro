@@ -50,6 +50,9 @@ struct Session {
     int offset=0,prev=248044,older=248044;
     explicit Session(const Weights& weights):w(weights){}
 
+    bool decode_window(int n) const {
+        return offset>=prompt_length && (n==1 || (verifying && n>=2 && n<=4));
+    }
     A norm(const string& p,const A& x) const {
         return fp16(mx::fast::rms_norm(x,w.prepared.at(p+".weight"),1e-6));
     }
@@ -60,8 +63,10 @@ struct Session {
         return fp16(mx::fast::rms_norm(groups,nullopt,1e-6)*scale);
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
-        if(h.shape(0)<=4 && w.adapters.empty() && p.starts_with(w.root))
+        if(h.shape(0)<=4 && w.adapters.empty() && p.starts_with(w.root)){
+            if(inject && decode_window(h.shape(0))) return native::mix_layer(w,p,h);
             return hc::decode(w,p,h,inject);
+        }
         auto streams=grouped(p+"hc_norm",h);
         auto x=mx::reshape(streams,{-1,8192});
         if(!inject){
@@ -122,7 +127,7 @@ struct Session {
         auto beta=mx::sigmoid(w.linear(p+"in_proj_b",x));
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
         auto z=w.linear(p+"in_proj_z",x,nullopt,verifying);
-        if(offset>=prompt_length && x.shape(0)<=4 && (x.shape(0)==1 || verifying)){
+        if(decode_window(x.shape(0))){
             auto result=native::recurrent(qkv,previous,w.at(p+"conv1d.weight"),decay,beta,
                                           *cache.state,z,w.at(p+"norm.weight"));
             cache.conv=result[0];
@@ -229,7 +234,7 @@ struct Session {
         int n=x.shape(0);
         auto logits=w.linear(p+"gate",x,nullopt,verifying);
         if(n<=4 && p.starts_with(w.root)){
-            if(offset>=prompt_length && (n==1 || verifying)) return native::experts(w,p,x,logits);
+            if(decode_window(n)) return native::experts(w,p,x,logits);
             auto [idx,scores]=verify::route(logits);
             return verify::window(w,p,x,idx,scores,verifying && n>=2);
         }
@@ -299,17 +304,22 @@ struct Session {
     A layer(const string& p,int i,A h){
         auto& cache=layers[i];
         bool linear=i%4!=3;
+        auto combine=[&](const A& branch,const A& scale){
+            if(decode_window(h.shape(0)) && w.adapters.empty())
+                return native::residual(h,branch,scale);
+            return write(h,branch,scale);
+        };
         auto attend=[&]{
             auto [x,scale]=mix(p+"attn_hyper_connection.",h);
             auto branch=linear?recurrent(p+"linear_attn.",x,cache):
                                attention(p+"self_attn.",x,cache);
-            h=write(h,branch,scale);
+            h=combine(branch,scale);
         };
         if(!linear) attend();
         int n=h.shape(0);
         // The last prompt row and the first decode step have the same shape
         // but use different GDN primitives. Only record generation graphs.
-        bool trace=n<=4 && offset>0 && offset>=prompt_length && (n==1 || verifying);
+        bool trace=offset>0 && decode_window(n);
         auto& program=graphs[i][trace?n-1:0];
         vector<A> args;
         if(trace){
@@ -331,7 +341,7 @@ struct Session {
         }
         if(linear) attend();
         auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
-        h=write(h,moe(p+"mlp.",in),gate);
+        h=combine(moe(p+"mlp.",in),gate);
         if(trace){
             vector<A> out{h};
             if(linear){
