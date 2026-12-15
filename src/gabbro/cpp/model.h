@@ -229,6 +229,7 @@ struct Session {
         int n=x.shape(0);
         auto logits=w.linear(p+"gate",x,nullopt,verifying);
         if(n<=4 && p.starts_with(w.root)){
+            if(offset>=prompt_length && (n==1 || verifying)) return native::experts(w,p,x,logits);
             auto [idx,scores]=verify::route(logits);
             return verify::window(w,p,x,idx,scores,verifying && n>=2);
         }

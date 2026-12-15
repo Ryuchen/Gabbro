@@ -330,6 +330,10 @@ int main(int argc,char** argv){
             window.verifying=true;
             for(int i=0;i<40;i++){
                 string p=w.root+"layers."+to_string(i)+".mlp.";
+                auto logits=w.linear(p+"gate",x,nullopt,true);
+                auto [routes,probs]=verify::route(logits);
+                check("planned experts "+to_string(n)+"/"+to_string(i),native::experts(w,p,x,logits),
+                      verify::window(w,p,x,routes,probs,true));
                 vector<A> serial;
                 for(int j=0;j<n;j++) serial.push_back(single.moe(p,rows(x,j,j+1)));
                 check("router n="+to_string(n)+" layer="+to_string(i),

@@ -1,13 +1,13 @@
 #pragma once
 #include "weights.h"
+#include "metal_plan.h"
 
 // Adapted from oMLX qwen35_moe_routed_decode and the local D30 vec/prevec kernels.
 // Keep the two contributions to each split 3-bit field in the original order.
 namespace verify {
 // Adapted from oMLX qwen35_moe_router.py. Match MLX's two 128-value
 // reductions before ranking the rounded FP16 probabilities by value and ID.
-inline pair<A,A> route(const A& logits){
-    static auto run=mx::fast::metal_kernel("m1_route_eight",{"logits"},{"indices","scores"},R"metal(
+inline const string route_body=R"metal(
         uint row=threadgroup_position_in_grid.y,lane=thread_index_in_simdgroup;
         float values[8],peak=-INFINITY;
         for(uint i=0;i<8;i++){
@@ -47,7 +47,9 @@ inline pair<A,A> route(const A& logits){
                 scores[row*8+j]=as_type<half>(ushort((key>>8)-1))/sum;
             }
         }
-    )metal");
+    )metal";
+inline pair<A,A> route(const A& logits){
+    static auto run=mx::fast::metal_kernel("m1_route_eight",{"logits"},{"indices","scores"},route_body);
     int n=logits.shape(0);
     auto result=run({logits},{{n,8},{n,8}},{mx::uint32,mx::float16},
                     {32,n,1},{32,1,1},{},nullopt,false,{});
@@ -201,13 +203,7 @@ inline string code(string src,bool pre){
     }
     return src;
 }
-struct Kernels {
-    mx::fast::CustomKernelFunction up,down;
-    explicit Kernels(bool pre){
-        string suffix=pre?"prevec":"vec";
-        up=mx::fast::metal_kernel("m1_gate_"+suffix,
-            {"x","w","scales","biases","rhs","sg_w","sg_s","sg_b","su_w","su_s","su_b",
-             "g_w","g_s","g_b"},{"y"},code(R"msl(
+inline const string up_body=R"msl(
     const uint simd_gid = simdgroup_index_in_threadgroup;
     const uint simd_lid = thread_index_in_simdgroup;
     constexpr int ROWS = NSG * RPS;
@@ -317,10 +313,8 @@ struct Kernels {
         x, simd_lid, result);
     swiglu_store<T, RPS>(result, y + size_t(slot) * NI + out_row, simd_lid);
     }
-)msl",pre),header);
-        down=mx::fast::metal_kernel("m1_down_"+suffix,
-            {"x","w","scales","biases","sd_w","sd_s","sd_b","rhs","scores"},
-            {"y"},code(R"msl(
+)msl";
+inline const string down_body=R"msl(
     const uint3 tid = threadgroup_position_in_grid;
     const uint simd_gid = simdgroup_index_in_threadgroup;
     const uint simd_lid = thread_index_in_simdgroup;
@@ -389,13 +383,20 @@ struct Kernels {
       y[h] = T(float(acc) + float(sh));
     }
     }
-)msl",pre),header);
+)msl";
+struct Kernels {
+    mx::fast::CustomKernelFunction up,down;
+    explicit Kernels(bool pre){
+        string suffix=pre?"prevec":"vec";
+        up=mx::fast::metal_kernel("m1_gate_"+suffix,
+            {"x","w","scales","biases","rhs","sg_w","sg_s","sg_b","su_w","su_s","su_b",
+             "g_w","g_s","g_b"},{"y"},code(up_body,pre),header);
+        down=mx::fast::metal_kernel("m1_down_"+suffix,
+            {"x","w","scales","biases","sd_w","sd_s","sd_b","rhs","scores"},
+            {"y"},code(down_body,pre),header);
     }
 };
-inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share){
-    static Kernels vec(false),prevec(true);
-    int m=x.shape(0);
-    auto& k=m==4?prevec:vec;
+inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x){
     auto add=[&](vector<A>& args,string prefix,int bits,int group,int width,int outputs){
         auto name=p+prefix;
         auto& w=weights.at(name+".weight");
@@ -409,22 +410,84 @@ inline A window(const Weights& weights,const string& p,const A& x,const A& idx,c
     };
     vector<A> args{x};
     add(args,"switch_mlp.gate_up",3,64,2048,256*1024);
-    args.push_back(idx);
     add(args,"shared_expert.gate_proj",8,128,2048,512);
     add(args,"shared_expert.up_proj",8,128,2048,512);
     add(args,"shared_expert_gate",8,64,2048,1);
+    add(args,"switch_mlp.down_proj",3,64,512,256*2048);
+    add(args,"shared_expert.down_proj",8,128,512,2048);
+    return args;
+}
+inline int gate_blocks(int m,bool share){
+    return m+(share?512/2:m*512/4)+m*8*512/4;
+}
+inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share){
+    static Kernels vec(false),prevec(true);
+    int m=x.shape(0);
+    auto& k=m==4?prevec:vec;
+    auto inputs=expert_inputs(weights,p,x);
+    vector<A> args(inputs.begin(),inputs.begin()+13);
+    args.insert(args.begin()+4,idx);
     // M gate blocks, shared channels, then 8 routed experts per token.
-    int blocks=m+(share?512/2:m*512/4)+m*8*512/4;
+    int blocks=gate_blocks(m,share);
     auto h=k.up(args,{{m,4609}},{mx::float16},{32,2*blocks,1},{32,2,1},
         {{"T",mx::float16},{"K",2048},{"NI",512},{"NS",512},{"RPS",2},{"NSG",2},{"SHARE",int(share)},{"TOPK",8},{"M",m}},
         nullopt,false,{}).at(0);
     args={h};
-    add(args,"switch_mlp.down_proj",3,64,512,256*2048);
-    add(args,"shared_expert.down_proj",8,128,512,2048);
+    args.insert(args.end(),inputs.begin()+13,inputs.end());
     args.insert(args.end(),{idx,scores});
     int rps=m==1?2:4;
     return k.down(args,{{m,2048}},{mx::float16},{32,9*2048/rps*m,1},{32,9,1},
         {{"T",mx::float16},{"K",512},{"KS",512},{"N",2048},{"TOPK",8},{"NPART",9},{"RPS",rps},{"M",m}},
         nullopt,false,{}).at(0);
+}
+}
+
+namespace native {
+inline A experts(const Weights& w,const string& prefix,const A& x,const A& logits){
+    int n=x.shape(0);
+    static thread_local shared_ptr<Plan> plans[4];
+    auto& plan=plans[n-1];
+    if(!plan){
+        Library lib("#include <metal_stdlib>\n"+verify::header+
+            "constant constexpr int M="+to_string(n)+R"msl(;
+            using T=half;
+            kernel void select_eight(device const half* logits,device uint* indices,device half* scores,
+                uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+            )msl"+verify::route_body+R"msl(
+            }
+            kernel void expert_gate(device const half* x,device const uint* w,
+                device const half* scales,device const half* biases,device const uint* rhs,
+                device const uint* sg_w,device const half* sg_s,device const half* sg_b,
+                device const uint* su_w,device const half* su_s,device const half* su_b,
+                device const uint* g_w,device const half* g_s,device const half* g_b,device half* y,
+                uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
+                uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+                constexpr int K=2048,NI=512,NS=512,RPS=2,NSG=2,TOPK=8;
+                constexpr bool SHARE=M>1;
+            )msl"+verify::code(verify::up_body,n==4)+R"msl(
+            }
+            kernel void expert_down(device const half* x,device const uint* w,
+                device const half* scales,device const half* biases,device const uint* sd_w,
+                device const half* sd_s,device const half* sd_b,device const uint* rhs,
+                device const half* scores,device half* y,
+                uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
+                uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+                constexpr int K=512,KS=512,N=2048,TOPK=8,NPART=9,RPS=M==1?2:4;
+            )msl"+verify::code(verify::down_body,n==4)+"}");
+        size_t rows=n,blocks=verify::gate_blocks(n,n>1);
+        plan=make_shared<Plan>(vector<Dispatch>{
+            {lib.pipeline("select_eight"),{1,rows,1},{32,1,1},{in(19),tmp(0),tmp(1)}},
+            {lib.pipeline("expert_gate"),{1,blocks,1},{32,2,1},
+                {in(0),in(1),in(2),in(3),tmp(0),in(4),in(5),in(6),in(7),in(8),in(9),in(10),in(11),in(12),tmp(2)}},
+            {lib.pipeline("expert_down"),{1,2048*rows/(n==1?2:4),1},{32,9,1},
+                {tmp(2),in(13),in(14),in(15),in(16),in(17),in(18),tmp(0),tmp(1),out(0)}}
+        },initializer_list<size_t>{rows*8*4,rows*8*2,rows*4609*2});
+    }
+    auto inputs=verify::expert_inputs(w,prefix,x);
+    inputs.push_back(logits);
+    return A({n,2048},mx::float16,plan,std::move(inputs));
 }
 }
