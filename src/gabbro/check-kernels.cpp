@@ -119,6 +119,17 @@ int main(int argc,char** argv){
         }
         check("y",mx::concatenate(expected,1),out[0]);
     }
+    for(int n:{1,2,3,4}){
+        auto x=rnd({n,256},5.f);
+        for(auto logits:{x,mx::zeros_like(x),mx::round(x)}){
+            auto [idx,scores]=verify::route(logits);
+            auto probs=mx::softmax(logits,-1,true);
+            auto top=mx::slice(mx::argpartition(probs,248,1),{0,248},{n,256});
+            auto selected=mx::take_along_axis(probs,top,1);
+            check("expert IDs",idx,top);
+            check("expert weights",scores,selected/mx::sum(selected,1,true));
+        }
+    }
     for(int n:{16,1024}){
         auto scores=mx::softmax(rnd({n,8}),1,true);
         auto idx=mx::astype(mx::abs(fp32(rnd({n*8},255.875))),mx::uint32);

@@ -4,6 +4,56 @@
 // Adapted from oMLX qwen35_moe_routed_decode and the local D30 vec/prevec kernels.
 // Keep the two contributions to each split 3-bit field in the original order.
 namespace verify {
+// Adapted from oMLX qwen35_moe_router.py. Match MLX's two 128-value
+// reductions before ranking the rounded FP16 probabilities by value and ID.
+inline pair<A,A> route(const A& logits){
+    static auto run=mx::fast::metal_kernel("m1_route_eight",{"logits"},{"indices","scores"},R"metal(
+        uint row=threadgroup_position_in_grid.y,lane=thread_index_in_simdgroup;
+        float values[8],peak=-INFINITY;
+        for(uint i=0;i<8;i++){
+            values[i]=float(logits[256*row+128*(i/4)+4*lane+i%4]);
+            peak=max(peak,values[i]);
+        }
+        peak=simd_max(peak);
+        float total=0;
+        for(uint group=0;group<2;group++){
+            float partial=0;
+            for(uint j=4*group;j<4*group+4;j++){
+                values[j]=metal::fast::exp(values[j]-peak);
+                partial+=values[j];
+            }
+            total+=simd_sum(partial);
+        }
+        uint keys[8];
+        for(uint i=0;i<8;i++){
+            half p=half(values[i]*(1.f/total));
+            uint expert=128*(i/4)+4*lane+i%4;
+            keys[i]=((uint(as_type<ushort>(p))+1)<<8)|expert;
+        }
+        uint chosen[8];
+        half sum=0;
+        for(uint j=0;j<8;j++){
+            uint best=0;
+            for(uint i=0;i<8;i++) best=max(best,keys[i]);
+            uint winner=simd_max(best);
+            for(uint i=0;i<8;i++) if(keys[i]==winner) keys[i]=0;
+            chosen[j]=winner;
+        }
+        if(lane==0){
+            for(int j=7;j>=0;j--) sum+=as_type<half>(ushort((chosen[j]>>8)-1));
+            for(uint j=0;j<8;j++){
+                uint key=chosen[7-j];
+                indices[row*8+j]=key&255;
+                scores[row*8+j]=as_type<half>(ushort((key>>8)-1))/sum;
+            }
+        }
+    )metal");
+    int n=logits.shape(0);
+    auto result=run({logits},{{n,8},{n,8}},{mx::uint32,mx::float16},
+                    {32,n,1},{32,1,1},{},nullopt,false,{});
+    return {result[0],result[1]};
+}
+
 inline const string header=R"msl(
 
 using namespace metal;

@@ -214,14 +214,15 @@ struct Session {
     }
     A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);
-        auto scores=mx::softmax(w.linear(p+"gate",x,nullopt,verifying),-1,true);
+        auto logits=w.linear(p+"gate",x,nullopt,verifying);
+        if(n<=4 && p.starts_with(w.root)){
+            auto [idx,scores]=verify::route(logits);
+            return verify::window(w,p,x,idx,scores,verifying && n>=2);
+        }
+        auto scores=mx::softmax(logits,-1,true);
         auto idx=mx::slice(mx::argpartition(scores,248,1),{0,248},{n,256});
         scores=mx::take_along_axis(scores,idx,1);
         scores=scores/mx::sum(scores,1,true);
-        if(n<=4 && p.starts_with(w.root)){
-            bool share=verifying && n>=2;
-            return verify::window(w,p,x,idx,scores,share);
-        }
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
         auto gated=[&]{
