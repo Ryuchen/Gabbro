@@ -2,7 +2,6 @@
 #include "metal.h"
 #include <future>
 
-// Keep PLE on disk. Each token touches 16 rows across 128 quantized tables.
 struct Mapping {
     const char* data;
     size_t size;
@@ -41,21 +40,21 @@ struct Weights {
     vector<unique_ptr<Mapping>> files;
     unordered_map<string,pair<const char*,size_t>> tables;
     vector<int64_t> mult,offsets,sizes;
-    vector<size_t> ends;
-    // One CPU producer per session. The inference thread waits for the result
-    // before consuming a block and before starting another read on this model.
-    struct HotRow {
-        uint64_t key=UINT64_MAX;
-        uint32_t weights[16];
-        uint16_t scales[4],biases[4];
+    struct PleTables {
+        A weights,scales,biases;
+        explicit PleTables(int n):
+            weights(mx::allocator::malloc(size_t(n)*64),{n,16},mx::uint32),
+            scales(mx::allocator::malloc(size_t(n)*8),{n,4},mx::uint16),
+            biases(mx::allocator::malloc(size_t(n)*8),{n,4},mx::uint16){}
+        size_t bytes() const { return weights.nbytes()+scales.nbytes()+biases.nbytes(); }
     };
+    optional<PleTables> resident;
     struct Packed {
         vector<uint32_t> w;
         vector<uint16_t> s,b;
         int prev,older,hits=0;
         Packed(int n,int p,int o):w(n*16),s(n*4),b(n*4),prev(p),older(o){}
     };
-    mutable vector<HotRow> hot;
 
 
     const A& at(const string& name) const {
@@ -76,7 +75,8 @@ struct Weights {
             size_t lo=json_object_get_uint64(json_object_array_get_idx(pos,0));
             size_t hi=json_object_get_uint64(json_object_array_get_idx(pos,1));
             if(hi<lo || hi>f.size-8-len) throw runtime_error("Invalid table offset");
-            tables.emplace(k,make_pair(f.data+8+len+lo,hi-lo));
+            if(!tables.emplace(k,make_pair(f.data+8+len+lo,hi-lo)).second)
+                throw runtime_error("Duplicate PLE tensor");
         }
     }
     static constexpr int max_context=65536;
@@ -201,7 +201,6 @@ struct Weights {
         if(num(get(quant,"language_model.lm_head"),"bits")!=6 ||
            num(quant,"group_size")!=64 || num(quant,"bits")!=3)
             throw runtime_error("Unsupported output projection or quantization");
-        hot.resize(131072);
         mx::set_cache_limit(1024ULL*1024*1024);
         for(int i=1;i<=7;i++){
             string file=path+"/model-0000"+to_string(i)+"-of-00007.safetensors";
@@ -298,12 +297,31 @@ struct Weights {
         for(int i=0;i<128;i++){
             auto base=ple+"ngram_embedding.shards."+to_string(i);
             size_t n=tables.at(base+".weight").second/64;
-            if(!n || tables.at(base+".scales").second!=8*n || tables.at(base+".biases").second!=8*n)
+            if(!n || tables.at(base+".weight").second!=64*n || n>INT_MAX-end ||
+               tables.at(base+".scales").second!=8*n || tables.at(base+".biases").second!=8*n)
                 throw runtime_error("Invalid PLE quantization");
-            ends.push_back(end+=n);
+            end+=n;
         }
         for(int i=0;i<16;i++) if(sizes[i]<=0 || offsets[i]<0 ||
             uint64_t(offsets[i])+sizes[i]>end) throw runtime_error("Invalid PLE dimensions");
+        if(server_options.guard && mx::get_active_memory()+end*80>=server_options.guard)
+            throw invalid_argument("PLE memory guard exceeded");
+        auto& dst=resident.emplace(int(end));
+        size_t row=0;
+        for(int i=0;i<128;i++){
+            auto base=ple+"ngram_embedding.shards."+to_string(i);
+            auto copy=[&](const string& suffix,auto* out){
+                auto [data,len]=tables.at(base+suffix);
+                memcpy(out,data,len);
+            };
+            copy(".weight",dst.weights.data<uint32_t>()+16*row);
+            copy(".scales",dst.scales.data<uint16_t>()+4*row);
+            copy(".biases",dst.biases.data<uint16_t>()+4*row);
+            row+=tables.at(base+".weight").second/64;
+        }
+        tables.clear();
+        files.clear();
+        check_memory("PLE");
     }
     A linear(const string& p,const A& x,optional<A> experts={},bool verifying=false) const {
         auto y=base_linear(p,x,experts,verifying);
@@ -378,19 +396,9 @@ struct Weights {
             for(int j=0;j<16;j++,r++){
                 if(j==8) hash^=uint64_t(older)*mult[2];
                 size_t index=offsets[j]+hash%sizes[j];
-                auto& slot=hot[(uint64_t(index)*0x9e3779b97f4a7c15ULL)>>47];
-                if(slot.key!=index){
-                    auto part=upper_bound(ends.begin(),ends.end(),index)-ends.begin();
-                    auto row=index-(part?ends[part-1]:0);
-                    auto base=ple+"ngram_embedding.shards."+to_string(part);
-                    memcpy(slot.weights,tables.at(base+".weight").first+64*row,64);
-                    memcpy(slot.scales,tables.at(base+".scales").first+8*row,8);
-                    memcpy(slot.biases,tables.at(base+".biases").first+8*row,8);
-                    slot.key=index;
-                }else packed.hits++;
-                memcpy(packed.w.data()+16*r,slot.weights,64);
-                memcpy(packed.s.data()+4*r,slot.scales,8);
-                memcpy(packed.b.data()+4*r,slot.biases,8);
+                memcpy(packed.w.data()+16*r,resident->weights.data<uint32_t>()+16*index,64);
+                memcpy(packed.s.data()+4*r,resident->scales.data<uint16_t>()+4*index,8);
+                memcpy(packed.b.data()+4*r,resident->biases.data<uint16_t>()+4*index,8);
             }
             older=id==248044?248044:prev;
             prev=id;

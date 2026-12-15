@@ -155,6 +155,9 @@ int main(int argc,char** argv){
     }
     if(argc==3){
         Weights w(argv[2]);
+        if(!w.resident || !w.files.empty() || !w.tables.empty() ||
+           w.resident->bytes()!=size_t(w.resident->weights.shape(0))*80)
+            throw runtime_error("PLE residency mismatch");
         vector<int> prompt(64);
         iota(prompt.begin(),prompt.end(),1000);
         Session seed(w);

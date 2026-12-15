@@ -126,6 +126,7 @@ struct Registry : ModelIndex {
                     ",\"ane_fw_tiles\":"+(current && current->projection && ane::ane_fw_events_available()?"true":"false")+
                     ",\"ane_relative_l2\":"+(current && current->projection?to_string(current->projection->relative_error):"null")+
                     ","+(current?current->usage():AneUsage{}).fields({})+
+                    ",\"ple_resident_bytes\":"+to_string(current && current->weights.resident?current->weights.resident->bytes():0)+
                     ",\"mlx_bytes\":"+to_string(mx::get_active_memory())+
                     ",\"mlx_cache_bytes\":"+to_string(mx::get_cache_memory())+
                     ",\"footprint_bytes\":"+(measured?to_string(usage.ri_phys_footprint):"null")+
@@ -169,7 +170,6 @@ struct Registry : ModelIndex {
            (path=="/admin/api/hot-cache/clear" && client.method=="POST")){
             if(current){
                 current->prefix.clear_hot();
-                fill(current->weights.hot.begin(),current->weights.hot.end(),Weights::HotRow{});
             }
             mx::clear_cache();
             client.respond("{\"cleared\":true}");return true;
