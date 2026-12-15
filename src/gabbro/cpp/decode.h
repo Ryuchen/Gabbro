@@ -231,10 +231,8 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             auto ids=mx::argmax(logits,1);
             bool device=GABBRO_TRIAL>=3 && !s.history.empty() && s.history.front().back().ndim()==1;
             size_t keep=input.size();
-            if(device){
-                auto decision=Session::accepted_prefix(ids,input);
-                keep=s.commit_gpu(decision,int(input.size()));
-            }else mx::eval(ids);
+            if(device) keep=s.verify_gpu(ids,input);
+            else mx::eval(ids);
             auto predictions=ids.data<uint32_t>();
             optional<A> scores;
             if(options.report){

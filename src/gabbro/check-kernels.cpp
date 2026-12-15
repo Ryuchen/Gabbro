@@ -190,7 +190,6 @@ int main(int argc,char** argv){
                 vector<int> predicted(input.begin()+1,input.end());
                 predicted.push_back(90);
                 predicted[keep-1]=90;
-                auto decision=Session::accepted_prefix(A(predicted.begin(),{n},mx::uint32),input);
                 Session batch(w),serial(w);
                 restore(batch);
                 restore(serial);
@@ -205,7 +204,7 @@ int main(int argc,char** argv){
                     return result;
                 };
                 auto before=state_ids();
-                int accepted=batch.commit_gpu(decision,n);
+                int accepted=batch.verify_gpu(A(predicted.begin(),{n},mx::uint32),input);
                 if(GABBRO_TRIAL>=5 && keep==n && before!=state_ids())
                     throw runtime_error("Full acceptance replaced forward state");
                 if(accepted!=keep) throw runtime_error("Unexpected GPU prefix");

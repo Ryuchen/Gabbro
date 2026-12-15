@@ -157,7 +157,7 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 
 ### M1 Max 累计实验
 
-在项目根目录执行 `GABBRO_TRIAL=3 make check-kernels MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp` 编译并逐层检查。构建选项只影响本次生成的二进制，切换组别需要重新编译。运行 `make build` 恢复默认路径。
+在项目根目录执行 `GABBRO_TRIAL=6 make check-kernels MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp` 编译并逐层检查。构建选项只影响本次生成的二进制，切换组别需要重新编译。运行 `make build` 恢复默认路径。
 
 | GABBRO_TRIAL | 累计路径 | 检查重点 |
 |---|---|---|
@@ -165,8 +165,11 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 | 1 | 3-bit MoE 尾块按实际行数选择 8、16、32 行 | 同一 K 维累加顺序，保留原分组和量化布局 |
 | 2 | 在 1 上保留 GDN 最终状态，记录 FP32 更新量及衰减系数，部分接受时重放 | 逐步对照每个可恢复位置 |
 | 3 | 在 2 上用 Metal 比较草稿与目标 token，GPU 恢复 GDN、卷积和 PLE 状态 | 逐层比较所有接受长度及纠正 token 的下一步 logits |
+| 4 | 在 3 上从路由直方图直接生成 32、16、8 行任务表 | 每个专家按实际负载划分块，按计算块宽度降序排列，保留 Top-8 逆映射 |
+| 5 | 在 4 上全接受时复用前向结果 | 检查 30 份 GDN、30 份卷积和 1 份 PLE 数组的对象标识，拒绝时仍回滚 |
+| 6 | 在 5 上把接受判断与首层 GDN 回放、卷积恢复合为一次 Metal 调度 | 部分接受时其余 29 层分别在同一内核恢复 GDN 和卷积，PLE 使用已接受区间的视图 |
 
-Small-M 只改变已有 M1 Max 分块路径，少于 1,024 行输入的 Prefill 仍走 MLX。GDN 实验适用于 2–4 token 验证窗口。GPU 判定的长度包含窗口首行，纠正 token 在下一轮进入模型。CPU 仍读取结果用于输出、维护位置和 KV/QSA 有效范围。GPU 路径在全部接受时仍需写回状态，不能直接把省下的中间张量大小计作带宽收益。
+Small-M 只改变已有 M1 Max 分块路径，少于 1,024 行输入的 Prefill 仍走 MLX。GDN 实验适用于 2–4 token 验证窗口。GPU 判定的长度包含窗口首行，纠正 token 在下一轮进入模型。CPU 仍读取结果用于输出、维护位置和 KV/QSA 有效范围。第 3、4 组全接受时仍复制状态。第 5、6 组在提交阶段省去这次复制，前向仍需写出结果。第 6 组会分配首层临时输出，全接受时不会写入或读取临时状态。接受判断依赖最终 logits，CPU 读取长度后才决定是否恢复剩余层。
 
 ## 内核与数值
 

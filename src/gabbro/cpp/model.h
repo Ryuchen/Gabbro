@@ -239,14 +239,36 @@ struct Session {
     // The correction token belongs to the output, not the evaluated prefix.
     static A accepted_prefix(const A& predictions,const vector<int>& input){
         static auto run=mx::fast::metal_kernel("m1_accept",
-            {"predictions","draft"},{"decision"},R"metal(
-            uint keep=1;
-            while(keep<STEPS && predictions[keep-1]==draft[keep]) ++keep;
+            {"predictions","draft"},{"decision"},draft_prefix+R"metal(
             decision[0]=keep;
         )metal");
         int n=int(input.size());
         return run({predictions,A(input.begin(),{n},mx::uint32)},{{1}},{mx::uint32},
                    {1,1,1},{1,1,1},{{"STEPS",n}},nullopt,false,{})[0];
+    }
+    int verify_gpu(const A& predictions,const vector<int>& input){
+        int n=int(input.size());
+        if constexpr(GABBRO_TRIAL<6) return commit_gpu(accepted_prefix(predictions,input),n);
+        auto first=gdn_verify_commit(history.at(0),windows.at(0),predictions,
+                                     A(input.begin(),{n},mx::uint32));
+        mx::eval(first);
+        int keep=int(first[2].item<uint32_t>());
+        if(keep==n) return keep;
+        layers[0].state=first[0];
+        layers[0].conv=first[1];
+        // PLE precedes the second recurrent layer in the verification trace.
+        ple_state=rows(windows.at(1),keep,keep+9);
+        vector<A> work{*ple_state};
+        size_t layer=1;
+        for(int i=1;i<40;i++)if(i%4!=3){
+            auto pair=gdn_restore_commit(history.at(layer),windows.at(layer+1),first[2]);
+            layers[i].state=pair[0];
+            layers[i].conv=pair[1];
+            work.insert(work.end(),pair.begin(),pair.end());
+            ++layer;
+        }
+        mx::eval(work);
+        return keep;
     }
     int commit_gpu(const A& decision,int steps){
         if constexpr(GABBRO_TRIAL>=5){
