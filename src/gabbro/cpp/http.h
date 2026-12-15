@@ -191,13 +191,16 @@ struct Http {
 inline int listen_local(int port){
     signal(SIGPIPE,SIG_IGN);
     int fd=socket(AF_INET,SOCK_STREAM,0),one=1;
+    if(fd<0) throw runtime_error("Cannot create local listener");
     sockaddr_in local{};
     local.sin_family=AF_INET;
     local.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
     local.sin_port=htons(port);
     setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,&one,sizeof(one));
-    if(::bind(fd,(sockaddr*)&local,sizeof(local)) || listen(fd,8))
+    if(::bind(fd,(sockaddr*)&local,sizeof(local)) || listen(fd,8)){
+        close(fd);
         throw runtime_error("Cannot listen on 127.0.0.1 port "+to_string(port));
+    }
     return fd;
 }
 

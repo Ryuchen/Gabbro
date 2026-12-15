@@ -79,6 +79,27 @@ async function run(temp) {
             assert.equal((await fetch(base+route,{headers:{cookie}})).status,404,route)
         }
         console.log('PASS Gabbro dashboard, chat and removed routes')
+        async function filterAudio(bytes,status){
+            const form=new FormData()
+            form.set('model','native-filter')
+            form.set('file',new Blob([bytes],{type:'audio/wav'}),'sample.wav')
+            const response=await fetch(base+'/v1/audio/process',{
+                method:'POST',headers:{Authorization:'Bearer '+key},body:form,signal:AbortSignal.timeout(10000)
+            })
+            assert.equal(response.status,status)
+            const data=Buffer.from(await response.arrayBuffer())
+            if(status===200) assert.equal(data.toString('ascii',0,4),'RIFF')
+            assert.deepEqual(fs.readdirSync(path.join(temp,'tmp')).filter(p=>p.startsWith('audio.')),[])
+        }
+        const silence=Buffer.alloc(44+3200)
+        silence.write('RIFF',0)
+        silence.write('WAVEfmt ',8)
+        silence.write('data',36)
+        for(const [offset,value] of [[4,silence.length-8],[16,16],[24,16000],[28,32000],[40,3200]]) silence.writeUInt32LE(value,offset)
+        for(const [offset,value] of [[20,1],[22,1],[32,2],[34,16]]) silence.writeUInt16LE(value,offset)
+        await filterAudio(silence,200)
+        await filterAudio(Buffer.from('invalid audio'),400)
+        console.log('PASS audio staging cleanup after success and decode failure')
         const defaults=await request('global-settings/defaults')
         const settings=await request('global-settings')
         assert.equal(settings.chunk,defaults.chunk)

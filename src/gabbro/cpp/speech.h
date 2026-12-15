@@ -1,6 +1,7 @@
 #pragma once
 #include "http.h"
 #include "media.h"
+#include "staged_file.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <map>
 #ifdef NATIVE_SPEECH
@@ -9,14 +10,12 @@
 
 inline vector<float> read_audio(const string& data){
     if(data.empty()) throw invalid_argument("Missing audio file");
-    string path=string(getenv("TMPDIR"))+"/audio.XXXXXX";
-    int fd=mkstemp(path.data());
-    if(fd<0) throw runtime_error("Audio staging failed");
-    struct Cleanup {string path; ~Cleanup(){unlink(path.c_str());}} cleanup{path};
-    auto n=write(fd,data.data(),data.size());
-    close(fd);
-    if(n!=ssize_t(data.size())) throw runtime_error("Incomplete audio file");
+    StagedFile audio(StagedFile::media_path("audio.XXXXXX"));
+    audio.write_contents(data);
+    audio.finish();
+    const auto& path=audio.name();
     auto url=CFURLCreateFromFileSystemRepresentation(nullptr,reinterpret_cast<const UInt8*>(path.data()),path.size(),false);
+    if(!url) throw runtime_error("Cannot create audio file URL");
     ExtAudioFileRef file=nullptr;
     auto err=ExtAudioFileOpenURL(url,&file);
     CFRelease(url);

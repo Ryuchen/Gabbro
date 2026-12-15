@@ -1,5 +1,5 @@
 #pragma once
-#include "config_file.h"
+#include "staged_file.h"
 #include "depot.h"
 #include "registry.h"
 #include <sys/sysctl.h>

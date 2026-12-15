@@ -82,7 +82,7 @@ struct Uploads {
                 check();CC_SHA256_Update(&hash,block.data(),CC_LONG(n));used+=n;
             }
             if(ferror(file.get()) || used!=size) throw runtime_error("Weight changed during upload");
-            rewind(file.get());
+            if(fseek(file.get(),0,SEEK_SET)) throw runtime_error("Cannot rewind upload file");
             unsigned char digest[CC_SHA256_DIGEST_LENGTH];
             CC_SHA256_Final(digest,&hash);
             string oid;
