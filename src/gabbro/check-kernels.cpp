@@ -58,6 +58,14 @@ static void check_json_lifetime(){
 int main(int argc,char** argv){
     auto local=studio_host();
     check_json_lifetime();
+    MemoryBudget small{1024,1000};
+    if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
+        throw runtime_error("Incorrect memory headroom");
+    small.check("PLE",23);
+    bool rejected=false;
+    try{ small.check("PLE",24); }
+    catch(const invalid_argument&){ rejected=true; }
+    if(!rejected) throw runtime_error("Accepted oversized PLE allocation");
     for(auto field:{&StudioHost::gpu,&StudioHost::performance,&StudioHost::efficiency}){
         auto other=local;
         ++(other.*field);

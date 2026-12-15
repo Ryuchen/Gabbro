@@ -186,7 +186,7 @@ struct Service {
         }
         if(Recipes::route(client,state,models,maintenance,activity.incoming)) return;
         if(client.method=="GET" && client.path=="/admin/api/hf/recommendations"){
-            maintenance.submit(activity.incoming,[dir=depot.root,limit=mx::get_memory_limit()]{
+            maintenance.submit(activity.incoming,[dir=depot.root,limit=MemoryBudget::current().limit]{
                 return Recommendations::list(dir,limit);
             });
             return;

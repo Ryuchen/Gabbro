@@ -15,7 +15,7 @@ struct Engine {
         weights.apply_adapter(adapter);
         prefix.configure(path,adapter,weights.dense?weights.blocks:40,int(mode));
         if(!weights.dense && mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
-        Weights::check_memory("Model load");
+        MemoryBudget::current().check("Model load");
     }
     AneUsage usage() const {return projection?projection->usage:AneUsage{};}
 };
@@ -117,6 +117,7 @@ struct Registry : ModelIndex {
         if(client.method=="GET"){
             if(path=="/health" || path=="/api/status"){
                 rusage_info_v6 usage{};
+                auto budget=MemoryBudget::current();
                 bool measured=proc_pid_rusage(getpid(),RUSAGE_INFO_V6,(rusage_info_t*)&usage)==0;
                 client.respond(string("{\"status\":\"ok\",\"runtime\":\"C++/MLX\",\"version\":")+json_quote(native_version)+",\"ready\":"+
                     (current?"true":"false")+",\"active_model\":"+json_quote(active)+
@@ -127,7 +128,10 @@ struct Registry : ModelIndex {
                     ",\"ane_relative_l2\":"+(current && current->projection?to_string(current->projection->relative_error):"null")+
                     ","+(current?current->usage():AneUsage{}).fields({})+
                     ",\"ple_resident_bytes\":"+to_string(current && current->weights.resident?current->weights.resident->bytes():0)+
-                    ",\"mlx_bytes\":"+to_string(mx::get_active_memory())+
+                    ",\"memory_budget_bytes\":"+to_string(budget.limit)+
+                    ",\"memory_headroom_bytes\":"+to_string(budget.remaining())+
+                    ",\"prefix_logical_bytes\":"+to_string(current?current->prefix.bytes:0)+
+                    ",\"mlx_bytes\":"+to_string(budget.active)+
                     ",\"mlx_cache_bytes\":"+to_string(mx::get_cache_memory())+
                     ",\"footprint_bytes\":"+(measured?to_string(usage.ri_phys_footprint):"null")+
                     ",\"cached_tokens\":"+to_string(current?current->prefix.latest():0)+"}");

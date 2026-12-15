@@ -91,7 +91,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         for(int i=dense.offset;i<int(prompt.size());i+=options.chunk){
             if(options.poll) options.poll();
             int end=min(i+options.chunk,int(prompt.size()));
-            Weights::check_memory("Prefill");
+            MemoryBudget::current().check("Prefill");
             tail=dense.forward({prompt.begin()+i,prompt.begin()+end});
             if(prefix && options.store_prefix && Prefix::checkpoint(end,int(prompt.size()),options.chunk)){
                 Prefix::Snapshot item;
@@ -102,7 +102,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             }
         }
         for(int i=0;i<options.limit;i++){
-            Weights::check_memory("Decode");
+            MemoryBudget::current().check("Decode");
             if(options.poll) options.poll();
             auto logits=weights.linear(weights.head,*tail);
             int id=options.sample(logits);
@@ -163,7 +163,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
 
         if(options.poll) options.poll();
         int end=min(i+options.chunk,size),n=end-i;
-        Weights::check_memory("Prefill");
+        MemoryBudget::current().check("Prefill");
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
         mx::eval(*hidden);
         if(prefix && options.store_prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
@@ -186,7 +186,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     vector<int> delayed;
     vector<A> states;
     while(stats.generated<options.limit){
-        Weights::check_memory("Decode");
+        MemoryBudget::current().check("Decode");
         if(options.poll) options.poll();
         auto cycle=Clock::now();
         int count=use_cost?budget.choose(options.limit-stats.generated):min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);

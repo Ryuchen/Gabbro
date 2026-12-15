@@ -203,14 +203,14 @@ struct Prefix {
     void store(Snapshot entry){
         if(!server_options.cache)return;
         size_t size=entry.bytes();
-        size_t budget=min<size_t>(2ULL<<30,mx::get_memory_limit()/16);
-        if(server_options.official)budget=server_options.hot;
+        size_t budget=MemoryBudget::current().prefix_limit();
         if(server_options.write_through||size>budget)persist(entry);
-        if(size>budget) return;
-        bytes+=size;
-        lru.push_front(std::move(entry));
+        if(size<=budget){
+            bytes+=size;
+            lru.push_front(std::move(entry));
+        }
         if(bytes<=budget && lru.size()<=server_options.blocks){
-            root[lru.front().speculative].insert(lru.front());
+            if(size<=budget) root[lru.front().speculative].insert(lru.front());
             return;
         }
         while(bytes>budget || lru.size()>server_options.blocks){

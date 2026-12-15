@@ -34,10 +34,6 @@ inline Bytes ram(){
     if(sysctlbyname("hw.memsize",&bytes,&len,nullptr,0))throw runtime_error("Cannot detect system memory");
     return bytes;
 }
-inline Bytes working_set(){
-    auto& device=mx::device_info(mx::Device(mx::Device::gpu));
-    return device.contains("max_recommended_working_set_size")?std::get<size_t>(device.at("max_recommended_working_set_size")):mx::get_memory_limit();
-}
 inline size_t memory_ceiling(J memory){
     if(!flag(memory,"prefill_memory_guard",true))return 0;
     auto tier=value(memory,"memory_guard_tier","balanced");
