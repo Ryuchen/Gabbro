@@ -270,7 +270,7 @@ int main(int argc,char** argv){
             auto ids=mx::argmax(logits,1);
             mx::eval(logits,ids);
             auto actual=projection.run(w,hidden);
-            if(memcmp(logits.data<uint16_t>(),projection.logits->contents(),logits.nbytes()) ||
+            if(memcmp(logits.data<uint16_t>(),projection.logits->data<uint16_t>(),logits.nbytes()) ||
                memcmp(ids.data<uint32_t>(),actual,ids.nbytes()))
                 throw runtime_error("Native target head mismatch for "+to_string(hidden.shape(0))+" rows");
             auto scores=projection.scores(hidden.shape(0));

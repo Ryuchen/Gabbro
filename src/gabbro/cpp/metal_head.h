@@ -1,7 +1,6 @@
 #pragma once
 #include "hc_decode.h"
-#include <Metal/Metal.hpp>
-#include <mlx/backend/metal/event.h>
+#include "metal_plan.h"
 
 namespace native {
 inline const string head_source="#include <metal_stdlib>\n"+hc::projection_math+R"msl(
@@ -71,36 +70,20 @@ kernel void top_token(device const half* logits,device uint* ids,
 )msl";
 
 struct Head {
-    NS::SharedPtr<MTL::Device> device=NS::TransferPtr(MTL::CreateSystemDefaultDevice());
-    NS::SharedPtr<MTL::CommandQueue> queue=NS::TransferPtr(device->newCommandQueue());
-    NS::SharedPtr<MTL::ComputePipelineState> down,up,project,top;
-    NS::SharedPtr<MTL::Buffer> normalized,partials,mixed,logits,ids;
+    shared_ptr<Plan> plans[4];
+    optional<A> logits,ids;
     explicit Head(pair<int,int> bits){
-        string source="#define BITS_D "+to_string(bits.first)+"\n#define BITS_U "+to_string(bits.second)+"\n"+head_source;
-        auto pool=NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
-        NS::Error* error=nullptr;
-        auto src=NS::String::string(source.c_str(),NS::UTF8StringEncoding);
-        auto options=NS::TransferPtr(MTL::CompileOptions::alloc()->init());
-        // Fast math reassociates the affine dot product before FP16 rounding.
-        options->setMathMode(MTL::MathModeSafe);
-        auto library=NS::TransferPtr(device->newLibrary(src,options.get(),&error));
-        if(!library) throw runtime_error(error->localizedDescription()->utf8String());
-        auto pipeline=[&](const char* name){
-            auto fn=NS::TransferPtr(library->newFunction(NS::String::string(name,NS::UTF8StringEncoding)));
-            auto state=NS::TransferPtr(device->newComputePipelineState(fn.get(),&error));
-            if(!state) throw runtime_error(error->localizedDescription()->utf8String());
-            return state;
-        };
-        down=pipeline("final_down");
-        up=pipeline("final_up");
-        project=pipeline("project6");
-        top=pipeline("top_token");
-        normalized=NS::TransferPtr(device->newBuffer(4*8192*2,MTL::ResourceStorageModePrivate));
-        partials=NS::TransferPtr(device->newBuffer(4*4*260*4,MTL::ResourceStorageModePrivate));
-        mixed=NS::TransferPtr(device->newBuffer(4*2048*2,MTL::ResourceStorageModePrivate));
-        logits=NS::TransferPtr(device->newBuffer(4*248320*2,MTL::ResourceStorageModeShared));
-        ids=NS::TransferPtr(device->newBuffer(4*4,MTL::ResourceStorageModeShared));
-        if(!queue || !normalized || !partials || !mixed || !logits || !ids) throw runtime_error("Metal head allocation failed");
+        Library lib("#define BITS_D "+to_string(bits.first)+"\n#define BITS_U "+to_string(bits.second)+"\n"+head_source);
+        auto down=lib.pipeline("final_down"),up=lib.pipeline("final_up");
+        auto project=lib.pipeline("project6"),top=lib.pipeline("top_token");
+        for(size_t n=1;n<=4;n++){
+            plans[n-1]=make_shared<Plan>(vector<Dispatch>{
+                {down,{1,128,n},{256,1,1},{in(0),in(1),in(2),in(3),in(4),tmp(0),tmp(1)}},
+                {up,{1,256,n},{320,1,1},{tmp(0),tmp(1),in(5),in(6),in(7),tmp(2)}},
+                {project,{248320/8,n,1},{64,1,1},{tmp(2),in(8),in(9),in(10),out(0)}},
+                {top,{n,1,1},{1024,1,1},{out(0),out(1)}}
+            },initializer_list<size_t>{n*8192*2,n*4*260*4,n*2048*2});
+        }
     }
     static Head& get(const Weights& w){
         const auto p=w.root+"hyper_connection_mixer.input_mix_weight_";
@@ -114,7 +97,7 @@ struct Head {
         return *current;
     }
     vector<float> scores(int rows) const {
-        auto values=static_cast<const __fp16*>(logits->contents());
+        auto values=reinterpret_cast<const __fp16*>(logits->data<uint16_t>());
         return vector<float>(values,values+rows*248320);
     }
     const uint32_t* run(const Weights& w,const A& x){
@@ -128,52 +111,15 @@ struct Head {
            w.at(prefix+".biases").shape()!=mx::Shape{248320,32} ||
            w.at(prefix+".scales").dtype()!=mx::float16 || w.at(prefix+".biases").dtype()!=mx::float16)
             throw invalid_argument("Unexpected target head layout");
-        mx::async_eval(x);
-        auto ready=x.event();
-        auto pool=NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
-        auto cmd=queue->commandBuffer();
-        if(ready.valid()) cmd->encodeWait(ready.cast<mx::metal::EventImpl>().mtl_event(),ready.value());
-        auto enc=cmd->computeCommandEncoder();
-        enc->setComputePipelineState(down.get());
-        auto bind=[&](int i,const A& a){
-            enc->setBuffer(static_cast<MTL::Buffer*>(a.buffer().ptr()),a.offset(),i);
-        };
         auto hc=w.root+"hyper_connection_mixer.";
-        auto affine=[&](const string& p){
-            bind(2,w.at(p+".weight"));
-            bind(3,w.at(p+".scales"));
-            bind(4,w.at(p+".biases"));
-        };
-        bind(0,x);
-        bind(1,w.at(hc+"hc_norm.weight"));
-        affine(hc+"input_mix_weight_down");
-        enc->setBuffer(normalized.get(),0,5);
-        enc->setBuffer(partials.get(),0,6);
-        enc->dispatchThreadgroups(MTL::Size(1,128,n),MTL::Size(256,1,1));
-        enc->setComputePipelineState(up.get());
-        enc->setBuffer(normalized.get(),0,0);
-        enc->setBuffer(partials.get(),0,1);
-        affine(hc+"input_mix_weight_up");
-        enc->setBuffer(mixed.get(),0,5);
-        enc->dispatchThreadgroups(MTL::Size(1,256,n),MTL::Size(320,1,1));
-        enc->setComputePipelineState(project.get());
-        enc->setBuffer(mixed.get(),0,0);
-        bind(1,w.at(prefix+".weight"));
-        bind(2,w.at(prefix+".scales"));
-        bind(3,w.at(prefix+".biases"));
-        enc->setBuffer(logits.get(),0,4);
-        enc->dispatchThreadgroups(MTL::Size(248320/8,n,1),MTL::Size(64,1,1));
-        enc->setComputePipelineState(top.get());
-        enc->setBuffer(logits.get(),0,0);
-        enc->setBuffer(ids.get(),0,1);
-        enc->dispatchThreadgroups(MTL::Size(n,1,1),MTL::Size(1024,1,1));
-        enc->endEncoding();
-        cmd->commit();
-        cmd->waitUntilCompleted();
-        // Surface producer errors after the consumer has completed.
-        mx::eval(x);
-        if(cmd->error()) throw runtime_error(cmd->error()->localizedDescription()->utf8String());
-        return static_cast<const uint32_t*>(ids->contents());
+        vector<A> args{x,w.at(hc+"hc_norm.weight")};
+        for(auto& key:{hc+"input_mix_weight_down",hc+"input_mix_weight_up",prefix})
+            for(auto suffix:{".weight",".scales",".biases"}) args.push_back(w.at(key+suffix));
+        auto results=A::make_arrays({{n,248320},{n}},{mx::float16,mx::uint32},plans[n-1],args);
+        mx::eval(results);
+        logits=results[0];
+        ids=results[1];
+        return ids->data<uint32_t>();
     }
 };
 }
