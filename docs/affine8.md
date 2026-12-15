@@ -54,33 +54,6 @@ with 132 bytes for Affine4 and 512 bytes in float16. Retained native layers redu
 whole-model compression. Affine8 is lossy: generated text can differ from native
 KV, TurboQuant, or Affine4, and prefill chunk size can affect output.
 
-## Format comparison
-
-Apple M5 Pro, 48 GiB; Qwen3.8-27B-oQ4e-mtp; 8,192 prompt tokens; 128
-generated tokens; 2,048-token cold-prefill chunks; greedy decode with termination
-tokens suppressed; speculation and ANE disabled. Identical model weights and
-prompts were used. Each format ran twice in forward/reverse order; throughput is
-arithmetic mean and memory is maximum active MLX allocation.
-
-| KV format | Prefill tok/s | Decode tok/s | Peak active MLX GiB | K/V storage at head dim 256 |
-|---|---:|---:|---:|---:|
-| Native BF16 | 467.0 | 16.0 | 18.692 | 512 B/vector |
-| TurboQuant4 | 465.8 | 15.5 | 18.692 | format-dependent packed codebook |
-| Affine4 | 456.1 | 16.1 | 18.345 | 132 B/vector |
-| Affine8 | 459.8 | 15.9 | 18.462 | 260 B/vector |
-
-Peak memory includes model weights and prefill transients, not only KV storage.
-These focused local measurements show representative tradeoffs, not confidence
-intervals or universal speedups.
-
-Qwen3.8-27B-oQ4e-mtp with a 32,767-token prompt, 2,048-token chunks and 128 greedy tokens, every full-attention layer compressed, one run per format starting below 45 °C. Throughput is tok/s. Peak is MLX active memory above the weights during prefill.
-
-| KV format | M3 Ultra prefill | M3 Ultra decode | M5 Max prefill | M5 Max decode | Prefill peak | Full-attention KV |
-|---|---:|---:|---:|---:|---:|---:|
-| Native BF16 | 407.2 | 28.7 | 729.8 | 26.1 | 4.66 GiB | 2.00 GiB |
-| Affine4 | 397.9 | 25.7 | 699.0 | 25.5 | 3.19 GiB | 0.52 GiB |
-| Affine8 | 398.1 | 26.1 | 696.7 | 25.6 | 3.68 GiB | 1.02 GiB |
-
 ## Long-context quality check
 
 A paired 13,235-token passkey retrieval check used same Qwen3.8 weights, prompt,

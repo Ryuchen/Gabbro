@@ -330,29 +330,19 @@ struct Weights {
         int n=x.shape(0);
         bool ordered=n>=16;
         auto flat=mx::reshape(idx,{-1});
-        bool blocked=false;
-#ifdef M1_KERNELS
-        blocked=n>=1024 && m1max() && formats.at(p+"gate_up").second==3;
-#endif
-        auto layout=ordered?route_permutation(flat,blocked && GABBRO_TRIAL>=4):vector<A>{};
+        auto layout=ordered?route_permutation(flat):vector<A>{};
         auto experts=ordered?layout[0]:idx;
         auto inputs=ordered?mx::expand_dims(mx::take(x,layout[1],0),1):
                             mx::reshape(x,{n,1,1,2048});
-#ifdef M1_KERNELS
         vector<A> blocks;
-        if(blocked) blocks=GABBRO_TRIAL>=4?vector<A>{layout[3],layout[4]}:route_blocks(experts);
-#endif
+        if(n>=1024 && formats.at(p+"gate_up").second==3) blocks=route_blocks(experts);
         auto project=[&](const string& name,const A& activation){
             auto& w=at(name+".weight");
             auto& s=at(name+".scales");
             auto& b=at(name+".biases");
-#ifdef M1_KERNELS
-            if(!blocks.empty()){
-                constexpr int tile_variant=GABBRO_TRIAL>=1?37:31;
+            if(!blocks.empty())
                 return omlx::quant_matmul::affine_gather_qmm_blocks(
-                    mx::contiguous(activation),w,s,b,blocks[0],blocks[1],64,3,tile_variant);
-            }
-#endif
+                    mx::contiguous(activation),w,s,b,blocks[0],blocks[1],64,3,31);
             return mx::gather_qmm(activation,w,s,b,nullopt,experts,true,64,formats.at(name).second,"affine",nullopt,ordered);
         };
         auto pair=mx::split(project(p+"gate_up",inputs),2,-1);

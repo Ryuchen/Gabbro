@@ -33,8 +33,7 @@ template<int bits,int group,bool precompute,typename T,int K,int NA,int NB,typen
 METAL_FUNC void project(
     const device uint8_t* wa,const device T* sa,const device T* ba,size_t row_a,
     const device uint8_t* wb,const device T* sb,const device T* bb,size_t row_b,
-    const device T* input,uint lane,thread F* result,const device T* other=nullptr,
-    const device ushort4* aligned=nullptr) {
+    const device T* input,uint lane,thread F* result,const device T* other=nullptr) {
   constexpr int width=bits==3?16:8;
   constexpr int stride=K*bits/8;
   static_assert(K%(32*width)==0 && group%width==0);
@@ -89,9 +88,7 @@ METAL_FUNC void project(
       float scale=(first?sa:sb)[index],bias=(first?ba:bb)[index];
       F dot=0;
       if constexpr(bits==3){
-        constexpr int rows_per_expert=K==2048?1024:2048;
-        ushort3 us=aligned ? aligned[(row%rows_per_expert)*(K/16)+col/16].xyz
-                           : ushort3(*((const device packed_ushort3*)p));
+        const auto us=*((const device packed_ushort3*)p);
         if constexpr(precompute){
       dot+=half(ushort(us[0] & 0x0007u)) * coeff[0];
       dot+=half(ushort(us[0] & 0x0038u)) * coeff[1];
@@ -160,7 +157,7 @@ struct Kernels {
         string suffix=pre?"prevec":"vec";
         up=mx::fast::metal_kernel("m1_gate_"+suffix,
             {"x","w","scales","biases","rhs","sg_w","sg_s","sg_b","su_w","su_s","su_b",
-             "g_w","g_s","g_b","resident","packed_q3"},{"y"},code(R"msl(
+             "g_w","g_s","g_b"},{"y"},code(R"msl(
     const uint simd_gid = simdgroup_index_in_threadgroup;
     const uint simd_lid = thread_index_in_simdgroup;
     constexpr int ROWS = NSG * RPS;
@@ -241,7 +238,6 @@ struct Kernels {
     const int slot = b / (NI / ROWS);
     const int out_row = (b % (NI / ROWS)) * ROWS + int(simd_gid) * RPS;
     const size_t expert = size_t(rhs[slot]);
-    const device ushort4* cached = HOT && resident[0]==expert ? (const device ushort4*)packed_q3 : nullptr;
     if constexpr (SHARE) {
       // Pair consecutive occurrences of each expert. The two original
       // slots own disjoint channels and each writes both token rows.
@@ -258,7 +254,7 @@ struct Kernels {
         rt::qmv_rows<T,K,1,1>(
           (const device uint8_t*)w,scales,biases,expert*(2*NI)+row,
           (const device uint8_t*)w,scales,biases,expert*(2*NI)+NI+row,
-          x,simd_lid,pair,inputs+(peer/TOPK)*K,cached);
+          x,simd_lid,pair,inputs+(peer/TOPK)*K);
         float a[2]={pair[0].x,pair[1].x},b[2]={pair[0].y,pair[1].y};
         swiglu_store<T,1>(a,y+slot*NI+row,simd_lid);
         swiglu_store<T,1>(b,outputs+(peer/TOPK)*(TOPK*NI+NS+1)+(peer%TOPK)*NI+row,simd_lid);
@@ -268,12 +264,12 @@ struct Kernels {
     rt::qmv_rows<T, K, RPS, RPS>(
         (const device uint8_t*)w, scales, biases, expert * (2 * NI) + out_row,
         (const device uint8_t*)w, scales, biases, expert * (2 * NI) + NI + out_row,
-        x, simd_lid, result,nullptr,cached);
+        x, simd_lid, result);
     swiglu_store<T, RPS>(result, y + size_t(slot) * NI + out_row, simd_lid);
     }
 )msl",pre),header);
         down=mx::fast::metal_kernel("m1_down_"+suffix,
-            {"x","w","scales","biases","sd_w","sd_s","sd_b","rhs","scores","resident","packed_q3"},
+            {"x","w","scales","biases","sd_w","sd_s","sd_b","rhs","scores"},
             {"y"},code(R"msl(
     const uint3 tid = threadgroup_position_in_grid;
     const uint simd_gid = simdgroup_index_in_threadgroup;
@@ -302,11 +298,10 @@ struct Kernels {
 
     {
       const size_t expert = size_t(rhs[slot]);
-    const device ushort4* cached = HOT && resident[0]==expert ? (const device ushort4*)packed_q3 : nullptr;
       rd::qmv_rows<T, K, RPS, 0>(
           (const device uint8_t*)w, scales, biases, expert * N + out_row,
           (const device uint8_t*)w, scales, biases, expert * N + out_row,
-          x + slot * K, simd_lid, result,nullptr,cached);
+          x + slot * K, simd_lid, result);
     }
     if (simd_lid == 0) {
       for (int row = 0; row < RPS; row++) {
@@ -347,27 +342,7 @@ struct Kernels {
 )msl",pre),header);
     }
 };
-// One immutable expert per layer and request. The fourth ushort pads each
-// 48-bit Q3 group to an aligned load without changing the quantization.
-struct Resident {
-    vector<A> buffers;
-    void prepare(const Weights& weights,const string& p,const A& id){
-        static auto pack=mx::fast::metal_kernel("m1_pack_q3",{"raw","expert"},{"aligned"},R"msl(
-            uint i=thread_position_in_grid.x;
-            const device packed_ushort3* src=(const device packed_ushort3*)raw;
-            ushort3 v=ushort3(src[expert[0]*GROUPS+i]);
-            ((device ushort4*)aligned)[i]=ushort4(v,0);
-        )msl");
-        buffers={id};
-        for(auto projection:{"gate_up","down_proj"}){
-            auto& w=weights.at(p+"switch_mlp."+projection+".weight");
-            int groups=int(w.size()/256*2/3);
-            buffers.push_back(pack({w,id},{{groups*2}},{mx::uint32},{groups,1,1},{256,1,1},
-                                   {{"GROUPS",groups}},nullopt,false,{})[0]);
-        }
-    }
-};
-inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share,const Resident* hot=nullptr){
+inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share){
     static Kernels vec(false),prevec(true);
     int m=x.shape(0);
     auto& k=m==4?prevec:vec;
@@ -390,18 +365,16 @@ inline A window(const Weights& weights,const string& p,const A& x,const A& idx,c
     add(args,"shared_expert_gate",8,64,2048,1);
     // M gate blocks, shared channels, then 8 routed experts per token.
     int blocks=m+(share?512/2:m*512/4)+m*8*512/4;
-    args.push_back(hot?hot->buffers[0]:idx);
-    args.push_back(hot?hot->buffers[1]:idx);
     auto h=k.up(args,{{m,4609}},{mx::float16},{32,2*blocks,1},{32,2,1},
-        {{"HOT",int(hot!=nullptr)},{"T",mx::float16},{"K",2048},{"NI",512},{"NS",512},{"RPS",2},{"NSG",2},{"SHARE",int(share)},{"TOPK",8},{"M",m}},
+        {{"T",mx::float16},{"K",2048},{"NI",512},{"NS",512},{"RPS",2},{"NSG",2},{"SHARE",int(share)},{"TOPK",8},{"M",m}},
         nullopt,false,{}).at(0);
     args={h};
     add(args,"switch_mlp.down_proj",3,64,512,256*2048);
     add(args,"shared_expert.down_proj",8,128,512,2048);
-    args.insert(args.end(),{idx,scores,hot?hot->buffers[0]:idx,hot?hot->buffers[2]:idx});
+    args.insert(args.end(),{idx,scores});
     int rps=m==1?2:4;
     return k.down(args,{{m,2048}},{mx::float16},{32,9*2048/rps*m,1},{32,9,1},
-        {{"HOT",int(hot!=nullptr)},{"T",mx::float16},{"K",512},{"KS",512},{"N",2048},{"TOPK",8},{"NPART",9},{"RPS",rps},{"M",m}},
+        {{"T",mx::float16},{"K",512},{"KS",512},{"N",2048},{"TOPK",8},{"NPART",9},{"RPS",rps},{"M",m}},
         nullopt,false,{}).at(0);
 }
 }

@@ -69,6 +69,7 @@ async function run(temp) {
             assert.equal(page.status,200,route)
             const html=await page.text()
             assert.match(html,/Gabbro/)
+            assert.doesNotMatch(html,/gpu_power_limit|qwen35_ane_prefill|oq_a8_prefill|activation_fp16_enabled/)
             for(const [,attrs,script] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)){
                 if(script.trim() && !/json|module/.test(attrs)) new (require('node:vm').Script)(script,{filename:route})
             }

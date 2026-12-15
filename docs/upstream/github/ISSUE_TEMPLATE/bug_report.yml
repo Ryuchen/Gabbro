@@ -34,7 +34,7 @@ body:
     id: hardware
     attributes:
       label: Mac chip and RAM
-      placeholder: e.g. M3 Max, 128GB
+      placeholder: Mac13,1, M1 Max, 24-core GPU, 64 GiB
     validations:
       required: true
   - type: input

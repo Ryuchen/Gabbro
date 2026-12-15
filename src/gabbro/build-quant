@@ -4,23 +4,44 @@ dir=$PWD/.dev/cpp
 quant=kernels/quant_matmul/csrc
 out=$dir/quant-air
 mkdir -p "$out"
+# xcrun may not resolve the mounted Metal toolchain with an isolated HOME.
+metal_bin=
+if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
+    for bin in /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-*/Metal.xctoolchain/usr/bin; do
+        if [ -x "$bin/metal" ] && [ -x "$bin/metallib" ]; then
+            metal_bin=$bin
+            SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+            export SDKROOT
+            break
+        fi
+    done
+fi
+metal_tool() {
+    if [ -n "$metal_bin" ]; then
+        tool=$1
+        shift
+        "$metal_bin/$tool" "$@"
+    else
+        xcrun -sdk macosx "$@"
+    fi
+}
 set --
-for name in sparse_gqa_attention gather_qmm affine_qmm head_flat_qmm moe_weighted_sum mxfp8_qmv oq_a8 ane/ane_hybrid; do
+for name in sparse_gqa_attention gather_qmm ane/ane_hybrid; do
     case "$name" in
         sparse_gqa_attention|gather_qmm) source=src/gabbro/metal/$name.metal ;;
         *) source=$quant/$name.metal ;;
     esac
     object=$out/${name##*/}.air
-    xcrun -sdk macosx metal -Ikernels/attention/csrc -I"$quant" -Ikernels/include -I"$dir/include" \
+    metal_tool metal -Ikernels/attention/csrc -I"$quant" -Ikernels/include -I"$dir/include" \
         -I"$dir/include/mlx/backend/metal/kernels/metal_3_1" -fno-fast-math \
         -Wno-c++17-extensions -Wno-c++20-extensions -mmacosx-version-min=15.0 \
         -c "$source" -o "$object"
     if [ "$name" = sparse_gqa_attention ]; then
-        xcrun -sdk macosx metallib "$object" -o "$out/attention.metallib"
+        metal_tool metallib "$object" -o "$out/attention.metallib"
         mv "$out/attention.metallib" "$dir/gabbro_attention_kernels.metallib"
     else
         set -- "$@" "$object"
     fi
 done
-xcrun -sdk macosx metallib "$@" -o "$out/kernels.metallib"
+metal_tool metallib "$@" -o "$out/kernels.metallib"
 mv "$out/kernels.metallib" "$dir/gabbro_quant_matmul_kernels.metallib"

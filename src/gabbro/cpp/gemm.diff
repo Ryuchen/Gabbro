@@ -1,14 +1,13 @@
 --- kernels/quant_matmul/csrc/gather_qmm.cpp	2026-12-12 16:09:16
 +++ .dev/cpp/gemm.cpp
-@@ -45,0 +46,7 @@
-+    case 37:
+@@ -45,0 +46,6 @@
 +    case 31: return {32,32,32,1,2};
 +    case 32: return {32,32,64,1,2};
 +    case 33: return {32,64,32,2,2};
 +    case 34: return {32,64,64,2,2};
 +    case 35: return {64,32,32,2,2};
 +    case 36: return {64,64,32,2,2};
-@@ -512,0 +520,6 @@
+@@ -512,0 +519,6 @@
 +    if(variant_>=31){
 +      if(x.dtype()!=float16 || group_size_!=64 || bits_!=3 ||
 +         !((K==2048 && N==1024) || (K==512 && N==2048)))

@@ -4,6 +4,7 @@
 
 int main(int argc,char** argv){
     try{
+        studio_host();
         umask(0077);
         string model,speech,desktop_home;
         bool lazy=false;

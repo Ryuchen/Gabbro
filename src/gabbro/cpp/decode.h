@@ -60,16 +60,12 @@ struct Stats {
 
     int captures=0,replays=0,fused=0;
     int generated=0,drafted=0,accepted=0;
-    int tree_forks=0,tree_wins=0,tree_hits=0;
     int lookup_drafted=0,lookup_accepted=0,radix_rows=0;
     double ttft=0,total=0;
     int rounds[4]={};
     double draft_s=0,verify_s=0;
     string timing_fields() const {
-        string fields;
-        if constexpr(GABBRO_TRIAL>=11) fields="\"tree_forks\":"+to_string(tree_forks)+",\"tree_wins\":"+to_string(tree_wins)+
-            ",\"tree_hits\":"+to_string(tree_hits)+",";
-        return fields+"\"drafted\":"+to_string(drafted)+",\"accepted\":"+to_string(accepted)+
+        return "\"drafted\":"+to_string(drafted)+",\"accepted\":"+to_string(accepted)+
             ",\"draft_wall_ms\":"+to_string(draft_s*1000)+",\"verify_wall_ms\":"+to_string(verify_s*1000)+
             ",\"depth_counts\":["+to_string(rounds[0])+","+to_string(rounds[1])+","+
             to_string(rounds[2])+","+to_string(rounds[3])+"]";
@@ -130,7 +126,6 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     s.vision=vision;
     Stats stats;
     DraftHead head(prompt);
-    DraftTree tree;
     PromptLookup lookup(prompt);
     auto start=Clock::now();
     auto send_token=[&](int id){
@@ -199,15 +194,8 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         int count=use_cost?budget.choose(options.limit-stats.generated):min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 
         vector<int> input{current};
-        int branch=tree.follow(next);
-        if(!count) branch=-1;
-        if(branch>=0) input.push_back(branch);
-        int proposed=branch<0 && depth && !vision?lookup.propose(input,min(depth,options.limit-stats.generated-1)):0;
+        int proposed=depth && !vision?lookup.propose(input,min(depth,options.limit-stats.generated-1)):0;
         bool defer=use_cost && !count;
-        if(proposed && lookup.needs_confirmation && defer){
-            input.resize(1);
-            proposed=0;
-        }
         if(defer){
             delayed.insert(delayed.end(),next.begin(),next.end());states.push_back(*hidden);
         }else if(!states.empty()){
@@ -219,40 +207,14 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             // Only confirmed target states enter the persistent draft cache.
             auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset);
             s.draft_offset+=int(next.size());
-            optional<int> first_guess;
-            if(proposed && lookup.needs_confirmation){
-                first_guess=head.predict(s,rows(d,d.shape(0)-1,d.shape(0)));
-                if(input[1]!=*first_guess){
-                    input.resize(1);
-                    proposed=0;
-                }
-            }
-            if constexpr(GABBRO_TRIAL>=11){
-                if(branch>=0){
-                    ++stats.tree_wins;
-                    mx::async_eval({d});
-                    count=0;
-                }else if(!vision && !proposed && !first_guess && count==3 && head.credit<=-3){
-                    auto tail=rows(d,d.shape(0)-1,d.shape(0));
-                    auto [winner,other]=DraftTree::roots(s.predict(tail,"mtp."));
-                    first_guess=winner;
-                    if(other>=0 && winner!=248044 && winner!=248046){
-                        Cache fork=s.draft_cache;
-                        auto alternate=s.draft({other},tail,fork,s.draft_offset);
-                        tree={other,head.predict(s,alternate)};
-                        ++stats.tree_forks;
-                        count=2;
-                    }
-                }
-            }
             if(proposed){
-                if(!first_guess) mx::async_eval({d});
+                mx::async_eval({d});
                 count=0;
             }
             Cache tentative=s.draft_cache;
             for(int j=0;j<count;j++){
                 auto tail=rows(d,d.shape(0)-1,d.shape(0));
-                int guess=j==0 && first_guess?*first_guess:head.predict(s,tail);
+                int guess=head.predict(s,tail);
                 input.push_back(guess);
                 if(guess==248046 || guess==248044) break;
                 if(j+1<count) d=s.draft({guess},tail,tentative,s.draft_offset+j);
@@ -267,30 +229,26 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         if(input.size()==1) next.push_back(options.sample(logits));
         else{
             auto ids=mx::argmax(logits,1);
-            bool device=GABBRO_TRIAL>=3 && !s.history.empty() && s.history.front().back().ndim()==1;
-            size_t keep=input.size();
-            if(device) keep=s.verify_gpu(ids,input);
-            else mx::eval(ids);
+            mx::eval(ids);
             auto predictions=ids.data<uint32_t>();
             optional<A> scores;
             if(options.report){
                 scores=mx::contiguous(fp32(logits));
                 mx::eval(*scores);
             }
-            for(size_t j=0;j<keep;j++){
+            for(size_t j=0;j<input.size();j++){
                 next.push_back(int(predictions[j]));
                 if(scores && stats.generated+int(j)<options.limit)
                     options.report(scores->data<float>()+j*logits.shape(-1),logits.shape(-1),next.back());
-                if(!device && j+1<keep && next.back()!=input[j+1]) break;
+                if(j+1==input.size() || next.back()!=input[j+1]) break;
             }
             if(proposed){
                 stats.lookup_drafted+=proposed;
                 stats.lookup_accepted+=int(next.size())-1;
             }else head.observe(next,int(input.size())-1);
-            if(branch>=0 && next.size()>1) ++stats.tree_hits;
             stats.drafted+=input.size()-1;
             stats.accepted+=next.size()-1;
-            s.settle(input,int(next.size()),prev,older,device);
+            s.settle(input,int(next.size()),prev,older);
         }
         double elapsed=seconds(cycle);
         stats.draft_s+=draft_time;
