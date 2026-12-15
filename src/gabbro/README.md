@@ -175,3 +175,16 @@ src/gabbro/build
 ~~~
 
 首次构建用 `make build MLX_SDK=/path/to/sdk`。需要 Xcode 的 C++ 和 Metal 编译器、Node.js、npm、原生 MLX SDK（本机使用 0.32.5）、CMake、PCRE2、OpenSSL 3 与 yaml-cpp 0.8。构建脚本复用已有依赖，使用项目内的 .dev/cpp 存放头文件、库和编译缓存。QSA、MoE 与 ANE 内核从仓库源码构建。
+
+### 单请求 Decode 剖析
+
+先运行 `make build`，然后在仓库根目录执行以下命令。独立诊断程序使用固定的合成提示、贪心采样和四步预热，不启动服务。Metal 方法拦截只链接到诊断进程。
+
+```sh
+src/gabbro/profile-decode "$MODEL" 258 32 > .dev/cpp/normal.tsv
+MLX_MAX_OPS_PER_BUFFER=0 .dev/cpp/profile-decode "$MODEL" 258 12 > .dev/cpp/operators.tsv
+```
+
+- `step` 行依次给出步号、输出 token、总耗时和构图耗时（ms）、进程内存足迹和读盘量（字节）、进程能耗（mJ）和 CPU 时间（ms）。进程能耗无法代表整机电量。
+- `buffer` 行依次给出步号、提交和 GPU 开始及结束时间（秒）、绑定权重的逻辑字节数、管线名和权重名。默认调度按步合并 GPU 时间区间取并集。拆分运行按管线名比较耗时，同一行包含多个管线时只能整体计时。拆分会大幅增加提交开销。
+- 逻辑带宽用权重字节数除以执行时间。路由专家按 8/256 折算，词嵌入按一行折算。该估算忽略激活、缓存复用和物理重读，无法表示 DRAM 实测流量。对比前检查两次的 token 序列和读盘量。
