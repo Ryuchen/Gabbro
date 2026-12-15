@@ -113,9 +113,6 @@ struct Session {
         auto qkv=w.linear(p+"in_proj_qkv",x,nullopt,verifying);
         auto previous=cache.conv?*cache.conv:mx::zeros({3,8192},mx::float16);
         if(verifying) windows.push_back(mx::concatenate({previous,qkv},0));
-        auto parts=gdn_inputs(qkv,previous,w.at(p+"conv1d.weight"));
-        auto q=parts[0],k=parts[1],v=parts[2];
-        cache.conv=parts[3];
         // Keep the FP16 softplus rounding of the compiled reference gate.
         static auto gate=mx::compile([](const vector<A>& args)->vector<A>{
             auto softplus=mx::logaddexp(args[1]+args[2],halfval(0));
@@ -124,12 +121,26 @@ struct Session {
         auto decay=gate({w.at(p+"A_log"),w.linear(p+"in_proj_a",x),w.at(p+"dt_bias")})[0];
         auto beta=mx::sigmoid(w.linear(p+"in_proj_b",x));
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
+        auto z=w.linear(p+"in_proj_z",x,nullopt,verifying);
+        if(offset>=prompt_length && x.shape(0)<=4 && (x.shape(0)==1 || verifying)){
+            auto result=native::recurrent(qkv,previous,w.at(p+"conv1d.weight"),decay,beta,
+                                          *cache.state,z,w.at(p+"norm.weight"));
+            cache.conv=result[0];
+            if(verifying){
+                auto states=mx::split(result[1],x.shape(0),0);
+                history.emplace_back(states.begin(),states.end()-1);
+                cache.state=states.back();
+            }else cache.state=result[1];
+            return w.linear(p+"out_proj",result[2],nullopt,verifying);
+        }
+        auto parts=gdn_inputs(qkv,previous,w.at(p+"conv1d.weight"));
+        auto q=parts[0],k=parts[1],v=parts[2];
+        cache.conv=parts[3];
         auto result=offset<prompt_length
             ? mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state)
             : gdn_update(q,k,v,decay,beta,*cache.state,verifying?&history.emplace_back():nullptr);
         cache.state=result[1];
         auto& y=result[0];
-        auto z=w.linear(p+"in_proj_z",x,nullopt,verifying);
         return w.linear(p+"out_proj",gdn_output(y,z,w.at(p+"norm.weight")),nullopt,verifying);
     }
     A heads(const A& x,int count,int width) const {

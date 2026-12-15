@@ -121,6 +121,17 @@ int main(int argc,char** argv){
         check("y",mx::concatenate(expected,1),out[0]);
     }
     for(int n:{1,2,3,4}){
+        auto qkv=rnd({n,8192}),prev=rnd({3,8192}),conv=rnd({8192,4,1});
+        auto decay=mx::sigmoid(fp32(rnd({n,32}))),beta=mx::sigmoid(rnd({n,32}));
+        auto state=fp32(rnd({1,32,128,128})),z=rnd({n,4096}),weight=rnd({128});
+        auto actual=native::recurrent(qkv,prev,conv,decay,beta,state,z,weight);
+        auto parts=gdn_inputs(qkv,prev,conv);
+        vector<A> snapshots;
+        auto ref=gdn_update(parts[0],parts[1],parts[2],decay,beta,state,&snapshots);
+        snapshots.push_back(ref[1]);
+        check("planned convolution",actual[0],parts[3]);
+        check("planned states",actual[1],mx::concatenate(snapshots,0));
+        check("planned gate",actual[2],gdn_output(ref[0],z,weight));
         auto x=rnd({n,256},5.f);
         for(auto logits:{x,mx::zeros_like(x),mx::round(x)}){
             auto [idx,scores]=verify::route(logits);
