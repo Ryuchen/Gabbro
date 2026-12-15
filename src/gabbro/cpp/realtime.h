@@ -213,8 +213,7 @@ inline void voice_socket(WebSocket& ws,Speech& speech,Registry& models,Sampling 
                     ws.send("{\"type\":\"response.output_audio_transcript.delta\""+ids+",\"delta\":"+json_quote(delta)+"}");
                 };
                 auto stats=generate(engine.weights,tokens,turn,[&](int token){
-                    text.pending+=engine.tokenizer.tokens.at(token);
-                    return text.flush();
+                    return text.append(engine.tokenizer,token);
                 },nullptr,nullptr,engine.projection.get());
                 models.requests++;
                 models.generated+=stats.generated;

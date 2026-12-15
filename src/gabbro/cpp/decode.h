@@ -1,6 +1,7 @@
 #pragma once
 #include "proposals.h"
 #include "prefix.h"
+#include "inkling_draft.h"
 #include <random>
 #include <numeric>
 
@@ -75,6 +76,75 @@ struct Stats {
 
 template<class Emit>
 Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr,DraftProjection* accelerator=nullptr){
+    if(weights.inkling){
+        int depth=options.temperature || options.adjusted() || options.constrain || options.report?0:options.depth;
+        if(!weights.arrays.contains("draft.mask_embed")) depth=0;
+        InklingSession session(weights);
+        InklingDraft draft(weights);
+        Stats stats;
+        auto start=Clock::now();
+        optional<A> tail;
+        vector<A> taps;
+        int chunk=min(options.chunk,128);
+        for(int i=0;i<int(prompt.size());i+=chunk){
+            if(options.poll) options.poll();
+            int end=min(i+chunk,int(prompt.size()));
+            MemoryBudget::current().check("Prefill");
+            auto h=session.forward({prompt.begin()+i,prompt.begin()+end},vision,depth?&taps:nullptr);
+            tail=rows(h,end-i-1,end-i);
+            if(depth) draft.commit(taps);
+        }
+        auto send=[&](int id){
+            if(!stats.generated) stats.ttft=seconds(start);
+            stats.generated++;
+            if(id==weights.end_id || id==weights.stop_id || !emit(id)){
+                stats.stopped=true;return false;
+            }
+            if(options.adjusted()) options.counts[id]++;
+            return stats.generated<options.limit;
+        };
+        int id=options.sample(session.logits(*tail));
+        while(send(id)){
+            MemoryBudget::current().check("Decode");
+            if(options.poll) options.poll();
+            int n=min(depth,options.limit-stats.generated-1);
+            if(!n){
+                id=options.sample(session.logits(session.forward({id})));
+                continue;
+            }
+            auto t=Clock::now();
+            auto block=draft.propose(id,n);
+            stats.draft_s+=seconds(t);
+            stats.drafted+=n;stats.rounds[n]++;
+            block.insert(block.begin(),id);
+            t=Clock::now();
+            auto trial=session;
+            auto hidden=trial.forward(block,nullptr,&taps);
+            auto predictions=mx::argmax(session.logits(hidden),1);
+            mx::eval(predictions);
+            int accepted=0;
+            while(accepted<n && predictions.data<uint32_t>()[accepted]==uint32_t(block[accepted+1]))
+                accepted++;
+            id=int(predictions.data<uint32_t>()[accepted]);
+            stats.accepted+=accepted;
+            bool done=false;
+            for(int j=1;j<=accepted;j++){
+                if(!send(block[j])){done=true;break;}
+            }
+            if(done) break;
+            if(accepted==n){
+                swap(session.cache,trial.cache);
+                session.offset=trial.offset;
+            }else{
+                block.resize(accepted+1);
+                session.forward(block,nullptr,&taps);
+            }
+            draft.commit(taps);
+            stats.verify_s+=seconds(t);
+        }
+        stats.total=seconds(start);
+        return stats;
+    }
     if(weights.dense){
         if(vision) throw invalid_argument("Text-only model");
         DenseSession dense(weights);

@@ -51,6 +51,44 @@ async function stop(){
   }
   active=null
 }
+async function checkInkling(dir){
+  const model=path.basename(dir),port=await freePort(),url="http://127.0.0.1:"+port
+  const headers={Authorization:"Bearer fake-token","Content-Type":"application/json"}
+  await serve(["--model-dir",path.dirname(dir),"--headless","--api-key","fake-token"],port)
+  const models=await (await fetch(url+"/v1/models",{headers})).json()
+  assert.ok(models.data.some(item=>item.id===model))
+  const request=async(data,endpoint="/v1/chat/completions")=>{
+    const body=JSON.stringify({model,temperature:0,return_token_ids:true,max_tokens:48,...data})
+    const response=await fetch(url+endpoint,{method:"POST",headers,body,signal:AbortSignal.timeout(180000)})
+    const result=await response.json()
+    assert.equal(response.status,200,result.detail)
+    return result
+  }
+  const ask=(content,opts)=>request({messages:[{role:"user",content}],...opts})
+  const prompt="List the first ten prime numbers in ascending order, separated by commas."
+  const plain=await ask(prompt),draft=await ask(prompt,{mtp_depth:3})
+  assert.equal(plain.metrics.drafted,0)
+  assert.ok(draft.metrics.drafted>0 && draft.metrics.accepted>0)
+  assert.deepEqual(draft.token_ids,plain.token_ids)
+  assert.equal(plain.choices[0].message.content.trim(),"2, 3, 5, 7, 11, 13, 17, 19, 23, 29")
+  assert.equal((await ask("1+1等于几？只回答数字。")).choices[0].message.content.trim(),"2")
+  const encoded=await request({prompt:"Hello 123"},"/v1/tokenize")
+  const decoded=await request({tokens:encoded.tokens},"/v1/detokenize")
+  assert.equal(decoded.prompt,"Hello 123")
+  assert.equal((await (await fetch(url+"/api/status",{headers})).json()).ane_enabled,false)
+  for(const [color,channel] of [["Red",2],["Blue",0]]){
+    const bitmap=Buffer.alloc(54+160*160*3)
+    bitmap.write("BM")
+    for(const [at,value] of [[2,bitmap.length],[10,54],[14,40],[18,160],[22,160]])bitmap.writeUInt32LE(value,at)
+    bitmap.writeUInt16LE(1,26)
+    bitmap.writeUInt16LE(24,28)
+    for(let i=54+channel;i<bitmap.length;i+=3)bitmap[i]=255
+    const url="data:image/bmp;base64,"+bitmap.toString("base64")
+    const result=await ask([{type:"image_url",image_url:{url}},{type:"text",text:"What color is the image? Answer with one word."}])
+    assert.equal(result.choices[0].message.content.trim(),color)
+  }
+  console.log("PASS Inkling Mini discovery, text, images, tokenizer and greedy DSpark verification")
+}
 async function check(){
   const fixtureDir=tmp+"/model with spaces"
   const preflight=dir=>spawnSync(path.join(__dirname,"check-model"),[dir],{env,encoding:"utf8"})
@@ -292,4 +330,4 @@ async function check(){
     console.log("PASS model load guard releases weights and permits recovery with a higher limit")
   }else console.log("SKIP inference: missing "+localModel)
 }
-check().then(async()=>{await stop();fs.rmSync(tmp,{recursive:true});console.log("PASS")}).catch(async e=>{await stop();console.error(tmp,e);process.exitCode=1})
+(process.argv[2]?checkInkling(path.resolve(process.argv[2])):check()).then(async()=>{await stop();fs.rmSync(tmp,{recursive:true});console.log("PASS")}).catch(async e=>{await stop();console.error(tmp,e);process.exitCode=1})

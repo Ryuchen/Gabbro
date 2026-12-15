@@ -12,6 +12,15 @@ struct Text {
     vector<string> stops;
     string pending,output;
     function<void(const string&)> emit;
+    bool ink_thinking=false;
+    bool append(const Tokenizer& tokenizer,int token){
+        if(tokenizer.inkling && token>=tokenizer.first_special){
+            if(token==200008) pending+="<think>";
+            if(token==200010 && ink_thinking) pending+="</think>";
+            if(token==200008 || token==200010) ink_thinking=token==200008;
+        }else pending+=tokenizer.tokens.at(token);
+        return flush();
+    }
     bool flush(bool final=false){
         size_t end=pending.size();
         bool hit=false;
@@ -234,7 +243,7 @@ struct Service {
             auto tokens=engine.tokenizer.chat(get(doc.get(),"messages"),flag(doc.get(),"enable_thinking"),
                                               nullptr,get(doc.get(),"tools"));
             auto& cache=engine.prefix;
-            bool mtp=!engine.weights.dense && integer(doc.get(),"mtp_depth",defaults.depth,0,3)>0;
+            bool mtp=engine.weights.qwen4() && integer(doc.get(),"mtp_depth",defaults.depth,0,3)>0;
             size_t hot=cache.probe(tokens,mtp),disk=cache.disk_probe(tokens,mtp);
             client.respond(head+",\"model_loaded\":true,\"total_tokens\":"+to_string(tokens.size())+
                 ",\"block_size\":1,\"total_blocks\":"+to_string(tokens.size())+
@@ -379,7 +388,7 @@ struct Service {
         auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):"default";
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
         opts.cost_aware=strategy=="cost";
-        opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
+        opts.depth=integer(req,"mtp_depth",weights.inkling?0:defaults.depth,0,3);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
         opts.temperature=real_option(req,"temperature",0,0,2);
@@ -534,9 +543,7 @@ struct Service {
         auto stats=generate(weights,ids,opts,[&](int token){
             activity.current->generated++;
             if(return_ids) token_list+=(token_list.empty()?"":",")+to_string(token);
-            text.pending+=tokenizer.tokens.at(token);
-
-            return text.flush();
+            return text.append(tokenizer,token);
         },media.spans.empty()?nullptr:&media,client.cache_read&&server_options.cache&&flag(req,"cache_prompt",true)?&engine.prefix:nullptr,engine.projection.get());
         models.requests++;
         models.generated+=stats.generated;

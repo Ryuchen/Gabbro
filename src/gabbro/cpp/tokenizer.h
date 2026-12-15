@@ -26,11 +26,12 @@ struct Tokenizer {
         return bytes;
     }
     int first_special=248044,end_id=248046,tool_begin=248058;
-    bool dense=false,qwen3=false;
-    void dense_bpe(const string& path,J cfg){
-        dense=true;
+    bool dense=false,qwen3=false,inkling=false;
+    string ink_pattern;
+    void byte_bpe(const string& path,J cfg){
+        dense=!inkling;
         qwen3=str(get(cfg,"model_type"))=="qwen3";
-        auto size=num(cfg,"vocab_size");
+        auto size=inkling?200058:num(cfg,"vocab_size");
         if(size<151646 || size>1000000) throw invalid_argument("Invalid Qwen vocabulary");
         tokens.resize(size);
         auto data=own(json_object_from_file((path+"/tokenizer.json").c_str()));
@@ -65,6 +66,15 @@ struct Tokenizer {
             auto token=element(added,i);
             tokens.at(num(token,"id"))=str(get(token,"content"));
         }
+        if(inkling){
+            end_id=200006;
+            auto split=element(get(get(data.get(),"pre_tokenizer"),"pretokenizers"),0);
+            ink_pattern=str(get(get(split,"pattern"),"Regex"));
+            if(first_special!=199998 || tokens[200000]!="<|message_user|>" ||
+               tokens[200010]!="<|end_message|>" || ink_pattern.empty())
+                throw invalid_argument("Unsupported Inkling BPE variant");
+            return;
+        }
         end_id=151645;tool_begin=151657;
         if(first_special!=151643 || tokens[151644]!="<|im_start|>" || tokens[end_id]!="<|im_end|>")
             throw invalid_argument("Unsupported Qwen BPE variant");
@@ -72,9 +82,11 @@ struct Tokenizer {
     explicit Tokenizer(const string& path){
         auto config=own(json_object_from_file((path+"/config.json").c_str()));
         J type=get(config.get(),"model_type");
-        if(type && (str(type)=="qwen3" || str(type)=="qwen2")) dense_bpe(path,config.get());
+        inkling=type && str(type)=="inkling2_loop";
+        if(inkling) byte_bpe(path,get(config.get(),"text_config"));
+        else if(type && (str(type)=="qwen3" || str(type)=="qwen2")) byte_bpe(path,config.get());
         else load_qwen4(path);
-        const char* re=dense?
+        const char* re=inkling?ink_pattern.c_str():dense?
             R"re((?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+)re":
             R"re((?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+)re";
         int err;
@@ -138,10 +150,56 @@ struct Tokenizer {
             pos=end;
         }
     }
+    static void append_image(J part,Vision& media,vector<int>& out){
+        J image=get(part,"image_url");
+        string url=str(get(image,"url")?get(image,"url"):image);
+        size_t comma=url.find(',');
+        if(!url.starts_with("data:image/") || comma==string::npos ||
+           !url.substr(0,comma).ends_with(";base64"))
+            throw invalid_argument("Use a base64 image data URL");
+        media.image(unbase64(url.substr(comma+1)),out);
+    }
     vector<int> chat(J messages,bool thinking=false,Vision* media=nullptr,J tools=nullptr,bool generation=true) const {
         if(!json_object_is_type(messages,json_type_array) || !json_object_array_length(messages))
             throw invalid_argument("Expected nonempty messages");
         vector<int> out;
+        if(inkling){
+            if(tools && length(tools)) throw invalid_argument("Inkling tool use unavailable");
+            bool effort=false;
+            auto instruction=[&]{
+                out.insert(out.end(),{200002,200004});
+                encode(thinking?"Thinking effort level: 0.9":"Thinking effort level: 0",out);
+                out.push_back(200010);effort=true;
+            };
+            for(size_t i=0;i<length(messages);i++){
+                auto msg=element(messages,i);
+                auto role=str(get(msg,"role"));
+                if(role!="system" && !effort) instruction();
+                int id=role=="user"?200000:role=="assistant"?200001:role=="system"?200002:0;
+                if(!id || get(msg,"tool_calls")) throw invalid_argument("Unsupported Inkling message");
+                auto text=[&](J value){
+                    out.insert(out.end(),{id,200004});
+                    encode(str(value),out);out.push_back(200010);
+                };
+                auto body=get(msg,"content");
+                if(json_object_is_type(body,json_type_array)){
+                    for(size_t j=0;j<length(body);j++){
+                        auto part=element(body,j);
+                        auto type=str(get(part,"type"));
+                        if(type=="text") text(get(part,"text"));
+                        else if(type=="image_url" && media){
+                            out.insert(out.end(),{id,200005});
+                            append_image(part,*media,out);
+                            out.push_back(200010);
+                        }else throw invalid_argument("Unsupported Inkling content");
+                    }
+                }else text(body);
+                if(id==200001) out.push_back(end_id);
+            }
+            if(!effort) instruction();
+            if(generation && !thinking) out.insert(out.end(),{200001,200004});
+            return out;
+        }
         auto role=[&](const string& r){
             out.push_back(dense?151644:248045);
             encode(r+"\n",out);
@@ -200,13 +258,7 @@ struct Tokenizer {
                         continue;
                     }
                     if(type=="image_url" && media){
-                        J image=get(part,"image_url");
-                        string url=str(get(image,"url")?get(image,"url"):image);
-                        size_t comma=url.find(',');
-                        if(!url.starts_with("data:image/") || comma==string::npos ||
-                           !url.substr(0,comma).ends_with(";base64"))
-                            throw invalid_argument("Use a base64 image data URL");
-                        media->image(unbase64(url.substr(comma+1)),out);
+                        append_image(part,*media,out);
                         continue;
                     }
                     if(type!="text") throw invalid_argument("Unknown content type");

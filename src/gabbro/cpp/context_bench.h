@@ -73,7 +73,7 @@ struct ContextBench {
         auto memory=MemoryBudget::current();
         auto budget=memory.limit;
         if(!budget) throw runtime_error("MLX memory limit unavailable");
-        auto bytes=w.dense?4ULL*w.blocks*w.head_dim*w.kv_heads:4ULL*40*256*8;
+        auto bytes=!w.qwen4()?4ULL*w.blocks*w.head_dim*w.kv_heads:4ULL*40*256*8;
         auto free=memory.remaining();
         int candidate=min(cap,r.target)/2048*2048;
         while(candidate>0 && candidate*bytes>free/2) candidate-=2048;

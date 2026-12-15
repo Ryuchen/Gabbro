@@ -2,7 +2,7 @@
 
 [项目首页](../../README.md) · [累计改动与实测](../../README.zh.md) · [接口覆盖表](routes.csv)
 
-当前服务面向本机 Mac Studio 的 Apple M1 Max、10 核 CPU、24 核 GPU 和 64 GiB 统一内存。已实测 Qwen4-35B-A3B-oQ3e-mtp 和 Qwen3-0.6B-4bit。每次处理一个请求，单进程只保留一个活跃模型。启动、分词、视觉编码、预填充、解码和接口处理都不调用 Python。
+当前服务面向本机 Mac Studio 的 Apple M1 Max、10 核 CPU、24 核 GPU 和 64 GiB 统一内存。已实测 Qwen4-35B-A3B-oQ3e-mtp、Inkling-2-Mini-oQ4e-mtp 和 Qwen3-0.6B-4bit。每次处理一个请求，单进程只保留一个活跃模型。启动、分词、视觉编码、预填充、解码和接口处理都不调用 Python。
 
 ## 命令行接口
 
@@ -68,6 +68,20 @@ gabbro serve 默认入口为 http://127.0.0.1:8000/admin 。控制台和聊天�
 
 Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区、3-bit 路由专家、4-bit MTP 路由专家和 6-bit 输出投影。稠密路径支持部分 Qwen2 和 Qwen3 的普通或 affine 分组量化 MLX 权重，不支持 RoPE 缩放和滑窗模型。Qwen2 尚无实机验证。Qwen3 实测使用 mlx-community/Qwen3-0.6B-4bit，版本 73e3e38d981303bc594367cd910ea6eb48349da8。稠密模型走 GPU，不使用 Qwen4 的 ANE 草稿投影。切换模型需要重新加载权重。
 
+### Inkling-2-Mini
+
+支持 mlx-community 的 `Inkling-2-Mini-oQ4e-mtp` 四分片检查点。用 `--model-dir` 指定模型父目录，客户端使用子目录名作为模型 ID。分词使用检查点的字节词表与切分表达式。默认直接生成正文，`enable_thinking=true` 时可输出带思考标签的文本。图像使用聊天接口的 `image_url` 和 base64 数据 URL，最多四张，解码长边上限为 1024 像素。
+
+[目标模型](cpp/inkling.h)按顺序访问 24 层，索引 6 到 17 的核心重复三次。48 次访问分别持有注意力键值和短卷积历史。滑动窗口为 1024 个位置。前 20 层专家使用 NVFP4，最后 4 层使用 affine 4-bit。当前服务上下文上限为 16,384 个 token，输入和输出合计计算。此路径不复用跨请求前缀，不使用 Qwen4 的 ANE 投影，不支持工具调用或视频。
+
+[图像编码](cpp/inkling_vision.h)按 40 像素分块。[DSpark](cpp/inkling_draft.h)使用同目录的 `mtp.safetensors`。聊天和补全请求默认关闭草稿，普通贪心请求可显式设置 `mtp_depth` 为 1 到 3。模型用第 5、23、41 次访问（从 0 开始）的输入和最终输出构造草稿上下文。目标模型验证草稿，部分命中时重新计算确认前缀。低接受率下会增加耗时。
+
+编译后可单独验证本机模型。测试服务使用临时配置和回环端口。
+
+```sh
+node src/gabbro/check-cli.cjs "$HOME/.omlx/models/mlx-community/Inkling-2-Mini-oQ4e-mtp"
+```
+
 ## 接口范围
 
 下表按上游推理协议列出本机路由。不同接口的可选参数和协议事件只覆盖下面的本机需求。
@@ -82,7 +96,7 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 | POST /v1/responses | 单轮生成、流式事件和 previous_response_id 续接 |
 | GET、DELETE /v1/responses/{id} | 查询和删除当前进程中保存的响应 |
 | POST /tokenize、/v1/tokenize、/detokenize、/v1/detokenize | 文本与聊天分词、ID 解码 |
-| POST /v1/embeddings | 末位置的归一化隐藏向量，Qwen4 为 2048 维，实测 Qwen3 为 1024 维，未针对向量检索训练 |
+| POST /v1/embeddings | 末位置的归一化隐藏向量，Qwen4 为 2048 维，Inkling 为 2304 维，实测 Qwen3 为 1024 维，未针对向量检索训练 |
 | POST /v1/rerank | 根据 Qwen4 对 yes 和 no 的条件概率排序 |
 | POST /v1/decisions、/v1/systemone | 文字谓词、选择和评分读出，使用单 token 标签 |
 | DELETE /api/cache | 清空当前模型的前缀和热点行缓存，不删除已保存的 Responses |

@@ -12,6 +12,7 @@
 | 执行方式 | 单机，单进程保留一个活跃模型，串行生成。并发参数控制等待队列 |
 | 技术栈 | C++20、Objective-C++、MLX、Metal。Node.js 用于构建 WebUI 和运行测试，推理无需 Python |
 | 主力模型 | `Qwen4-35B-A3B-oQ3e-mtp`，用于验证 MoE、稀疏注意力、MTP 和 ANE |
+| 循环多模态模型 | `Inkling-2-Mini-oQ4e-mtp`，支持文本、图片和可选的 DSpark 草稿验证 |
 | 小模型 | `Qwen3-0.6B-4bit`，用于快速检查服务、接口和缓存 |
 
 构建和启动都会[检查硬件](src/gabbro/cpp/host.h)。相同配置的机器可以通过，程序不读取序列号。检测不到 GPU 核数或任一规格不符时，程序会退出。仓库只维护这套配置。
@@ -42,6 +43,16 @@ make build MLX_SDK=/path/to/mlx-sdk
 ```
 
 `--model-dir` 指向**包含多个模型子目录的父目录**。例如，上面的路径下可以有一个名为 `Qwen4-35B-A3B-oQ3e-mtp` 的文件夹，里面存放配置、分词器和权重分片。
+
+如果已经在 oMLX 的默认目录下载了 Inkling，可直接让 Gabbro 读取已有权重。以下命令使用独立的服务配置，保留原来的模型目录设置。
+
+```sh
+./gabbro serve --host 127.0.0.1 --port 8000 \
+  --base-path "$PWD/.dev/cpp/home/inkling" \
+  --model-dir "$HOME/.omlx/models/mlx-community"
+```
+
+请求的 `model` 填写 `Inkling-2-Mini-oQ4e-mtp`。当前上下文上限为 16,384 token。详见[模型边界和回归测试](src/gabbro/README.md#inkling-2-mini)。
 
 打开 [管理页](http://127.0.0.1:8000/admin)，完成首次设置并确认模型列表。可在这里管理模型、查看资源和用量、聊天、运行吞吐与准确率测试。按 Ctrl-C 停止前台服务。
 

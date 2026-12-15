@@ -47,7 +47,7 @@ struct AneTuning {
             int repeats=integer(body.get(),"repeats",2,1,5);
             if(length%64 || (backend!="qwen" && backend!="native_mtp"))
                 throw invalid_argument("Expected a Qwen MTP sequence length divisible by 64");
-            if(!models.current || models.active!=id || models.current->weights.dense || options.depth<1)
+            if(!models.current || models.active!=id || !models.current->weights.qwen4() || options.depth<1)
                 throw invalid_argument("Load a native Qwen4 MTP model and enable MTP before tuning");
             if(runs.size()>=16) runs.pop_front();
             auto& r=runs.emplace_back();
