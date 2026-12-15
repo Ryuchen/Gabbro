@@ -193,6 +193,19 @@ int main(int argc,char** argv){
     if(argc==3){
         Weights w(argv[2]);
         check_ple(w);
+        Sampling options;
+        options.depth=0;
+        options.limit=3;
+        int emitted=0;
+        auto previous=mx::set_cache_limit(128ULL<<20);
+        try{
+            generate(w,{813,493,1527},options,[&](int){
+                if(++emitted==2) throw Cancelled{};
+                return true;
+            });
+        }catch(const Cancelled&){}
+        auto restored=mx::set_cache_limit(previous);
+        if(emitted!=2 || restored!=(128ULL<<20)) throw runtime_error("Decode cache limit after cancellation");
         vector<int> prompt(64);
         iota(prompt.begin(),prompt.end(),1000);
         Session seed(w);

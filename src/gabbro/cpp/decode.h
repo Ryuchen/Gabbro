@@ -141,6 +141,12 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         }
         i=end;
     }
+    // MLX shares its allocator across requests. Leave room for recycled decode
+    // buffers after prefill and restore the caller's limit even on cancellation.
+    struct DecodeCache {
+        size_t previous=mx::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
+        ~DecodeCache(){mx::set_cache_limit(previous);}
+    } cache;
     DepthPolicy policy(depth);
     CompletionPolicy budget(depth,size);
     vector<int> delayed;
