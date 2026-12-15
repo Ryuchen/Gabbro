@@ -92,7 +92,7 @@ struct Plan final:mx::Primitive {
             }
             encoder.dispatch_threadgroups(step.groups,step.threads);
             // The producer stream cannot infer hazards on raw Metal scratch storage.
-            encoder.barrier();
+            if(workspace) encoder.barrier();
         }
     }
 };

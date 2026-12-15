@@ -266,6 +266,18 @@ int main(int argc,char** argv){
                 check(label+" residual",native::residual(h,mixed,scale),hc::residual(h,x,gate));
             }
         }
+        for(int i=0;i<40;i++) if(i%4!=3){
+            for(string key:{"in_proj_qkv","in_proj_z","in_proj_a","in_proj_b","out_proj"}){
+                auto name=w.root+"layers."+to_string(i)+".linear_attn."+key;
+                int width=key=="out_proj"?4096:2048;
+                auto input=mx::reshape(streams,{int(streams.size()/width),width});
+                for(int n:{1,2,3,4}){
+                    auto x=rows(input,0,n);
+                    bool verify=n>1 && key!="in_proj_a" && key!="in_proj_b";
+                    check(name+" n="+to_string(n),native::project(w,name,x),w.linear(name,x,nullopt,verify));
+                }
+            }
+        }
         seed.prompt_length=int(prompt.size());
         mx::eval(seed.forward({prompt.begin(),prompt.end()-1}));
         mx::eval(seed.forward({prompt.back()}));

@@ -1,28 +1,8 @@
 #pragma once
-#include "hc_decode.h"
-#include "metal_plan.h"
+#include "metal_projection.h"
 
 namespace native {
 inline const string head_source=R"msl(
-kernel void project6(device const half* x,device const uchar* weights,
-                     device const half* scales,device const half* biases,
-                     device half* logits,uint3 group [[threadgroup_position_in_grid]],
-                     uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
-    uint base=group.x*8+simd*4;
-    float acc[4]={};
-    for(uint k=lane*8;k<2048;k+=256){
-        float v[8];
-        float sum=hc_load_vector<half,8,6>(x+group.y*2048+k,v);
-        for(uint i=0;i<4;i++){
-            uint g=(base+i)*32+k/64;
-            acc[i]+=hc_qdot<8,6>(weights+(base+i)*1536+k*3/4,v,scales[g],biases[g],sum);
-        }
-    }
-    for(uint i=0;i<4;i++){
-        float value=simd_sum(acc[i]);
-        if(!lane) logits[group.y*248320+base+i]=half(value);
-    }
-}
 kernel void top_token(device const half* logits,device uint* ids,
                       uint3 group [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]],
                       uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
@@ -50,9 +30,9 @@ struct Head {
     shared_ptr<Plan> plans[4];
     optional<A> logits,ids;
     explicit Head(pair<int,int> bits){
-        Library lib(mix_program(bits.first,bits.second,0)+head_source);
+        Library lib(mix_program(bits.first,bits.second,0)+affine_source(2048,248320,6)+head_source);
         auto down=lib.pipeline("hc_down"),up=lib.pipeline("hc_up");
-        auto project=lib.pipeline("project6"),top=lib.pipeline("top_token");
+        auto project=lib.pipeline("affine_rows"),top=lib.pipeline("top_token");
         for(size_t n=1;n<=4;n++){
             plans[n-1]=make_shared<Plan>(vector<Dispatch>{
                 {down,{1,128,n},{256,1,1},{in(0),in(1),in(2),in(3),in(4),tmp(0),tmp(1)}},

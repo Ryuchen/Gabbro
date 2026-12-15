@@ -2,7 +2,7 @@
 #include "ane.h"
 #include "gdn.h"
 #include "hc.h"
-#include "hc_decode.h"
+#include "metal_projection.h"
 #include "qsa.h"
 #include "verify.h"
 #include "graph.h"
@@ -115,7 +115,12 @@ struct Session {
         return h+(gated+convolution(p,x,ple_state,3));
     }
     A recurrent(const string& p,const A& x,Cache& cache){
-        auto qkv=w.linear(p+"in_proj_qkv",x,nullopt,verifying);
+        auto project=[&](const string& name,const A& input,bool verify){
+            if(decode_window(input.shape(0)) && w.adapters.empty())
+                return native::project(w,p+name,input);
+            return w.linear(p+name,input,nullopt,verify);
+        };
+        auto qkv=project("in_proj_qkv",x,verifying);
         auto previous=cache.conv?*cache.conv:mx::zeros({3,8192},mx::float16);
         if(verifying) windows.push_back(mx::concatenate({previous,qkv},0));
         // Keep the FP16 softplus rounding of the compiled reference gate.
@@ -123,10 +128,10 @@ struct Session {
             auto softplus=mx::logaddexp(args[1]+args[2],halfval(0));
             return {mx::exp(-mx::exp(fp32(args[0]))*softplus)};
         },true);
-        auto decay=gate({w.at(p+"A_log"),w.linear(p+"in_proj_a",x),w.at(p+"dt_bias")})[0];
-        auto beta=mx::sigmoid(w.linear(p+"in_proj_b",x));
+        auto decay=gate({w.at(p+"A_log"),project("in_proj_a",x,false),w.at(p+"dt_bias")})[0];
+        auto beta=mx::sigmoid(project("in_proj_b",x,false));
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
-        auto z=w.linear(p+"in_proj_z",x,nullopt,verifying);
+        auto z=project("in_proj_z",x,verifying);
         if(decode_window(x.shape(0))){
             auto result=native::recurrent(qkv,previous,w.at(p+"conv1d.weight"),decay,beta,
                                           *cache.state,z,w.at(p+"norm.weight"));
@@ -136,7 +141,7 @@ struct Session {
                 history.emplace_back(states.begin(),states.end()-1);
                 cache.state=states.back();
             }else cache.state=result[1];
-            return w.linear(p+"out_proj",result[2],nullopt,verifying);
+            return project("out_proj",result[2],verifying);
         }
         auto parts=gdn_inputs(qkv,previous,w.at(p+"conv1d.weight"));
         auto q=parts[0],k=parts[1],v=parts[2];
