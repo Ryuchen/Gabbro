@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+dir=$PWD/.dev/cpp
+src=src/gabbro/web
+tools=$dir/web-tools
+mkdir -p "$tools/home" "$dir/tmp"
+export HOME=$tools/home CFFIXED_USER_HOME=$tools/home TMPDIR=$dir/tmp npm_config_cache=$tools/npm-cache
+if [ ! -f "$tools/node_modules/nunjucks/index.js" ] ||
+   ! cmp -s "$src/package-lock.json" "$tools/installed.lock"; then
+    cp "$src"/package*.json "$tools/"
+    npm ci --prefix "$tools" --ignore-scripts --no-audit --no-fund
+    cp "$src/package-lock.json" "$tools/installed.lock"
+fi
+NODE_PATH="$tools/node_modules" node "$src/render.cjs" "$dir/web"

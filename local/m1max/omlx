@@ -1,7 +1,0 @@
-#!/bin/sh
-set -eu
-umask 077
-app=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd -P)
-dir=$app/.dev/cpp
-export OMLX_BASE_PATH=${OMLX_BASE_PATH:-"$dir/home/.omlx"} TMPDIR="$dir/tmp"
-exec "$dir/server" "$@"

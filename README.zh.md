@@ -1,19 +1,21 @@
-# oMLX Native 的演进与验证
+# Gabbro · 从 oMLX Native 到 M1 Max 单机推理
 
-[项目首页](README.md) · [操作手册](local/m1max/README.md) · [接口覆盖表](local/m1max/routes.csv) · [历史 Python 中文文档](https://github.com/Ryuchen/omlx/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md)
+> 本文保留更名前的实验数据与当时的构建方式。当前命令和依赖见[项目首页](README.md)。
 
-这个 fork 从 [jundot/omlx 的 5872dbca](https://github.com/jundot/omlx/tree/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f) 保留了通用服务和客户端，在 [local/m1max](local/m1max/) 下建立了一条可以独立启动的原生推理路径。研究对象是单台 Mac 上的单个生成请求。首 token 延迟、后续生成速度和生成结果是否改变，需要分开验证。
+[项目首页](README.md) · [操作手册](src/gabbro/README.md) · [接口覆盖表](src/gabbro/routes.csv) · [历史 Python 中文文档](https://github.com/Ryuchen/omlx/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md)
+
+这个 fork 从 [jundot/omlx 的 5872dbca](https://github.com/jundot/omlx/tree/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f) 保留了通用服务和客户端，在 [local/m1max](src/gabbro/) 下建立了一条可以独立启动的原生推理路径。研究对象是单台 Mac 上的单个生成请求。首 token 延迟、后续生成速度和生成结果是否改变，需要分开验证。
 
 ## 从研究到可用服务
 
 | 阶段 | 交付内容 | 今天如何找到它 |
 |---|---|---|
 | 初期研究 | 对比分块、GPU 调度、量化解包、草稿验证成本和 CPU、GPU、ANE 分工。试验过 CPU NEON INT8、双缓冲、异步队列、动态微批及词表预测 | 下文列出实际进入原生服务的路径。实验参数和局部内核结果不能当作服务器默认行为 |
-| [0.8.7](https://github.com/Ryuchen/omlx/commit/55f529a9) | 将推理循环迁到 C++，用 MLX 加载权重和构图，Metal 执行专用算子。引入原生分词、流式生成、模型接口及本地打包 | [模型执行](local/m1max/cpp/model.h)、[分词](local/m1max/cpp/tokenizer.h)、[生成循环](local/m1max/cpp/decode.h) |
-| [WebUI 与管理接口](https://github.com/Ryuchen/omlx/commit/80416f10) | 复用上游页面与静态资源，接入原生控制台、聊天、设置、模型管理、缓存、日志、用量和性能测试 | [Web 构建](local/m1max/build-web)、[原生页面扩展](local/m1max/web/)、[HTTP 接口](local/m1max/cpp/api.h) |
-| [v0.8.7r2](https://github.com/Ryuchen/omlx/pull/1) | 接入下表六项推理改动，修复 HC 与 GDN 舍入差异。迁移命令行、启动器、诊断和集群检查，区分前台运行与托管安装 | [CLI](local/m1max/cpp/cli/)、[CLI 回归](local/m1max/check-cli.cjs) |
-| [v0.8.7r3](https://github.com/Ryuchen/omlx/pull/2) | 从可执行文件定位内置语料，修复独立配置目录或 Homebrew 环境下性能页返回 HTTP 400 的问题 | [发布包](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r3)、[基准实现](local/m1max/cpp/activity.h) |
-| [v0.8.7r4](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r4) | 小窗口归一化与常量复用、验证融合、跨 token 权重复用、长上下文缓存和更细的资源计数 | [内核对照测试](local/m1max/check-kernels.cpp) 和下方实测 |
+| [0.8.7](https://github.com/Ryuchen/omlx/commit/55f529a9) | 将推理循环迁到 C++，用 MLX 加载权重和构图，Metal 执行专用算子。引入原生分词、流式生成、模型接口及本地打包 | [模型执行](src/gabbro/cpp/model.h)、[分词](src/gabbro/cpp/tokenizer.h)、[生成循环](src/gabbro/cpp/decode.h) |
+| [WebUI 与管理接口](https://github.com/Ryuchen/omlx/commit/80416f10) | 复用上游页面与静态资源，接入原生控制台、聊天、设置、模型管理、缓存、日志、用量和性能测试 | [Web 构建](src/gabbro/build-web)、[原生页面扩展](src/gabbro/web/)、[HTTP 接口](src/gabbro/cpp/api.h) |
+| [v0.8.7r2](https://github.com/Ryuchen/omlx/pull/1) | 接入下表六项推理改动，修复 HC 与 GDN 舍入差异。迁移命令行、启动器、诊断和集群检查，区分前台运行与托管安装 | [CLI](src/gabbro/cpp/cli/)、[CLI 回归](src/gabbro/check-cli.cjs) |
+| [v0.8.7r3](https://github.com/Ryuchen/omlx/pull/2) | 从可执行文件定位内置语料，修复独立配置目录或 Homebrew 环境下性能页返回 HTTP 400 的问题 | [发布包](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r3)、[基准实现](src/gabbro/cpp/activity.h) |
+| [v0.8.7r4](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r4) | 小窗口归一化与常量复用、验证融合、跨 token 权重复用、长上下文缓存和更细的资源计数 | [内核对照测试](src/gabbro/check-kernels.cpp) 和下方实测 |
 
 ### 六项原生改动如何配合
 
@@ -32,7 +34,7 @@
 
 ### 读入提示与构图
 
-[Weights](local/m1max/cpp/weights.h) 将 PLE 表映射到文件。CPU 预取当前块需要的行，与首层计算重叠。热点缓存最多保留 131,072 行。模型加载阶段提前准备可复用的常量及布局兼容的权重，减少逐层重复构图。[计算图回放](local/m1max/cpp/graph.h) 按请求、层号和窗口宽度隔离，注意力位置和 PLE 输入保持动态。
+[Weights](src/gabbro/cpp/weights.h) 将 PLE 表映射到文件。CPU 预取当前块需要的行，与首层计算重叠。热点缓存最多保留 131,072 行。模型加载阶段提前准备可复用的常量及布局兼容的权重，减少逐层重复构图。[计算图回放](src/gabbro/cpp/graph.h) 按请求、层号和窗口宽度隔离，注意力位置和 PLE 输入保持动态。
 
 默认分块 1024，原生参数范围 32 至 8192。速度优先模式会把默认分块提高到至少 2048。性能页、服务端配置和基准预热统一使用生效值。不同分块可能改变浮点舍入，做数值对照时必须固定分块。
 
@@ -48,11 +50,11 @@
 
 原生实现通过 C++20 调用 MLX 和 Metal，媒体桥接使用 Objective-C++。控制台与聊天界面复用上游模板和 12 种语言资源。服务还包括 TLS、密钥和会话、工具调用、MCP、部分图片与音频接口、模型注册与切换。语音识别依赖可选的 whisper.cpp 构建及对应模型。
 
-[接口清单](local/m1max/routes.csv) 对照固定上游版本，记录 147 条部分覆盖和 45 条未迁移的路由。接入页面不等于实现每个后端选项。集群命令中的规划和检查也不代表可以跨机执行完整推理。Qwen2 仅有部分代码路径，尚未实机验证。Qwen3 稠密模型不使用 Qwen4 的 ANE 草稿路径。
+[接口清单](src/gabbro/routes.csv) 对照固定上游版本，记录 147 条部分覆盖和 45 条未迁移的路由。接入页面不等于实现每个后端选项。集群命令中的规划和检查也不代表可以跨机执行完整推理。Qwen2 仅有部分代码路径，尚未实机验证。Qwen3 稠密模型不使用 Qwen4 的 ANE 草稿路径。
 
 ## 从源码构建
 
-建议先看 [构建脚本](local/m1max/build)。Git 仓库不携带语言模型、MLX SDK、编译缓存或完整发布包。普通源码检出与包含运行文件的独立包准备步骤不同。
+建议先看 [构建脚本](src/gabbro/build)。Git 仓库不携带语言模型、MLX SDK、编译缓存或完整发布包。普通源码检出与包含运行文件的独立包准备步骤不同。
 
 1. 准备 Apple Clang、macOS SDK、Node.js 和 npm。原生服务还需要 json-c、PCRE2、OpenSSL 3、yaml-cpp。脚本读取 Homebrew 库的默认位置，OpenSSL 和 yaml-cpp 可通过 `OPENSSL_ROOT`、`YAML_CPP_ROOT` 指定。Web 模板的构建依赖写在项目内。
 2. 准备兼容的 MLX C++ SDK。本机验证版本为 0.32.5，SDK 须含 `include/mlx`、`include/metal_cpp` 和 `lib` 下的 `libmlx.dylib`、`libjaccl.dylib`、`mlx.metallib`。
@@ -65,7 +67,7 @@
 ./local/m1max/serve --model /path/to/Qwen4-35B-A3B-oQ3e-mtp --port 18092
 ```
 
-[serve](local/m1max/serve) 是直接指定单个检查点的原生入口。[omlx serve](local/m1max/omlx) 使用上游风格的模型父目录配置。开发构建产物在 `.dev/cpp` 内。要启用可选语音库，先按 [build-speech](local/m1max/build-speech) 准备 whisper.cpp，再构建服务。
+[serve](src/gabbro/serve) 是直接指定单个检查点的原生入口。[omlx serve](src/gabbro/omlx) 使用上游风格的模型父目录配置。开发构建产物在 `.dev/cpp` 内。要启用可选语音库，先按 [build-speech](src/gabbro/build-speech) 准备 whisper.cpp，再构建服务。
 
 ## 测量结果与取舍
 
@@ -114,7 +116,7 @@
 node local/m1max/check-cli.cjs
 ```
 
-内核测试分别覆盖预填充后的 GDN、冷启动、跨页写入、回滚、共享快照及重复专家。模型测试比较 40 层在 2、3、4 行窗口的输出。CLI 集成测试需要准备相应本地模型。启动原生 Qwen4 测试服务后另行执行 `./local/m1max/check-native 18092`，详见[运行手册](local/m1max/README.md)。
+内核测试分别覆盖预填充后的 GDN、冷启动、跨页写入、回滚、共享快照及重复专家。模型测试比较 40 层在 2、3、4 行窗口的输出。CLI 集成测试需要准备相应本地模型。启动原生 Qwen4 测试服务后另行执行 `./local/m1max/check-native 18092`，详见[运行手册](src/gabbro/README.md)。
 
 使用相同输入 ID、分块与 MTP 深度，设置 `temperature=0`、`adaptive_mtp=false`、`return_token_ids=true`。比较首次填充时关闭 `cache_prompt`，比较复用时核实 `cached_tokens`。最终版本对齐了 1,792 个正式及 288 个预热输出 token。这个结果不保证所有模型、提示、采样或硬件均逐位一致。
 

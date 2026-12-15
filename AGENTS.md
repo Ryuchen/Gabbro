@@ -1,4 +1,4 @@
-# Instructions for oMLX
+# Instructions for Gabbro
 
 These rules are for coding agents that work in this repository. The guide for people is [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md). Read it before you open a pull request.
 
@@ -6,17 +6,14 @@ These rules apply to the lines you add or change. Older code in this repository 
 
 ## Commands
 
-- `make dev` installs the server, the web UI and the dev tools, then builds the native custom kernels. On a Mac without full Xcode, use `make dev-no-kernels`.
-- `python -m pytest tests/test_<area>.py` runs the tests for the code you changed. Run those first, then `python -m pytest`. The default run skips tests marked `slow` and `integration`.
-- `make web` rebuilds the web UI CSS and normalizes the translation files. Run it after you edit a template, JavaScript or `apps/omlx-web/omlx_web/i18n/en.json`.
-- `make app` builds the macOS app. Run it when you change `apps/omlx-mac/`.
+- Run `make build` for the C++ service and Metal libraries, `make web` for template changes and `make check` for the service and client checks.
+- Run `make check-kernels MODEL=/path/to/model` for Qwen4 kernel changes.
 
 ## Layout
 
-- `omlx/` is the server package. It runs without `apps/` and then serves the API only.
-- `apps/omlx-web/` is the web UI. It reaches the server only through the admin API.
-- `apps/omlx-mac/` is the SwiftUI app. It starts the server as a subprocess and uses the same admin API.
-- `omlx/patches/` holds runtime patches for the pinned mlx-lm and mlx-vlm. A fix for their behavior goes there.
+- `src/gabbro/` contains the service, native tests and build scripts.
+- `web/` contains templates, locales and static assets.
+- `kernels/` contains the MLX and Metal sources. Preserve attribution when editing them.
 
 ## Before you write code
 

@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+dir=$PWD/.dev/cpp
+quant=kernels/quant_matmul/csrc
+out=$dir/quant-air
+mkdir -p "$out"
+set --
+for name in sparse_gqa_attention gather_qmm affine_qmm head_flat_qmm moe_weighted_sum mxfp8_qmv oq_a8 ane/ane_hybrid; do
+    case "$name" in
+        sparse_gqa_attention|gather_qmm) source=src/gabbro/metal/$name.metal ;;
+        *) source=$quant/$name.metal ;;
+    esac
+    object=$out/${name##*/}.air
+    xcrun -sdk macosx metal -Ikernels/attention/csrc -I"$quant" -Ikernels/include -I"$dir/include" \
+        -I"$dir/include/mlx/backend/metal/kernels/metal_3_1" -fno-fast-math \
+        -Wno-c++17-extensions -Wno-c++20-extensions -mmacosx-version-min=15.0 \
+        -c "$source" -o "$object"
+    if [ "$name" = sparse_gqa_attention ]; then
+        xcrun -sdk macosx metallib "$object" -o "$out/attention.metallib"
+        mv "$out/attention.metallib" "$dir/gabbro_attention_kernels.metallib"
+    else
+        set -- "$@" "$object"
+    fi
+done
+xcrun -sdk macosx metallib "$@" -o "$out/kernels.metallib"
+mv "$out/kernels.metallib" "$dir/gabbro_quant_matmul_kernels.metallib"

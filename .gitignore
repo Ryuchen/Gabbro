@@ -87,7 +87,6 @@ venv.bak/
 *.gguf
 *.ggml
 # Tiny checkpoints of the Prefill Accelerator contract fixtures.
-!tests/fixtures/prefill_contract/*/model/model.safetensors
 
 # Logs
 *.log
@@ -101,20 +100,13 @@ temp/
 # MLX cache
 .mlx_cache/
 
-# Build artifacts
-packaging/_wheels/
-packaging/_export/
-packaging/_build/
+# Local Gabbro binaries and tool caches
 *.dmg
-
-# Generated engine commit metadata (build-time artifact)
-omlx/_engine_commits.json
-
-# Generated build info (build-time artifact)
-omlx/_build_info.py
-
-# Tailwind CSS standalone CLI binary (download on demand via build_css.py).
-# Unanchored so a copy left at the old omlx/admin/ location stays ignored.
+*.air
+*.o
+*.a
+*.dSYM/
+node_modules/
 tailwindcss-*
 
 # Git worktrees

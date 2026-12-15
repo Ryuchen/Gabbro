@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+umask 077
+app=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)
+dir=$app/.dev/cpp
+export OMLX_BASE_PATH=${GABBRO_BASE_PATH:-${OMLX_BASE_PATH:-"$dir/home/.gabbro"}} TMPDIR="$dir/tmp"
+if [ ! -x "$dir/gabbro" ]; then
+    echo "Build Gabbro first with make build" >&2
+    exit 1
+fi
+if [ "${1:-}" = serve ]; then
+    export HOME="$dir/home" CFFIXED_USER_HOME="$dir/home" XDG_CACHE_HOME="$dir/cache"
+fi
+exec "$dir/gabbro" "$@"
