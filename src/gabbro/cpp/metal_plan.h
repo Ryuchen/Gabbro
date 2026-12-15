@@ -40,6 +40,7 @@ struct Dispatch {
     NS::SharedPtr<MTL::ComputePipelineState> kernel;
     MTL::Size groups,threads;
     vector<Binding> bindings;
+    bool fence=true;
 };
 // One serial stream reuses this workspace. Recurrent state, checkpoints and
 // externally visible outputs must survive the next pass and never alias it.
@@ -96,7 +97,7 @@ struct Plan final:mx::Primitive {
             }
             encoder.dispatch_threadgroups(step.groups,step.threads);
             // The producer stream cannot infer hazards on raw Metal scratch storage.
-            if(workspace) encoder.barrier();
+            if(workspace && step.fence) encoder.barrier();
         }
     }
 };

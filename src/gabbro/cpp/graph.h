@@ -75,9 +75,18 @@ struct Graph {
     vector<Dispatch> steps;
     vector<size_t> offsets;
     size_t bytes = Workspace::capacity;
+    size_t independent = shapes.size();
     for (auto &op : ops) {
       auto &plan = static_cast<Plan &>(*op.primitive);
       size_t base = slots.size();
+      // Unpooled nodes have disjoint output ranges. Delay the barrier until
+      // the first consumer or the next use of the shared scratch region.
+      if (plan.workspace) independent = base + op.shapes.size();
+      else {
+        for (auto id : op.inputs)
+          if (id >= independent && id < base) independent = base;
+        if (independent < base) steps.back().fence = false;
+      }
       for (size_t i = 0; i < op.shapes.size(); ++i) {
         auto it = find(result.begin(), result.end(), slots.size());
         if (it != result.end()) {
