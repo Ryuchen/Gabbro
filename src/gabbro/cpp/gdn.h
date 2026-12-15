@@ -94,11 +94,12 @@ inline vector<A> gdn_verify(const A& q,const A& k,const A& v,const A& decay,
 }
 
 // Specialize MLX's chunk recurrence to one valid row per step. Keep the
-// transposed state in registers and publish each prefix for MTP rollback.
-inline vector<A> gdn_steps(const A& q,const A& k,const A& v,const A& decay,
+// transposed state in registers. Tape saves FP32 innovations, never rounded outputs.
+template<bool Tape>
+inline vector<A> gdn_window(const A& q,const A& k,const A& v,const A& decay,
                            const A& beta,A state,vector<A>& checkpoints){
     int n=q.shape(1);
-    static auto run=mx::fast::metal_kernel("m1_delta_paired",
+    static auto run=mx::fast::metal_kernel(Tape?"m1_delta_tape":"m1_delta_paired",
         {"q","k","v","decay","beta","state"},{"y","states"},R"metal(
         uint head=thread_position_in_grid.z, col=thread_position_in_grid.y*8;
         uint lane=thread_index_in_simdgroup;
@@ -130,17 +131,31 @@ inline vector<A> gdn_steps(const A& q,const A& k,const A& v,const A& decay,
             }
             simdgroup_multiply_accumulate(out,qk,delta,tmp);
             if(!r)for(int l=0;l<2;l++)y[pos+c+l]=half(out.thread_elements()[l]);
+            if constexpr (TAPE) {
+                if(t+1<STEPS && !r){
+                    uint record=32*128*128+gate*129;
+                    for(int l=0;l<2;l++)states[record+col+c+l]=delta.thread_elements()[l];
+                    if(!col && !c) states[record+128]=g;
+                }
+            }
             for(int j=0;j<16;j++){
                 for(int l=0;l<2;l++)ktT.thread_elements()[l]=c+l==0?float(k[base+j*8+r]):0.f;
                 simdgroup_float8x8 kd;
                 simdgroup_multiply(kd,ktT,delta);
                 for(int l=0;l<2;l++)h[j].thread_elements()[l]=metal::fma(g,h[j].thread_elements()[l],kd.thread_elements()[l]);
-                simdgroup_store(h[j],states+t*32*128*128+cell+j*8,128,ulong2(0),true);
+                if(!TAPE || t+1==STEPS)
+                    simdgroup_store(h[j],states+(TAPE?0:t*32*128*128)+cell+j*8,128,ulong2(0),true);
             }
         }
     )metal");
-    auto out=run({q,k,v,decay,beta,state},{v.shape(),{n,32,128,128}},
-        {mx::float16,mx::float32},{32,16,32},{32,4,1},{{"STEPS",n}},nullopt,false,{});
+    constexpr int cells=32*128*128;
+    auto shape=Tape?mx::Shape{cells+(n-1)*32*129}:mx::Shape{n,32,128,128};
+    auto out=run({q,k,v,decay,beta,state},{v.shape(),shape},
+        {mx::float16,mx::float32},{32,16,32},{32,4,1},{{"STEPS",n},{"TAPE",int(Tape)}},nullopt,false,{});
+    if constexpr(Tape){
+        checkpoints={state,k,out[1]};
+        return {out[0],mx::reshape(mx::slice(out[1],{0},{cells}),state.shape())};
+    }
     auto states=mx::split(out[1],n,0);
     checkpoints.assign(states.begin(),states.end()-1);
     return {out[0],states.back()};
@@ -148,6 +163,25 @@ inline vector<A> gdn_steps(const A& q,const A& k,const A& v,const A& decay,
 
 // MLX 0.32.5 can select a different recurrence when the first call is
 // short. Check the active arithmetic once, after prefill, on isolated data.
+inline constexpr auto gdn_steps=gdn_window<false>;
+
+inline A gdn_replay(const vector<A>& tape,int keep){
+    static auto run=mx::fast::metal_kernel("m1_replay",
+        {"initial","keys","records"},{"result"},R"metal(
+        uint i=thread_position_in_grid.x;
+        uint head=i/(128*128), row=(i/128)%128, col=i%128;
+        float value=initial[i];
+        for(uint t=0;t<KEEP;t++){
+            uint base=32*128*128+(t*32+head)*129;
+            float kd=float(keys[(t*16+head/2)*128+col])*records[base+row];
+            value=metal::fma(records[base+128],value,kd);
+        }
+        result[i]=value;
+    )metal");
+    return run(tape,{tape[0].shape()},{mx::float32},{32*128*128,1,1},{256,1,1},
+               {{"KEEP",keep}},nullopt,false,{})[0];
+}
+
 inline bool gdn_steps_compatible(){
     static const bool compatible=[](){
         auto q=mx::full({1,2,16,128},halfval(.071f));

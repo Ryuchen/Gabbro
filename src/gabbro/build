@@ -34,7 +34,7 @@ quant=$kernels/quant_matmul/csrc
 set -- -isystem "$(/usr/bin/xcrun --show-sdk-path)/usr/include/libxml2" -std=c++20 -O3 -Wall -Wextra -isystem "$dir/include" -isystem "$dir/include/metal_cpp" \
     -I"$kernels/include" -I"$attn" -I"$quant" -D_METAL_ -DACCELERATE_NEW_LAPACK
 case "${GABBRO_TRIAL:-0}" in
-    0|1) set -- "$@" "-DGABBRO_TRIAL=${GABBRO_TRIAL:-0}" ;;
+    0|1|2) set -- "$@" "-DGABBRO_TRIAL=${GABBRO_TRIAL:-0}" ;;
     *) echo "Invalid GABBRO_TRIAL" >&2; exit 2 ;;
 esac
 sh src/gabbro/build-quant

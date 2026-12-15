@@ -42,11 +42,16 @@ int main(int argc,char** argv){
         auto state=fp32(rnd({1,32,128,128}));
         vector<A> checkpoints;
         auto out=(fused?gdn_steps:gdn_verify)(q,k,v,decay,beta,state,checkpoints);
+        vector<A> tape;
+        auto compact=gdn_window<true>(q,k,v,decay,beta,state,tape);
+        check("tape_y",compact[0],out[0]);
+        check("tape_final",compact[1],out[1]);
         vector<A> expected;
         for(int i=0;i<n;i++){
             auto row=[&](A t){auto end=t.shape();auto start=end;fill(start.begin(),start.end(),0);start[1]=i;end[1]=i+1;return mx::contiguous(mx::slice(t,start,end));};
             auto result=mx::fast::gated_delta_update(row(q),row(k),row(v),row(mx::expand_dims(decay,0)),row(mx::expand_dims(beta,0)),state);
             state=result[1];expected.push_back(result[0]);
+            if(i+1<n) check("replay",state,gdn_replay(tape,i+1));
             check("state",state,i==n-1?out[1]:checkpoints.at(i));
         }
         check("y",mx::concatenate(expected,1),out[0]);

@@ -122,7 +122,7 @@ struct Session {
         auto verify_fn=&gdn_verify;
 #ifdef M1_KERNELS
         if(verifying && m1max() && q.shape(1)>=2 && q.shape(1)<=4 && gdn_steps_compatible())
-            verify_fn=&gdn_steps;
+            verify_fn=GABBRO_TRIAL>=2?gdn_window<true>:gdn_steps;
 #endif
         auto result=verifying?verify_fn(q,k,v,decay,beta,*cache.state,history.emplace_back()):
             mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state);
@@ -253,7 +253,8 @@ struct Session {
                     continue;
                 }else{
                     c.conv=mx::contiguous(rows(windows.at(window++),keep,keep+3));
-                    c.state=history.at(layer++).at(keep-1);
+                    const auto& saved=history.at(layer++);
+                    c.state=saved.back().ndim()==1?gdn_replay(saved,keep):saved.at(keep-1);
                 }
             }
         }
