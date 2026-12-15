@@ -4,13 +4,13 @@
 
 # oMLX Native · 在 M1 Max 上运行本地大模型
 
-[下载 v0.8.7r4](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r4) · [累计改动与实测](README.zh.md) · [原生服务手册](src/gabbro/README.md) · [接口覆盖表](src/gabbro/routes.csv) · [上游 oMLX](https://github.com/jundot/omlx)
+[下载 v0.8.7r4](https://github.com/Ryuchen/Gabbro/releases/tag/v0.8.7r4) · [累计改动与实测](README.zh.md) · [原生服务手册](src/gabbro/README.md) · [接口覆盖表](src/gabbro/routes.csv) · [上游 oMLX](https://github.com/jundot/omlx)
 
-这是 [Ryuchen/omlx](https://github.com/Ryuchen/omlx) 的原生推理分支。它把 Qwen4 的模型加载、分词、预填充、逐 token 生成、缓存和 HTTP 服务放在同一个 C++20 进程中，用 MLX 和 Metal 执行模型计算。你可以直接在浏览器里聊天，也可以把现有客户端指向本机的 OpenAI 兼容接口。
+这是 [Ryuchen/omlx](https://github.com/Ryuchen/Gabbro) 的原生推理分支。它把 Qwen4 的模型加载、分词、预填充、逐 token 生成、缓存和 HTTP 服务放在同一个 C++20 进程中，用 MLX 和 Metal 执行模型计算。你可以直接在浏览器里聊天，也可以把现有客户端指向本机的 OpenAI 兼容接口。
 
 项目围绕一台 **Mac Studio · M1 Max · 64 GiB 统一内存** 开发，优先解决单请求的首 token 延迟和持续生成速度。为此，基准同时记录 CPU 时间、内存、磁盘读写和进程能耗，并逐个比较生成的 token ID。
 
-> **版本说明**　发布包 `v0.8.7r4` 包含 [PR #3](https://github.com/Ryuchen/omlx/pull/3) 的验证内核、缓存和性能统计更新。执行 `./local/m1max/omlx --version` 可检查版本，包内的 `REVISION` 记录了对应的源码提交。
+> **版本说明**　发布包 `v0.8.7r4` 包含 [PR #3](https://github.com/Ryuchen/Gabbro/pull/3) 的验证内核、缓存和性能统计更新。执行 `./local/m1max/omlx --version` 可检查版本，包内的 `REVISION` 记录了对应的源码提交。
 
 ## 阅读路线
 
@@ -25,9 +25,9 @@
 
 | 目标 | 入口 | 适用范围 |
 |---|---|---|
-| 在本机运行原生服务 | [独立包](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r4) | Apple Silicon，预编译包要求 macOS 27.2 或更新版本。运行时无需 Python |
+| 在本机运行原生服务 | [独立包](https://github.com/Ryuchen/Gabbro/releases/tag/v0.8.7r4) | Apple Silicon，预编译包要求 macOS 27.2 或更新版本。运行时无需 Python |
 | 研究单请求推理、修改 Metal 内核 | [原生源码](src/gabbro/) 和 [构建说明](README.zh.md#从源码构建) | 重点验证 Qwen4-35B-A3B-oQ3e-mtp。专用优化按设备和权重布局启用 |
-| 使用更多模型架构、连续批处理或通用服务器 | [保留的 Python 实现](omlx/) 和 [上游中文指南](https://github.com/Ryuchen/omlx/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md) | 使用独立的 Python 环境。它与原生服务有不同的命令入口、模型覆盖和调度方式 |
+| 使用更多模型架构、连续批处理或通用服务器 | [保留的 Python 实现](omlx/) 和 [上游中文指南](https://github.com/Ryuchen/Gabbro/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md) | 使用独立的 Python 环境。它与原生服务有不同的命令入口、模型覆盖和调度方式 |
 
 原生服务一次生成一个请求，同一进程只保留一个活跃模型。库中仍有上游 Python 代码、Web 模板和 macOS 应用。启动哪个入口决定实际使用的引擎。
 
@@ -265,7 +265,7 @@ D18 随后选出两道长题和六次 4K 续写，逐一寻找首次不同的输
 
 D20 还测试过成对采样和减少 Metal 提交。D21 按门控矩阵分别分块，代码输入首字提前 1.23 秒，英文却延后 3.40 秒。D22 的确定性门控内核缩短了 36.01% 的独立回放时间，但绝对值只有 14.80 毫秒，约占当时整段预填的 0.07%。这些数字决定了哪些修复值得进入主路径。
 
-原生迁移后又对 [HC 的提示矩阵舍入](https://github.com/Ryuchen/omlx/commit/a8e4a075) 和 [预热后的 GDN 递推](https://github.com/Ryuchen/omlx/commit/545d0e96) 分别修复。r4 在首次验证时使用独立数据比对输出和 FP32 检查点。若 MLX 采用不同的舍入路径，继续使用逐步验证。
+原生迁移后又对 [HC 的提示矩阵舍入](https://github.com/Ryuchen/Gabbro/commit/a8e4a075) 和 [预热后的 GDN 递推](https://github.com/Ryuchen/Gabbro/commit/545d0e96) 分别修复。r4 在首次验证时使用独立数据比对输出和 FP32 检查点。若 MLX 采用不同的舍入路径，继续使用逐步验证。
 
 <a id="study-6"></a>
 
@@ -337,12 +337,12 @@ D33 再加入 C++ 协程与构图回放，输出长度改为 256，合并 Decode
 
 | 提交 | 负责的部分 | 需要守住的边界 |
 |---|---|---|
-| [D34 · GDN](https://github.com/Ryuchen/omlx/commit/577807c3) | 多位置验证与状态检查点 | 局部接受后恢复正确的递推状态和卷积历史 |
-| [D35 · 原文查找](https://github.com/Ryuchen/omlx/commit/b7e62432) | 在不可变输入中找连续候选 | 限制查找范围和深度，候选仍由目标模型验证 |
-| [D36 · MoE](https://github.com/Ryuchen/omlx/commit/fe159d88) | 按 256 个专家计数分组，逆映射和 top-8 归约融合 | 还原 token 与专家槽位的对应关系 |
-| [D37 · HC](https://github.com/Ryuchen/omlx/commit/24e10e5b) | 四路归一化、混合、残差及兼容的 5/6-bit 投影打包 | 大提示矩阵保留分离投影，避免切换量化计算的舍入路径 |
-| [D38 · 前缀复用](https://github.com/Ryuchen/omlx/commit/cbef4663) | 在有容量限制的前缀树中寻找最接近的快照 | 不从另一分支的长状态反推短循环状态 |
-| [D39 · 64K](https://github.com/Ryuchen/omlx/commit/533824f2) | QSA 每四个位置形成一块，选择最多 512 个完整块并处理尾部 | 16K 起的长块预填采用基数选择，和 r4 的验证缓存分开生效 |
+| [D34 · GDN](https://github.com/Ryuchen/Gabbro/commit/577807c3) | 多位置验证与状态检查点 | 局部接受后恢复正确的递推状态和卷积历史 |
+| [D35 · 原文查找](https://github.com/Ryuchen/Gabbro/commit/b7e62432) | 在不可变输入中找连续候选 | 限制查找范围和深度，候选仍由目标模型验证 |
+| [D36 · MoE](https://github.com/Ryuchen/Gabbro/commit/fe159d88) | 按 256 个专家计数分组，逆映射和 top-8 归约融合 | 还原 token 与专家槽位的对应关系 |
+| [D37 · HC](https://github.com/Ryuchen/Gabbro/commit/24e10e5b) | 四路归一化、混合、残差及兼容的 5/6-bit 投影打包 | 大提示矩阵保留分离投影，避免切换量化计算的舍入路径 |
+| [D38 · 前缀复用](https://github.com/Ryuchen/Gabbro/commit/cbef4663) | 在有容量限制的前缀树中寻找最接近的快照 | 不从另一分支的长状态反推短循环状态 |
+| [D39 · 64K](https://github.com/Ryuchen/Gabbro/commit/533824f2) | QSA 每四个位置形成一块，选择最多 512 个完整块并处理尾部 | 16K 起的长块预填采用基数选择，和 r4 的验证缓存分开生效 |
 
 ### C++ 服务迁移范围
 
@@ -362,10 +362,10 @@ D33 再加入 C++ 协程与构图回放，输出长度改为 256，合并 Decode
 
 | 版本 | 主要交付 |
 |---|---|
-| [0.8.7](https://github.com/Ryuchen/omlx/commit/55f529a9) | 原生 C++ 服务、MLX 与 Metal 运行文件、Apple Silicon 独立包。随后接入[上游 WebUI 与原生后台](https://github.com/Ryuchen/omlx/commit/80416f10) |
-| [v0.8.7r2 · PR #1](https://github.com/Ryuchen/omlx/pull/1) | 合并六项推理改动和舍入修复，迁移 CLI、诊断、启动器与集群检查，区分前台、应用和 Homebrew 生命周期 |
-| [v0.8.7r3 · PR #2](https://github.com/Ryuchen/omlx/pull/2) | 从可执行文件定位内置语料，修复独立配置目录或 Homebrew 安装下性能页返回 HTTP 400 和 Unknown corpus 的问题 |
-| [v0.8.7r4 · PR #3](https://github.com/Ryuchen/omlx/pull/3) | 小窗口归一化、预计算常量、GDN 运行时对照、共享专家与路由专家复用、长上下文分块写入、性能和资源计数 |
+| [0.8.7](https://github.com/Ryuchen/Gabbro/commit/55f529a9) | 原生 C++ 服务、MLX 与 Metal 运行文件、Apple Silicon 独立包。随后接入[上游 WebUI 与原生后台](https://github.com/Ryuchen/Gabbro/commit/80416f10) |
+| [v0.8.7r2 · PR #1](https://github.com/Ryuchen/Gabbro/pull/1) | 合并六项推理改动和舍入修复，迁移 CLI、诊断、启动器与集群检查，区分前台、应用和 Homebrew 生命周期 |
+| [v0.8.7r3 · PR #2](https://github.com/Ryuchen/Gabbro/pull/2) | 从可执行文件定位内置语料，修复独立配置目录或 Homebrew 安装下性能页返回 HTTP 400 和 Unknown corpus 的问题 |
+| [v0.8.7r4 · PR #3](https://github.com/Ryuchen/Gabbro/pull/3) | 小窗口归一化、预计算常量、GDN 运行时对照、共享专家与路由专家复用、长上下文分块写入、性能和资源计数 |
 
 <a id="study-8"></a>
 

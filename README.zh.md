@@ -2,7 +2,7 @@
 
 > 本文保留更名前的实验数据与当时的构建方式。当前命令和依赖见[项目首页](README.md)。
 
-[项目首页](README.md) · [操作手册](src/gabbro/README.md) · [接口覆盖表](src/gabbro/routes.csv) · [历史 Python 中文文档](https://github.com/Ryuchen/omlx/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md)
+[项目首页](README.md) · [操作手册](src/gabbro/README.md) · [接口覆盖表](src/gabbro/routes.csv) · [历史 Python 中文文档](https://github.com/Ryuchen/Gabbro/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md)
 
 这个 fork 从 [jundot/omlx 的 5872dbca](https://github.com/jundot/omlx/tree/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f) 保留了通用服务和客户端，在 [local/m1max](src/gabbro/) 下建立了一条可以独立启动的原生推理路径。研究对象是单台 Mac 上的单个生成请求。首 token 延迟、后续生成速度和生成结果是否改变，需要分开验证。
 
@@ -11,11 +11,11 @@
 | 阶段 | 交付内容 | 今天如何找到它 |
 |---|---|---|
 | 初期研究 | 对比分块、GPU 调度、量化解包、草稿验证成本和 CPU、GPU、ANE 分工。试验过 CPU NEON INT8、双缓冲、异步队列、动态微批及词表预测 | 下文列出实际进入原生服务的路径。实验参数和局部内核结果不能当作服务器默认行为 |
-| [0.8.7](https://github.com/Ryuchen/omlx/commit/55f529a9) | 将推理循环迁到 C++，用 MLX 加载权重和构图，Metal 执行专用算子。引入原生分词、流式生成、模型接口及本地打包 | [模型执行](src/gabbro/cpp/model.h)、[分词](src/gabbro/cpp/tokenizer.h)、[生成循环](src/gabbro/cpp/decode.h) |
-| [WebUI 与管理接口](https://github.com/Ryuchen/omlx/commit/80416f10) | 复用上游页面与静态资源，接入原生控制台、聊天、设置、模型管理、缓存、日志、用量和性能测试 | [Web 构建](src/gabbro/build-web)、[原生页面扩展](src/gabbro/web/)、[HTTP 接口](src/gabbro/cpp/api.h) |
-| [v0.8.7r2](https://github.com/Ryuchen/omlx/pull/1) | 接入下表六项推理改动，修复 HC 与 GDN 舍入差异。迁移命令行、启动器、诊断和集群检查，区分前台运行与托管安装 | [CLI](src/gabbro/cpp/cli/)、[CLI 回归](src/gabbro/check-cli.cjs) |
-| [v0.8.7r3](https://github.com/Ryuchen/omlx/pull/2) | 从可执行文件定位内置语料，修复独立配置目录或 Homebrew 环境下性能页返回 HTTP 400 的问题 | [发布包](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r3)、[基准实现](src/gabbro/cpp/activity.h) |
-| [v0.8.7r4](https://github.com/Ryuchen/omlx/releases/tag/v0.8.7r4) | 小窗口归一化与常量复用、验证融合、跨 token 权重复用、长上下文缓存和更细的资源计数 | [内核对照测试](src/gabbro/check-kernels.cpp) 和下方实测 |
+| [0.8.7](https://github.com/Ryuchen/Gabbro/commit/55f529a9) | 将推理循环迁到 C++，用 MLX 加载权重和构图，Metal 执行专用算子。引入原生分词、流式生成、模型接口及本地打包 | [模型执行](src/gabbro/cpp/model.h)、[分词](src/gabbro/cpp/tokenizer.h)、[生成循环](src/gabbro/cpp/decode.h) |
+| [WebUI 与管理接口](https://github.com/Ryuchen/Gabbro/commit/80416f10) | 复用上游页面与静态资源，接入原生控制台、聊天、设置、模型管理、缓存、日志、用量和性能测试 | [Web 构建](src/gabbro/build-web)、[原生页面扩展](src/gabbro/web/)、[HTTP 接口](src/gabbro/cpp/api.h) |
+| [v0.8.7r2](https://github.com/Ryuchen/Gabbro/pull/1) | 接入下表六项推理改动，修复 HC 与 GDN 舍入差异。迁移命令行、启动器、诊断和集群检查，区分前台运行与托管安装 | [CLI](src/gabbro/cpp/cli/)、[CLI 回归](src/gabbro/check-cli.cjs) |
+| [v0.8.7r3](https://github.com/Ryuchen/Gabbro/pull/2) | 从可执行文件定位内置语料，修复独立配置目录或 Homebrew 环境下性能页返回 HTTP 400 的问题 | [发布包](https://github.com/Ryuchen/Gabbro/releases/tag/v0.8.7r3)、[基准实现](src/gabbro/cpp/activity.h) |
+| [v0.8.7r4](https://github.com/Ryuchen/Gabbro/releases/tag/v0.8.7r4) | 小窗口归一化与常量复用、验证融合、跨 token 权重复用、长上下文缓存和更细的资源计数 | [内核对照测试](src/gabbro/check-kernels.cpp) 和下方实测 |
 
 ### 六项原生改动如何配合
 
