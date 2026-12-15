@@ -225,6 +225,15 @@ int main(int argc,char** argv){
         for(string name:{"layers.0.attn_hyper_connection.","layers.1.mlp_hyper_connection.","hyper_connection_mixer."}){
             bool inject=name.starts_with("layers.");
             auto batch=seed.mix(w.root+name,streams,inject);
+            if(inject){
+                auto residual=streams;
+                auto combined=hc::decode(w,w.root+name,streams,true,hc::Residual{batch,residual});
+                auto written=hc::residual(streams,batch.first,batch.second);
+                auto split=seed.mix(w.root+name,written);
+                check("HC write",residual,written);
+                check("HC write mix",combined.first,split.first);
+                check("HC write gate",combined.second,split.second);
+            }
             for(int i=0;i<4;i++){
                 auto single=seed.mix(w.root+name,rows(streams,i,i+1),inject);
                 check(name+"mix",rows(batch.first,i,i+1),single.first);

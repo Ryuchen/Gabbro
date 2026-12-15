@@ -189,7 +189,13 @@ inline const string norm_down=R"msl(
     const device T* xp = x + base;
     for (int i = 0; i < PER; ++i) {
         const int k = t + i * 256;
-        v[i] = (k < H) ? float(xp[k]) : 0.0f;
+        v[i] = float(xp[k]);
+#ifdef HC_WRITE
+        T delta = T(float(branch[row * H + k]) * float(scale[row * HC + s]));
+        T residual = T(v[i] + float(delta));
+        v[i] = float(residual);
+        if (i == int(g)) written[base + k] = residual;
+#endif
         ss += v[i] * v[i];
     }
     ss = simd_sum(ss);
@@ -361,10 +367,19 @@ inline const string up_mix=R"msl(
     if (inj_thread) inj[(size_t)r * HC + int(t)] = injv;
 )msl";
 
-inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject){
+struct Residual {
+    const pair<A,A>& branch;
+    A& output;
+};
+
+inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject,
+                        optional<Residual> pending=nullopt){
     static auto down=mx::fast::metal_kernel("m1_hc_norm_down",
         {"x","w","eps","down_w","down_s","down_b","inject_w","inject_s","inject_b"},
         {"xn","parts"},norm_down,projection_math);
+    static auto write_down=mx::fast::metal_kernel("m1_hc_write_norm_down",
+        {"x","w","eps","down_w","down_s","down_b","inject_w","inject_s","inject_b","branch","scale"},
+        {"xn","parts","written"},norm_down,projection_math+"\n#define HC_WRITE 1\n");
     static auto up=mx::fast::metal_kernel("m1_hc_up_mix",
         {"xn","parts","up_w","up_s","up_b"},{"mixed","inj"},up_mix,projection_math);
     auto d=p+"input_mix_weight_down",u=p+"input_mix_weight_up",b=inject?p+"block_inject_weight":d;
@@ -378,10 +393,21 @@ inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject)
     vector<A> args={h,w.at(p+"hc_norm.weight"),A(1e-6f)};
     append(args,d);
     append(args,b);
-    auto parts=down(args,{{n,8192},{n,4,260}},{mx::float16,mx::float32},
+    vector<mx::Shape> shapes={{n,8192},{n,4,260}};
+    vector<mx::Dtype> types={mx::float16,mx::float32};
+    if(pending){
+        args.insert(args.end(),{pending->branch.first,pending->branch.second});
+        shapes.push_back(h.shape());
+        types.push_back(h.dtype());
+    }
+    auto parts=(pending?write_down:down)(args,shapes,types,
         {256,4*(32+int(inject)),n},{256,1,1},
         {{"T",mx::float16},{"BITS_D",db},{"BITS_I",ib},{"GS_D",dg},{"GS_I",ig},
          {"K",8192},{"H",2048},{"R",256},{"HC",4},{"INJ",int(inject)},{"RPS",1}},nullopt,false,{});
+    if(pending){
+        pending->output=parts.back();
+        parts.pop_back();
+    }
     append(parts,u);
     auto result=up(parts,{{n,2048},{n,4,1}},{mx::float16,mx::float16},{320,256,n},{320,1,1},
         {{"T",mx::float16},{"BITS_U",ub},{"GS_U",ug},{"K",8192},{"R",256},{"HC",4},

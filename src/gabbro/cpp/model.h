@@ -284,11 +284,13 @@ struct Session {
     A layer(const string& p,int i,A h){
         auto& cache=layers[i];
         bool linear=i%4!=3;
+        optional<pair<A,A>> pending;
         auto attend=[&]{
             auto [x,scale]=mix(p+"attn_hyper_connection.",h);
             auto branch=linear?recurrent(p+"linear_attn.",x,cache):
                                attention(p+"self_attn.",x,cache);
-            h=write(h,branch,scale);
+            if(h.shape(0)<=4 && w.adapters.empty()) pending.emplace(branch,scale);
+            else h=write(h,branch,scale);
         };
         if(!linear) attend();
         int n=h.shape(0);
@@ -297,6 +299,7 @@ struct Session {
         vector<A> args;
         if(trace){
             args.push_back(h);
+            if(pending) args.insert(args.end(),{pending->first,pending->second});
             if(linear) args.insert(args.end(),{*cache.conv,*cache.state});
             if(program){
                 auto out=program->run(args);
@@ -313,7 +316,8 @@ struct Session {
             }
         }
         if(linear) attend();
-        auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
+        auto name=p+"mlp_hyper_connection.";
+        auto [in,gate]=pending?hc::decode(w,name,h,true,hc::Residual{*pending,h}):mix(name,h);
         h=write(h,moe(p+"mlp.",in),gate);
         if(trace){
             vector<A> out{h};
