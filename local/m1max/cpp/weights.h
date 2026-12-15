@@ -23,6 +23,13 @@ struct Mapping {
     Mapping(const Mapping&)=delete;
 };
 struct Weights {
+    static string tensor_name(const string& key){
+        for(string_view prefix:{"language_model.model.","model.language_model.","language_model.","model."}){
+            if(key.starts_with(prefix) && string_view(key).substr(prefix.size()).starts_with("mtp."))
+                return key.substr(prefix.size());
+        }
+        return key;
+    }
     string root="language_model.model.";
     const string ple=root+"layers.1.ple.ple_embedding.";
     unordered_map<string,A> arrays,prepared;
@@ -195,7 +202,8 @@ struct Weights {
             map_tables(file);
             auto shard=mx::load_safetensors(file);
             vector<A> batch;
-            for(auto& [key,v]:shard.first){
+            for(auto& [stored,v]:shard.first){
+                auto key=tensor_name(stored);
                 if((!key.starts_with("vision_tower.") && !key.starts_with("language_model.") && !key.starts_with("mtp.")) || key.find(".shards.")!=string::npos ||
                    key.find(".mtp.")!=string::npos) continue;
                 if(key.ends_with(".linear_attn.conv1d.weight") && v.shape()!=mx::Shape{8192,4,1})
@@ -205,14 +213,15 @@ struct Weights {
                 if(v.dtype()==mx::bfloat16) v=fp16(v);
                 if(key.ends_with(".scales")){
                     string prefix=key.substr(0,key.size()-7);
-                    J q=get(quant,prefix);
+                    J q=get(quant,stored.substr(0,stored.size()-7));
+                    if(!q && stored!=key) q=get(quant,prefix);
                     if(!q) q=quant;
                     if(num(q,"bits")<2 || num(q,"group_size")<1 ||
                        str(get(q,"mode"))!="affine") throw runtime_error("Invalid affine quantization");
 
                     formats.emplace(prefix,make_pair(num(q,"group_size"),num(q,"bits")));
                 }
-                arrays.emplace(key,v);
+                if(!arrays.emplace(key,v).second) throw runtime_error("Duplicate tensor: "+key);
                 batch.push_back(v);
                 if(batch.size()==48){mx::eval(batch);batch.clear();}
             }
@@ -285,8 +294,8 @@ struct Weights {
         for(int i=0;i<16;i++) if(sizes[i]<=0 || offsets[i]<0 ||
             uint64_t(offsets[i])+sizes[i]>end) throw runtime_error("Invalid PLE dimensions");
     }
-    A linear(const string& p,const A& x,optional<A> experts={}) const {
-        auto y=base_linear(p,x,experts);
+    A linear(const string& p,const A& x,optional<A> experts={},bool verifying=false) const {
+        auto y=base_linear(p,x,experts,verifying);
         if(!adapters.empty()){
             if(auto it=adapters.find(p);it!=adapters.end()){
                 auto& [a,b]=it->second;
@@ -295,13 +304,26 @@ struct Weights {
         }
         return y;
     }
-    A base_linear(const string& p,const A& x,optional<A> experts={}) const {
+    A base_linear(const string& p,const A& x,optional<A> experts,bool verifying) const {
         auto& w=at(p+".weight");
-        if(w.dtype()!=mx::uint32) return mx::matmul(x,mx::transpose(w));
+        // Batched matrix-vector products keep the one-token reduction order.
+        auto batch=[n=x.shape(0)](const A& t){
+            return mx::broadcast_to(t,{n,t.shape(0),t.shape(1)});
+        };
+        if(w.dtype()!=mx::uint32){
+            auto wt=mx::transpose(w);
+            if(verifying) return mx::squeeze(mx::matmul(mx::expand_dims(x,1),batch(wt)),1);
+            return mx::matmul(x,wt);
+        }
         auto [gs,bits]=formats.at(p);
         auto& s=at(p+".scales");
         auto& b=at(p+".biases");
         if(experts) return mx::gather_qmm(x,w,s,b,nullopt,experts,true,gs,bits);
+        // MLX 0.32.5 changes reduction order on wide 3-4 row projections.
+        if(verifying && x.shape(0)>=3){
+            auto y=mx::quantized_matmul(mx::expand_dims(x,1),batch(w),batch(s),batch(b),true,gs,bits);
+            return mx::squeeze(y,1);
+        }
         return mx::quantized_matmul(x,w,s,b,true,gs,bits);
     }
     A routed(const string& p,const A& x,const A& idx,const A& scores) const {

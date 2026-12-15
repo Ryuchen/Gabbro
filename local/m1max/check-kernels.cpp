@@ -17,6 +17,10 @@ void check(string name,A a,A b){
     if(mismatch) errors++;
 }
 int main(int argc,char** argv){
+    for(string prefix:{"language_model.model.","model.language_model.","language_model.","model.",""}){
+        if(Weights::tensor_name(prefix+"mtp.fc_embedding.scales")!="mtp.fc_embedding.scales") return 1;
+    }
+    if(Weights::tensor_name("language_model.model.layers.1")!="language_model.model.layers.1") return 1;
     bool cold=argc==2 && string(argv[1])=="--cold";
     if(argc!=1 && !cold && !(argc==3 && string(argv[1])=="--model")){
         cerr<<"Usage: check-kernels [--cold | --model PATH]\n";
@@ -84,6 +88,21 @@ int main(int argc,char** argv){
             check("radix-set",mx::sort(selected,1),mx::sort(expected,1));
         }
     }
+    for(int offset:{2048,4095,8192,16384,64512}){
+        for(int n:{1,2,3,4}){
+            int length=offset+n;
+            auto top=mx::broadcast_to(mx::arange(512,mx::uint32),{n,512});
+            vector<uint8_t> expected(n*length);
+            for(int i=0;i<n;i++){
+                int end=offset+i+1;
+                auto row=expected.begin()+i*length;
+                fill(row,row+2048,1);
+                fill(row+end-end%4,row+end,1);
+            }
+            check("decode_mask",qsa_decode_mask(top,offset),
+                  A(expected.begin(),{1,1,n,length},mx::uint8));
+        }
+    }
     for(int axis:{0,2}){
         auto shape=[&](int n){return axis?mx::Shape{1,2,n,256}:mx::Shape{n,128};};
         auto prefix=rnd(shape(2174));
@@ -105,6 +124,34 @@ int main(int argc,char** argv){
     }
     if(argc==3){
         Weights w(argv[2]);
+        vector<int> prompt(64);
+        iota(prompt.begin(),prompt.end(),1000);
+        Session seed(w);
+        mx::eval(seed.forward(prompt));
+        auto restore=[&](Session& s){
+            s.offset=seed.offset;
+            s.prev=seed.prev;
+            s.older=seed.older;
+            s.ple_state=seed.ple_state;
+            copy_n(seed.layers,40,s.layers);
+        };
+        vector<int> ids{813,493,1527,328};
+        Session single(w);
+        restore(single);
+        vector<A> expected;
+        for(int id:ids){
+            auto logits=single.predict(single.forward({id}),w.root);
+            mx::eval(logits);
+            expected.push_back(logits);
+        }
+        for(int n:{2,3,4}){
+            Session batch(w);
+            restore(batch);
+            auto hidden=batch.forward({ids.begin(),ids.begin()+n},true);
+            auto logits=batch.predict(hidden,w.root);
+            check("target_logits n="+to_string(n),logits,
+                  mx::concatenate(vector<A>(expected.begin(),expected.begin()+n),0));
+        }
         for(int n:{2,3,4}){
             auto x=rnd({n,2048},1.7);
             auto idx=mx::astype(mx::abs(fp32(rnd({n,8},255.875))),mx::uint32);
@@ -116,8 +163,14 @@ int main(int argc,char** argv){
             auto name=w.root+"layers.0.mlp.";
             check("repeated_experts",verify::window(w,name,x,repeated,scores,false),
                   verify::window(w,name,x,repeated,scores,true));
+            Session window(w);
+            window.verifying=true;
             for(int i=0;i<40;i++){
                 string p=w.root+"layers."+to_string(i)+".mlp.";
+                vector<A> serial;
+                for(int j=0;j<n;j++) serial.push_back(single.moe(p,rows(x,j,j+1)));
+                check("router n="+to_string(n)+" layer="+to_string(i),
+                      window.moe(p,x),mx::concatenate(serial,0));
                 check("verify_qmm n="+to_string(n)+" layer="+to_string(i),
                       verify::window(w,p,x,idx,scores,false),
                       verify::window(w,p,x,idx,scores,true));
