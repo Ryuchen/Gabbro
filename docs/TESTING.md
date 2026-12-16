@@ -49,3 +49,24 @@ make check-all METAL_CPP=/path/to/metal-cpp MLX_SDK=/path/to/mlx-sdk MODEL=/path
 3. 每轮重复发送一组可缓存请求，检查第二次命中与输出一致性。交替完成流式请求和主动断开流式响应，随后检查健康状态及下一轮推理。将主动断开与非预期失败分开计数。
 4. 按轮采集同一进程的文件描述符、RSS 和系统换入换出页数。按请求记录 `footprint_end_bytes`、`mlx_peak_bytes`、首 token 延迟和生成速度。比较预热后前后两段相同输入的结果，避免把首次加载和缓存驻留计为泄漏。
 5. 服务退出、超时或输出不一致时保留首个异常的输入和轮次。结束后只停止测试副本，确认端口已释放。长测期间发生构建或其他模型活动时，不把结果当作独占硬件的性能基准。
+
+## Qwen4 Lightning MTP verification on M1 Max
+
+The comparison uses the installed oMLX 0.8.6rc2 and Gabbro v0.9.0,
+one greedy request, embedded drafts, fixed depth two, FP16 activations,
+mapped PLE, no prefix reuse and no ANE. Depth two normally gives three
+target rows including the current token. The last window can be shorter.
+
+| Stage | oMLX 0.8.6rc2 | Gabbro v0.9.0 |
+| --- | --- | --- |
+| Setup | `utils/model_loading.py` selects native MTP and fixed depth. Qwen4 skips exact hybrid projection pairs under MTP. | `decode.h` primes the draft cache with shifted prompt tokens. |
+| Proposal | `patches/mlx_lm_mtp/batch_generator.py` chains the embedded head and can copy context. | `PromptLookup` can replace `DraftHead` proposals. Check `lookup_drafted` before attributing gains to the head. |
+| Verification | `_call_backbone_captured` arms row-exact projections for the single-request Qwen4 marker. Eligible `row_exact_qmv` tiles share weights across rows and preserve each lane's reduction order. | `Session::forward` verifies the window. `affine_rows.h` dispatches separate grid rows per token, including the 6-bit target vocabulary projection in `metal_head.h`. |
+| Commit | Qwen4 starts a speculative cache transaction. The batch generator commits the matching prefix and handles rejected state. | `Session::settle` retains the accepted prefix of recurrent, PLE and attention state. |
+
+The official log reports initialization and draft attempts differently.
+Compare equal output lengths and wall time. Check token IDs within each
+engine before comparing costs. Operator isolation measures one projection
+at a time. Fused GDN prework, MoE routing, cache activity and overlap can
+change whole-request traffic. Never attribute all DRAM bytes to the LM head
+or count bound buffer sizes as hardware reads.
