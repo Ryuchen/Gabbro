@@ -119,19 +119,21 @@ struct DraftProjection {
             stats.elapsed+=seconds(begin);
             return y;
         }
-        auto dense=mx::contiguous(x);
-        mx::eval(dense);
-        const auto* src=dense.data<mx::float16_t>();
-        vector<mx::float16_t> result(n*2048);
+        mx::eval(x);
+        if(x.shape()!=mx::Shape{n,2048} || x.dtype()!=mx::float16 || !x.flags().row_contiguous)
+            throw invalid_argument("Expected dense ANE projection rows");
+        auto src=x.data<_Float16>();
+        auto storage=mx::allocator::malloc(x.nbytes());
+        auto result=static_cast<_Float16*>(storage.buffer().raw_ptr());
         for(int i=0;i<n;i+=tile){
             int count=min(tile,n-i);
             const auto& model=count<=32?short_program:program;
-            model->project_rows(src+i*2048,result.data()+i*2048,count);
+            model->project_rows(src+i*2048,result+i*2048,count);
             stats.calls++;
             (prompt?stats.prompt:stats.decode)+=count;
         }
         stats.elapsed+=seconds(begin);
-        return A(result.begin(),{n,2048},mx::float16);
+        return A(std::move(storage),x.shape(),mx::float16);
     }
     DraftProjection(const Weights& w,AneMode mode):prompt_only(mode==AneMode::prompt){
         auto weight=native::ane_weights(w,{name});
@@ -140,19 +142,28 @@ struct DraftProjection {
         // Verify both a full tile and the padded tail before any user request.
         vector<float> input((tile+1)*2048);
         for(size_t i=0;i<input.size();i++) input[i]=sin(i*0.017)+cos(i*0.11);
-        auto x=fp16(A(input.begin(),{tile+1,2048},mx::float32));
+        auto x=A(input.begin(),{tile+1,2048},mx::float16);
         AneUsage probe;
-        auto actual=fp32(run(x,probe,true));
+        auto actual=run(x,probe,true);
         if(ane::ane_fw_events_available()){
-            auto full=mx::concatenate({x,x,x,x,x},0);
-            auto tiles=mx::slice(full,{0,0},{5*tile,2048});
+            vector<float> repeated(5*tile*2048);
+            for(size_t i=0;i<repeated.size();i++) repeated[i]=input[i%input.size()];
+            auto tiles=A(repeated.begin(),{5*tile,2048},mx::float16);
             auto parallel=run(tiles,probe,true);
             auto serial=run(tiles,probe,false);
-            if(!mx::array_equal(parallel,serial).item<bool>())
+            if(memcmp(parallel.data<char>(),serial.data<char>(),parallel.nbytes()))
                 throw runtime_error("ANE tile rollover mismatch");
         }
-        auto target=fp32(w.linear(name,x));
-        relative_error=sqrt((mx::sum(mx::square(actual-target))/mx::sum(mx::square(target))).item<float>());
+        auto target=w.linear(name,x);
+        mx::eval(target);
+        auto reference=target.data<_Float16>(),output=actual.data<_Float16>();
+        double error=0,energy=0;
+        for(size_t i=0;i<target.size();i++){
+            float v=reference[i],delta=float(output[i])-v;
+            error+=delta*delta;
+            energy+=v*v;
+        }
+        relative_error=sqrt(error/energy);
         if(!isfinite(relative_error) || relative_error>0.01)
             throw runtime_error("ANE MTP projection failed numerical check");
         cerr<<"ANE MTP projection ready, relative L2 "<<relative_error<<endl;
