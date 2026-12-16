@@ -686,7 +686,21 @@ int main(int argc,char** argv){
             };
             auto emb=reference("mtp.fc_embedding",x);
             auto branch=reference("mtp.fc_hidden",mx::reshape(state,{n,4,2048}));
-            check("draft input",native::draft_input(w,h,token,nullptr,false),mx::reshape(branch+mx::expand_dims(emb,1),h.shape()));
+            auto expected=mx::reshape(branch+mx::expand_dims(emb,1),h.shape());
+            check("draft input",native::draft_input(w,h,token,nullptr,false),expected);
+            if(n>1){
+                vector<A> previous;
+                for(int i=0;i<n-1;i++) previous.push_back(rows(h,i,i+1));
+                check("delayed draft input",native::draft_input(w,rows(h,n-1,n),token,nullptr,false,previous),expected);
+            }
+        }
+        {
+            auto h=rnd({33,8192});
+            vector<A> previous{rows(h,0,4),rows(h,4,7)};
+            for(int i=7;i<32;i++) previous.push_back(rows(h,i,i+1));
+            auto& norm=w.prepared.at("mtp.pre_fc_norm_hidden.weight");
+            check("draft resume after backoff",native::draft_norm(rows(h,32,33),norm,previous),
+                  fp16(mx::fast::rms_norm(h,norm,1e-6)));
         }
         for(int start:{31,2051}){
             Cache ref;

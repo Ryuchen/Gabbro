@@ -167,12 +167,12 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             delayed.insert(delayed.end(),next.begin(),next.end());states.push_back(*hidden);
         }else if(!states.empty()){
             delayed.insert(delayed.end(),next.begin(),next.end());next.swap(delayed);delayed.clear();
-            states.push_back(*hidden);hidden=mx::concatenate(states,0);states.clear();
-            if(hidden->shape(0)!=int(next.size()) || s.draft_offset+int(next.size())!=s.offset)throw runtime_error("draft alignment");
+            if(s.draft_offset+int(next.size())!=s.offset)throw runtime_error("draft alignment");
         }
         if(depth && !defer){
             // Only confirmed target states enter the persistent draft cache.
-            auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset);
+            auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset,states);
+            states.clear();
             s.draft_offset+=int(next.size());
             if(proposed){
                 mx::async_eval({d});

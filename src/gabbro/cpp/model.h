@@ -271,7 +271,7 @@ struct Session {
             w.linear(p+"indexer.index_qk_proj",x),cache,start,A(start));
         return w.linear(p+"o_proj",gated);
     }
-    A draft(const vector<int>& next,const A& hidden,Cache& cache,int start){
+    A draft(const vector<int>& next,const A& hidden,Cache& cache,int start,const vector<A>& previous={}){
         bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
         bool planned=!vision && w.adapters.empty() && next.size()<=4 && start+int(next.size())>=prompt_length;
         A ids(next.begin(),{int(next.size())},mx::int32);
@@ -280,7 +280,7 @@ struct Session {
         if(packed)
             for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
         auto input=packed?native::token_streams<1>(w,ids):w.embed(ids);
-        auto h=native::draft_input(w,hidden,input,offload?accelerator:nullptr,start<prompt_length);
+        auto h=native::draft_input(w,hidden,input,offload?accelerator:nullptr,start<prompt_length,previous);
         string p="mtp.layers.0.";
         auto mixer=[&](const string& name,const A& input){
             return planned?native::draft_mix(w,name,input,true):mix(name,input);
