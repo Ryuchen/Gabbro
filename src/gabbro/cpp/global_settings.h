@@ -14,17 +14,20 @@ struct GlobalSettings {
         bool key_changed;
     };
     static void read_runtime(Sampling& value,J root){
+        if(auto v=get(root,"burst_decode_mode")) value.burst=str(v);
+        value.burst_seconds=Sampling::burst_limit(value.burst);
         if(auto v=get(root,"mtp_strategy")) value.strategy=str(v);
         if(value.strategy!="default" && value.strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
     }
     static void write_runtime(J root,const Sampling& value){
+        set_json(root,"burst_decode_mode",json_quote(value.burst));
         set_json(root,"mtp_strategy",json_quote(value.strategy));
     }
     static string initial(){
         Sampling values;
         return "{\"chunk\":"+to_string(values.chunk)+",\"mtp_depth\":"+to_string(values.depth)+
                        ",\"adaptive_mtp\":"+(values.adaptive?"true":"false")+
-                       R"(,"mtp_strategy":"cost","usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
+                       R"(,"burst_decode_mode":"off","mtp_strategy":"cost","usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
                        R"("server":{},"model":{},"memory":{},"scheduler":{"prefill_priority":"context"},"cache":{},"mcp":{},"huggingface":{},"network":{},"auth":{},"idle_timeout":{"idle_timeout_seconds":null},"logging":{},"ui":{"language":"zh"}})";
     }
     Changes update(J root,const Registry& models,const Depot& depot){

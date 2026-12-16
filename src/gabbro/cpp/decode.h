@@ -9,6 +9,15 @@ struct Cancelled {};
 
 struct Sampling {
     function<void()> poll;
+    double burst_seconds=0;
+    static double burst_limit(const string& mode){
+        if(mode=="off") return 0;
+        if(mode=="light") return .05;
+        if(mode=="balanced") return .1;
+        if(mode=="aggressive") return .2;
+        throw invalid_argument("Invalid burst_decode_mode");
+    }
+    string burst="off";
     string strategy="cost";
     double temperature=0,top_p=1,min_p=0,presence=0,frequency=0,repetition=1;
     unordered_map<int,int> counts;
@@ -159,9 +168,16 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     CompletionPolicy budget(depth,size);
     vector<int> delayed;
     vector<A> states;
+    auto burst_start=Clock::now();
+    int steps=0;
     while(stats.generated<options.limit){
         MemoryBudget::current().check("Decode");
-        if(options.poll) options.poll();
+        if(options.poll && (!steps || steps>=64 || seconds(burst_start)>=options.burst_seconds)){
+            options.poll();
+            burst_start=Clock::now();
+            steps=0;
+        }
+        steps++;
         auto cycle=Clock::now();
         int count=use_cost?budget.choose(options.limit-stats.generated):min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 
