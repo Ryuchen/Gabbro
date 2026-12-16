@@ -11,6 +11,7 @@
 #include "qsa.h"
 #include "metal_attention.h"
 #include "prompt_attention.h"
+#include "split_attention.h"
 #include "attention_ops.h"
 #include "verify.h"
 #include "graph.h"
@@ -238,12 +239,14 @@ struct Session {
         }
         if(n==2048 && offset==0)
             return native::attention_gate(query,native::full_prompt_attention(q,k,v));
-        // Split SDPA rounds differently for 5-8 queries with 128 or more keys.
-        if(!mask && n<2048 && (n>8 || k.shape(2)<128))
-            return native::attention_gate(query,native::prompt_attention(q,k,v));
-        auto y=mask && mask->dtype()==mx::uint32 ?
+        if(!mask){
+            auto y=n<=8 && k.shape(2)>=128?native::split_prompt_attention(q,k,v):
+                native::prompt_attention(q,k,v);
+            return native::attention_gate(query,y);
+        }
+        auto y=mask->dtype()==mx::uint32 ?
             omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
-            mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
+            mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"",mask);
         return native::attention_gate(query,mx::contiguous(y));
     }
     A moe(const string& p,const A& x,bool offload=false) const {
