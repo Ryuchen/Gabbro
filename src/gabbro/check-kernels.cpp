@@ -22,7 +22,24 @@ static int fingerprint(const char* model){
         Session s(w);
         s.prompt_length=prompt.size();
         digest("prefill",s.forward(prompt));
-        digest("decode",s.forward({310}));
+        auto hidden=s.forward({310});
+        digest("decode",hidden);
+        Session draft(w);
+        Cache speculative,confirmed;
+        for(auto cache:{&speculative,&confirmed}){
+            gbr::eval(draft.draft({311},hidden,*cache,0));
+            gbr::eval(draft.draft({312},hidden,*cache,1));
+        }
+        gbr::eval(draft.draft({313},hidden,speculative,2));
+        gbr::eval(draft.draft({314},hidden,speculative,3));
+        for(int pos:{2,3}){
+            auto a=draft.draft({400+pos},hidden,speculative,pos);
+            auto b=draft.draft({400+pos},hidden,confirmed,pos);
+            gbr::eval(vector<A>{a,b});
+            if(memcmp(a.data<uint16_t>(),b.data<uint16_t>(),a.nbytes()))
+                throw runtime_error("Rejected draft changed the confirmed prefix");
+            digest("draft "+to_string(pos),a);
+        }
         digest("logits",s.predict(s.forward({311}),w.root));
         for(size_t i=0;i<std::size(s.layers);i++)
             if(s.layers[i].state) digest("state "+to_string(i),*s.layers[i].state);

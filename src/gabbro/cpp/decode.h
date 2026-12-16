@@ -170,7 +170,8 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             if(s.draft_offset+int(next.size())!=s.offset)throw runtime_error("draft alignment");
         }
         if(depth && !defer){
-            // Only confirmed target states enter the persistent draft cache.
+            // draft_offset bounds the confirmed prefix. Speculative rows beyond
+            // it are overwritten before attention or QSA can read them again.
             auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset,states);
             states.clear();
             s.draft_offset+=int(next.size());
@@ -178,13 +179,12 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                 gbr::async_eval({d});
                 count=0;
             }
-            Cache tentative=s.draft_cache;
             for(int j=0;j<count;j++){
                 auto tail=rows(d,d.shape(0)-1,d.shape(0));
                 int guess=head.predict(s,tail);
                 input.push_back(guess);
                 if(guess==248046 || guess==248044) break;
-                if(j+1<count) d=s.draft({guess},tail,tentative,s.draft_offset+j);
+                if(j+1<count) d=s.draft({guess},tail,s.draft_cache,s.draft_offset+j);
             }
         }
         double draft_time=seconds(cycle);
