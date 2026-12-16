@@ -263,6 +263,20 @@ int main(int argc,char** argv){
         Weights w(argv[2]);
         check_ple(w);
         for(int n:{1,2,3,4}){
+            auto p=w.root+"layers.1.ple.";
+            auto h=rnd({n,8192}),emb=rnd({n,2048});
+            auto key=w.linear(p+"key_proj",emb,nullopt,n>1);
+            auto val=w.linear(p+"value_proj",emb,nullopt,n>1);
+            check("PLE key",native::project(w,p+"key_proj",emb),key);
+            check("PLE value",native::project(w,p+"value_proj",emb),val);
+            auto& qs=w.prepared.at(p+"norm_query.weight");
+            auto& ks=w.prepared.at(p+"norm_key.weight");
+            auto dot=mx::sum(hc::grouped_norm(h,qs)*hc::grouped_norm(key,ks),-1,true)/halfval(sqrtf(2048));
+            auto g=mx::sign(dot)*mx::sqrt(mx::maximum(mx::abs(dot),halfval(1e-6)));
+            check("PLE gate",native::ple_gate(h,key,val,qs,ks),
+                  mx::reshape(mx::sigmoid(g)*mx::expand_dims(val,1),h.shape()));
+        }
+        for(int n:{1,2,3,4}){
             int ids[]={248319,0,248044,813};
             A tokens(ids,{n},mx::int32);
             check("token streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));

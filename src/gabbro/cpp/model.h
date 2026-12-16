@@ -2,6 +2,7 @@
 #include "ane.h"
 #include "gdn.h"
 #include "embedding.h"
+#include "ple.h"
 #include "hc.h"
 #include "metal_projection.h"
 #include "qsa.h"
@@ -118,12 +119,18 @@ struct Session {
     }
     A ple(const string& p,const A& h,const A& emb){
 
-        auto keys=grouped(p+"norm_key",w.linear(p+"key_proj",emb,nullopt,verifying));
-        auto q=grouped(p+"norm_query",h);
-        auto gate=mx::sum(keys*q,-1,true)/halfval(sqrtf(2048));
-        gate=mx::sign(gate)*mx::sqrt(mx::maximum(mx::abs(gate),halfval(1e-6)));
-        auto val=mx::expand_dims(w.linear(p+"value_proj",emb,nullopt,verifying),1);
-        auto gated=mx::reshape(mx::sigmoid(gate)*val,h.shape());
+        auto apply_gate=[&]{
+            if(decode_window(h.shape(0)) && w.adapters.empty())
+                return native::ple_gate(h,native::project(w,p+"key_proj",emb),native::project(w,p+"value_proj",emb),
+                    w.prepared.at(p+"norm_query.weight"),w.prepared.at(p+"norm_key.weight"));
+            auto keys=grouped(p+"norm_key",w.linear(p+"key_proj",emb,nullopt,verifying));
+            auto q=grouped(p+"norm_query",h);
+            auto gate=mx::sum(keys*q,-1,true)/halfval(sqrtf(2048));
+            gate=mx::sign(gate)*mx::sqrt(mx::maximum(mx::abs(gate),halfval(1e-6)));
+            auto val=mx::expand_dims(w.linear(p+"value_proj",emb,nullopt,verifying),1);
+            return mx::reshape(mx::sigmoid(gate)*val,h.shape());
+        };
+        auto gated=apply_gate();
         auto x=mx::reshape(grouped(p+"norm_conv",gated),h.shape());
         return h+(gated+convolution(p,x,ple_state,3));
     }
