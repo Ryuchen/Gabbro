@@ -242,9 +242,8 @@ struct Session {
         bool planned=decode_window(n) && w.adapters.empty() && p.starts_with(w.root);
         auto logits=planned?native::router(x,w.at(p+"gate.weight")):w.linear(p+"gate",x,nullopt,verifying);
         bool target=n<=4 && p.starts_with(w.root);
-        if(target && decode_window(n)) return native::experts(w,p,x,logits);
+        if(target) return native::experts(w,p,planned?x:mx::contiguous(x),logits);
         auto [idx,scores]=verify::route(logits);
-        if(target) return verify::window(w,p,x,idx,scores,verifying && n>=2);
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
         auto gated=[&]{

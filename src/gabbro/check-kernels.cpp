@@ -32,6 +32,41 @@ inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject)
     return {result[0],result[1]};
 }
 }
+// Independent MLX launches for shared and unshared expert projections.
+namespace verify {
+struct Kernels {
+    mx::fast::CustomKernelFunction up,down;
+    explicit Kernels(bool pre){
+        string suffix=pre?"prevec":"vec";
+        up=mx::fast::metal_kernel("m1_gate_"+suffix,
+            {"x","w","scales","biases","rhs","sg_w","sg_s","sg_b","su_w","su_s","su_b",
+             "g_w","g_s","g_b"},{"y"},code(up_body,pre),header);
+        down=mx::fast::metal_kernel("m1_down_"+suffix,
+            {"x","w","scales","biases","sd_w","sd_s","sd_b","rhs","scores"},
+            {"y"},code(down_body,pre),header);
+    }
+};
+inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share){
+    static Kernels vec(false),prevec(true);
+    int m=x.shape(0);
+    auto& k=m==4?prevec:vec;
+    auto inputs=expert_inputs(weights,p,x);
+    vector<A> args(inputs.begin(),inputs.begin()+13);
+    args.insert(args.begin()+4,idx);
+    // M gate blocks, shared channels, then 8 routed experts per token.
+    int blocks=gate_blocks(m,share);
+    auto h=k.up(args,{{m,4609}},{mx::float16},{32,2*blocks,1},{32,2,1},
+        {{"T",mx::float16},{"K",2048},{"NI",512},{"NS",512},{"RPS",2},{"NSG",2},{"SHARE",int(share)},{"TOPK",8},{"M",m}},
+        nullopt,false,{}).at(0);
+    args={h};
+    args.insert(args.end(),inputs.begin()+13,inputs.end());
+    args.insert(args.end(),{idx,scores});
+    int rps=m==1?2:4;
+    return k.down(args,{{m,2048}},{mx::float16},{32,9*2048/rps*m,1},{32,9,1},
+        {{"T",mx::float16},{"K",512},{"KS",512},{"N",2048},{"TOPK",8},{"NPART",9},{"RPS",rps},{"M",m}},
+        nullopt,false,{}).at(0);
+}
+}
 static int errors=0;
 A rnd(mx::Shape shape,float scale=1.f){
     static mt19937 gen(49);
@@ -653,6 +688,16 @@ int main(int argc,char** argv){
             }
         }
         check("first decode",seed.predict(seed.forward({ids.front()}),w.root),expected.front());
+        for(int n:{1,2,3,4}){
+            auto x=rnd({n,2048},1.7);
+            auto name=w.root+"layers.0.mlp.";
+            auto prompt_logits=w.linear(name+"gate",x);
+            auto [prompt_routes,prompt_scores]=verify::route(prompt_logits);
+            Session prefill(w);
+            prefill.prompt_length=n;
+            check("short prompt experts "+to_string(n),prefill.moe(name,x),
+                  verify::window(w,name,x,prompt_routes,prompt_scores,false));
+        }
         for(int n:{2,3,4}){
             auto x=rnd({n,2048},1.7);
             auto idx=mx::astype(mx::abs(fp32(rnd({n,8},255.875))),mx::uint32);

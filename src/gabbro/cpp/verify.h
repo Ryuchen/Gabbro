@@ -405,18 +405,6 @@ inline const string down_body=R"msl(
     }
     }
 )msl";
-struct Kernels {
-    mx::fast::CustomKernelFunction up,down;
-    explicit Kernels(bool pre){
-        string suffix=pre?"prevec":"vec";
-        up=mx::fast::metal_kernel("m1_gate_"+suffix,
-            {"x","w","scales","biases","rhs","sg_w","sg_s","sg_b","su_w","su_s","su_b",
-             "g_w","g_s","g_b"},{"y"},code(up_body,pre),header);
-        down=mx::fast::metal_kernel("m1_down_"+suffix,
-            {"x","w","scales","biases","sd_w","sd_s","sd_b","rhs","scores"},
-            {"y"},code(down_body,pre),header);
-    }
-};
 inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x,int routed_bits=3){
     auto add=[&](vector<A>& args,string prefix,int bits,int group,int width,int outputs){
         auto name=p+prefix;
@@ -440,26 +428,6 @@ inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x
 }
 inline int gate_blocks(int m,bool share){
     return m+(share?512/2:m*512/4)+m*8*512/4;
-}
-inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share){
-    static Kernels vec(false),prevec(true);
-    int m=x.shape(0);
-    auto& k=m==4?prevec:vec;
-    auto inputs=expert_inputs(weights,p,x);
-    vector<A> args(inputs.begin(),inputs.begin()+13);
-    args.insert(args.begin()+4,idx);
-    // M gate blocks, shared channels, then 8 routed experts per token.
-    int blocks=gate_blocks(m,share);
-    auto h=k.up(args,{{m,4609}},{mx::float16},{32,2*blocks,1},{32,2,1},
-        {{"T",mx::float16},{"K",2048},{"NI",512},{"NS",512},{"RPS",2},{"NSG",2},{"SHARE",int(share)},{"TOPK",8},{"M",m}},
-        nullopt,false,{}).at(0);
-    args={h};
-    args.insert(args.end(),inputs.begin()+13,inputs.end());
-    args.insert(args.end(),{idx,scores});
-    int rps=m==1?2:4;
-    return k.down(args,{{m,2048}},{mx::float16},{32,9*2048/rps*m,1},{32,9,1},
-        {{"T",mx::float16},{"K",512},{"KS",512},{"N",2048},{"TOPK",8},{"NPART",9},{"RPS",rps},{"M",m}},
-        nullopt,false,{}).at(0);
 }
 }
 
