@@ -487,6 +487,44 @@ inline A router(const A& x,const A& weight){
 }
 
 
+// The M1 Max 2–4 row router uses 16 contiguous K partitions and a
+// sequential FP32 fold. A one-row GEMV uses a different reduction tree.
+inline A draft_router(const A& x,const A& weight){
+    if(x.shape(0)==1) return router(x,weight);
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    #include <metal_simdgroup_matrix>
+    using namespace metal;
+    kernel void draft_router(device const half* x,device const half* w,device const uint& n,
+        device half* y,uint tile [[threadgroup_position_in_grid]],
+        uint lane [[thread_index_in_simdgroup]],uint p [[simdgroup_index_in_threadgroup]]){
+        uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
+        threadgroup float2 partials[512];
+        {
+            auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
+            for(uint k=p*128;k<(p+1)*128;k+=8){
+                simdgroup_float8x8 a,b;
+                for(uint j=0;j<2;j++){
+                    a.thread_elements()[j]=r<n?float(x[r*2048+k+c+j]):0.f;
+                    b.thread_elements()[j]=float(w[(tile*8+c+j)*2048+k+r]);
+                }
+                simdgroup_multiply_accumulate(acc,a,b,acc);
+            }
+            partials[p*32+lane]=float2(acc.thread_elements()[0],acc.thread_elements()[1]);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if(!p && r<n){
+            float2 sum=0;
+            for(uint i=0;i<16;i++) sum+=partials[i*32+lane];
+            for(uint j=0;j<2;j++) y[r*256+tile*8+c+j]=half(sum[j]);
+        }
+    })msl").pipeline("draft_router");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{32,1,1},{512,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A({x.shape(0),256},mx::float16,plan,{x,weight,A(x.shape(0))});
+}
+
 template<int Bits=3>
 inline A experts(const Weights& w,const string& prefix,const A& x,const A& logits){
     int n=x.shape(0);

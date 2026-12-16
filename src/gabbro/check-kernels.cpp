@@ -303,7 +303,9 @@ int main(int argc,char** argv){
             string p="mtp.layers.0.mlp.";
             auto x=rnd({n,2048});
             auto logits=w.linear(p+"gate",x);
-            check("draft experts "+to_string(n),native::experts<4>(w,p,x,logits),text.moe(p,x));
+            auto scores=native::draft_router(x,w.at(p+"gate.weight"));
+            check("draft router "+to_string(n),scores,logits);
+            check("draft experts "+to_string(n),native::experts<4>(w,p,x,scores),text.moe(p,x));
         }
         for(int n:{1,2,3,4}){
             int tokens[]={813,248319,0,594};

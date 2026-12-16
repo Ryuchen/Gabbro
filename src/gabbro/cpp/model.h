@@ -364,7 +364,7 @@ struct Session {
         h=planned?native::residual(h,branch,scale):write(h,branch,scale);
         auto [in,gate]=mixer(p+"mlp_hyper_connection.",h);
         auto out=planned && !(shared_expert && offload)?
-            native::experts<4>(w,p+"mlp.",in,w.linear(p+"mlp.gate",in)):
+            native::experts<4>(w,p+"mlp.",in,native::draft_router(in,w.at(p+"mlp.gate.weight"))):
             moe(p+"mlp.",in,shared_expert && offload);
         return planned?native::residual(h,out,gate):write(h,out,gate);
     }
