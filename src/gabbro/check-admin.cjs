@@ -226,6 +226,10 @@ async function run(temp) {
         const repeat=await request('/v1/chat/completions',prompt)
         const usage2=repeat.usage
         assert.equal(usage2.prompt_tokens_details.cached_tokens,repeat.metrics.cached_tokens)
+        await request('/v1/chat/completions',{...prompt,kv_cache_bits:12},'POST',400)
+        const packed=await request('/v1/chat/completions',{...prompt,kv_cache_bits:8})
+        assert.equal(packed.metrics.cached_tokens,0)
+        assert.ok(packed.usage.completion_tokens>0)
         const bypass=await request('/v1/chat/completions',prompt,'POST',200,{'X-Gabbro-Cache':'OFF','X-Gabbro-Cache-Store':'on'})
         assert.equal(bypass.metrics.cached_tokens,0)
         const readOnly={'X-Gabbro-Cache-Store':'off'}

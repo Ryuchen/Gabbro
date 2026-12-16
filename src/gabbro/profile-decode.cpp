@@ -154,10 +154,11 @@ static void audit_cache(const Session& s){
         <<gbr::get_cache_memory()<<" "<<gbr::get_peak_memory()<<endl;
 }
 
-static int profile_cache(const Weights& w,int length,int steps){
+static int profile_cache(const Weights& w,int length,int steps,bool packed){
     if(length<2 || steps<2 || steps>8192 || length>w.context-steps) return 2;
     Session s(w);
     s.prompt_length=length;
+    s.packed_kv=packed;
     vector<int> prompt(length);
     for(int i=0;i<length;i++) prompt[i]=1000+i%1024;
     DramCounters dram;
@@ -206,13 +207,13 @@ int main(int argc,char** argv){
         profile_projections(Weights(argv[1]));
         return 0;
     }
-    if(argc==5 && string_view(argv[2])=="--kv"){
+    if(argc==5 && (string_view(argv[2])=="--kv" || string_view(argv[2])=="--kv8")){
         studio_host();
-        return profile_cache(Weights(argv[1]),stoi(argv[3]),stoi(argv[4]));
+        return profile_cache(Weights(argv[1]),stoi(argv[3]),stoi(argv[4]),string_view(argv[2])=="--kv8");
     }
     bool reference=argc==5 && string_view(argv[4])=="--reference";
     if(argc!=4 && !reference){
-        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --kv PROMPT_LENGTH OUTPUTS | MODEL --projections\n";
+        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --kv|--kv8 PROMPT_LENGTH OUTPUTS | MODEL --projections\n";
         return 2;
     }
     int length=stoi(argv[2]),steps=stoi(argv[3]);

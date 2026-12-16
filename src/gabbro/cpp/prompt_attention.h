@@ -1,5 +1,5 @@
 #pragma once
-#include "metal_plan.h"
+#include "kv_int8.h"
 
 namespace native {
 // A full initial chunk has no partial query or key tiles. Each SIMD pair
@@ -98,8 +98,8 @@ inline A full_prompt_attention(const A& q,const A& k,const A& projection){
     return A(q.shape(),gbr::float16,plan,{gbr::contiguous(q),gbr::contiguous(k),gbr::contiguous(projection)});
 }
 
-inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& mask=nullopt){
-    static auto lib=Library(R"msl(
+template<bool packed> inline A prompt_product(const A& q,const A& k,const A& v,const optional<A>& mask=nullopt){
+    static auto lib=Library(kv_source(packed)+R"msl(
     #include <metal_stdlib>
     #include <metal_simdgroup_matrix>
     using namespace metal;
@@ -111,7 +111,7 @@ inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& ma
         uint col=tile.x*16+((lane>>1)&4)+2*(lane&1);
         uint width=scores?256:d.length,columns=scores?d.length:256;
         x+=tile.z*d.rows*width;
-        weights+=(tile.z/8)*(scores?d.length*256:d.value_head);
+        weights+=(tile.z/8)*(scores?d.length*(KV8?136:256):d.value_head);
         y+=tile.z*d.rows*columns;
         auto a=make_filled_simdgroup_matrix<float,8,8>(0.f);
         auto b=a,c=a,e=a;
@@ -128,11 +128,11 @@ inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& ma
                 l1.thread_elements()[j]=scores?h*0.0625h:h;
                 uint z=col+j;
                 if(scores){
-                    r0.thread_elements()[j]=z<columns?weights[z*256+s]:0.h;
-                    r1.thread_elements()[j]=z+8<columns?weights[(z+8)*256+s]:0.h;
+                    r0.thread_elements()[j]=z<columns?kv_read(weights+z*(KV8?136:256),s):0.h;
+                    r1.thread_elements()[j]=z+8<columns?kv_read(weights+(z+8)*(KV8?136:256),s):0.h;
                 }else{
-                    r0.thread_elements()[j]=s<width?weights[s*d.value_row+z]:0.h;
-                    r1.thread_elements()[j]=s<width?weights[s*d.value_row+z+8]:0.h;
+                    r0.thread_elements()[j]=s<width?kv_read(weights+s*d.value_row,z):0.h;
+                    r1.thread_elements()[j]=s<width?kv_read(weights+s*d.value_row,z+8):0.h;
                 }
             }
             simdgroup_multiply_accumulate(a,l0,r0,a);
@@ -229,7 +229,7 @@ inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& ma
     int n=q.shape(2),len=k.shape(2);
     // The first chunk can read the original [token, head * width] projection.
     bool projected=v.ndim()==2;
-    int layout[]={n,len,projected?256:len*256,projected?512:256};
+    int layout[]={n,len,projected?256:len*v.shape(3),projected?512:v.shape(3)};
     A dims(layout,{4},gbr::int32);
     auto mul=[&](auto kernel,const A& a,const A& b,int width,const optional<A>& selection){
         vector<A> inputs{a,gbr::contiguous(b),dims};
@@ -250,5 +250,9 @@ inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& ma
     },initializer_list<size_t>{});
     A p(scores.shape(),gbr::float16,norm,{scores,dims});
     return mul(pv,p,v,256,nullopt);
+}
+
+inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& mask=nullopt){
+    return k.shape(3)==packed_width?prompt_product<true>(q,k,v,mask):prompt_product<false>(q,k,v,mask);
 }
 }

@@ -235,3 +235,7 @@ src/gabbro/profile-decode "$MODEL" 258 32 > .dev/cpp/normal.tsv
 运行 `src/gabbro/profile-decode "$MODEL" --projections` 可隔离词表、Attention Q/O 和 GDN QKV/输出投影。每组遍历所有对应层，先把每行 FP16 结果与单行调用逐字节比较，再连续执行约一秒。输入为固定合成激活，权重来自实际模型。此模式独立于服务，使用 macOS 的 IOReport 接口，缺少相应字节计数器时会报错。
 
 `projection` 行依次给出算子、行数、每轮矩阵数、轮数、单调时钟起止纳秒、进程读盘字节、整机 DRAM 读写字节和 GPU DRAM 读写字节。将 GPU 读写量之和除以轮数可得到每轮流量。GPU 计数已包含在整机计数内，包含其他应用的活动。应关闭其他 GPU 负载，检查读盘量，并分开报告隔离投影和完整请求结果。
+
+### INT8 KV Cache
+
+文本生成请求可传 `"kv_cache_bits": 8`，省略或传 16 使用 FP16。每个 K/V 头按 32 个值一组存有符号 INT8 和 FP16 scale，256 维从 512 字节变为 272 字节。Attention 读取时直接在 Metal 内核中还原参与计算的元素。完整首个 2048 行提示块直接使用本轮 FP16 投影，后续读取已写入的 INT8。QSA 索引和 GDN 状态保持原精度。量化有损，可能改变输出。INT8 请求不读写 FP16 的 RAM 和 SSD 前缀快照。索引池化版也使用新的磁盘缓存标识，旧版快照不会命中。

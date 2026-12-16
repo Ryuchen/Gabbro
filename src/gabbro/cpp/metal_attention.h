@@ -1,5 +1,5 @@
 #pragma once
-#include "metal_plan.h"
+#include "kv_int8.h"
 
 namespace native {
 struct CacheWrite final:gbr::Primitive {
@@ -62,18 +62,18 @@ struct Accumulator {
         uint head=row/d.rows,token=row%d.rows;
         float q[8];
         for(uint i=0;i<8;i++) q[i]=float(query[row*256+lane*8+i])*0.0625f;
-        k+=(head/8)*d.kh+lane*8;
-        v+=(head/8)*d.vh+lane*8;
+        k+=(head/8)*d.kh;
+        v+=(head/8)*d.vh;
         uint end=start+token+1;
         for(uint t=part;t<end;t+=stride){
             if(d.masked && !mask[token*d.length+t]) continue;
             float dot=0;
-            for(uint i=0;i<8;i++) dot+=q[i]*float(k[t*d.ks+i]);
+            for(uint i=0;i<8;i++) dot+=q[i]*float(kv_read(k+t*d.ks,lane*8+i));
             float score=simd_sum(dot),next=max(peak,score);
             float a=fast::exp(peak-next),b=fast::exp(score-next);
             peak=next;
             mass=mass*a+b;
-            for(uint i=0;i<8;i++) values[i]=values[i]*a+b*float(v[t*d.vs+i]);
+            for(uint i=0;i<8;i++) values[i]=values[i]*a+b*float(kv_read(v+t*d.vs,lane*8+i));
         }
     }
 };
@@ -134,7 +134,11 @@ struct Attention final:gbr::Primitive {
     const char* name() const override{return "DecodeAttention";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Attention requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
-        static Library lib(gqa_source);
+        if(x[1].shape(3)==packed_width) run<true>(x,y);
+        else run<false>(x,y);
+    }
+    template<bool packed> void run(const vector<A>& x,vector<A>& y){
+        static Library lib(kv_source(packed)+gqa_source);
         static auto scan=lib.pipeline("gqa_blocks"),finish=lib.pipeline("gqa_finish");
         auto& e=gbr::metal::get_command_encoder(stream());
         int n=x[0].shape(2);

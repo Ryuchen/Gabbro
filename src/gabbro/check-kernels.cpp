@@ -854,6 +854,37 @@ int main(int argc,char** argv){
         check("indexed sdpa "+to_string(len),native::indexed_attention(q,k,v,selected,offset),
               gabbro::attention::sparse_gqa_attention(q,k,v,selected,1.f/16,offset,72,64));
     }
+    {
+        auto quant_reference=[](A input){
+            auto plain=mx::contiguous(input);
+            mx::eval(plain);
+            auto src=plain.data<_Float16>();
+            vector<float> values(plain.size());
+            for(size_t i=0;i<values.size();i+=32){
+                float peak=0;
+                for(int j=0;j<32;j++) peak=max(peak,abs(float(src[i+j])));
+                float scale=_Float16(max(peak/127.f,0x1p-14f));
+                for(int j=0;j<32;j++)
+                    values[i+j]=clamp(nearbyintf(float(src[i+j])/scale),-127.f,127.f)*scale;
+            }
+            return fp16(A(values.begin(),input.shape(),mx::float32));
+        };
+        int len=2065;
+        auto k=rnd({1,2,len,256},2.f),v=mx::swapaxes(rnd({1,len,2,256}),1,2);
+        auto pk=native::pack_kv(k),pv=native::pack_kv(v);
+        auto rk=quant_reference(k),rv=quant_reference(v);
+        for(int n:{1,4}){
+            auto q=rnd({1,16,n,256});
+            auto mask=native::block_mask(mx::broadcast_to(mx::arange(512,mx::uint32),{n,512}),len-n);
+            check("INT8 decode "+to_string(n),native::attention(q,pk,pv,mask,len,A(len-n)),
+                  native::attention(q,rk,rv,mask,len,A(len-n)));
+        }
+        auto q=rnd({1,16,17,256});
+        auto selected=mx::broadcast_to(mx::arange(512,mx::uint32),{1,1,17,512});
+        check("INT8 indexed",native::indexed_attention(q,pk,pv,selected,2048),
+              native::indexed_attention(q,rk,rv,selected,2048));
+        check("INT8 prompt",native::prompt_attention(q,pk,pv),native::prompt_attention(q,rk,rv));
+    }
     for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
         auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
         for(int n:{1,2,3,4}){

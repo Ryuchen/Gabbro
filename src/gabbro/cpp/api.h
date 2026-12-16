@@ -353,6 +353,9 @@ struct Service {
         Sampling opts=inference_defaults();
         if(auto mode=get(req,"burst_decode_mode")) opts.burst_seconds=Sampling::burst_limit(str(mode));
         opts.store_prefix=client.cache_write;
+        int bits=integer(req,"kv_cache_bits",16,8,16);
+        if(bits!=8 && bits!=16) throw invalid_argument("Expected kv_cache_bits 8 or 16");
+        opts.packed_kv=bits==8;
         auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):defaults.strategy;
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
         opts.strategy=strategy;

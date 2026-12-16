@@ -37,6 +37,7 @@ struct Cache {
 
 // All recurrent, PLE and attention state belongs to one generation.
 struct Session {
+    bool packed_kv=false;
     bool capture_flash=false;
     vector<A> flash_layers;
     const Weights& w;
@@ -203,8 +204,9 @@ struct Session {
         auto k=rotate(knorm,offset,1,start);
         auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
-        k=Cache::extend(cache.keys,k,2,offset,reserve,pos);
-        v=Cache::extend(cache.values,v,2,offset,reserve,pos);
+        auto fresh=k;
+        k=Cache::extend(cache.keys,packed_kv?native::pack_kv(k):k,2,offset,reserve,pos);
+        v=Cache::extend(cache.values,packed_kv?native::pack_kv(v):v,2,offset,reserve,pos);
         auto mask=selection(p+"indexer.",index,cache,offset,k.shape(2),pos);
         int n=query.shape(0);
         if(n<=4){
@@ -212,13 +214,13 @@ struct Session {
             return native::attention_gate(query,y);
         }
         if(n==2048 && offset==0)
-            return native::attention_gate(query,native::full_prompt_attention(q,k,value));
+            return native::attention_gate(query,native::full_prompt_attention(q,fresh,value));
         if(mask && mask->dtype()==gbr::uint32){
             auto y=native::indexed_attention(q,k,v,*mask,offset);
             return native::attention_gate(query,y);
         }
-        auto y=!mask && n<=8 && k.shape(2)>=128?native::split_prompt_attention(q,k,v):
-            native::prompt_attention(q,k,offset?v:value,mask);
+        auto y=!packed_kv && !mask && n<=8 && k.shape(2)>=128?native::split_prompt_attention(q,k,v):
+            native::prompt_attention(q,k,offset || packed_kv?v:value,mask);
         return native::attention_gate(query,y);
     }
     A moe(const string& p,const A& x,bool offload=false) const {
