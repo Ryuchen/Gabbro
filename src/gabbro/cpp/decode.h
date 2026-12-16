@@ -183,7 +183,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         ~DecodeCache(){gbr::set_cache_limit(previous);}
     } cache;
     DepthPolicy policy(depth);
-    CompletionPolicy budget(depth,size);
+    CompletionPolicy budget(depth);
     vector<int> delayed;
     vector<A> states;
     auto burst_start=Clock::now();
@@ -199,6 +199,13 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         auto cycle=Clock::now();
         int count=use_cost?budget.choose(options.limit-stats.generated):min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 
+        if(flash && use_cost && budget.pause){
+            s.capture_flash=false;
+            flash.reset();
+            depth=0;
+            use_cost=false;
+            policy=DepthPolicy(0);
+        }
         vector<int> input{current};
         int proposed=!flash && depth && !vision && (!use_cost || count)?lookup.propose(input,use_cost?count:min(depth,options.limit-stats.generated-1)):0;
         if(flash && count) flash->propose(weights,input,count);
