@@ -711,6 +711,17 @@ int main(int argc,char** argv){
                 }
             }
         }
+        {
+            Session fresh(w),explicit_zero(w);
+            fresh.prompt_length=explicit_zero.prompt_length=3;
+            explicit_zero.ple_state=mx::zeros({9,8192},mx::float16);
+            for(int i=0;i<40;i++) if(i%4!=3){
+                explicit_zero.layers[i].conv=mx::zeros({3,8192},mx::float16);
+                explicit_zero.layers[i].state=mx::zeros({1,32,128,128},mx::float32);
+            }
+            check("initial history",fresh.forward({813,493}),explicit_zero.forward({813,493}));
+            check("continued history",fresh.forward({1527}),explicit_zero.forward({1527}));
+        }
         seed.prompt_length=int(prompt.size());
         mx::eval(seed.forward({prompt.begin(),prompt.end()-1}));
         mx::eval(seed.forward({prompt.back()}));

@@ -112,7 +112,8 @@ struct Session {
         };
         auto gated=native::ple_gate(h,project("key_proj"),project("value_proj"),
             w.prepared.at(p+"norm_query.weight"),w.prepared.at(p+"norm_key.weight"));
-        auto prefix=ple_state?*ple_state:mx::zeros({9,8192},h.dtype());
+        static const A empty_prefix(vector<mx::float16_t>(9*8192).begin(),{9,8192},mx::float16);
+        auto prefix=ple_state?*ple_state:empty_prefix;
         auto out=native::ple_convolution(h,gated,w.prepared.at(p+"norm_conv.weight"),prefix,w.at(p+"conv1d.weight"));
         if(verifying) windows.push_back(out[1]);
         ple_state=n>4?out[1]:rows(out[1],n,n+9);
@@ -125,12 +126,15 @@ struct Session {
             return w.linear(p+name,input,verify);
         };
         auto qkv=project("in_proj_qkv",x,verifying);
-        auto previous=cache.conv?*cache.conv:mx::zeros({3,8192},mx::float16);
+        // The kernels only read these initial values. Each session owns the outputs.
+        static const A empty_conv(vector<mx::float16_t>(3*8192).begin(),{3,8192},mx::float16);
+        static const A empty_state(vector<float>(32*128*128).begin(),{1,32,128,128},mx::float32);
+        auto previous=cache.conv?*cache.conv:empty_conv;
         if(verifying && !decode_window(x.shape(0))) windows.push_back(mx::concatenate({previous,qkv},0));
         auto a=project("in_proj_a",x,false),b=project("in_proj_b",x,false);
         auto& log_a=w.at(p+"A_log");
         auto& bias=w.at(p+"dt_bias");
-        if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
+        if(!cache.state) cache.state=empty_state;
         auto z=project("in_proj_z",x,verifying);
         auto gates=native::activations(log_a,a,bias,b);
         if(decode_window(x.shape(0))){
