@@ -152,20 +152,20 @@ struct Session {
         if(vision) return vision->rotate(x,offset,stride);
         return native::rope(pos?x:gbr::contiguous(x),native::rope_frequencies(),pos?*pos:A(offset),stride);
     }
-    optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,bool reserve,const optional<A>& pos){
+    optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,int capacity,const optional<A>& pos){
         bool planned=pos.has_value();
         int n=qk.shape(0),len=offset+n,blocks=len/4;
         auto proj=gbr::split(qk,gbr::Shape{512},1);
-        auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve,pos);
+        cache.index=native::append_index(cache.index,proj[1],pos?*pos:A(offset),capacity);
         if(blocks<=512) return nullopt;
         auto qnorm=native::rms<4,640,128>(qk,w.prepared.at(p+"q_layernorm.weight"));
         auto q=rotate(qnorm,offset,1,pos?*pos:A(offset));
-        auto keys=native::rms(native::pool_keys(planned?raw:gbr::contiguous(raw)),w.prepared.at(p+"k_layernorm.weight"));
+        auto keys=native::rms(rows(*cache.index,8,8+capacity/4),w.prepared.at(p+"k_layernorm.weight"));
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
         keys=gbr::reshape(keys,{1,1,keys.shape(0),128});
         keys=rotate(keys,0,4,A(0));
         auto score=native::score(q,keys);
-        if(planned) return native::sparse_mask(score,*pos,raw.shape(0));
+        if(planned) return native::sparse_mask(score,*pos,capacity);
         radix_rows+=n;
         if(offset>=2048 && n>=16){
             return gbr::reshape(native::top_blocks(score,offset,true),{1,1,n,512});
@@ -205,7 +205,7 @@ struct Session {
         bool reserve=planned || (verifying && offset>=16384);
         k=Cache::extend(cache.keys,k,2,offset,reserve,pos);
         v=Cache::extend(cache.values,v,2,offset,reserve,pos);
-        auto mask=selection(p+"indexer.",index,cache,offset,reserve,pos);
+        auto mask=selection(p+"indexer.",index,cache,offset,k.shape(2),pos);
         int n=query.shape(0);
         if(n<=4){
             auto y=native::attention(q,k,v,mask,offset+n,start);

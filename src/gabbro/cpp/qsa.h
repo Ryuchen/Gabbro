@@ -145,6 +145,66 @@ inline A block_mask(const A& top,int offset){
     return A({1,1,n,offset+n},gbr::bool_,plan,{gbr::contiguous(top),A(offset),A(offset+n)});
 }
 
+struct IndexWrite final:gbr::Primitive {
+    IndexWrite():Primitive(gbr::default_stream(gbr::Device::gpu)){}
+    const char* name() const override{return "QsaIndexWrite";}
+    void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("QSA requires Metal");}
+    void eval_gpu(const vector<A>& x,vector<A>& y) override{
+        static auto kernel=Library(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void append_index(device const half* old,device const half* rows,device half* dst,
+            device const uint& start,constant uint& count,constant uint& stride,constant uint& reuse,constant uint& capacity,
+            uint group [[threadgroup_position_in_grid]],uint col [[thread_index_in_threadgroup]]){
+            uint first=start/4,end=start+count;
+            uint block=reuse?first+group:group;
+            if(block<first){
+                dst[(8+block)*128+col]=old[(8+block)*128+col];
+                return;
+            }
+            if(block<end/4){
+                float total=0;
+                for(uint t=4*block;t<4*block+4;t++)
+                    total+=float(t<start?old[(t%8)*128+col]:rows[(t-start)*stride+col]);
+                dst[(8+block)*128+col]=half(total*0.25f);
+            }else if(!reuse && block<capacity){
+                dst[(8+block)*128+col]=0;
+            }
+            // Only the first new block needs the previous tail. Its owner
+            // also updates the ring, after consuming any rejected rows.
+            if(block==first){
+                for(uint i=0;i<8;i++){
+                    uint t=end-1-((end-1-i)%8);
+                    dst[i*128+col]=t>=end?half(0):(t<start?old[i*128+col]:rows[(t-start)*stride+col]);
+                }
+            }
+        })msl").pipeline("append_index");
+        auto& dst=y[0];
+        auto& old=x[0];
+        bool reuse=old.shape()==dst.shape() && old.is_donatable();
+        if(reuse) dst.copy_shared_buffer(old);
+        else dst.set_data(gbr::allocator::malloc(dst.nbytes()));
+        auto& e=gbr::metal::get_command_encoder(stream());
+        e.set_compute_pipeline_state(kernel.get());
+        e.set_input_array(old,0);
+        e.set_input_array(x[1],1);
+        e.set_output_array(dst,2);
+        e.set_input_array(x[2],3);
+        int n=x[1].shape(0);
+        e.set_bytes(n,4);
+        e.set_bytes(int(x[1].strides(0)),5);
+        e.set_bytes(int(reuse),6);
+        e.set_bytes(int(dst.shape(0)-8),7);
+        e.dispatch_threadgroups({size_t(reuse?(n+3)/4+1:dst.shape(0)-7),1,1},{128,1,1});
+    }
+};
+
+// Eight raw rows cover a partial block plus rollback of a four-row window.
+inline A append_index(const optional<A>& previous,const A& rows,const A& start,int capacity){
+    static auto op=make_shared<IndexWrite>();
+    return A({8+capacity/4,128},gbr::float16,op,{previous?*previous:A(0),rows,start});
+}
+
 inline A pool_keys(const A& rows){
     static auto kernel=Library(R"msl(
     #include <metal_stdlib>

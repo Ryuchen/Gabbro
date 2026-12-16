@@ -730,6 +730,12 @@ int main(int argc,char** argv){
         auto x=rnd({count,128},12);
         int blocks=count/4;
         auto raw=mx::reshape(rows(x,0,blocks*4),{blocks,4,128});
+        auto split_at=x.shape(0)-3;
+        {
+            auto cache=native::append_index(nullopt,rows(x,0,split_at),A(0),x.shape(0));
+            cache=native::append_index(cache,rows(x,split_at,x.shape(0)),A(split_at),x.shape(0));
+            check("QSA incremental",rows(cache,8,cache.shape(0)),native::pool_keys(x));
+        }
         check("QSA pooled keys",native::pool_keys(x),fp16(mx::mean(fp32(raw),1)));
     }
     for(int n:{1,2,3,4,5,8,17,129}) for(int blocks:{513,1024,4097,16384}){
@@ -1043,7 +1049,7 @@ int main(int argc,char** argv){
             Cache ref;
             ref.keys=rnd({1,2,start,256});
             ref.values=rnd({1,2,start,256});
-            ref.index=rnd({start,128});
+            ref.index=native::append_index(nullopt,rnd({start,128}),A(0),start);
             auto actual=ref;
             string p="mtp.layers.0.self_attn.";
             int pos=start;
@@ -1055,7 +1061,7 @@ int main(int argc,char** argv){
                 check("draft attention "+to_string(n),y,expected);
                 check("draft keys",mx::slice(*actual.keys,{0,0,0,0},{1,2,pos,256}),*ref.keys);
                 check("draft values",mx::slice(*actual.values,{0,0,0,0},{1,2,pos,256}),*ref.values);
-                check("draft index",rows(*actual.index,0,pos),*ref.index);
+                check("draft index",rows(*actual.index,0,8+pos/4),*ref.index);
             }
         }
         {
