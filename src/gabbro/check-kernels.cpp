@@ -373,6 +373,12 @@ int main(int argc,char** argv){
         auto mlp=random({n,4304}),b1=random({4304}),f=fp32(mlp+b1);
         check("vision activation",native::visual_activation(mlp,b1),
               fp16(f*A(.5f)*(A(1.f)+mx::tanh(A(.79788456f)*f*(A(1.f)+A(.044715f)*f*f)))));
+        vector<float> domain(16*4608);
+        for(size_t i=0;i<65536;i++) if((i&0x7c00)!=0x7c00) domain[i]=bit_cast<_Float16>(uint16_t(i));
+        A merger(domain.begin(),{16,4608},mx::float16);
+        auto zero=mx::zeros({4608},mx::float16),arg=fp32(merger);
+        check("vision merger finite FP16",native::visual_merger(merger,zero),
+              fp16(arg*A(.5f)*(A(1.f)+mx::erf(arg*A(.70710678f)))));
         auto text=mx::swapaxes(random({1,n,4,128}),1,2),angles=random({1,1,n,32},mx::float32);
         auto parts=mx::split(text,2,-1);
         check("multimodal rope",native::multimodal_rope(text,angles),mx::concatenate({rot(parts[0],angles),parts[1]},-1));

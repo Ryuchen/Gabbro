@@ -58,8 +58,8 @@ struct Vision {
             if(i%4==3) mx::async_eval({state});
         }
         auto merged=mx::reshape(norm("merger.norm",state),{n/4,4608});
-        auto a=fp32(dense("merger.linear_fc1",merged));
-        auto result=dense("merger.linear_fc2",fp16(a*A(.5f)*(A(1.f)+mx::erf(a*A(.70710678f)))));
+        auto a=weights.linear(root+"merger.linear_fc1",merged);
+        auto result=dense("merger.linear_fc2",native::visual_merger(a,param("merger.linear_fc1.bias")));
         mx::eval(result);
         return result;
     }

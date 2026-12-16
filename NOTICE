@@ -10,3 +10,7 @@ The oQh format version 2 decoders follow the FITQ format specification
 
 Gabbro links json-c (https://github.com/json-c/json-c), distributed under
 the MIT license. See third_party/licenses/LICENSE.json-c for attribution.
+
+Gabbro's visual merger uses the error function tail coefficients from
+MLX (https://github.com/ml-explore/mlx), Copyright © 2023 Apple Inc.
+See third_party/licenses/LICENSE.mlx for the MIT license.

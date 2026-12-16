@@ -1,5 +1,6 @@
 #pragma once
 #include "metal_plan.h"
+#include <bit>
 
 namespace native {
 inline const Library& vision_library(){
@@ -60,6 +61,11 @@ inline const Library& vision_library(){
         uint2 pos [[thread_position_in_grid]]){
         half v=x[(offsets.x+pos.y)*2048+pos.x];
         for(uint k=0;k<4;k++) y[((offsets.y+pos.y)*4+k)*2048+pos.x]=v;
+    }
+    kernel void visual_merger(device const half* x,device const half* b,device const half* table,
+        device half* y,uint i [[thread_position_in_grid]]){
+        half v=x[i]+b[i%4608];
+        y[i]=table[as_type<ushort>(v)];
     }
     kernel void visual_positions(device const half* x,device const half* bias,device const half* table,
         device const int4* corners,device const float4* coeff,device half* y,uint i [[thread_position_in_grid]]){
@@ -132,6 +138,41 @@ inline A visual_bias(const A& x,const A& bias,const A* prior=nullptr){
         {prior?residual:add,{bias.size()/128,size_t(x.shape(0)),1},{128,1,1},args}
     },initializer_list<size_t>{});
     return A(x.shape(),mx::float16,plan,inputs);
+}
+
+// The merger uses erf GELU, unlike the transformer blocks. Generate one
+// 128 KiB table for the entire half domain after the FP16 bias addition.
+inline A visual_merger(const A& x,const A& bias){
+    if(x.ndim()!=2 || x.shape(1)!=4608 || bias.size()!=4608 ||
+       x.dtype()!=mx::float16 || bias.dtype()!=mx::float16)
+        throw invalid_argument("Unexpected vision merger layout");
+    static auto kernel=vision_library().pipeline("visual_merger");
+    static const A table=[]{
+        auto error_function=[](float x){
+            float t=fabsf(x);
+            if(t<=0.927734375f) return erff(x);
+            if(t>=6.f) return copysignf(1.f,x);
+            // Tail polynomial from MLX 0.32.5 erf.h (see NOTICE).
+            float hi=fmaf(-1.72853470e-5f,t,3.83197126e-4f);
+            float lo=fmaf(-3.88396438e-3f,t,2.42546219e-2f);
+            float p=fmaf(hi,t*t,lo);
+            for(float c:{-1.06777877e-1f,-6.34846687e-1f,-1.28717512e-1f,-t}) p=fmaf(p,t,c);
+            // Preserve the two FP32 rounding steps near cancellation at -1.
+            float scale=exp2f(roundf(p*1.44269504f));
+            float base=scale-1.f,correction=(scale-base)-1.f;
+            return copysignf(base+float(exp(double(p))-scale+correction),x);
+        };
+        vector<float> data(65536);
+        for(unsigned i=0;i<data.size();i++){
+            float v=bit_cast<_Float16>(uint16_t(i));
+            data[i]=v*.5f*(1.f+error_function(v*.70710678f));
+        }
+        return A(data.begin(),{65536},mx::float16);
+    }();
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{x.size()/128,1,1},{128,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A(x.shape(),mx::float16,plan,{x,bias,table});
 }
 
 inline A visual_positions(const A& x,const A& bias,const A& table,const A& corners,const A& coeff){
