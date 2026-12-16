@@ -1,0 +1,141 @@
+#pragma once
+#include "memory_budget.h"
+#include <cerrno>
+#include <climits>
+#include <tuple>
+
+namespace safetensors {
+inline constexpr pair<string_view,mx::Dtype> formats[]={
+    {"F16",mx::float16},{"BF16",mx::bfloat16},{"F32",mx::float32},{"F64",mx::float64},
+    {"U8",mx::uint8},{"U16",mx::uint16},{"U32",mx::uint32},{"U64",mx::uint64},
+    {"I8",mx::int8},{"I16",mx::int16},{"I32",mx::int32},{"I64",mx::int64},{"BOOL",mx::bool_}
+};
+
+struct Tensor {
+    string name;
+    mx::Shape shape;
+    mx::Dtype dtype;
+    size_t offset,bytes;
+};
+
+struct File {
+    int fd;
+    explicit File(const string& path,int flags):fd(open(path.c_str(),flags|O_CLOEXEC,0600)){
+        if(fd<0) throw runtime_error("Cannot open "+path);
+    }
+    File(const File&)=delete;
+    ~File(){close(fd);}
+};
+
+struct Mapping {
+    const char* data;
+    size_t size;
+    Mapping(int fd,size_t size):size(size){
+        data=static_cast<const char*>(mmap(nullptr,size,PROT_READ,MAP_PRIVATE,fd,0));
+        if(data==MAP_FAILED) throw runtime_error("Cannot map PLE tables");
+        madvise(const_cast<char*>(data),size,MADV_RANDOM);
+    }
+    ~Mapping(){munmap(const_cast<char*>(data),size);}
+    Mapping(const Mapping&)=delete;
+};
+
+struct Reader {
+    File file;
+    size_t size;
+    vector<Tensor> tensors;
+    unordered_map<string,string> metadata;
+    void read_at(void* dst,size_t length,size_t pos) const {
+        while(length){
+            auto n=pread(file.fd,dst,min(length,size_t(INT_MAX)),pos);
+            if(n<0 && errno==EINTR) continue;
+            if(n<=0) throw runtime_error("Incomplete safetensors data");
+            dst=static_cast<char*>(dst)+n;
+            length-=n;
+            pos+=n;
+        }
+    }
+    static size_t integer(J array,size_t i){
+        auto v=json_object_array_get_idx(array,i);
+        if(!json_object_is_type(v,json_type_int) || json_object_get_int64(v)<0)
+            throw runtime_error("Invalid safetensors integer");
+        return json_object_get_uint64(v);
+    }
+    explicit Reader(const string& path,int flags=0):file(path,O_RDONLY|O_NONBLOCK|flags){
+        struct stat st{};
+        if(fstat(file.fd,&st) || !S_ISREG(st.st_mode) || st.st_size<8)
+            throw runtime_error("Invalid safetensors file "+path);
+        size=st.st_size;
+        uint64_t len;
+        read_at(&len,8,0);
+        if(!len || len>size-8 || len>64000000) throw runtime_error("Invalid safetensors header size");
+        string header(len,' ');
+        read_at(header.data(),len,8);
+        unique_ptr<json_tokener,decltype(&json_tokener_free)> parser(json_tokener_new(),json_tokener_free);
+        if(!parser) throw bad_alloc();
+        json_tokener_set_flags(parser.get(),JSON_TOKENER_STRICT|JSON_TOKENER_VALIDATE_UTF8);
+        auto root=own(json_tokener_parse_ex(parser.get(),header.data(),int(len)));
+        if(header.front()!='{' || json_tokener_get_parse_end(parser.get())!=len ||
+           !json_object_is_type(root.get(),json_type_object))
+            throw runtime_error("Invalid safetensors header");
+        // json-c overwrites duplicate object keys. Count only unquoted top-level fields.
+        int depth=0,fields=0;
+        bool quoted=false;
+        for(size_t i=0;i<header.size();i++){
+            char ch=header[i];
+            if(quoted && ch=='\\') ++i;
+            else if(ch=='"') quoted=!quoted;
+            else if(!quoted){
+                if(ch=='{') ++depth;
+                if(ch=='}') --depth;
+                if(ch==':' && depth==1) ++fields;
+            }
+        }
+        if(fields!=json_object_object_length(root.get())) throw runtime_error("Duplicate tensor name");
+        size_t base=8+len;
+        json_object_object_foreach(root.get(),key,info){
+            if(!json_object_is_type(info,json_type_object)) throw runtime_error("Invalid tensor descriptor");
+            if(string_view(key)=="__metadata__"){
+                json_object_object_foreach(info,k,v){metadata.emplace(k,str(v));}
+                continue;
+            }
+            auto type=str(get(info,"dtype"));
+            auto format=find_if(begin(formats),end(formats),[&](auto f){return f.first==type;});
+            if(format==end(formats)) throw runtime_error("Unsupported tensor dtype "+type);
+            auto dims=get(info,"shape"),pos=get(info,"data_offsets");
+            if(!json_object_is_type(dims,json_type_array) || !json_object_is_type(pos,json_type_array) ||
+               json_object_array_length(pos)!=2) throw runtime_error("Invalid tensor layout");
+            size_t lo=integer(pos,0),hi=integer(pos,1);
+            if(hi<lo || hi>size-base) throw runtime_error("Invalid tensor offsets");
+            Tensor t{key,{},format->second,base+lo,hi-lo};
+            size_t bytes=t.dtype.size();
+            for(size_t i=0;i<json_object_array_length(dims);i++){
+                size_t d=integer(dims,i);
+                if(d>INT_MAX || (d && bytes>SIZE_MAX/d)) throw runtime_error("Invalid tensor shape");
+                t.shape.push_back(int(d));
+                bytes*=d;
+            }
+            if(bytes!=t.bytes) throw runtime_error("Tensor size mismatch: "+t.name);
+            tensors.push_back(std::move(t));
+        }
+        sort(tensors.begin(),tensors.end(),[](auto& a,auto& b){
+            return tie(a.offset,a.bytes)<tie(b.offset,b.bytes);
+        });
+        for(auto& t:tensors){
+            if(t.offset!=base) throw runtime_error("Overlapping or missing tensor data");
+            base+=t.bytes;
+        }
+        if(base!=size) throw runtime_error("Unclaimed tensor data");
+    }
+    A read(const Tensor& t) const {
+        MemoryBudget::current().check("Model load",t.bytes);
+        auto buffer=mx::allocator::malloc(t.bytes);
+        read_at(buffer.buffer().raw_ptr(),t.bytes,t.offset);
+        return A(std::move(buffer),t.shape,t.dtype);
+    }
+    unordered_map<string,A> load() const {
+        unordered_map<string,A> result;
+        for(auto& t:tensors) result.emplace(t.name,read(t));
+        return result;
+    }
+};
+}

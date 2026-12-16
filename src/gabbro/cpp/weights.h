@@ -1,30 +1,9 @@
 #pragma once
 #include "metal.h"
-#include "memory_budget.h"
+#include "safetensors.h"
 #include "expert_gather.h"
 #include <future>
 
-// Keep PLE on disk. Each token touches 16 rows across 128 quantized tables.
-struct Mapping {
-    const char* data;
-    size_t size;
-    explicit Mapping(const string& path) {
-        int fd=open(path.c_str(),O_RDONLY);
-        struct stat st{};
-        if(fd<0) throw runtime_error("Cannot open "+path);
-        if(fstat(fd,&st) || st.st_size<8) {
-            close(fd);
-            throw runtime_error("Invalid shard "+path);
-        }
-        size=st.st_size;
-        data=static_cast<const char*>(mmap(nullptr,size,PROT_READ,MAP_PRIVATE,fd,0));
-        close(fd);
-        if(data==MAP_FAILED) throw runtime_error("Cannot map "+path);
-        madvise(const_cast<char*>(data),size,MADV_RANDOM);
-    }
-    ~Mapping(){ munmap(const_cast<char*>(data),size); }
-    Mapping(const Mapping&)=delete;
-};
 struct Weights {
     static string tensor_name(const string& key){
         for(string_view prefix:{"language_model.model.","model.language_model.","language_model.","model."}){
@@ -37,7 +16,7 @@ struct Weights {
     const string ple=root+"layers.1.ple.ple_embedding.";
     unordered_map<string,A> arrays,prepared;
     unordered_map<string,pair<int,int>> formats;
-    vector<unique_ptr<Mapping>> files;
+    vector<unique_ptr<safetensors::Mapping>> files;
     unordered_map<string,pair<const char*,size_t>> tables;
     vector<int64_t> mult,offsets,sizes;
     struct Table { const char *weights,*scales,*biases; };
@@ -63,24 +42,6 @@ struct Weights {
         auto it=arrays.find(name);
         if(it==arrays.end()) throw runtime_error("Missing tensor "+name);
         return it->second;
-    }
-    void map_tables(const string& path) {
-        auto& f=*files.emplace_back(make_unique<Mapping>(path));
-        uint64_t len;
-        memcpy(&len,f.data,8);
-        if(len>f.size-8 || len>64000000) throw runtime_error("Invalid safetensors header");
-        auto header=own(json_tokener_parse(string(f.data+8,len).c_str()));
-        if(!json_object_is_type(header.get(),json_type_object)) throw runtime_error("Invalid shard metadata");
-        json_object_object_foreach(header.get(), key, info) {
-            string k=key;
-            if(!k.starts_with(ple+"ngram_embedding.shards.")) continue;
-            J pos=get(info,"data_offsets");
-            size_t lo=json_object_get_uint64(json_object_array_get_idx(pos,0));
-            size_t hi=json_object_get_uint64(json_object_array_get_idx(pos,1));
-            if(hi<lo || hi>f.size-8-len) throw runtime_error("Invalid table offset");
-            if(!tables.emplace(k,make_pair(f.data+8+len+lo,hi-lo)).second)
-                throw runtime_error("Duplicate PLE tensor");
-        }
     }
     static constexpr auto requirement="Expected Qwen4-35B-A3B-oQ3e-mtp (7 MLX shards)";
     static constexpr auto repository="Qwen4-35B-A3B-oQ3e-mtp";
@@ -132,7 +93,7 @@ struct Weights {
                     throw invalid_argument("Per-layer LoRA options unsupported");
         }else if(get(cfg,"fine_tune_type") && str(get(cfg,"fine_tune_type"))!="lora")
             throw invalid_argument("Unsupported adapter type");
-        auto tensors=mx::load_safetensors(path+(peft?"/adapter_model.safetensors":"/adapters.safetensors")).first;
+        auto tensors=safetensors::Reader(path+(peft?"/adapter_model.safetensors":"/adapters.safetensors")).load();
         string left=peft?".lora_A.weight":".lora_a",right=peft?".lora_B.weight":".lora_b";
         for(auto& [key,a]:tensors){
             if(!key.ends_with(left)) continue;
@@ -171,13 +132,21 @@ struct Weights {
         mx::set_cache_limit(1024ULL*1024*1024);
         for(int i=1;i<=7;i++){
             string file=path+"/"+shard(i);
-            map_tables(file);
-            auto shard=mx::load_safetensors(file);
+            safetensors::Reader shard(file);
+            const char* mapping=nullptr;
             vector<A> batch;
-            for(auto& [stored,v]:shard.first){
+            for(auto& tensor:shard.tensors){
+                auto& stored=tensor.name;
+                if(stored.starts_with(ple+"ngram_embedding.shards.")){
+                    if(!mapping) mapping=files.emplace_back(make_unique<safetensors::Mapping>(shard.file.fd,shard.size))->data;
+                    if(!tables.emplace(stored,make_pair(mapping+tensor.offset,tensor.bytes)).second)
+                        throw runtime_error("Duplicate PLE tensor");
+                    continue;
+                }
                 auto key=tensor_name(stored);
                 if((!key.starts_with("vision_tower.") && !key.starts_with("language_model.") && !key.starts_with("mtp.")) || key.find(".shards.")!=string::npos ||
                    key.find(".mtp.")!=string::npos) continue;
+                auto v=shard.read(tensor);
                 if(key.ends_with(".linear_attn.conv1d.weight") && v.shape()!=mx::Shape{8192,4,1})
                     throw runtime_error("Unexpected GDN convolution layout");
                 if(key.ends_with(".linear_attn.norm.weight") && v.size()!=128)

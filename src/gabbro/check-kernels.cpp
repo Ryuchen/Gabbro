@@ -195,12 +195,43 @@ static void check_json_lifetime(){
         throw runtime_error("Nested JSON allocations retained after release. Check the linked json-c build.");
     cout<<"PASS nested JSON allocation lifetime"<<endl;
 }
+static void check_safetensors(){
+    auto path=(filesystem::temp_directory_path()/("gabbro-"+to_string(getpid())+".safetensors")).string();
+    struct Cleanup {
+        string path;
+        ~Cleanup(){unlink(path.c_str());}
+    } cleanup{path};
+    auto data=mx::arange(24,mx::float32);
+    auto view=mx::transpose(mx::reshape(data,{4,6}));
+    mx::save_safetensors(path,{{"strided",mx::contiguous(view)},{"count",A(17)}},{{"label","a:b"}});
+    safetensors::Reader file(path);
+    auto loaded=file.load();
+    if(file.metadata.at("label")!="a:b" || loaded.at("count").item<int>()!=17 ||
+       loaded.at("strided").shape()!=view.shape()) throw runtime_error("Invalid imported tensor metadata");
+    check("MLX safetensors import",loaded.at("strided"),view);
+    for(string header:{
+        R"({"x":{"dtype":"F16","shape":[2],"data_offsets":[0,2]}})",
+        R"({"x":{"dtype":"F16","shape":[1],"data_offsets":[-1,2]}})",
+        R"({"x":{"dtype":"F16","shape":[1],"data_offsets":[0,2]},"y":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}})",
+        R"({"x":{"dtype":"F16","shape":[2147483647,2147483647,4],"data_offsets":[0,2]}})",
+        R"({"x":null,"x":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}})"}){
+        uint64_t len=header.size();
+        ofstream out(path,ios::binary);
+        out.write(reinterpret_cast<const char*>(&len),8).write(header.data(),len).write("ab",2);
+        out.close();
+        if(!out) throw runtime_error("Failed to create tensor fixture");
+        try{ safetensors::Reader invalid(path); }
+        catch(const runtime_error&){continue;}
+        throw runtime_error("Invalid safetensors accepted");
+    }
+}
 int main(int argc,char** argv){
     // Pin the MLX reference before the first short prompt selects a different recurrence.
     if(setenv("MLX_GATED_DELTA_CHUNK","16",1)) throw runtime_error("Unable to configure GDN reference");
     configure_mlx();
     auto local=studio_host();
     check_json_lifetime();
+    check_safetensors();
     MemoryBudget small{1024,1000};
     if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
         throw runtime_error("Incorrect memory headroom");
