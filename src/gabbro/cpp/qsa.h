@@ -103,7 +103,41 @@ inline A pool_keys(const A& rows){
     return A({blocks,128},mx::float16,plan,{rows});
 }
 
+inline A prompt_score(const A& query,const A& keys){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    #include <metal_simdgroup_matrix>
+    using namespace metal;
+    kernel void prompt_score(device const half* q,device const half* keys,
+        device const int& blocks,device const int& rows,device float* scores,
+        uint3 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
+        uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
+        uint row=group.y*8+r,col=group.x*8+c;
+        float sum[2]={};
+        for(uint h=0;h<4;h++){
+            auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
+            for(uint k=0;k<128;k+=8){
+                simdgroup_float8x8 a,b;
+                for(uint i=0;i<2;i++){
+                    a.thread_elements()[i]=row<rows?float(q[(h*rows+row)*128+k+c+i]):0.f;
+                    b.thread_elements()[i]=col+i<blocks?float(keys[(col+i)*128+k+r]):0.f;
+                }
+                simdgroup_multiply_accumulate(acc,a,b,acc);
+            }
+            for(uint i=0;i<2;i++) sum[i]+=max(0.f,acc.thread_elements()[i]);
+        }
+        for(uint i=0;i<2;i++) if(row<rows && col+i<blocks)
+            scores[row*blocks+col+i]=sum[i]/sqrt(128.f);
+    })msl").pipeline("prompt_score");
+    int n=query.shape(2),blocks=keys.shape(2);
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t((blocks+7)/8),size_t((n+7)/8),1},{32,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+    },initializer_list<size_t>{});
+    return A({n,blocks},mx::float32,plan,{query,keys,A(blocks),A(n)});
+}
+
 inline A score(const A& query,const A& keys){
+    if(query.shape(2)>4) return prompt_score(query,keys);
     static auto kernel=Library(R"msl(
     #include <metal_stdlib>
     #include <metal_simdgroup_matrix>
