@@ -112,7 +112,7 @@ struct Head {
         for(auto& key:{hc+"input_mix_weight_down",hc+"input_mix_weight_up",prefix})
             for(auto suffix:{".weight",".scales",".biases"}) args.push_back(w.at(key+suffix));
         auto results=A::make_arrays({{n,248320},{n}},{gbr::float16,gbr::uint32},plans[n-1],args);
-        gbr::eval(results);
+        eval_decode(results);
         logits=results[0];
         ids=results[1];
         return ids->data<uint32_t>();

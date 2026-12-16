@@ -93,7 +93,12 @@ public:
         dispatches=0;
     }
     ~Encoder(){drain();}
-    void checkpoint(){if(dispatches>=64) submit(false);}
+    void checkpoint(bool decode){
+        // Keep the first launch short. With GPU work queued, amortize the next
+        // commit over more of the bounded decode graph without delaying prefill.
+        size_t target=decode ? (size_t(64)<<pending.size()) : 64;
+        if(dispatches>=target) submit(false);
+    }
     void set_compute_pipeline_state(MTL::ComputePipelineState* kernel){
         if(!encoder) encoder=NS::RetainPtr(get_command_buffer()->computeCommandEncoder());
         encoder->setComputePipelineState(kernel);
@@ -125,7 +130,7 @@ inline Encoder& get_command_encoder(Stream){
 }
 
 namespace gbr {
-inline void execute(const Tensors& roots,bool wait){
+inline void execute(const Tensors& roots,bool wait,bool decode=false){
     auto pool=NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     auto& commands=metal::get_command_encoder({});
     struct Frame {const Tensor* value;size_t next;};
@@ -143,7 +148,7 @@ inline void execute(const Tensors& roots,bool wait){
                     continue;
                 }
                 t.encode();
-                commands.checkpoint();
+                commands.checkpoint(decode);
                 stack.pop_back();
             }
         }

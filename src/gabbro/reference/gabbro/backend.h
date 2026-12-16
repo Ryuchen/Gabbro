@@ -11,3 +11,4 @@ inline size_t recommended_memory(){
     return info.contains("max_recommended_working_set_size")?
         std::get<size_t>(info.at("max_recommended_working_set_size")):mx::get_memory_limit();
 }
+inline void eval_decode(const std::vector<gbr::array>& values){gbr::eval(values);}
