@@ -6,6 +6,11 @@
 inline const string radix_body=R"metal(
         uint row=threadgroup_position_in_grid.y, lane=thread_index_in_threadgroup;
         uint valid=(uint(start)+row+1)/4;
+        if(valid<512){
+            selected[row*512+lane]=lane;
+            selected[row*512+lane+256]=lane+256;
+            return;
+        }
         auto base=scores+row*uint(stride);
         threadgroup atomic_uint histogram[256];
         threadgroup uint cutoff,needed;
@@ -58,34 +63,88 @@ inline const string radix_body=R"metal(
             scanned=next;
         }
     )metal";
-inline A qsa_top_blocks(const A& score,int offset){
-    static auto run=mx::fast::metal_kernel("m1_qsa_radix",{"scores","start","stride"},{"selected"},radix_body);
-    int n=score.shape(0);
-    auto top=run({score,A(offset),A(score.shape(1))},{{n,512}},{mx::uint32},
-                 {256,n,1},{256,1,1},{},nullopt,false,{})[0];
-    auto order=mx::argsort(mx::take_along_axis(score,top,1),1);
-    return mx::take_along_axis(top,order,1);
-}
-
 // Top entries are distinct complete blocks. The causal tail is disjoint.
 inline const string mask_body=R"metal(
         uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
         uint end=uint(start)+row+1;
         auto out=mask+row*uint(stride);
+        if(end<2048){
+            for(uint i=lane;i<uint(stride);i+=512) out[i]=i<end;
+            return;
+        }
         for(uint i=lane;i<uint(stride);i+=512) out[i]=false;
         threadgroup_barrier(mem_flags::mem_device);
         uint base=indices[row*512+lane]*4;
         for(uint i=0;i<4;i++) out[base+i]=true;
         if(lane<end%4) out[end-1-lane]=true;
     )metal";
-inline A qsa_decode_mask(const A& top,int offset){
-    static auto run=mx::fast::metal_kernel("m1_qsa_decode_mask",{"indices","start","stride"},{"mask"},mask_body);
-    int n=top.shape(0);
-    return run({mx::contiguous(top),A(offset),A(offset+n)},{{1,1,n,offset+n}},{mx::bool_},
-               {512,n,1},{512,1,1},{},nullopt,false,{})[0];
+namespace native {
+inline Library& qsa_library(){
+    static Library lib(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void choose_blocks(device const float* scores,device const int& start,
+            device const uint& capacity,device uint* selected,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+            uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+            uint stride=capacity/4;
+        )msl"+radix_body+R"msl(
+        }
+        kernel void causal_mask(device const uint* indices,device const int& start,
+            device const uint& stride,device bool* mask,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+            uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+        )msl"+mask_body+R"msl(
+        }
+        kernel void order_blocks(device const float* score,device const uint& stride,
+            device const uint* selected,device uint* ordered,
+            uint lane [[thread_index_in_threadgroup]],uint row [[threadgroup_position_in_grid]]){
+            threadgroup uint2 items[512];
+
+            for(uint i=lane;i<512;i+=256){
+                uint id=selected[row*512+i];
+                items[i]=uint2(as_type<uint>(abs(score[row*stride+id])),id);
+            }
+            for(uint width=2;width<=512;width*=2){
+                for(uint gap=width/2;gap;gap/=2){
+                    threadgroup_barrier(mem_flags::mem_threadgroup);
+                    uint i=2*lane-(lane&(gap-1)),j=i+gap;
+                    uint2 a=items[i],b=items[j];
+                    bool greater=a.x>b.x || (a.x==b.x && a.y>b.y);
+                    if(greater!=bool(i&width)){
+                        items[i]=b;
+                        items[j]=a;
+                    }
+                }
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            for(uint i=lane;i<512;i+=256) ordered[row*512+i]=items[i].y;
+        }
+    )msl");
+    return lib;
 }
 
-namespace native {
+inline A top_blocks(const A& score,int offset,bool ordered){
+    static auto choose=qsa_library().pipeline("choose_blocks"),sort=qsa_library().pipeline("order_blocks");
+    int n=score.shape(0);
+    auto pick=make_shared<Plan>(vector<Dispatch>{
+        {choose,{1,size_t(n),1},{256,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    A ids({n,512},mx::uint32,pick,{score,A(offset),A(offset+n)});
+    if(!ordered) return ids;
+    auto order=make_shared<Plan>(vector<Dispatch>{
+        {sort,{size_t(n),1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A(ids.shape(),mx::uint32,order,{score,A(score.shape(1)),ids});
+}
+
+inline A block_mask(const A& top,int offset){
+    static auto mask=qsa_library().pipeline("causal_mask");
+    int n=top.shape(0);
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {mask,{1,size_t(n),1},{512,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A({1,1,n,offset+n},mx::bool_,plan,{mx::contiguous(top),A(offset),A(offset+n)});
+}
+
 inline A pool_keys(const A& rows){
     static auto kernel=Library(R"msl(
     #include <metal_stdlib>
@@ -181,21 +240,7 @@ inline A sparse_mask(const A& score,const A& offset,int capacity){
     static thread_local array<shared_ptr<Plan>,4> plans;
     auto& plan=plans.at(n-1);
     if(!plan){
-        static Library lib(R"msl(
-        #include <metal_stdlib>
-        using namespace metal;
-        kernel void choose_blocks(device const float* scores,device const int& start,
-            device const uint& capacity,device uint* selected,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
-            uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
-            uint3 groups [[threadgroups_per_grid]]){
-            uint stride=capacity/4;
-        )msl"+radix_body+R"msl(
-        }
-        kernel void causal_mask(device const uint* indices,device const int& start,
-            device const uint& stride,device bool* mask,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
-            uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
-            uint3 groups [[threadgroups_per_grid]]){
-        )msl"+mask_body+"}");
+        auto& lib=qsa_library();
         size_t rows=n;
         plan=make_shared<Plan>(vector<Dispatch>{
             {lib.pipeline("choose_blocks"),{1,rows,1},{256,1,1},{in(0),in(1),in(2),tmp(0)}},

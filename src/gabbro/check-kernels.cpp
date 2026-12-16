@@ -228,14 +228,28 @@ int main(int argc,char** argv){
         auto scores=mx::reshape(mx::sum(mx::maximum(product,A(0.f)),1),{n,blocks})/A(sqrtf(128));
         check("QSA scores "+to_string(n)+"x"+to_string(blocks),native::score(q,k),scores);
     }
-    for(int offset:{16384,64512}){
+    for(int offset:{2037,2047,2048,4097}){
+        int n=24,len=offset+n,blocks=len/4;
+        auto raw=mx::abs(fp32(rnd({n,blocks})));
+        auto ends=mx::reshape(mx::arange(offset+1,len+1),{n,1});
+        auto complete=mx::floor_divide(ends,A(4));
+        auto scores=mx::where(mx::arange(blocks)<complete,raw,A(-INFINITY));
+        auto top=mx::slice(mx::argpartition(scores,blocks-512,1),{0,blocks-512},{n,blocks});
+        auto hits=mx::put_along_axis(mx::zeros({n,blocks+1},mx::bool_),top,A(true),1);
+        auto positions=mx::arange(len);
+        auto selected=mx::take(hits,mx::floor_divide(positions,A(4)),1);
+        auto ref=mx::logical_and(positions<ends,mx::logical_or(selected,positions>=complete*A(4)));
+        check("prompt mask",native::block_mask(native::top_blocks(raw,offset,false),offset),
+              mx::reshape(ref,{1,1,n,len}));
+    }
+    for(int offset:{2048,4095,8192,16384,64512}){
         int n=24,m=(offset+n)/4;
         auto score=mx::abs(fp32(rnd({n,m})));
         auto cutoff=mx::floor_divide(mx::reshape(mx::arange(offset+1,offset+n+1),{n,1}),A(4));
         for(auto raw:{score,mx::zeros_like(score)}){
             auto masked=mx::where(mx::arange(m)<cutoff,raw,A(-INFINITY));
             auto expected=mx::slice(mx::argpartition(masked,m-512,1),{0,m-512},{n,m});
-            auto selected=qsa_top_blocks(raw,offset);
+            auto selected=native::top_blocks(raw,offset,true);
             check("radix",selected,expected);
             check("radix-set",mx::sort(selected,1),mx::sort(expected,1));
         }
@@ -251,7 +265,7 @@ int main(int argc,char** argv){
                 for(auto raw:{scores,mx::zeros_like(scores)}){
                     auto masked=mx::where(mx::arange(blocks)<cutoff,raw,A(-INFINITY));
                     auto ids=mx::slice(mx::argpartition(masked,blocks-512,1),{0,blocks-512},{n,blocks});
-                    check("planned sparse mask",native::sparse_mask(raw,A(offset),length),qsa_decode_mask(ids,offset));
+                    check("planned sparse mask",native::sparse_mask(raw,A(offset),length),native::block_mask(ids,offset));
                 }
             }
             vector<uint8_t> expected(n*length);
@@ -261,7 +275,7 @@ int main(int argc,char** argv){
                 fill(row,row+2048,1);
                 fill(row+end-end%4,row+end,1);
             }
-            check("decode_mask",qsa_decode_mask(top,offset),
+            check("decode_mask",native::block_mask(top,offset),
                   A(expected.begin(),{1,1,n,length},mx::uint8));
         }
     }
@@ -283,7 +297,7 @@ int main(int argc,char** argv){
         for(int n:{1,2,3,4}){
             auto q=rnd({1,16,n,256});
             optional<A> mask;
-            if(len>=2052) mask=qsa_decode_mask(mx::broadcast_to(mx::arange(512,mx::uint32),{n,512}),len-n);
+            if(len>=2052) mask=native::block_mask(mx::broadcast_to(mx::arange(512,mx::uint32),{n,512}),len-n);
             check("sdpa "+to_string(len)+" x"+to_string(n),native::attention(q,k,v,mask,len,A(len-n)),
                   mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask));
         }

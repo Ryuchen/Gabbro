@@ -197,26 +197,11 @@ struct Session {
         keys=rotate(keys,0,4);
         auto score=native::score(q,keys);
         if(planned) return native::sparse_mask(score,*pos,raw.shape(0));
-        if(offset>=16384 && n>=16){
-            radix_rows+=n;
-            auto top=qsa_top_blocks(score,offset);
-            return mx::contiguous(mx::reshape(top,{1,1,n,512}));
+        radix_rows+=n;
+        if(offset>=2048 && n>=16){
+            return mx::reshape(native::top_blocks(score,offset,true),{1,1,n,512});
         }
-        auto ends=mx::reshape(mx::arange(offset+1,len+1),{n,1});
-        auto complete=mx::floor_divide(ends,A(4));
-        score=mx::where(mx::arange(blocks)<complete,score,A(-INFINITY));
-        auto top=mx::slice(mx::argpartition(score,blocks-512,1),{0,blocks-512},{n,blocks});
-        // At 16K the two- and three-row windows are faster with the MLX mask.
-        if(n<=4 && (offset<16384 || n==1 || n==4))
-            return qsa_decode_mask(top,offset);
-        if(offset>=2048 && n>=16)
-            return mx::contiguous(mx::reshape(top,{1,1,n,512}));
-        auto hits=mx::put_along_axis(mx::zeros({n,blocks+1},mx::bool_),top,A(true),1);
-        auto positions=mx::arange(len);
-        auto selected=mx::take(hits,mx::floor_divide(positions,A(4)),1);
-        auto tail=positions>=complete*A(4);
-        auto mask=mx::logical_and(positions<ends,mx::logical_or(selected,tail));
-        return mx::reshape(mask,{1,1,n,len});
+        return native::block_mask(native::top_blocks(score,offset,false),offset);
     }
     A attention(const string& p,const A& x,Cache& cache){
         int n=x.shape(0);
