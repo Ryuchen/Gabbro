@@ -334,11 +334,15 @@ int main(int argc,char** argv){
             auto x=rnd({n,8192},magnitude),scale=fp32(rnd({4,2048}))+A(1.f);
             auto ref=mx::fast::rms_norm(mx::reshape(fp32(x),{n,4,2048}),nullopt,1e-6);
             check("grouped_norm",hc::grouped_norm(x,scale),fp16(ref*scale));
+            auto wide=fp32(x)*A(1.0003f);
+            auto full=mx::fast::rms_norm(mx::reshape(wide,{n,4,2048}),nullopt,1e-6);
+            check("grouped FP32",hc::grouped_norm(wide,scale),fp16(full*scale));
         }
     }
     for(int n:{1,4,256}){
         auto x=rnd({n,8192}),up=rnd({n,8192}),inject=rnd({n,4}),down=rnd({n,256});
         auto [mixed,gates]=hc::combine(x,up,inject);
+        check("final mix",hc::final_mix(x,up),mx::mean(mx::reshape(mx::sigmoid(up)*x,{n,4,2048}),1));
         check("mixed",mixed,mx::mean(mx::reshape(mx::sigmoid(up)*x,{n,4,2048}),1));
         check("scales",gates,mx::expand_dims(mx::sigmoid(inject*halfval(.25f))*halfval(2),2));
         check("residual",native::residual(x,mixed,gates),x+mx::reshape(mx::expand_dims(mixed,1)*gates,x.shape()));
@@ -602,7 +606,14 @@ int main(int argc,char** argv){
         }
         {
             auto h=rnd({1,8192});
-            auto reference=reference_projection(w,w.head,text.mix("mtp.hyper_connection_mixer.",h,false).first);
+            string p="mtp.hyper_connection_mixer.";
+            auto scale=mx::reshape(w.prepared.at(p+"hc_norm.weight"),{4,2048});
+            auto streams=fp16(mx::fast::rms_norm(mx::reshape(fp32(h),{1,4,2048}),nullopt,1e-6)*scale);
+            auto low=silu(reference_projection(w,p+"input_mix_weight_down",mx::reshape(streams,h.shape()))*halfval(.25f));
+            auto gates=mx::sigmoid(reference_projection(w,p+"input_mix_weight_up",low));
+            auto mixed=mx::mean(mx::reshape(gates,streams.shape())*streams,1);
+            check("draft final mixer",text.mix(p,h,false).first,mixed);
+            auto reference=reference_projection(w,w.head,mixed);
             for(int prefix:{65536,81920,248320}){
                 vector<int> layout{prefix,prefix};
                 auto expected=rows(mx::transpose(reference),0,prefix);

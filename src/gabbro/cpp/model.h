@@ -75,22 +75,15 @@ struct Session {
     bool decode_window(int n) const {
         return offset>=prompt_length && (n==1 || (verifying && n>=2 && n<=4));
     }
-    A grouped(const string& p,const A& x) const {
-        auto scale=mx::reshape(w.prepared.at(p+".weight"),{4,2048});
-        if(x.dtype()==mx::float16) return hc::grouped_norm(x,scale);
-        auto groups=mx::reshape(fp32(x),{-1,4,2048});
-        return fp16(mx::fast::rms_norm(groups,nullopt,1e-6)*scale);
-    }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
         if(h.shape(0)<=4 && w.adapters.empty() && p.starts_with(w.root)){
             return native::mix_layer(w,p,decode_window(h.shape(0))?h:mx::contiguous(h),inject);
         }
-        auto streams=grouped(p+"hc_norm",h);
+        auto streams=hc::grouped_norm(h,w.prepared.at(p+"hc_norm.weight"));
         auto x=mx::reshape(streams,{-1,8192});
         if(!inject){
-            auto low=silu(w.linear(p+"input_mix_weight_down",x)*halfval(.25f));
-            auto gates=mx::sigmoid(w.linear(p+"input_mix_weight_up",low));
-            return {mx::mean(mx::reshape(gates,streams.shape())*streams,1),halfval(0)};
+            auto low=hc::activate(w.linear(p+"input_mix_weight_down",x));
+            return {hc::final_mix(x,w.linear(p+"input_mix_weight_up",low)),halfval(0)};
         }
         auto down=p+"input_mix_weight_down",gate=p+"block_inject_weight";
         auto projections=[&]() -> pair<A,A>{
@@ -109,15 +102,6 @@ struct Session {
     }
     static A write(const A& h,const A& branch,const A& scale){
         return native::residual(mx::contiguous(h),mx::contiguous(branch),mx::contiguous(scale));
-    }
-    A convolution(const string& p,const A& x,optional<A>& state,int dilation){
-        int history=3*dilation,n=x.shape(0);
-        auto prefix=state?*state:mx::zeros({history,8192},x.dtype());
-        auto seq=mx::concatenate({prefix,x},0);
-        if(verifying) windows.push_back(seq);
-        state=mx::contiguous(rows(seq,n,n+history));
-        auto result=mx::conv1d(mx::expand_dims(seq,0),w.at(p+"conv1d.weight"),1,0,dilation,8192);
-        return silu(mx::squeeze(result,0));
     }
     A ple(const string& p,const A& h,const A& emb){
 

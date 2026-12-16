@@ -47,6 +47,8 @@ inline const string combine_body=R"msl(
             sum=half(float(sum)+float(product));
         }
         mixed[row*2048+col]=sum*half(.25f);
+    )msl";
+inline const string injection_body=R"msl(
         if(col<4){
             uint i=row*4+col;
             scale[i]=half(2)*hc_gate(injection[i]*half(.25f));
@@ -60,23 +62,34 @@ inline native::Library& kernels(){
         constexpr uint STEP=4,N=512;
     )msl"+hc::grouped_body+R"msl(
     }
+    kernel void hc_group_float(device const float* x,device const float* scale,device half* out,
+        uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+        uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+        constexpr uint STEP=4,N=512;
+    )msl"+hc::grouped_body+R"msl(
+    }
     kernel void hc_activate(device const half* down,device half* activated,
         uint3 thread_position_in_grid [[thread_position_in_grid]]){
     )msl"+hc::activate_body+R"msl(
     }
     kernel void hc_mix(device const half* x,device const half* up,device const half* injection,
         device half* mixed,device half* scale,uint3 thread_position_in_grid [[thread_position_in_grid]]){
+    )msl"+hc::combine_body+hc::injection_body+R"msl(
+    }
+    kernel void hc_final(device const half* x,device const half* up,device half* mixed,
+        uint3 thread_position_in_grid [[thread_position_in_grid]]){
     )msl"+hc::combine_body+"}");
     return lib;
 }
 
 inline A grouped_norm(const A& x,const A& scale){
     static auto group=kernels().pipeline("hc_group");
+    static auto wide=kernels().pipeline("hc_group_float");
     int n=int(x.size()/8192);
     auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
-        {group,{1,size_t(4*n),1},{512,1,1},{native::in(0),native::in(1),native::out(0)}}
+        {x.dtype()==mx::float16?group:wide,{1,size_t(4*n),1},{512,1,1},{native::in(0),native::in(1),native::out(0)}}
     },initializer_list<size_t>{});
-    return A({n,4,2048},mx::float16,plan,{mx::contiguous(x),scale});
+    return A({n,4,2048},mx::float16,plan,{mx::contiguous(x.dtype()==mx::float16?x:fp32(x)),scale});
 }
 
 inline A activate(const A& down){
@@ -85,6 +98,15 @@ inline A activate(const A& down){
         {act,{down.size()/256,1,1},{256,1,1},{native::in(0),native::out(0)}}
     },initializer_list<size_t>{});
     return A(down.shape(),mx::float16,plan,{mx::contiguous(down)});
+}
+
+inline A final_mix(const A& x,const A& up){
+    static auto mix=kernels().pipeline("hc_final");
+    int n=x.shape(0);
+    auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
+        {mix,{8,size_t(n),1},{256,1,1},{native::in(0),native::in(1),native::out(0)}}
+    },initializer_list<size_t>{});
+    return A({n,2048},mx::float16,plan,{mx::contiguous(x),mx::contiguous(up)});
 }
 
 inline pair<A,A> combine(const A& x,const A& up,const A& inject){
