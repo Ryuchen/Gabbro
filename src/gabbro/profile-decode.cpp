@@ -4,6 +4,8 @@
 #include "host.h"
 #include <sys/resource.h>
 #include <libproc.h>
+#include <sys/mman.h>
+#include <set>
 
 extern "C" void gpu_install();
 extern "C" void gpu_mark(int);
@@ -121,15 +123,96 @@ static void profile_projections(const Weights& w){
     }
 }
 
+static void audit_cache(const Session& s){
+    struct Bytes {size_t logical=0,allocated=0,resident=0;};
+    map<string,Bytes> totals;
+    set<MTL::Buffer*> seen;
+    const auto page=size_t(getpagesize());
+    auto add=[&](const char* name,const optional<A>& tensor){
+        if(!tensor) return;
+        gbr::eval(*tensor);
+        auto& b=totals[name];
+        b.logical+=tensor->nbytes();
+        auto buf=tensor->buffer().metal();
+        if(!seen.insert(buf).second) return;
+        b.allocated+=buf->allocatedSize();
+        auto start=reinterpret_cast<uintptr_t>(buf->contents());
+        auto first=start-start%page;
+        auto end=start+buf->length();
+        vector<char> pages((end-first+page-1)/page);
+        if(mincore(reinterpret_cast<char*>(first),end-first,pages.data())) throw runtime_error("mincore failed");
+        for(size_t i=0;i<pages.size();i++) if(pages[i]&MINCORE_INCORE)
+            b.resident+=min(end,first+(i+1)*page)-max(start,first+i*page);
+    };
+    for(auto& c:s.layers){
+        add("kv",c.keys);add("kv",c.values);add("index",c.index);
+        add("gdn",c.state);add("gdn",c.conv);
+    }
+    for(auto& [name,b]:totals)
+        cout<<"cache "<<s.offset<<" "<<name<<" "<<b.logical<<" "<<b.allocated<<" "<<b.resident<<endl;
+    cout<<"process "<<usage().ri_phys_footprint<<" "<<gbr::get_active_memory()<<" "
+        <<gbr::get_cache_memory()<<" "<<gbr::get_peak_memory()<<endl;
+}
+
+static int profile_cache(const Weights& w,int length,int steps){
+    if(length<2 || steps<2 || steps>8192 || length>w.context-steps) return 2;
+    Session s(w);
+    s.prompt_length=length;
+    vector<int> prompt(length);
+    for(int i=0;i<length;i++) prompt[i]=1000+i%1024;
+    DramCounters dram;
+    mach_timebase_info_data_t clock;
+    mach_timebase_info(&clock);
+    auto measure=[&](const char* phase,int count,auto run){
+        auto start=usage();
+        auto a=dram.sample();
+        auto t=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        run();
+        auto u=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+        auto b=dram.sample();
+        auto end=usage();
+        cout<<phase<<" "<<count<<" "<<t<<" "<<u<<" "<<(b[0]+b[1]-a[0]-a[1])
+            <<" "<<(b[2]+b[3]-a[2]-a[3])<<" "<<end.ri_energy_nj-start.ri_energy_nj
+            <<" "<<(end.ri_user_time+end.ri_system_time-start.ri_user_time-start.ri_system_time)*double(clock.numer)/clock.denom/1e6
+            <<" "<<end.ri_diskio_bytesread-start.ri_diskio_bytesread<<endl;
+    };
+    vector<int> ids(steps);
+    measure("prefill",length,[&]{
+        for(int i=0;i<length-1;i+=2048){
+            MemoryBudget::current().check("Prefill");
+            gbr::eval(s.forward({prompt.begin()+i,prompt.begin()+min(length-1,i+2048)}));
+            if(s.offset%16384==0) cerr<<"prefilled "<<s.offset<<endl;
+        }
+        ids[0]=Sampling{}.sample(s.predict(s.forward({prompt.back()}),w.root));
+    });
+    audit_cache(s);
+    gbr::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
+    measure("decode",steps-1,[&]{
+        for(int i=1;i<steps;i++){
+            MemoryBudget::current().check("Decode");
+            ids[i]=native::Head::get(w).run(w,s.forward({ids[i-1]}))[0];
+        }
+    });
+    audit_cache(s);
+    cout<<"ids";
+    for(auto id:ids) cout<<" "<<id;
+    cout<<endl;
+    return 0;
+}
+
 int main(int argc,char** argv){
     if(argc==3 && string_view(argv[2])=="--projections"){
         studio_host();
         profile_projections(Weights(argv[1]));
         return 0;
     }
+    if(argc==5 && string_view(argv[2])=="--kv"){
+        studio_host();
+        return profile_cache(Weights(argv[1]),stoi(argv[3]),stoi(argv[4]));
+    }
     bool reference=argc==5 && string_view(argv[4])=="--reference";
     if(argc!=4 && !reference){
-        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --projections\n";
+        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --kv PROMPT_LENGTH OUTPUTS | MODEL --projections\n";
         return 2;
     }
     int length=stoi(argv[2]),steps=stoi(argv[3]);
