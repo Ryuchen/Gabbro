@@ -736,6 +736,13 @@ int main(int argc,char** argv){
             cache=native::append_index(cache,rows(x,split_at,x.shape(0)),A(split_at),x.shape(0));
             check("QSA incremental",rows(cache,8,cache.shape(0)),native::pool_keys(x));
         }
+        if(count==2052){
+            auto cache=native::append_index(nullopt,rows(x,0,2051),A(0),2176);
+            cache=native::append_index(cache,rows(x,0,3),A(2051),2176);
+            mx::eval(cache);
+            cache=native::append_index(cache,rows(x,2051,2052),A(2051),2176);
+            check("QSA replace rejected block",rows(cache,8,8+blocks),native::pool_keys(x));
+        }
         check("QSA pooled keys",native::pool_keys(x),fp16(mx::mean(fp32(raw),1)));
     }
     for(int n:{1,2,3,4,5,8,17,129}) for(int blocks:{513,1024,4097,16384}){
