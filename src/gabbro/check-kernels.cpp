@@ -217,6 +217,12 @@ int main(int argc,char** argv){
         auto x=rnd({1,16,513,width},4),weight=fp32(rnd({width}));
         check("attention rms "+to_string(width),native::rms(x,weight),fp16(mx::fast::rms_norm(x,weight,1e-6)));
     }
+    for(int n:{1,2,3,4}){
+        auto query=rnd({n,8192},12),attended=rnd({1,16,n,256});
+        auto gate=mx::split(mx::reshape(query,{n,16,512}),2,2)[1];
+        check("attention gate",native::attention_gate(query,attended),
+              mx::reshape(mx::swapaxes(attended,1,2),{n,4096})*mx::sigmoid(mx::reshape(gate,{n,4096})));
+    }
     for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
         auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
         for(int n:{1,2,3,4}){

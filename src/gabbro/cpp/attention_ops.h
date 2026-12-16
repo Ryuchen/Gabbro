@@ -53,4 +53,26 @@ inline A rope(const A& x,const A& freq,int offset,int stride){
     },initializer_list<size_t>{});
     return A(x.shape(),mx::float16,plan,{x,freq,A(offset),A(stride)});
 }
+
+inline A attention_gate(const A& query,const A& attended){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void gate_heads(device const half* query,device const half* attended,device half* y,
+        uint3 group [[threadgroup_position_in_grid]],uint3 groups [[threadgroups_per_grid]],
+        uint lane [[thread_index_in_threadgroup]]){
+        uint row=group.y*16+group.x;
+        half gate=query[row*512+256+lane];
+        auto t=1/(1+precise::exp(abs(gate)));
+        half scale=gate<0?t:1-t;
+        y[row*256+lane]=scale*attended[(group.x*groups.y+group.y)*256+lane];
+    })msl").pipeline("gate_heads");
+    static thread_local array<shared_ptr<Plan>,4> plans;
+    int n=query.shape(0);
+    auto& plan=plans.at(n-1);
+    if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{16,size_t(n),1},{256,1,1},{in(0),in(1),out(0)}}
+    },initializer_list<size_t>{});
+    return A({n,4096},mx::float16,plan,{query,attended});
+}
 }

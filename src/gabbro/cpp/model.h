@@ -252,6 +252,7 @@ struct Session {
                 omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
             planned?native::attention(q,k,v,mask):
             mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
+        if(planned) return native::attention_gate(query,y);
         y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
         return y*mx::sigmoid(mx::reshape(parts[1],y.shape()));
     }
