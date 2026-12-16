@@ -52,7 +52,8 @@ inline A ple_gate(const A& h,const A& keys,const A& values,const A& query_scale,
     })msl").pipeline("ple_gate");
     static thread_local array<shared_ptr<Plan>,4> plans;
     int n=h.shape(0);
-    auto& plan=plans.at(n-1);
+    shared_ptr<Plan> prompt;
+    auto& plan=n>4?prompt:plans.at(n-1);
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
         {gate,{4,size_t(n),1},{512,1,1},{in(0),in(1),in(2),in(3),in(4),in(5),out(0)}}
     },initializer_list<size_t>{});
@@ -73,10 +74,12 @@ inline vector<A> ple_convolution(const A& h,const A& gated,const A& scale,const 
     }
     kernel void ple_temporal(device const half* h,device const half* gated,device const half* x,
         device const half* previous,device const half* weights,device half* y,device half* window,
-        uint2 gid [[thread_position_in_grid]]){
+        uint2 gid [[thread_position_in_grid]],uint2 grid [[threads_per_grid]]){
         uint row=gid.y,c=gid.x,i=row*8192+c;
-        if(!row) for(uint t=0;t<9;t++) window[t*8192+c]=previous[t*8192+c];
-        window[9*8192+i]=x[i];
+        // Only verification can roll back. A prompt retains just the final nine rows.
+        uint first=grid.y>4?grid.y:0;
+        if(!row) for(uint t=first;t<9;t++) window[(t-first)*8192+c]=previous[t*8192+c];
+        if(row+9>=first) window[(row+9-first)*8192+c]=x[i];
         float sum=0;
         for(uint j=0;j<4;j++){
             uint t=row+j*3;
@@ -91,10 +94,22 @@ inline vector<A> ple_convolution(const A& h,const A& gated,const A& scale,const 
     })msl");
     static thread_local array<shared_ptr<Plan>,4> plans;
     int n=h.shape(0);
+    static auto norm=lib.pipeline("ple_norm"),temporal=lib.pipeline("ple_temporal");
+    if(n>4){
+        auto grouping=make_shared<Plan>(vector<Dispatch>{
+            {norm,{1,size_t(n)*4,1},{512,1,1},{in(0),in(1),out(0)}}
+        },initializer_list<size_t>{});
+        A normalized(h.shape(),mx::float16,grouping,{gated,scale});
+        auto convolution=make_shared<Plan>(vector<Dispatch>{
+            {temporal,{32,size_t(n),1},{256,1,1},{in(0),in(1),in(2),in(3),in(4),out(0),out(1)}}
+        },initializer_list<size_t>{});
+        return A::make_arrays({h.shape(),{9,8192}},{mx::float16,mx::float16},convolution,
+            {h,gated,normalized,prefix,weight});
+    }
     auto& plan=plans.at(n-1);
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
-        {lib.pipeline("ple_norm"),{1,size_t(n)*4,1},{512,1,1},{in(1),in(2),tmp(0)}},
-        {lib.pipeline("ple_temporal"),{32,size_t(n),1},{256,1,1},{in(0),in(1),tmp(0),in(3),in(4),out(0),out(1)}}
+        {norm,{1,size_t(n)*4,1},{512,1,1},{in(1),in(2),tmp(0)}},
+        {temporal,{32,size_t(n),1},{256,1,1},{in(0),in(1),tmp(0),in(3),in(4),out(0),out(1)}}
     },initializer_list<size_t>{h.nbytes()});
     return A::make_arrays({h.shape(),{9+n,8192}},{mx::float16,mx::float16},plan,{h,gated,scale,prefix,weight});
 }

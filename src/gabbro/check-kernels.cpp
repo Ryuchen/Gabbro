@@ -32,7 +32,9 @@ static void check_ple(const Weights& w){
     A tokens(ids.begin(),{int(ids.size())},mx::int32);
     check("prompt draft embedding",native::token_streams<1>(w,tokens),w.embed(tokens));
     check("prompt streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));
-    check("Metal PLE BF16 rows",native::ple_rows(w,packed),mx::reshape(fp16(rows)*w.at(w.ple+"ngram_embedding.weight_scale"),{-1,2048}));
+    auto expected=mx::reshape(fp16(rows)*w.at(w.ple+"ngram_embedding.weight_scale"),{-1,2048});
+    check("Metal PLE rows",native::ple_rows(w,packed),expected);
+    check("cached PLE BF16 rows",native::ple_rows(w,cached),expected);
     int prev=77,older=31;
     for(size_t t=0;t<ids.size();t++){
         auto row=w.read_rows({ids[t]},prev,older);
@@ -273,13 +275,13 @@ int main(int argc,char** argv){
     if(argc==3){
         Weights w(argv[2]);
         check_ple(w);
-        for(int n:{1,2,3,4}){
+        for(int n:{1,2,3,4,5,9,10,129,2048}){
             auto p=w.root+"layers.1.ple.";
             auto h=rnd({n,8192}),emb=rnd({n,2048});
-            auto key=w.linear(p+"key_proj",emb,nullopt,n>1);
-            auto val=w.linear(p+"value_proj",emb,nullopt,n>1);
-            check("PLE key",native::project(w,p+"key_proj",emb),key);
-            check("PLE value",native::project(w,p+"value_proj",emb),val);
+            auto key=w.linear(p+"key_proj",emb,nullopt,n>1 && n<=4);
+            auto val=w.linear(p+"value_proj",emb,nullopt,n>1 && n<=4);
+            if(n<=4) check("PLE key",native::project(w,p+"key_proj",emb),key);
+            if(n<=4) check("PLE value",native::project(w,p+"value_proj",emb),val);
             auto& qs=w.prepared.at(p+"norm_query.weight");
             auto& ks=w.prepared.at(p+"norm_key.weight");
             auto dot=mx::sum(hc::grouped_norm(h,qs)*hc::grouped_norm(key,ks),-1,true)/halfval(sqrtf(2048));
@@ -292,7 +294,7 @@ int main(int argc,char** argv){
             auto out=native::ple_convolution(h,gated,norm,prefix,filter);
             auto seq=mx::concatenate({prefix,mx::reshape(hc::grouped_norm(gated,norm),h.shape())},0);
             auto y=mx::conv1d(mx::expand_dims(seq,0),filter,1,0,3,8192);
-            check("PLE history",out[1],seq);
+            check("PLE history",out[1],n>4?rows(seq,n,n+9):seq);
             check("PLE temporal",out[0],h+(gated+silu(mx::squeeze(y,0))));
         }
         for(int n:{1,2,3,4}){

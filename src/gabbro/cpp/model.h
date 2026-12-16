@@ -121,28 +121,18 @@ struct Session {
     }
     A ple(const string& p,const A& h,const A& emb){
 
-        auto apply_gate=[&]{
-            if(decode_window(h.shape(0)) && w.adapters.empty())
-                return native::ple_gate(h,native::project(w,p+"key_proj",emb),native::project(w,p+"value_proj",emb),
-                    w.prepared.at(p+"norm_query.weight"),w.prepared.at(p+"norm_key.weight"));
-            auto keys=grouped(p+"norm_key",w.linear(p+"key_proj",emb,nullopt,verifying));
-            auto q=grouped(p+"norm_query",h);
-            auto gate=mx::sum(keys*q,-1,true)/halfval(sqrtf(2048));
-            gate=mx::sign(gate)*mx::sqrt(mx::maximum(mx::abs(gate),halfval(1e-6)));
-            auto val=mx::expand_dims(w.linear(p+"value_proj",emb,nullopt,verifying),1);
-            return mx::reshape(mx::sigmoid(gate)*val,h.shape());
-        };
-        auto gated=apply_gate();
         int n=h.shape(0);
-        if(decode_window(n)){
-            auto prefix=ple_state?*ple_state:mx::zeros({9,8192},h.dtype());
-            auto out=native::ple_convolution(h,gated,w.prepared.at(p+"norm_conv.weight"),prefix,w.at(p+"conv1d.weight"));
-            if(verifying) windows.push_back(out[1]);
-            ple_state=rows(out[1],n,n+9);
-            return out[0];
-        }
-        auto x=mx::reshape(grouped(p+"norm_conv",gated),h.shape());
-        return h+(gated+convolution(p,x,ple_state,3));
+        auto project=[&](const string& key){
+            if(decode_window(n) && w.adapters.empty()) return native::project(w,p+key,emb);
+            return w.linear(p+key,emb,nullopt,verifying);
+        };
+        auto gated=native::ple_gate(h,project("key_proj"),project("value_proj"),
+            w.prepared.at(p+"norm_query.weight"),w.prepared.at(p+"norm_key.weight"));
+        auto prefix=ple_state?*ple_state:mx::zeros({9,8192},h.dtype());
+        auto out=native::ple_convolution(h,gated,w.prepared.at(p+"norm_conv.weight"),prefix,w.at(p+"conv1d.weight"));
+        if(verifying) windows.push_back(out[1]);
+        ple_state=n>4?out[1]:rows(out[1],n,n+9);
+        return out[0];
     }
     A recurrent(const string& p,const A& x,Cache& cache,vector<A>& checkpoints){
         auto project=[&](const string& name,const A& input,bool verify){
