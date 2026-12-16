@@ -177,9 +177,10 @@ inline float hc_load_vector_tg(const threadgroup T* x, thread float* xt) {
 }
 
 namespace native {
-inline string affine_source(int inputs,int outputs,int bits,int group_size=64){
+inline string affine_source(int inputs,int outputs,int bits,int group_size=64,int tile=1,int columns=4){
     return "constant constexpr int INPUTS="+to_string(inputs)+",OUTPUTS="+to_string(outputs)+
-           ",GS="+to_string(group_size)+",BITS="+to_string(bits)+R"msl(;
+           ",GS="+to_string(group_size)+",BITS="+to_string(bits)+",TILE="+to_string(tile)+
+           ",columns="+to_string(columns)+R"msl(;
 kernel void affine_rows(device const half* x,device const uchar* weights,
                      device const half* scales,device const half* biases,
                      device half* logits,
@@ -190,45 +191,55 @@ kernel void affine_rows(device const half* x,device const uchar* weights,
                      uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
     constexpr int pack=hc_pack_factor<BITS>();
     constexpr int width=(BITS==2 || INPUTS%(64*pack)?1:2)*pack;
-    uint base=group.x*8+simd*4;
+    uint base=(group.x*2+simd)*columns;
     if(base>=OUTPUTS) return;
-    float acc[4]={};
+    float acc[TILE][columns]={};
     for(uint k=lane*width;k<INPUTS;k+=32*width){
-        float v[width];
-        float sum=hc_load_vector<half,width,BITS>(x+group.y*INPUTS+k,v);
-        for(uint i=0;i<4;i++){
+        float v[TILE][width],sum[TILE];
+        for(uint r=0;r<TILE;r++)
+            sum[r]=hc_load_vector<half,width,BITS>(x+(group.y*TILE+r)*INPUTS+k,v[r]);
+        for(uint i=0;i<columns;i++){
             uint row=min(base+i,uint(OUTPUTS-1));
 #ifdef DRAFT_ROWS
             if(row>=uint(selection[0])) row=selection[2+row-selection[0]];
 #endif
             uint g=row*(INPUTS/GS)+k/GS;
-            acc[i]+=hc_qdot<width,BITS>(weights+row*(INPUTS*BITS/8)+k*BITS/8,v,scales[g],biases[g],sum);
+            auto block=weights+row*(INPUTS*BITS/8)+k*BITS/8;
+            float scale=scales[g],bias=biases[g];
+            for(uint r=0;r<TILE;r++)
+                acc[r][i]+=hc_qdot<width,BITS>(block,v[r],scale,bias,sum[r]);
         }
     }
-    for(uint i=0;i<4;i++){
-        float value=simd_sum(acc[i]);
-        if(!lane && base+i<OUTPUTS) logits[group.y*OUTPUTS+base+i]=half(value);
+    for(uint r=0;r<TILE;r++) for(uint i=0;i<columns;i++){
+        float value=simd_sum(acc[r][i]);
+        if(!lane && base+i<OUTPUTS) logits[(group.y*TILE+r)*OUTPUTS+base+i]=half(value);
     }
 }
 )msl";
 }
 
+inline Dispatch affine_dispatch(int inputs,int outputs,int bits,int group,int n,vector<Binding> bindings){
+    // Share a vocabulary weight block across the window without changing the K reduction order.
+    int tile=inputs==2048 && outputs==248320 && bits==6 && group==64 && n<=4?n:1;
+    int columns=tile>1?2:4;
+    static thread_local map<array<int,5>,NS::SharedPtr<MTL::ComputePipelineState>> kernels;
+    auto& kernel=kernels[{inputs,outputs,bits,group,tile}];
+    if(!kernel){
+        Library lib("#include <metal_stdlib>\n"+hc::projection_math+affine_source(inputs,outputs,bits,group,tile,columns));
+        kernel=lib.pipeline("affine_rows");
+    }
+    size_t groups=(outputs+2*columns-1)/(2*columns);
+    return {kernel,{groups,size_t(n/tile),1},{64,1,1},std::move(bindings)};
+}
+
 inline A affine_rows(const A& x,const A& packed,const A& scales,const A& biases,int group,int bits){
     int inputs=x.shape(-1),outputs=packed.shape(0),n=x.size()/inputs;
-    struct Layout {
-        NS::SharedPtr<MTL::ComputePipelineState> kernel;
-        array<shared_ptr<Plan>,13> plans;
-    };
-    static thread_local map<array<int,4>,Layout> projections;
-    auto& layout=projections[{inputs,outputs,bits,group}];
+    static thread_local map<array<int,4>,array<shared_ptr<Plan>,13>> projections;
+    auto& plans=projections[{inputs,outputs,bits,group}];
     shared_ptr<Plan> prompt;
-    auto& plan=n>13?prompt:layout.plans.at(n-1);
-    if(!layout.kernel){
-        Library lib("#include <metal_stdlib>\n"+hc::projection_math+affine_source(inputs,outputs,bits,group));
-        layout.kernel=lib.pipeline("affine_rows");
-    }
+    auto& plan=n>13?prompt:plans.at(n-1);
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
-            {layout.kernel,{size_t((outputs+7)/8),size_t(n),1},{64,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+            affine_dispatch(inputs,outputs,bits,group,n,{in(0),in(1),in(2),in(3),out(0)})
         },initializer_list<size_t>{});
     auto shape=x.shape();
     shape.back()=outputs;
