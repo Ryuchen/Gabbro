@@ -107,6 +107,10 @@
           <select name="mtp_strategy"><option value="cost">Cost</option><option value="default">Default</option></select></label>
         <label class="flex items-center justify-between">${label('连续解码','Burst Decode')}
           <select name="burst_decode_mode"><option>off</option><option>light</option><option>balanced</option><option>aggressive</option></select></label>
+        <label class="flex items-center justify-between">${label('GPU 保温间隔（秒，0 关闭）','GPU tick (s, 0 off)')}
+          <input required type="number" min="0" max="60" step="0.05" name="gpu_keep_warm_interval"></label>
+        <label class="flex items-center justify-between">${label('空闲保温时长（秒）','Idle window (s)')}
+          <input required type="number" min="0" max="3600" name="gpu_keep_warm_idle_window"></label>
         <label class="flex items-center justify-between">ANE · ${label('本次运行','Current session')}
           <select class="border rounded-lg px-3 py-2" name="ane">
             <option value="off">${label('关闭','Off')}</option>
@@ -192,6 +196,8 @@
             const mode = fields.ane.value
             await request('/admin/api/global-settings', {chunk:fields.chunk.valueAsNumber,
                 burst_decode_mode:fields.burst_decode_mode.value,
+                gpu_keep_warm_interval:fields.gpu_keep_warm_interval.valueAsNumber,
+                gpu_keep_warm_idle_window:fields.gpu_keep_warm_idle_window.valueAsNumber,
                 mtp_strategy:fields.mtp_strategy.value,
                 mtp_depth:fields.mtp_depth.valueAsNumber, adaptive_mtp:fields.adaptive_mtp.checked})
             if (mode !== form.dataset.mode) {
@@ -211,6 +217,8 @@
             const status = await request('/api/status')
             fields.chunk.value = settings.chunk
             fields.burst_decode_mode.value = settings.burst_decode_mode
+            fields.gpu_keep_warm_interval.valueAsNumber = settings.gpu_keep_warm_interval
+            fields.gpu_keep_warm_idle_window.valueAsNumber = settings.gpu_keep_warm_idle_window
             fields.mtp_strategy.value = settings.mtp_strategy
             fields.mtp_depth.value = settings.mtp_depth
             fields.adaptive_mtp.checked = settings.adaptive_mtp

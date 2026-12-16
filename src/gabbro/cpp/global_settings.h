@@ -16,18 +16,23 @@ struct GlobalSettings {
     static void read_runtime(Sampling& value,J root){
         if(auto v=get(root,"burst_decode_mode")) value.burst=str(v);
         value.burst_seconds=Sampling::burst_limit(value.burst);
+        value.warm_interval=real_option(root,"gpu_keep_warm_interval",value.warm_interval,0,60);
+        if(value.warm_interval && value.warm_interval<.05) throw invalid_argument("Minimum GPU tick interval is 0.05s");
+        value.warm_window=integer(root,"gpu_keep_warm_idle_window",value.warm_window,0,3600);
         if(auto v=get(root,"mtp_strategy")) value.strategy=str(v);
         if(value.strategy!="default" && value.strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
     }
     static void write_runtime(J root,const Sampling& value){
         set_json(root,"burst_decode_mode",json_quote(value.burst));
+        set_json(root,"gpu_keep_warm_interval",to_string(value.warm_interval));
+        set_json(root,"gpu_keep_warm_idle_window",to_string(value.warm_window));
         set_json(root,"mtp_strategy",json_quote(value.strategy));
     }
     static string initial(){
         Sampling values;
         return "{\"chunk\":"+to_string(values.chunk)+",\"mtp_depth\":"+to_string(values.depth)+
                        ",\"adaptive_mtp\":"+(values.adaptive?"true":"false")+
-                       R"(,"burst_decode_mode":"off","mtp_strategy":"cost","usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
+                       R"(,"burst_decode_mode":"off","gpu_keep_warm_interval":0,"gpu_keep_warm_idle_window":30,"mtp_strategy":"cost","usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
                        R"("server":{},"model":{},"memory":{},"scheduler":{"prefill_priority":"context"},"cache":{},"mcp":{},"huggingface":{},"network":{},"auth":{},"idle_timeout":{"idle_timeout_seconds":null},"logging":{},"ui":{"language":"zh"}})";
     }
     Changes update(J root,const Registry& models,const Depot& depot){

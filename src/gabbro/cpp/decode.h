@@ -18,6 +18,8 @@ struct Sampling {
         throw invalid_argument("Invalid burst_decode_mode");
     }
     string burst="off";
+    double warm_interval=0;
+    int warm_window=30;
     string strategy="cost";
     double temperature=0,top_p=1,min_p=0,presence=0,frequency=0,repetition=1;
     unordered_map<int,int> counts;

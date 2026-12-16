@@ -96,9 +96,28 @@ int main(int argc,char** argv){
         for(auto [fd,ctx]:listeners.sockets) readers.start(fd,ctx);
         if(!legacy)cout<<"Server ready on port "<<port<<endl;
         if(legacy)cerr<<"C++/Metal ready at http://127.0.0.1:"<<port<<"/v1\n";
+        auto tick=Clock::now();
         while(true){
-            auto connection=service.activity.inbox.next(false,service.state.expiry(service.models));
-            if(!connection){service.models.unload();continue;}
+            auto expiry=service.state.expiry(service.models);
+            auto deadline=expiry;
+            const auto& policy=service.defaults;
+            if(service.models.current && policy.warm_interval){
+                auto last=service.models.last_used;
+                auto interval=chrono::duration_cast<Clock::duration>(chrono::duration<double>(policy.warm_interval));
+                auto due=max(tick,last)+interval;
+                if(due<=last+chrono::seconds(policy.warm_window)) deadline=min(deadline,due);
+            }
+            auto connection=service.activity.inbox.next(false,deadline);
+            if(!connection){
+                if(Clock::now()>=expiry) service.models.unload();
+                else{
+                    static const vector<__fp16> zeros(248320);
+                    static const A idle(zeros.begin(),{1,248320},gbr::float16);
+                    gbr::eval(native::top_tokens(idle));
+                    tick=Clock::now();
+                }
+                continue;
+            }
             auto last=service.models.last_used;
             auto& client=*connection;
             service.activity.incoming=connection;
