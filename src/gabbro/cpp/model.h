@@ -5,6 +5,7 @@
 #include "ple.h"
 #include "hc.h"
 #include "metal_projection.h"
+#include "draft_projection.h"
 #include "qsa.h"
 #include "metal_attention.h"
 #include "attention_ops.h"
@@ -185,31 +186,32 @@ struct Session {
     A heads(const A& x,int count,int width) const {
         return mx::transpose(mx::reshape(x,{1,-1,count,width}),{0,2,1,3});
     }
-    A rotate(const A& x,int offset,bool planned,int stride=1) const {
+    A rotate(const A& x,int offset,bool planned,int stride=1,const optional<A>& pos=nullopt) const {
         if(vision) return vision->rotate(x,offset,stride);
         static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},native::rope_body);
         // Round the positive power before taking its reciprocal, as in MRoPE.
         static const A freq=mx::reciprocal(mx::power(A(1e7f),mx::arange(32,mx::float32)/A(32.f)));
-        if(planned) return native::rope(x,freq,position && stride==1?*position:A(offset),stride);
+        if(planned) return native::rope(x,freq,pos?*pos:A(offset),stride);
         return run({x,freq,A(offset),A(x.shape(2))},{x.shape()},{x.dtype()},
                    {int(x.size()),1,1},{256,1,1},{{"WIDTH",x.shape(3)},{"STRIDE",stride}},nullopt,false,{})[0];
     }
     A attention_norm(const string& p,const A& x,bool planned) const {
         return planned?native::rms(x,w.prepared.at(p+".weight")):norm(p,x);
     }
-    optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,bool reserve,bool planned){
+    optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,bool reserve,const optional<A>& pos){
+        bool planned=pos.has_value();
         int n=qk.shape(0),len=offset+n,blocks=len/4;
         auto proj=mx::split(qk,mx::Shape{512},1);
-        auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve,planned?position:nullopt);
+        auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve,pos);
         if(blocks<=512) return nullopt;
-        auto q=rotate(attention_norm(p+"q_layernorm",heads(proj[0],4,128),planned),offset,planned);
+        auto q=rotate(attention_norm(p+"q_layernorm",heads(proj[0],4,128),planned),offset,planned,1,pos);
         auto pool=planned?native::pool_keys(raw):
             fp16(mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1));
         auto keys=attention_norm(p+"k_layernorm",pool,planned);
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
         keys=mx::reshape(keys,{1,1,keys.shape(0),128});
         keys=rotate(keys,0,planned,4);
-        if(planned) return native::sparse_mask(native::score(q,keys),*position,raw.shape(0));
+        if(planned) return native::sparse_mask(native::score(q,keys),*pos,raw.shape(0));
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
         score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
         if(offset>=16384 && n>=16){
@@ -250,25 +252,26 @@ struct Session {
     A attend_range(const string& p,const A& x,Cache& cache,int offset){
         auto gated=attend_projected(p,w.linear(p+"q_proj",x,nullopt,verifying),
             w.linear(p+"k_proj",x),w.linear(p+"v_proj",x),w.linear(p+"indexer.index_qk_proj",x),
-            cache,offset,false);
+            cache,offset,nullopt);
         return w.linear(p+"o_proj",gated,nullopt,verifying);
     }
     A attend_projected(const string& p,const A& query,const A& key,const A& value,
-                       const A& index,Cache& cache,int offset,bool planned){
+                       const A& index,Cache& cache,int offset,const optional<A>& pos){
+        bool planned=pos.has_value();
         auto parts=mx::split(mx::reshape(query,{-1,16,512}),2,2);
         auto normalized=planned?native::rms<true>(query,w.prepared.at(p+"q_norm.weight")):
             norm(p+"q_norm",heads(parts[0],16,256));
-        auto q=rotate(normalized,offset,planned);
-        auto k=rotate(attention_norm(p+"k_norm",heads(key,2,256),planned),offset,planned);
+        auto q=rotate(normalized,offset,planned,1,pos);
+        auto k=rotate(attention_norm(p+"k_norm",heads(key,2,256),planned),offset,planned,1,pos);
         auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
-        k=Cache::extend(cache.keys,k,2,offset,reserve,planned?position:nullopt);
-        v=Cache::extend(cache.values,v,2,offset,reserve,planned?position:nullopt);
-        auto mask=selection(p+"indexer.",index,cache,offset,reserve,planned);
+        k=Cache::extend(cache.keys,k,2,offset,reserve,pos);
+        v=Cache::extend(cache.values,v,2,offset,reserve,pos);
+        auto mask=selection(p+"indexer.",index,cache,offset,reserve,pos);
         auto y=
             mask && mask->dtype()==mx::uint32 ?
                 omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
-            planned?native::attention(q,k,v,mask,offset+query.shape(0),*position):
+            planned?native::attention(q,k,v,mask,offset+query.shape(0),*pos):
             mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
         if(planned) return native::attention_gate(query,y);
         y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
@@ -327,6 +330,12 @@ struct Session {
     A predict(const A& h,const string& prefix) const {
         return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first,nullopt,verifying);
     }
+    A draft_attention(const string& p,const A& x,Cache& cache,int start){
+        auto gated=attend_projected(p,native::draft_project(w,p+"q_proj",x),
+            native::draft_project(w,p+"k_proj",x),native::draft_project(w,p+"v_proj",x),
+            native::draft_project(w,p+"indexer.index_qk_proj",x),cache,start,A(start));
+        return native::draft_project(w,p+"o_proj",gated);
+    }
     A draft(const vector<int>& next,const A& hidden,Cache& cache,int start){
         auto input=norm("mtp.pre_fc_norm_embedding",w.embed(A(next.begin(),{int(next.size())},mx::int32)));
         bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
@@ -338,7 +347,8 @@ struct Session {
         auto [x,scale]=mix(p+"attn_hyper_connection.",h);
         int target=offset;
         offset=start;
-        auto branch=attention(p+"self_attn.",x,cache);
+        bool planned=!vision && w.adapters.empty() && next.size()<=4 && start+int(next.size())>=prompt_length;
+        auto branch=planned?draft_attention(p+"self_attn.",x,cache,start):attention(p+"self_attn.",x,cache);
         offset=target;
         h=write(h,branch,scale);
         auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
@@ -387,7 +397,7 @@ struct Session {
                     front.push_back(native::project(w,prefix+key,x));
                 plan.projections=make_unique<replay::Graph>(vector<A>{h},front);
             }
-            auto gated=attend_projected(prefix,front[1],front[2],front[3],front[4],cache,offset,true);
+            auto gated=attend_projected(prefix,front[1],front[2],front[3],front[4],cache,offset,position);
             args={front[0],gated};
         }else if(!linear) attend();
         if(trace){

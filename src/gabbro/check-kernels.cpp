@@ -299,6 +299,25 @@ int main(int argc,char** argv){
             check("token streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));
         }
         Session text(w);
+        for(int start:{31,2051}){
+            Cache ref;
+            ref.keys=rnd({1,2,start,256});
+            ref.values=rnd({1,2,start,256});
+            ref.index=rnd({start,128});
+            auto actual=ref;
+            string p="mtp.layers.0.self_attn.";
+            int pos=start;
+            for(int n:{1,2,3,4}){
+                auto x=rnd({n,2048});
+                auto expected=text.attend_range(p,x,ref,pos);
+                auto y=text.draft_attention(p,x,actual,pos);
+                pos+=n;
+                check("draft attention "+to_string(n),y,expected);
+                check("draft keys",mx::slice(*actual.keys,{0,0,0,0},{1,2,pos,256}),*ref.keys);
+                check("draft values",mx::slice(*actual.values,{0,0,0,0},{1,2,pos,256}),*ref.values);
+                check("draft index",rows(*actual.index,0,pos),*ref.index);
+            }
+        }
         {
             auto h=rnd({1,8192});
             auto reference=text.predict(h,"mtp.");
