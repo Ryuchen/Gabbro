@@ -4,7 +4,7 @@
 namespace native {
 // A full initial chunk has no partial query or key tiles. Each SIMD pair
 // sums the two 128-channel dot products before the online softmax.
-inline A full_prompt_attention(const A& q,const A& k,const A& v){
+inline A full_prompt_attention(const A& q,const A& k,const A& projection){
     static auto kernel=Library(R"msl(
     #include <metal_stdlib>
     #include <metal_simdgroup_matrix>
@@ -20,7 +20,7 @@ inline A full_prompt_attention(const A& q,const A& k,const A& v){
         q+=off;
         out+=off;
         k+=(tile.y/8)*n*256;
-        v+=(tile.y/8)*n*256;
+        v+=(tile.y/8)*256;
         float peak=-FLT_MAX,mass=0;
         half2 query[16];
         float2 result[16];
@@ -60,8 +60,8 @@ inline A full_prompt_attention(const A& q,const A& k,const A& v){
                 for(uint i=0;i<4;i++) if(base+(i/2)*8+c+i%2>row) a[i]=-INFINITY;
             }
             for(uint j=0;j<2;j++){
-                *((threadgroup half4*)(cache+y*264+z+j*128))=*((device const half4*)(v+(base+y)*256+z+j*128));
-                *((threadgroup half4*)(cache+y*264+z+j*128+4))=*((device const half4*)(v+(base+y)*256+z+j*128+4));
+                *((threadgroup half4*)(cache+y*264+z+j*128))=*((device const half4*)(v+(base+y)*512+z+j*128));
+                *((threadgroup half4*)(cache+y*264+z+j*128+4))=*((device const half4*)(v+(base+y)*512+z+j*128+4));
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
             float next=max(peak,max(max(a.x,a.y),max(a.z,a.w)));
@@ -95,7 +95,7 @@ inline A full_prompt_attention(const A& q,const A& k,const A& v){
     static auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{64,16,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A(q.shape(),mx::float16,plan,{mx::contiguous(q),mx::contiguous(k),mx::contiguous(v)});
+    return A(q.shape(),mx::float16,plan,{mx::contiguous(q),mx::contiguous(k),mx::contiguous(projection)});
 }
 
 inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& mask=nullopt){
@@ -103,7 +103,7 @@ inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& ma
     #include <metal_stdlib>
     #include <metal_simdgroup_matrix>
     using namespace metal;
-    struct Dims {uint rows,length;};
+    struct Dims {uint rows,length,value_head,value_row;};
     template<bool scores>
     inline void product(device const half* x,device const half* weights,device half* y,
                         constant Dims& d,uint3 tile,uint lane,device const bool* mask=nullptr){
@@ -111,7 +111,7 @@ inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& ma
         uint col=tile.x*16+((lane>>1)&4)+2*(lane&1);
         uint width=scores?256:d.length,columns=scores?d.length:256;
         x+=tile.z*d.rows*width;
-        weights+=(tile.z/8)*d.length*256;
+        weights+=(tile.z/8)*(scores?d.length*256:d.value_head);
         y+=tile.z*d.rows*columns;
         auto a=make_filled_simdgroup_matrix<float,8,8>(0.f);
         auto b=a,c=a,e=a;
@@ -131,8 +131,8 @@ inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& ma
                     r0.thread_elements()[j]=z<columns?weights[z*256+s]:0.h;
                     r1.thread_elements()[j]=z+8<columns?weights[(z+8)*256+s]:0.h;
                 }else{
-                    r0.thread_elements()[j]=s<width?weights[s*256+z]:0.h;
-                    r1.thread_elements()[j]=s<width?weights[s*256+z+8]:0.h;
+                    r0.thread_elements()[j]=s<width?weights[s*d.value_row+z]:0.h;
+                    r1.thread_elements()[j]=s<width?weights[s*d.value_row+z+8]:0.h;
                 }
             }
             simdgroup_multiply_accumulate(a,l0,r0,a);
@@ -227,8 +227,10 @@ inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& ma
     static auto qk=lib.pipeline("prompt_qk"),pv=lib.pipeline("prompt_pv"),prob=lib.pipeline("prompt_prob");
     static auto masked=lib.pipeline("masked_qk"),loop=lib.pipeline("long_prob");
     int n=q.shape(2),len=k.shape(2);
-    int layout[]={n,len};
-    A dims(layout,{2},mx::int32);
+    // The first chunk can read the original [token, head * width] projection.
+    bool projected=v.ndim()==2;
+    int layout[]={n,len,projected?256:len*256,projected?512:256};
+    A dims(layout,{4},mx::int32);
     auto mul=[&](auto kernel,const A& a,const A& b,int width,const optional<A>& selection){
         vector<A> inputs{mx::contiguous(a),mx::contiguous(b),dims};
         vector<Binding> bindings{in(0),in(1),in(2)};

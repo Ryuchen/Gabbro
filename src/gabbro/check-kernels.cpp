@@ -450,14 +450,18 @@ int main(int argc,char** argv){
     }
     for(auto [n,len]:vector<pair<int,int>>{{5,5},{8,127},{9,128},{64,64},{129,258},{258,2051},{2047,2047}}){
         auto q=rnd({1,16,n,256}),k=rnd({1,2,len,256});
-        auto v=mx::swapaxes(rnd({1,len,2,256}),1,2);
+        auto projection=rnd({len,512});
+        auto v=mx::swapaxes(mx::reshape(projection,{1,len,2,256}),1,2);
+        check("projected prompt sdpa",native::prompt_attention(q,k,projection),
+              mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
         check("prompt sdpa "+to_string(n)+"x"+to_string(len),native::prompt_attention(q,k,v),
               mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
     }
     {
         auto q=rnd({1,16,2048,256}),k=rnd({1,2,2048,256});
-        auto v=mx::swapaxes(rnd({1,2048,2,256}),1,2);
-        check("full prompt sdpa",native::full_prompt_attention(q,k,v),
+        auto projection=rnd({2048,512});
+        auto v=mx::swapaxes(mx::reshape(projection,{1,2048,2,256}),1,2);
+        check("full prompt sdpa",native::full_prompt_attention(q,k,projection),
               mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
     }
     for(auto [n,len]:vector<pair<int,int>>{{5,128},{6,129},{7,1023},{8,1024},{5,1280},{6,1281},{7,1920},{8,1921},{8,2051}}){

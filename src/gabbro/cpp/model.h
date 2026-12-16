@@ -208,13 +208,13 @@ struct Session {
             return native::attention_gate(query,y);
         }
         if(n==2048 && offset==0)
-            return native::attention_gate(query,native::full_prompt_attention(q,k,v));
+            return native::attention_gate(query,native::full_prompt_attention(q,k,value));
         if(mask && mask->dtype()==mx::uint32){
             auto y=native::indexed_attention(q,k,v,*mask,offset);
             return native::attention_gate(query,y);
         }
         auto y=!mask && n<=8 && k.shape(2)>=128?native::split_prompt_attention(q,k,v):
-            native::prompt_attention(q,k,v,mask);
+            native::prompt_attention(q,k,offset?v:value,mask);
         return native::attention_gate(query,y);
     }
     A moe(const string& p,const A& x,bool offload=false) const {
