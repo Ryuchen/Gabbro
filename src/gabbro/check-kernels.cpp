@@ -209,6 +209,11 @@ static void check_safetensors(){
     if(file.metadata.at("label")!="a:b" || loaded.at("count").item<int>()!=17 ||
        loaded.at("strided").shape()!=view.shape()) throw runtime_error("Invalid imported tensor metadata");
     check("MLX safetensors import",loaded.at("strided"),view);
+    auto bf16=mx::view(mx::arange(65536,mx::uint16),mx::bfloat16);
+    mx::save_safetensors(path,{{"bf16",bf16}},{});
+    safetensors::Reader weights(path);
+    auto converted=weights.read(weights.tensors.at(0),true);
+    check("BF16 storage bits",mx::view(converted,mx::uint16),mx::view(fp16(bf16),mx::uint16));
     for(string header:{
         R"({"x":{"dtype":"F16","shape":[2],"data_offsets":[0,2]}})",
         R"({"x":{"dtype":"F16","shape":[1],"data_offsets":[-1,2]}})",

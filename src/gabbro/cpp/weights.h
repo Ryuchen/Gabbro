@@ -134,7 +134,6 @@ struct Weights {
             string file=path+"/"+shard(i);
             safetensors::Reader shard(file);
             const char* mapping=nullptr;
-            vector<A> batch;
             for(auto& tensor:shard.tensors){
                 auto& stored=tensor.name;
                 if(stored.starts_with(ple+"ngram_embedding.shards.")){
@@ -146,12 +145,11 @@ struct Weights {
                 auto key=tensor_name(stored);
                 if((!key.starts_with("vision_tower.") && !key.starts_with("language_model.") && !key.starts_with("mtp.")) || key.find(".shards.")!=string::npos ||
                    key.find(".mtp.")!=string::npos) continue;
-                auto v=shard.read(tensor);
+                auto v=shard.read(tensor,true);
                 if(key.ends_with(".linear_attn.conv1d.weight") && v.shape()!=mx::Shape{8192,4,1})
                     throw runtime_error("Unexpected GDN convolution layout");
                 if(key.ends_with(".linear_attn.norm.weight") && v.size()!=128)
                     throw runtime_error("Unexpected GDN normalization layout");
-                if(v.dtype()==mx::bfloat16) v=fp16(v);
                 if(key.ends_with(".scales")){
                     string prefix=key.substr(0,key.size()-7);
                     J q=get(quant,stored.substr(0,stored.size()-7));
@@ -163,14 +161,7 @@ struct Weights {
                     formats.emplace(prefix,make_pair(num(q,"group_size"),num(q,"bits")));
                 }
                 if(!arrays.emplace(key,v).second) throw runtime_error("Duplicate tensor: "+key);
-                batch.push_back(v);
-                if(batch.size()==48){
-                    mx::eval(batch);
-                    MemoryBudget::current().check("Model load");
-                    batch.clear();
-                }
             }
-            if(!batch.empty()) mx::eval(batch);
             MemoryBudget::current().check("Model load");
             cerr<<"Loaded shard "<<i<<"/7\n";
         }

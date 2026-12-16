@@ -1,5 +1,6 @@
 #pragma once
 #include "memory_budget.h"
+#include <bit>
 #include <cerrno>
 #include <climits>
 #include <tuple>
@@ -93,6 +94,8 @@ struct Reader {
         if(fields!=json_object_object_length(root.get())) throw runtime_error("Duplicate tensor name");
         size_t base=8+len;
         json_object_object_foreach(root.get(),key,info){
+            // MLX writes null when no metadata was supplied.
+            if(!info && string_view(key)=="__metadata__") continue;
             if(!json_object_is_type(info,json_type_object)) throw runtime_error("Invalid tensor descriptor");
             if(string_view(key)=="__metadata__"){
                 json_object_object_foreach(info,k,v){metadata.emplace(k,str(v));}
@@ -126,11 +129,20 @@ struct Reader {
         }
         if(base!=size) throw runtime_error("Unclaimed tensor data");
     }
-    A read(const Tensor& t) const {
+    A read(const Tensor& t,bool convert_bf16=false) const {
         MemoryBudget::current().check("Model load",t.bytes);
         auto buffer=mx::allocator::malloc(t.bytes);
         read_at(buffer.buffer().raw_ptr(),t.bytes,t.offset);
-        return A(std::move(buffer),t.shape,t.dtype);
+        auto dtype=t.dtype;
+        if(convert_bf16 && dtype==mx::bfloat16){
+            auto bits=static_cast<uint16_t*>(buffer.buffer().raw_ptr());
+            for(size_t i=0;i<t.bytes/2;i++){
+                float value=bit_cast<float>(uint32_t(bits[i])<<16);
+                bits[i]=(bits[i]&0x7fff)>0x7f80?0x7e00:bit_cast<uint16_t>(static_cast<__fp16>(value));
+            }
+            dtype=mx::float16;
+        }
+        return A(std::move(buffer),t.shape,dtype);
     }
     unordered_map<string,A> load() const {
         unordered_map<string,A> result;
