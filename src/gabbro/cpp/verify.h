@@ -323,18 +323,17 @@ inline A prompt_router(const A& x,const A& weight){
     int n=x.shape(0);
     if(n==1) return router(x,weight);
     // MLX 0.32.5 changes the FP32 reduction tree at these row counts for 2048 x 256.
-    int parts=n<=32?16:n<=96?8:n<=160?4:n<=2048?2:1;
+    if(n>32) return tiled_gemm(x,weight,n<=96?8:n<=160?4:n<=2048?2:1,16,0);
     static auto kernel=Library(R"msl(
     #include <metal_stdlib>
     #include <metal_simdgroup_matrix>
     using namespace metal;
     kernel void prompt_router(device const half* x,device const half* w,device const uint& n,
         device half* y,uint3 tile [[threadgroup_position_in_grid]],
-        uint parts [[simdgroups_per_threadgroup]],
         uint lane [[thread_index_in_simdgroup]],uint p [[simdgroup_index_in_threadgroup]]){
         uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
         r+=tile.y*8;
-        uint span=2048/parts;
+        constexpr uint parts=16,span=2048/parts;
         threadgroup float2 partials[512];
         {
             auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
@@ -356,7 +355,7 @@ inline A prompt_router(const A& x,const A& weight){
         }
     })msl").pipeline("prompt_router");
     auto plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{32,size_t(n+7)/8,1},{size_t(parts)*32,1,1},{in(0),in(1),in(2),out(0)}}
+        {kernel,{32,size_t(n+7)/8,1},{512,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
     return A({n,256},mx::float16,plan,{mx::contiguous(x),weight,A(n)});
 }

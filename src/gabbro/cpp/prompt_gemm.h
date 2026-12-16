@@ -15,7 +15,10 @@ using Result=float;
 using Result=half;
 #endif
 kernel void prompt_gemm(device const half* x,device const uchar* packed,
-    device const half* scales,device const half* biases,constant Dims& d,
+#if BITS!=16
+    device const half* scales,device const half* biases,
+#endif
+    constant Dims& d,
 #ifdef EXPERTS
     device const int* blocks,device const int* count,device const uint* tokens,
 #endif
@@ -47,9 +50,13 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     uint firstK=tile.z*d.span+col;
     device const half* xp=x+a*stride+firstK;
     device const uchar* src=packed+((b*stride+firstK)/8)*BITS;
-    uint group=(b*stride+firstK)/GROUP;
     for(uint start=0;start<d.span;start+=32){
-        float scale=scales[group+start/GROUP],bias=biases[group+start/GROUP];
+        #if BITS==16
+        half4 w0=*(device const half4*)src;
+        half4 w1=*(device const half4*)(src+8);
+        #else
+        uint group=(b*stride+firstK+start)/GROUP;
+        float scale=scales[group],bias=biases[group];
         #if BITS==3
         auto bytes=*(device const packed_uchar3*)src;
         uint word=uint(bytes.x)|(uint(bytes.y)<<8)|(uint(bytes.z)<<16);
@@ -74,6 +81,7 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
         #endif
         half4 w0=half4(fma(float4(lo),float4(scale),float4(bias)));
         half4 w1=half4(fma(float4(hi),float4(scale),float4(bias)));
+        #endif
         #endif
         threadgroup_barrier(mem_flags::mem_threadgroup);
         *(threadgroup half4*)(rhs+row*40+col)=w0;
@@ -178,17 +186,9 @@ inline int prompt_parts(int m,int n,int k,int group){
     return parts;
 }
 
-inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits,bool verifying=false){
+inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
+                    initializer_list<A> affine={}){
     int k=x.shape(-1),m=x.size()/k,n=weights.shape(0);
-    if(x.dtype()!=mx::float16 || k%group || weights.shape()!=mx::Shape{n,k*bits/32} ||
-       weights.dtype()!=mx::uint32 || scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
-       scales.shape()!=mx::Shape{n,k/group} || biases.shape()!=scales.shape())
-        throw invalid_argument("Unexpected prompt projection layout");
-    if(!verifying && m>=3 && m<=16 && k>=2048 && n>=2048 && group==64 && !(n%8))
-        return prompt_matrix(x,weights,scales,biases,bits);
-    if(m<(k==256 || k==8192?7:14))
-        return affine_rows(mx::contiguous(x),weights,scales,biases,group,bits);
-    int parts=prompt_parts(m,n,k,group);
     static thread_local map<array<int,3>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
     auto& pipe=pipelines[{group,bits,int(parts>1)}];
     auto& sum=pipelines[{0,0,0}];
@@ -202,16 +202,34 @@ inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases
     A dims(layout,{5},mx::int32);
     auto shape=x.shape();
     shape.back()=n;
+    vector<A> inputs{mx::contiguous(x),weights};
+    inputs.insert(inputs.end(),affine);
+    inputs.push_back(dims);
+    vector<Binding> bindings;
+    for(size_t i=0;i<inputs.size();i++) bindings.push_back(in(i));
+    bindings.push_back(out(0));
     auto plan=make_shared<Plan>(vector<Dispatch>{
-        {pipe,{size_t((n+31)/32),size_t((m+31)/32),size_t(parts)},{128,1,1},
-         {in(0),in(1),in(2),in(3),in(4),out(0)}}
+        {pipe,{size_t((n+31)/32),size_t((m+31)/32),size_t(parts)},{128,1,1},bindings}
     },initializer_list<size_t>{});
-    vector<A> inputs{mx::contiguous(x),weights,scales,biases,dims};
     if(parts==1) return A(shape,mx::float16,plan,inputs);
     A partials({parts,m,n},mx::float32,plan,inputs);
     auto reduce=make_shared<Plan>(vector<Dispatch>{
         {sum,{(size_t(m)*n+255)/256,1,1},{256,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
     return A(shape,mx::float16,reduce,{partials,dims});
+}
+
+inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits,bool verifying=false){
+    int k=x.shape(-1),m=x.size()/k,n=weights.shape(0);
+    if(x.dtype()!=mx::float16 || k%group || weights.shape()!=mx::Shape{n,k*bits/32} ||
+       weights.dtype()!=mx::uint32 || scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
+       scales.shape()!=mx::Shape{n,k/group} || biases.shape()!=scales.shape())
+        throw invalid_argument("Unexpected prompt projection layout");
+    if(!verifying && m>=3 && m<=16 && k>=2048 && n>=2048 && group==64 && !(n%8))
+        return prompt_matrix(x,weights,scales,biases,bits);
+    if(m<(k==256 || k==8192?7:14))
+        return affine_rows(mx::contiguous(x),weights,scales,biases,group,bits);
+    int parts=prompt_parts(m,n,k,group);
+    return tiled_gemm(x,weights,parts,bits,group,{scales,biases});
 }
 }
