@@ -176,6 +176,12 @@ int main(int argc,char** argv){
         check("decay",gates[0],gate({log_a,a,bias})[0]);
         check("beta",gates[1],mx::sigmoid(b));
     }
+    for(int n:{1,2,3,4}) for(int blocks:{513,1024,4097,16384}){
+        auto q=rnd({1,4,n,128}),k=rnd({1,1,blocks,128});
+        auto product=mx::matmul(fp32(q),mx::swapaxes(fp32(k),2,3));
+        auto scores=mx::reshape(mx::sum(mx::maximum(product,A(0.f)),1),{n,blocks})/A(sqrtf(128));
+        check("QSA scores "+to_string(n)+"x"+to_string(blocks),native::score(q,k),scores);
+    }
     for(int offset:{16384,64512}){
         int n=24,m=(offset+n)/4;
         auto score=mx::abs(fp32(rnd({n,m})));

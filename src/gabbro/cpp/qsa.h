@@ -86,6 +86,45 @@ inline A qsa_decode_mask(const A& top,int offset){
 }
 
 namespace native {
+inline A score(const A& query,const A& keys){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    #include <metal_simdgroup_matrix>
+    using namespace metal;
+    kernel void index_score(device const half* q,device const half* keys,
+        device const int& blocks,device const int& rows,device float* scores,
+        uint3 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
+        threadgroup float dot[128];
+        uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
+        uint start=group.x*8;
+        for(uint base=0;base<4*rows;base+=8){
+            auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
+            for(uint k=0;k<128;k+=8){
+                simdgroup_float8x8 a,b;
+                for(uint i=0;i<2;i++){
+                    a.thread_elements()[i]=base+r<4*rows?float(q[(base+r)*128+k+c+i]):0.f;
+                    uint col=start+c+i;
+                    b.thread_elements()[i]=col<blocks?float(keys[col*128+k+r]):0.f;
+                }
+                simdgroup_multiply_accumulate(acc,a,b,acc);
+            }
+            simdgroup_store(acc,dot+base*8,8);
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        uint row=lane/8,col=start+lane%8;
+        if(row<rows && col<blocks){
+            float sum=0;
+            for(uint h=0;h<4;h++) sum+=max(0.f,dot[(h*rows+row)*8+lane%8]);
+            scores[row*blocks+col]=sum/sqrt(128.f);
+        }
+    })msl").pipeline("index_score");
+    int n=query.shape(2),blocks=keys.shape(2);
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t((blocks+7)/8),1,1},{32,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+    },initializer_list<size_t>{});
+    return A({n,blocks},mx::float32,plan,{query,keys,A(blocks),A(n)});
+}
+
 inline A sparse_mask(const A& score,int offset){
     int n=score.shape(0);
     static thread_local array<shared_ptr<Plan>,4> plans;

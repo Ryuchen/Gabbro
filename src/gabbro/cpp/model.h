@@ -193,9 +193,9 @@ struct Session {
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
         keys=mx::reshape(keys,{1,1,blocks,128});
         keys=rotate(keys,0,planned,4);
+        if(planned) return native::sparse_mask(native::score(q,keys),offset);
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
         score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
-        if(planned) return native::sparse_mask(score,offset);
         if(offset>=16384 && n>=16){
             radix_rows+=n;
             auto top=qsa_top_blocks(score,offset);
