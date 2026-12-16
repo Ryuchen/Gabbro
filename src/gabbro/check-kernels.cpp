@@ -108,10 +108,15 @@ static void check_expert_projections(const Weights& w){
                 auto& scale=w.at(name+".scales");
                 auto& bias=w.at(name+".biases");
                 int bits=w.formats.at(name).second;
-                auto x=rnd(sorted?mx::Shape{n*8,1,k}:mx::Shape{n,k==2048?1:8,1,k});
+                auto tokens=mx::arange(n*8,mx::uint32);
+                if(sorted) tokens=mx::remainder(tokens,A(uint32_t(n)));
+                else tokens=ids;
+                auto input=rnd({k==2048?n:n*8,k});
+                auto x=sorted?mx::expand_dims(k==2048?mx::take(input,tokens,0):input,1):
+                    mx::reshape(input,{n,k==2048?1:8,1,k});
                 auto expected=mx::gather_qmm(x,packed,scale,bias,nullopt,ids,true,64,bits,"affine",nullopt,sorted);
-                auto actual=n<128?native::expert_rows(x,ids,packed,scale,bias,bits):
-                    native::expert_matrix(x,route_blocks(ids),packed,scale,bias,bits);
+                auto actual=n<128?native::expert_rows(input,ids,tokens,packed,scale,bias,bits):
+                    native::expert_matrix(input,tokens,route_blocks(ids),packed,scale,bias,bits);
                 if(actual.shape()!=expected.shape()) throw runtime_error("Expert projection layout mismatch");
                 check(name+" n="+to_string(n),actual,expected);
             }

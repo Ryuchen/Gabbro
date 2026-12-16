@@ -363,8 +363,7 @@ struct Weights {
         auto flat=mx::reshape(idx,{-1});
         auto layout=ordered?route_permutation(flat):vector<A>{};
         auto experts=ordered?layout[0]:idx;
-        auto inputs=ordered?mx::expand_dims(mx::take(x,layout[1],0),1):
-                            mx::reshape(x,{n,1,1,2048});
+        const auto& tokens=ordered?layout[1]:idx;
         vector<A> blocks;
         if(n>=128) blocks=route_blocks(experts);
         auto project=[&](const string& name,const A& activation){
@@ -373,10 +372,10 @@ struct Weights {
             auto& b=at(name+".biases");
             // The grouped MMA rounds dequantized weights to half. Below 128
             // tokens MLX 0.32.5 instead applies the scale to the FP32 dot.
-            if(n<128) return native::expert_rows(activation,experts,w,s,b,formats.at(name).second);
-            return native::expert_matrix(activation,blocks,w,s,b,formats.at(name).second);
+            if(n<128) return native::expert_rows(activation,experts,tokens,w,s,b,formats.at(name).second);
+            return native::expert_matrix(activation,tokens,blocks,w,s,b,formats.at(name).second);
         };
-        auto pair=mx::split(project(p+"gate_up",inputs),2,-1);
+        auto pair=mx::split(project(p+"gate_up",x),2,-1);
         auto out=project(p+"down_proj",silu(pair[0])*pair[1]);
         if(ordered) return combine_routes(out,layout[2],scores);
         return mx::sum(mx::reshape(out,{n,8,2048})*mx::expand_dims(scores,2),1);

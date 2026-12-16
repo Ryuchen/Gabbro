@@ -130,21 +130,23 @@ METAL_FUNC void project(
 }
 )msl";
 
-inline A expert_rows(const A& x,const A& ids,const A& packed,const A& scales,const A& biases,int bits){
+inline A expert_rows(const A& x,const A& ids,const A& tokens,const A& packed,const A& scales,const A& biases,int bits){
     int k=x.shape(-1),n=packed.shape(1),rows=ids.size();
-    static thread_local map<array<int,3>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
-    auto& pipe=pipelines[{k,n,bits}];
+    static thread_local map<array<int,4>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
+    auto& pipe=pipelines[{k,n,bits,int(ids.ndim())}];
     if(!pipe){
         Library lib("#include <metal_stdlib>\nusing namespace metal;\n"+expert_dot+
-            "constant constexpr int K="+to_string(k)+",N="+to_string(n)+",BITS="+to_string(bits)+R"msl(;
+            "constant constexpr int K="+to_string(k)+",N="+to_string(n)+",BITS="+to_string(bits)+",RANK="+to_string(ids.ndim())+R"msl(;
         kernel void expert_rows(device const half* x,device const uint* ids,device const uchar* w,
-            device const half* scales,device const half* biases,constant uint& repeats,device half* y,
+            device const half* scales,device const half* biases,device const uint* tokens,device half* y,
             uint3 tile [[threadgroup_position_in_grid]],uint warp [[simdgroup_index_in_threadgroup]],
             uint lane [[thread_index_in_simdgroup]]){
             uint col=tile.x*8+warp*4;
+            uint row=tile.y;
+            if constexpr(K==2048) row=RANK==1?tokens[tile.y]:tile.y/8;
             float acc[4];
             project<BITS,64,false,half,K,4,0,float>(w,scales,biases,ids[tile.y]*N+col,
-                w,scales,biases,0,x+(tile.y/repeats)*K,lane,acc);
+                w,scales,biases,0,x+row*K,lane,acc);
             if(!lane) for(uint i=0;i<4;i++) y[tile.y*N+col+i]=half(acc[i]);
         })msl");
         pipe=lib.pipeline("expert_rows");
@@ -154,23 +156,23 @@ inline A expert_rows(const A& x,const A& ids,const A& packed,const A& scales,con
     },initializer_list<size_t>{});
     auto shape=ids.shape();
     shape.insert(shape.end(),{1,n});
-    return A(shape,mx::float16,plan,{mx::contiguous(x),ids,packed,scales,biases,A(int(rows/(x.size()/k)))});
+    return A(shape,mx::float16,plan,{mx::contiguous(x),ids,packed,scales,biases,tokens});
 }
 
-inline A expert_matrix(const A& x,const vector<A>& blocks,const A& packed,const A& scales,const A& biases,int bits){
+inline A expert_matrix(const A& x,const A& tokens,const vector<A>& blocks,const A& packed,const A& scales,const A& biases,int bits){
     static thread_local map<int,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
     auto& pipe=pipelines[bits];
     if(!pipe){
         Library lib("#define EXPERTS\n#define GROUP 64\n#define SPLIT 0\n#define BITS "+to_string(bits)+"\n"+prompt_source);
         pipe=lib.pipeline("prompt_gemm");
     }
-    int rows=x.shape(0),n=packed.shape(1),k=x.shape(-1);
+    int rows=tokens.size(),n=packed.shape(1),k=x.shape(-1);
     int layout[]={rows,n,k,k,1};
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {pipe,{size_t(n/32),size_t(blocks[0].shape(0)),1},{128,1,1},
-         {in(0),in(1),in(2),in(3),in(4),in(5),in(6),out(0)}}
+         {in(0),in(1),in(2),in(3),in(4),in(5),in(6),in(7),out(0)}}
     },initializer_list<size_t>{});
     return A({rows,1,n},mx::float16,plan,
-             {mx::contiguous(x),packed,scales,biases,A(layout,{5},mx::int32),blocks[0],blocks[1]});
+             {mx::contiguous(x),packed,scales,biases,A(layout,{5},mx::int32),blocks[0],blocks[1],tokens});
 }
 }

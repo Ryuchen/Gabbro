@@ -17,7 +17,7 @@ using Result=half;
 kernel void prompt_gemm(device const half* x,device const uchar* packed,
     device const half* scales,device const half* biases,constant Dims& d,
 #ifdef EXPERTS
-    device const int* blocks,device const int* count,
+    device const int* blocks,device const int* count,device const uint* tokens,
 #endif
     device Result* output,uint3 tile [[threadgroup_position_in_grid]],
     uint tid [[thread_index_in_threadgroup]],uint warp [[simdgroup_index_in_threadgroup]],
@@ -40,6 +40,9 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     auto acc00=make_filled_simdgroup_matrix<float,8,8>(0.f);
     auto acc01=acc00,acc10=acc00,acc11=acc00;
     uint a=min(first+row,limit-1),b=min(base+row,d.n-1);
+#ifdef EXPERTS
+    if(d.k==2048) a=tokens[a];
+#endif
     uint stride=d.k;
     uint firstK=tile.z*d.span+col;
     device const half* xp=x+a*stride+firstK;
