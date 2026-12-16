@@ -33,14 +33,6 @@ inline const string grouped_body=R"metal(
             out[start+col]=half((float(x[start+col])*tmp[0])*scale[(row%4)*2048+col]);
         }
     )metal";
-inline A grouped_norm(const A& x,const A& scale){
-    static auto run=mx::fast::metal_kernel("m1_group_norm",{"x","scale"},{"out"},grouped_body);
-    constexpr int threads=512,step=4;
-    int n=int(x.size()/2048);
-    return run({x,scale},{{n/4,4,2048}},{mx::float16},{threads,n,1},{threads,1,1},
-               {{"N",threads},{"STEP",step}},nullopt,false,{})[0];
-}
-
 inline const string activate_body=R"msl(
         uint i=thread_position_in_grid.x;
         half x=down[i]*half(.25f);
@@ -60,16 +52,49 @@ inline const string combine_body=R"msl(
             scale[i]=half(2)*hc_gate(injection[i]*half(.25f));
         }
     )msl";
+inline native::Library& kernels(){
+    static native::Library lib("#include <metal_stdlib>\nusing namespace metal;\n"+hc::math+R"msl(
+    kernel void hc_group(device const half* x,device const float* scale,device half* out,
+        uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+        uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+        constexpr uint STEP=4,N=512;
+    )msl"+hc::grouped_body+R"msl(
+    }
+    kernel void hc_activate(device const half* down,device half* activated,
+        uint3 thread_position_in_grid [[thread_position_in_grid]]){
+    )msl"+hc::activate_body+R"msl(
+    }
+    kernel void hc_mix(device const half* x,device const half* up,device const half* injection,
+        device half* mixed,device half* scale,uint3 thread_position_in_grid [[thread_position_in_grid]]){
+    )msl"+hc::combine_body+"}");
+    return lib;
+}
+
+inline A grouped_norm(const A& x,const A& scale){
+    static auto group=kernels().pipeline("hc_group");
+    int n=int(x.size()/8192);
+    auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
+        {group,{1,size_t(4*n),1},{512,1,1},{native::in(0),native::in(1),native::out(0)}}
+    },initializer_list<size_t>{});
+    return A({n,4,2048},mx::float16,plan,{mx::contiguous(x),scale});
+}
+
 inline A activate(const A& down){
-    static auto run=mx::fast::metal_kernel("m1_hc_activate",{"down"},{"activated"},activate_body,math);
-    return run({down},{down.shape()},{mx::float16},{int(down.size()),1,1},{256,1,1},{},nullopt,false,{})[0];
+    static auto act=kernels().pipeline("hc_activate");
+    auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
+        {act,{down.size()/256,1,1},{256,1,1},{native::in(0),native::out(0)}}
+    },initializer_list<size_t>{});
+    return A(down.shape(),mx::float16,plan,{mx::contiguous(down)});
 }
 
 inline pair<A,A> combine(const A& x,const A& up,const A& inject){
-    static auto run=mx::fast::metal_kernel("m1_hc_combine",{"x","up","injection"},{"mixed","scale"},combine_body,math);
+    static auto mix=kernels().pipeline("hc_mix");
     int n=x.shape(0);
-    auto result=run({x,up,inject},{{n,2048},{n,4,1}},{mx::float16,mx::float16},
-                    {2048,n,1},{256,1,1},{},nullopt,false,{});
+    auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
+        {mix,{8,size_t(n),1},{256,1,1},{native::in(0),native::in(1),native::in(2),native::out(0),native::out(1)}}
+    },initializer_list<size_t>{});
+    auto result=A::make_arrays({{n,2048},{n,4,1}},{mx::float16,mx::float16},plan,
+                               {mx::contiguous(x),mx::contiguous(up),mx::contiguous(inject)});
     return {result[0],result[1]};
 }
 
@@ -79,10 +104,6 @@ inline const string residual_body=R"msl(
         half delta=half(float(branch[b])*float(scale[i/2048]));
         out[i]=half(float(h[i])+float(delta));
     )msl";
-inline A residual(const A& h,const A& branch,const A& scale){
-    static auto run=mx::fast::metal_kernel("m1_hc_write",{"h","branch","scale"},{"out"},residual_body);
-    return run({h,branch,scale},{h.shape()},{mx::float16},{int(h.size()),1,1},{256,1,1},{},nullopt,false,{})[0];
-}
 }
 
 namespace native {
@@ -94,7 +115,8 @@ inline A residual(const A& h,const A& branch,const A& scale){
             device const half* scale,device half* out,uint3 thread_position_in_grid [[thread_position_in_grid]]){
     )msl"+hc::residual_body+"}").pipeline("hc_residual");
     static thread_local array<shared_ptr<Plan>,4> plans;
-    auto& plan=plans.at(h.shape(0)-1);
+    shared_ptr<Plan> prompt;
+    auto& plan=h.shape(0)<=4?plans.at(h.shape(0)-1):prompt;
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
         {pipeline,{h.size()/256,1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});

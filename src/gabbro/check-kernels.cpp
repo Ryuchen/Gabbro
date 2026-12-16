@@ -226,7 +226,7 @@ int main(int argc,char** argv){
         auto [mixed,gates]=hc::combine(x,up,inject);
         check("mixed",mixed,mx::mean(mx::reshape(mx::sigmoid(up)*x,{n,4,2048}),1));
         check("scales",gates,mx::expand_dims(mx::sigmoid(inject*halfval(.25f))*halfval(2),2));
-        check("residual",hc::residual(x,mixed,gates),x+mx::reshape(mx::expand_dims(mixed,1)*gates,x.shape()));
+        check("residual",native::residual(x,mixed,gates),x+mx::reshape(mx::expand_dims(mixed,1)*gates,x.shape()));
         check("activate",hc::activate(down),silu(down*halfval(.25f)));
     }
     for(int n:{1,2,3,4}){
@@ -499,7 +499,7 @@ int main(int argc,char** argv){
                 auto label=p+to_string(n);
                 check(label+" mix",mixed,x);
                 check(label+" scale",scale,gate);
-                check(label+" residual",native::residual(h,mixed,scale),hc::residual(h,x,gate));
+                check(label+" residual",native::residual(h,mixed,scale),h+mx::reshape(mx::expand_dims(x,1)*gate,h.shape()));
             }
         }
         for(int i=0;i<40;i++){

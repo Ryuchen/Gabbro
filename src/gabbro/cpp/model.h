@@ -108,7 +108,7 @@ struct Session {
         return hc::combine(x,up,scales);
     }
     static A write(const A& h,const A& branch,const A& scale){
-        return hc::residual(h,branch,scale);
+        return native::residual(mx::contiguous(h),mx::contiguous(branch),mx::contiguous(scale));
     }
     A convolution(const string& p,const A& x,optional<A>& state,int dilation){
         int history=3*dilation,n=x.shape(0);
