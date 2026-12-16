@@ -345,6 +345,11 @@ int main(int argc,char** argv){
         check("final mix",hc::final_mix(x,up),mx::mean(mx::reshape(mx::sigmoid(up)*x,{n,4,2048}),1));
         check("mixed",mixed,mx::mean(mx::reshape(mx::sigmoid(up)*x,{n,4,2048}),1));
         check("scales",gates,mx::expand_dims(mx::sigmoid(inject*halfval(.25f))*halfval(2),2));
+        if(n>3){
+            vector<A> parts{rows(mixed,0,1),rows(mixed,1,n-1),rows(mixed,n-1,n)};
+            check("chunk residual",native::chunk_residual(x,parts,gates),
+                  x+mx::reshape(mx::expand_dims(mixed,1)*gates,x.shape()));
+        }
         check("residual",native::residual(x,mixed,gates),x+mx::reshape(mx::expand_dims(mixed,1)*gates,x.shape()));
         check("activate",hc::activate(down),silu(down*halfval(.25f)));
     }

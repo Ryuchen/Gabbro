@@ -170,10 +170,10 @@ struct Session {
         }
         return native::block_mask(native::top_blocks(score,offset,false),offset);
     }
-    A attention(const string& p,const A& x,Cache& cache){
+    A attention_residual(const string& p,const A& x,Cache& cache,const A& h,const A& scale){
         int n=x.shape(0);
         // Bound attention scratch space independently of the MoE batch.
-        if(n<=1024) return attend_range(p,x,cache,offset);
+        if(n<=1024) return write(h,attend_range(p,x,cache,offset),scale);
         vector<A> parts;
         for(int i=0;i<n;){
             int start=offset+i;
@@ -182,7 +182,8 @@ struct Session {
             parts.push_back(attend_range(p,rows(x,i,end),cache,start));
             i=end;
         }
-        return mx::concatenate(parts,0);
+        if(parts.size()==1) return write(h,parts.front(),scale);
+        return native::chunk_residual(h,parts,scale);
     }
     A attend_range(const string& p,const A& x,Cache& cache,int offset){
         auto gated=attend_projected(p,w.linear(p+"q_proj",x,verifying),
@@ -285,9 +286,9 @@ struct Session {
         auto [x,scale]=mixer(p+"attn_hyper_connection.",h);
         int target=offset;
         offset=start;
-        auto branch=planned?draft_attention(p+"self_attn.",x,cache,start):attention(p+"self_attn.",x,cache);
+        h=planned?native::residual(h,draft_attention(p+"self_attn.",x,cache,start),scale):
+                  attention_residual(p+"self_attn.",x,cache,h,scale);
         offset=target;
-        h=planned?native::residual(h,branch,scale):write(h,branch,scale);
         auto [in,gate]=mixer(p+"mlp_hyper_connection.",h);
         auto out=planned && !(shared_expert && offload)?
             native::experts<4>(w,p+"mlp.",in,native::prompt_router(in,w.at(p+"mlp.gate.weight"))):
@@ -314,9 +315,8 @@ struct Session {
         };
         auto attend=[&]{
             auto [x,scale]=mix(p+"attn_hyper_connection.",h);
-            auto branch=linear?recurrent(p+"linear_attn.",x,cache,checkpoints):
-                               attention(p+"self_attn.",x,cache);
-            h=combine(branch,scale);
+            h=linear?combine(recurrent(p+"linear_attn.",x,cache,checkpoints),scale):
+                     attention_residual(p+"self_attn.",x,cache,h,scale);
         };
         int n=h.shape(0);
         // The last prompt row and the first decode step have the same shape

@@ -129,6 +129,32 @@ inline const string residual_body=R"msl(
 }
 
 namespace native {
+inline A chunk_residual(const A& h,const vector<A>& parts,const A& scale){
+    static auto pipeline=Library(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void hc_chunk(device const half* h,device const half* branch,
+            device const half* scale,device const uint& start,device half* out,
+            uint3 thread_position_in_grid [[thread_position_in_grid]]){
+            h+=start*8192;
+            scale+=start*4;
+            out+=start*8192;
+    )msl"+hc::residual_body+"}").pipeline("hc_chunk");
+    vector<A> inputs{mx::contiguous(h),mx::contiguous(scale)};
+    vector<Dispatch> steps;
+    int start=0;
+    for(const auto& part:parts){
+        size_t index=inputs.size();
+        inputs.push_back(part);
+        inputs.emplace_back(start);
+        steps.push_back({pipeline,{size_t(part.shape(0))*32,1,1},{256,1,1},
+                         {in(0),in(index),in(1),in(index+1),out(0)}});
+        start+=part.shape(0);
+    }
+    auto plan=make_shared<Plan>(std::move(steps),initializer_list<size_t>{});
+    return A(h.shape(),mx::float16,plan,std::move(inputs));
+}
+
 inline A residual(const A& h,const A& branch,const A& scale){
     static thread_local auto pipeline=Library(R"msl(
         #include <metal_stdlib>
