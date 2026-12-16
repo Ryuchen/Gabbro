@@ -326,10 +326,10 @@ struct Session {
         return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first,nullopt,verifying);
     }
     A draft_attention(const string& p,const A& x,Cache& cache,int start){
-        auto gated=attend_projected(p,native::draft_project(w,p+"q_proj",x),
-            native::draft_project(w,p+"k_proj",x),native::draft_project(w,p+"v_proj",x),
-            native::draft_project(w,p+"indexer.index_qk_proj",x),cache,start,A(start));
-        return native::draft_project(w,p+"o_proj",gated);
+        auto gated=attend_projected(p,w.linear(p+"q_proj",x),
+            w.linear(p+"k_proj",x),w.linear(p+"v_proj",x),
+            w.linear(p+"indexer.index_qk_proj",x),cache,start,A(start));
+        return w.linear(p+"o_proj",gated);
     }
     A draft(const vector<int>& next,const A& hidden,Cache& cache,int start){
         bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);

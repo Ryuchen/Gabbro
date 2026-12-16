@@ -94,6 +94,57 @@ kernel void prompt_sum(device const float* partials,constant Dims& d,
 }
 )msl";
 
+// Wide 3-16 row products accumulate unrounded affine weights in four
+// independent stripes. The 32-row tile path rounds each weight to half.
+inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biases,int bits){
+    int k=x.shape(-1),n=x.size()/k,width=packed.shape(0);
+    static thread_local map<int,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
+    auto& pipeline=pipelines[bits];
+    if(!pipeline) pipeline=Library("#define BITS "+to_string(bits)+"\n"+R"msl(
+    #include <metal_stdlib>
+    #include <metal_simdgroup_matrix>
+    using namespace metal;
+    kernel void prompt_matrix(device const half* x,device const uchar* weights,
+        device const half* scales,device const half* biases,device const uint& K,
+        device const uint& rows,device half* y,uint3 tile [[threadgroup_position_in_grid]],
+        uint3 grid [[threadgroups_per_grid]],uint lane [[thread_index_in_simdgroup]],
+        uint stripe [[simdgroup_index_in_threadgroup]]){
+        uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
+        uint output=tile.x*8+r,token=tile.y*8+c;
+        auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
+        for(uint base=stripe*128;base<K;base+=512){
+            for(uint j=0;j<16;j++){
+                simdgroup_float8x8 a,b;
+                for(uint i=0;i<2;i++){
+                    uint index=output*K+base+16*c+16*i+j;
+                    uint byte=(index/8)*BITS+(j%8)*BITS/8;
+                    uint shift=(j*BITS)%8;
+                    uint word=weights[byte];
+                    if(shift+BITS>8) word|=uint(weights[byte+1])<<8;
+                    uint q=(word>>shift)&((1u<<BITS)-1);
+                    a.thread_elements()[i]=fma(float(q),float(scales[index/64]),float(biases[index/64]));
+                    b.thread_elements()[i]=token+i<rows?float(x[(token+i)*K+base+16*r+j]):0.f;
+                }
+                simdgroup_multiply_accumulate(acc,a,b,acc);
+            }
+        }
+        threadgroup float2 sums[128];
+        sums[stripe*32+lane]=float2(acc.thread_elements()[0],acc.thread_elements()[1]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if(!stripe){
+            float2 total=sums[lane];
+            for(uint s=1;s<4;s++) total+=sums[s*32+lane];
+            for(uint i=0;i<2;i++) if(token+i<rows) y[(token+i)*grid.x*8+output]=half(total[i]);
+        }
+    })msl").pipeline("prompt_matrix");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {pipeline,{size_t(width/8),size_t((n+7)/8),1},{128,1,1},{in(0),in(1),in(2),in(3),in(4),in(5),out(0)}}
+    },initializer_list<size_t>{});
+    auto shape=x.shape();
+    shape.back()=width;
+    return A(shape,mx::float16,plan,{mx::contiguous(x),packed,scales,biases,A(k),A(n)});
+}
+
 inline int prompt_parts(int m,int n,int k,int group){
     // Changing the split changes the FP32 reduction tree.
     int tiles=((m+31)/32)*((n+31)/32);
@@ -108,6 +159,8 @@ inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases
        weights.dtype()!=mx::uint32 || scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
        scales.shape()!=mx::Shape{n,k/group} || biases.shape()!=scales.shape())
         throw invalid_argument("Unexpected prompt projection layout");
+    if(m>=3 && m<=16 && k>=2048 && n>=2048 && group==64 && !(n%8))
+        return prompt_matrix(x,weights,scales,biases,bits);
     int parts=prompt_parts(m,n,k,group);
     static thread_local map<array<int,3>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
     auto& pipe=pipelines[{group,bits,int(parts>1)}];

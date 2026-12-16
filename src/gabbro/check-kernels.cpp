@@ -21,12 +21,14 @@ void check(string name,A a,A b){
 static void check_prompt_gemm(){
     mt19937 gen(731);
     for(auto [bits,group,k,n]:vector<array<int,4>>{
+            {4,64,2048,2048},{5,64,2048,2048},{6,64,4096,2048},{8,64,2048,4096},
             {4,64,2048,640},{5,64,256,8192},{6,64,8192,4},{8,128,512,2048},{8,64,2048,1}}){
         vector<uint32_t> codes(n*k*bits/32);
         for(auto& code:codes) code=gen();
         A packed(codes.begin(),{n,k*bits/32},mx::uint32);
         auto scale=rnd({n,k/group},.025f),bias=rnd({n,k/group});
-        for(int m:{17,32,33,129}){
+        for(int m:{3,16,17,32,33,129}){
+            if(m<=16 && (n<2048 || k<2048)) continue;
             auto x=rnd({m,k});
             auto expected=mx::quantized_matmul(x,packed,scale,bias,true,group,bits);
             check("prompt GEMM "+to_string(bits)+"b m="+to_string(m),
@@ -342,8 +344,11 @@ int main(int argc,char** argv){
             auto x=text.norm("mtp.pre_fc_norm_embedding",w.embed(ids));
             auto state=text.norm("mtp.pre_fc_norm_hidden",h);
             check("draft hidden norm",native::draft_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight")),state);
-            auto emb=w.linear("mtp.fc_embedding",x);
-            auto branch=w.linear("mtp.fc_hidden",mx::reshape(state,{n,4,2048}));
+            auto reference=[&](string p,const A& a){
+                return mx::quantized_matmul(a,w.at(p+".weight"),w.at(p+".scales"),w.at(p+".biases"),true,64,4);
+            };
+            auto emb=reference("mtp.fc_embedding",x);
+            auto branch=reference("mtp.fc_hidden",mx::reshape(state,{n,4,2048}));
             check("draft input",native::draft_input(w,h,ids),mx::reshape(branch+mx::expand_dims(emb,1),h.shape()));
         }
         for(int start:{31,2051}){
