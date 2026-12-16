@@ -261,6 +261,11 @@ int main(int argc,char** argv){
     if(argc==3){
         Weights w(argv[2]);
         check_ple(w);
+        for(int n:{1,2,3,4}){
+            int ids[]={248319,0,248044,813};
+            A tokens(ids,{n},mx::int32);
+            check("token streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));
+        }
         Session text(w);
         for(int width:{128,256}){
             auto x=rnd({1,4,513,width});

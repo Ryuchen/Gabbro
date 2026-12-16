@@ -1,6 +1,7 @@
 #pragma once
 #include "ane.h"
 #include "gdn.h"
+#include "embedding.h"
 #include "hc.h"
 #include "metal_projection.h"
 #include "qsa.h"
@@ -425,6 +426,8 @@ struct Session {
         verifying=verify;
         int n=int(ids.size()),end=offset+n;
         position.emplace(offset);
+        if(decode_window(n) && !vision) for(int id:ids)
+            if(id<0 || id>=248320) throw invalid_argument("Invalid embedding ID");
         A tokens(ids.begin(),{n},mx::int32);
         auto& plan=plans[decode_window(n)?n-1:0];
         vector<A> inputs;
@@ -469,9 +472,16 @@ struct Session {
             pending=async(launch::async,[this,&ids,p=prev,o=older]{return w.read_rows(ids,p,o);});
             overlaps++;
         }
-        auto embeddings=w.embed(tokens);
-        if(vision) embeddings=vision->embed(embeddings,offset);
-        auto h=mx::tile(embeddings,vector<int>{1,4});
+        auto streams=[&]{
+            auto format=w.formats.find(w.root+"embed_tokens");
+            if(decode_window(n) && !vision && format!=w.formats.end() && format->second==pair(64,8)){
+                return native::token_streams(w,tokens);
+            }
+            auto embeddings=w.embed(tokens);
+            if(vision) embeddings=vision->embed(embeddings,offset);
+            return mx::tile(embeddings,vector<int>{1,4});
+        };
+        auto h=streams();
         for(int i=0;i<40;i++){
             auto p=w.root+"layers."+to_string(i)+".";
             if(i==1){
