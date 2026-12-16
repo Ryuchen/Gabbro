@@ -320,6 +320,14 @@ async function check(){
       assert.deepEqual(verified.token_ids,sampled.token_ids)
       assert.deepEqual(verified.choices,sampled.choices)
     }
+    for(const budget of [0,2]){
+      const r=await fetch(url+"/v1/chat/completions",{method:"POST",headers,body:JSON.stringify({
+        model:id,messages:[{role:"user",content:"Compute 27*31."}],enable_thinking:true,
+        thinking_budget_tokens:budget,mtp_depth:3,adaptive_mtp:false,max_tokens:10,return_token_ids:true})})
+      const result=await r.json()
+      assert(r.ok,JSON.stringify(result))
+      assert.equal(result.token_ids.indexOf(248069),budget)
+    }
     console.log("PASS real Qwen4 inference, RAM, SSD restart and disabled cache")
     await stop()
     await serve(["--api-key","fake-token","--memory-guard-gb","0.1"],port)

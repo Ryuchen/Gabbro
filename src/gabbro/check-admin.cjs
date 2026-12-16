@@ -109,8 +109,13 @@ async function run(temp) {
         const settings=await request('global-settings')
         assert.equal(settings.chunk,defaults.chunk)
         assert.equal(settings.system.total_memory_bytes,64*2**30)
-        const change={chunk:512,sampling_top_p:0.75,adaptive_mtp:false}
+        const native={mtp_strategy:'default',burst_decode_mode:'balanced',gpu_keep_warm_interval:0.5,
+          gpu_keep_warm_idle_window:5,thinking_budget_tokens:128}
+        const change={...native,chunk:512,sampling_top_p:0.75,adaptive_mtp:false}
         const updated=await request('global-settings',change)
+        for(const [key,value] of Object.entries(native)) assert.equal(updated[key],value)
+        for(const invalid of [{burst_decode_mode:"bad"},{gpu_keep_warm_interval:0.001},{thinking_budget_tokens:-2}])
+          await request('global-settings',invalid,'POST',400)
         assert.equal(updated.chunk,512)
         assert.equal(updated.sampling.top_p,0.75)
         assert.equal(updated.adaptive_mtp,false)

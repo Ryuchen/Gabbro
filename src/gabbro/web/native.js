@@ -111,6 +111,8 @@
           <input required type="number" min="0" max="60" step="0.05" name="gpu_keep_warm_interval"></label>
         <label class="flex items-center justify-between">${label('空闲保温时长（秒）','Idle window (s)')}
           <input required type="number" min="0" max="3600" name="gpu_keep_warm_idle_window"></label>
+        <label class="flex items-center justify-between">${label('思考上限（-1 不限）','Thinking tokens (-1 unlimited)')}
+          <input required type="number" min="-1" max="8192" name="thinking_budget_tokens"></label>
         <label class="flex items-center justify-between">ANE · ${label('本次运行','Current session')}
           <select class="border rounded-lg px-3 py-2" name="ane">
             <option value="off">${label('关闭','Off')}</option>
@@ -198,6 +200,7 @@
                 burst_decode_mode:fields.burst_decode_mode.value,
                 gpu_keep_warm_interval:fields.gpu_keep_warm_interval.valueAsNumber,
                 gpu_keep_warm_idle_window:fields.gpu_keep_warm_idle_window.valueAsNumber,
+                thinking_budget_tokens:fields.thinking_budget_tokens.valueAsNumber,
                 mtp_strategy:fields.mtp_strategy.value,
                 mtp_depth:fields.mtp_depth.valueAsNumber, adaptive_mtp:fields.adaptive_mtp.checked})
             if (mode !== form.dataset.mode) {
@@ -219,6 +222,7 @@
             fields.burst_decode_mode.value = settings.burst_decode_mode
             fields.gpu_keep_warm_interval.valueAsNumber = settings.gpu_keep_warm_interval
             fields.gpu_keep_warm_idle_window.valueAsNumber = settings.gpu_keep_warm_idle_window
+            fields.thinking_budget_tokens.valueAsNumber = settings.thinking_budget_tokens
             fields.mtp_strategy.value = settings.mtp_strategy
             fields.mtp_depth.value = settings.mtp_depth
             fields.adaptive_mtp.checked = settings.adaptive_mtp

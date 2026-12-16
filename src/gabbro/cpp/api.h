@@ -350,6 +350,7 @@ struct Service {
         integer(req,"n",1,1,1);
         Sampling opts=inference_defaults();
         if(auto mode=get(req,"burst_decode_mode")) opts.burst_seconds=Sampling::burst_limit(str(mode));
+        opts.thinking_budget=-1;
         opts.store_prefix=client.cache_write;
         auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):defaults.strategy;
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
@@ -399,6 +400,9 @@ struct Service {
         if(chat || (tokenize && get(req,"messages"))){
             auto kwargs=get(req,"chat_template_kwargs");
             bool thinking=flag(kwargs,"enable_thinking",flag(req,"enable_thinking"));
+            int budget=integer(req,"thinking_budget_tokens",defaults.thinking_budget,-1,8192);
+            if(thinking && flag(req,"add_generation_prompt",true) && flag(req,"thinking_budget_enabled",budget>=0))
+                opts.thinking_budget=budget<0?-1:min(budget,max(0,opts.limit-2));
             ids=tokenizer.chat(get(req,"messages"),thinking,&media,tools,flag(req,"add_generation_prompt",true));
             if(required){
                 if(thinking) throw invalid_argument("Forced tools require thinking off");
