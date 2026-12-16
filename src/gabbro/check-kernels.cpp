@@ -379,6 +379,13 @@ int main(int argc,char** argv){
         auto zero=mx::zeros({4608},mx::float16),arg=fp32(merger);
         check("vision merger finite FP16",native::visual_merger(merger,zero),
               fp16(arg*A(.5f)*(A(1.f)+mx::erf(arg*A(.70710678f)))));
+        for(int count:{4,8,12,24,32,36,64,76,96,256,600}){
+            auto input=[&]{return random({1,16,count,72})*halfval(.125f);};
+            auto q=input(),k=input(),v=input();
+            auto ref=mx::fast::scaled_dot_product_attention(q,k,v,1.f/sqrtf(72));
+            check("vision attention "+to_string(count),native::visual_attention(q,k,v),
+                  mx::reshape(mx::swapaxes(ref,1,2),{count,1152}));
+        }
         auto text=mx::swapaxes(random({1,n,4,128}),1,2),angles=random({1,1,n,32},mx::float32);
         auto parts=mx::split(text,2,-1);
         check("multimodal rope",native::multimodal_rope(text,angles),mx::concatenate({rot(parts[0],angles),parts[1]},-1));

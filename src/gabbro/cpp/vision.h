@@ -1,6 +1,7 @@
 #pragma once
 #include "weights.h"
 #include "vision_ops.h"
+#include "vision_attention.h"
 #include "media.h"
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
@@ -50,8 +51,8 @@ struct Vision {
         for(int i=0;i<27;i++){
             auto p="blocks."+to_string(i)+".";
             auto qkv=native::visual_heads(dense(p+"attn.qkv",norm(p+"norm1",state)),angle);
-            auto out=mx::fast::scaled_dot_product_attention(qkv[0],qkv[1],qkv[2],1.f/sqrtf(72));
-            state=dense(p+"attn.proj",mx::reshape(mx::swapaxes(out,1,2),{n,1152}),&state);
+            auto out=native::visual_attention(qkv[0],qkv[1],qkv[2]);
+            state=dense(p+"attn.proj",out,&state);
             auto a=weights.linear(root+p+"mlp.linear_fc1",norm(p+"norm2",state));
             auto gelu=native::visual_activation(a,param(p+"mlp.linear_fc1.bias"));
             state=dense(p+"mlp.linear_fc2",gelu,&state);
