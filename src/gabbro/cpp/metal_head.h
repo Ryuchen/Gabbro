@@ -4,14 +4,22 @@
 namespace native {
 inline const string head_source=R"msl(
 kernel void top_token(device const half* logits,device uint* ids,
+#ifdef DRAFT_ROWS
+                      device const int* selection,
+#endif
                       uint3 group [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]],
                       uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
     threadgroup float values[32];
     threadgroup uint indices[32];
     float best=-INFINITY;
     uint id=0;
-    for(uint i=t;i<248320;i+=1024){
-        float value=logits[group.x*248320+i];
+#ifdef DRAFT_ROWS
+    uint width=selection[1];
+#else
+    constexpr uint width=248320;
+#endif
+    for(uint i=t;i<width;i+=1024){
+        float value=logits[group.x*width+i];
         if(value>best){ best=value; id=i; }
     }
     float high=simd_max(best);
@@ -25,6 +33,21 @@ kernel void top_token(device const half* logits,device uint* ids,
     }
 }
 )msl";
+
+// selection holds prefix length, total length and optional out-of-prefix IDs.
+// Rank by shortlist position so ties match the original concatenated argmax.
+inline vector<A> draft_head(const Weights& w,const A& x,const A& selection,int count){
+    static Library lib("#include <metal_stdlib>\n#define DRAFT_ROWS 1\n"+hc::projection_math+affine_source(2048,248320,6)+head_source);
+    static auto project=lib.pipeline("affine_rows"),top=lib.pipeline("top_token");
+    static thread_local map<int,shared_ptr<Plan>> plans;
+    auto& plan=plans[count];
+    if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
+        {project,{size_t(count/8),1,1},{64,1,1},{in(0),in(1),in(2),in(3),out(0),in(4)}},
+        {top,{1,1,1},{1024,1,1},{out(0),out(1),in(4)}}
+    },initializer_list<size_t>{});
+    vector<A> args{x,w.at(w.head+".weight"),w.at(w.head+".scales"),w.at(w.head+".biases"),selection};
+    return A::make_arrays({{1,count},{1}},{mx::float16,mx::uint32},plan,args);
+}
 
 struct Head {
     shared_ptr<Plan> plans[4];

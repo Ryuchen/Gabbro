@@ -299,6 +299,24 @@ int main(int argc,char** argv){
             check("token streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));
         }
         Session text(w);
+        {
+            auto h=rnd({1,8192});
+            auto reference=text.predict(h,"mtp.");
+            for(int prefix:{65536,81920,248320}){
+                vector<int> layout{prefix,prefix};
+                auto expected=rows(mx::transpose(reference),0,prefix);
+                if(prefix<248320){
+                    layout[1]+=8;
+                    for(int i=0;i<8;i++) layout.push_back(i<2?prefix+i:248319);
+                    A ids(layout.begin()+2,{8},mx::int32);
+                    expected=mx::concatenate({expected,mx::take(mx::transpose(reference),ids,0)},0);
+                }
+                A selection(layout.begin(),{int(layout.size())},mx::int32);
+                auto result=native::draft_head(w,text.mix("mtp.hyper_connection_mixer.",h,false).first,selection,layout[1]);
+                check("draft logits",result[0],mx::transpose(expected));
+                check("draft argmax",result[1],mx::argmax(expected,0));
+            }
+        }
         for(int width:{128,256}){
             auto x=rnd({1,4,513,width});
             for(int stride:{1,4}){

@@ -7,7 +7,11 @@ inline string affine_source(int inputs,int outputs,int bits){
            ",BITS="+to_string(bits)+R"msl(;
 kernel void affine_rows(device const half* x,device const uchar* weights,
                      device const half* scales,device const half* biases,
-                     device half* logits,uint3 group [[threadgroup_position_in_grid]],
+                     device half* logits,
+#ifdef DRAFT_ROWS
+                     device const int* selection,
+#endif
+                     uint3 group [[threadgroup_position_in_grid]],
                      uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
     constexpr int width=2*hc_pack_factor<BITS>();
     uint base=group.x*8+simd*4;
@@ -16,8 +20,12 @@ kernel void affine_rows(device const half* x,device const uchar* weights,
         float v[width];
         float sum=hc_load_vector<half,width,BITS>(x+group.y*INPUTS+k,v);
         for(uint i=0;i<4;i++){
-            uint g=(base+i)*(INPUTS/64)+k/64;
-            acc[i]+=hc_qdot<width,BITS>(weights+(base+i)*(INPUTS*BITS/8)+k*BITS/8,v,scales[g],biases[g],sum);
+            uint row=base+i;
+#ifdef DRAFT_ROWS
+            if(row>=uint(selection[0])) row=selection[2+row-selection[0]];
+#endif
+            uint g=row*(INPUTS/64)+k/64;
+            acc[i]+=hc_qdot<width,BITS>(weights+row*(INPUTS*BITS/8)+k*BITS/8,v,scales[g],biases[g],sum);
         }
     }
     for(uint i=0;i<4;i++){
