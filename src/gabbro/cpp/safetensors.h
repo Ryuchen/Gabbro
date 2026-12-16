@@ -7,16 +7,16 @@
 #include <tuple>
 
 namespace safetensors {
-inline constexpr pair<string_view,mx::Dtype> formats[]={
-    {"F16",mx::float16},{"BF16",mx::bfloat16},{"F32",mx::float32},{"F64",mx::float64},
-    {"U8",mx::uint8},{"U16",mx::uint16},{"U32",mx::uint32},{"U64",mx::uint64},
-    {"I8",mx::int8},{"I16",mx::int16},{"I32",mx::int32},{"I64",mx::int64},{"BOOL",mx::bool_}
+inline constexpr pair<string_view,gbr::Dtype> formats[]={
+    {"F16",gbr::float16},{"BF16",gbr::bfloat16},{"F32",gbr::float32},{"F64",gbr::float64},
+    {"U8",gbr::uint8},{"U16",gbr::uint16},{"U32",gbr::uint32},{"U64",gbr::uint64},
+    {"I8",gbr::int8},{"I16",gbr::int16},{"I32",gbr::int32},{"I64",gbr::int64},{"BOOL",gbr::bool_}
 };
 
 struct Tensor {
     string name;
-    mx::Shape shape;
-    mx::Dtype dtype;
+    gbr::Shape shape;
+    gbr::Dtype dtype;
     size_t offset,bytes;
 };
 
@@ -132,16 +132,16 @@ struct Reader {
     }
     A read(const Tensor& t,bool convert_bf16=false) const {
         MemoryBudget::current().check("Model load",t.bytes);
-        auto buffer=mx::allocator::malloc(t.bytes);
+        auto buffer=gbr::allocator::malloc(t.bytes);
         read_at(buffer.buffer().raw_ptr(),t.bytes,t.offset);
         auto dtype=t.dtype;
-        if(convert_bf16 && dtype==mx::bfloat16){
+        if(convert_bf16 && dtype==gbr::bfloat16){
             auto bits=static_cast<uint16_t*>(buffer.buffer().raw_ptr());
             for(size_t i=0;i<t.bytes/2;i++){
                 float value=bit_cast<float>(uint32_t(bits[i])<<16);
                 bits[i]=(bits[i]&0x7fff)>0x7f80?0x7e00:bit_cast<uint16_t>(static_cast<__fp16>(value));
             }
-            dtype=mx::float16;
+            dtype=gbr::float16;
         }
         return A(std::move(buffer),t.shape,dtype);
     }
@@ -177,7 +177,7 @@ inline void save(const string& path,const unordered_map<string,A>& arrays,
         json_object_array_add(offsets,json_object_new_uint64(offset));
         values.push_back(v);
     }
-    mx::eval(values);
+    gbr::eval(values);
     string text=json_object_to_json_string_ext(header.get(),JSON_C_TO_STRING_PLAIN);
     text.resize((text.size()+7)&~size_t(7),' ');
     uint64_t len=text.size();

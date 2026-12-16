@@ -11,7 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
-// The process is an isolated MLX benchmark. Only record metadata and completion
+// The process is an isolated Metal benchmark. Only record metadata and completion
 // timestamps for command buffers created here, never tensor data.
 struct Row {
   int phase;

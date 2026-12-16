@@ -12,7 +12,7 @@ check(){
         exit 1
     fi
 }
-/usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check 'C++/MLX'
+/usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check 'C++/Metal'
 /usr/bin/curl -q --noproxy '*' -fsS "$address/v1/models" | check 'Qwen4-35B-A3B-oQ3e-mtp'
 /usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check '"version":"0.8.7r4"'
 echo "PASS health and models"

@@ -131,7 +131,7 @@ struct Activity {
     }
 
     void pump(){
-        // All MLX state and administration stay on the owner thread.
+        // All Metal state and administration stay on the owner thread.
         for(int i=0;i<8;i++){
             auto client=inbox.next(true);
             if(!client) break;
@@ -216,7 +216,7 @@ struct Activity {
                 run.publish("{\"type\":\"progress\",\"phase\":\"single\",\"message\":\"PP"+to_string(size)+
                     "\",\"current\":"+to_string(run.results.size()+1)+",\"total\":"+to_string(sizes.size())+
                     ",\"prompt_length\":"+to_string(size)+"}");
-                mx::reset_peak_memory();
+                gbr::reset_peak_memory();
                 auto before=engine.usage();
                 Resources start;
                 auto result=decode(size,options);
@@ -230,10 +230,10 @@ struct Activity {
                     ",\"test_type\":\"single\",\"pp\":"+to_string(size)+",\"tg\":"+to_string(result.generated)+
                     ",\"tpot_ms\":"+to_string(rate>0?1000/rate:0)+",\"e2e_latency_s\":"+to_string(result.total)+
                     ",\"total_throughput\":"+to_string((size+result.generated)/result.total)+
-                    ",\"peak_memory_bytes\":"+to_string(mx::get_peak_memory())+
+                    ",\"peak_memory_bytes\":"+to_string(gbr::get_peak_memory())+
                     ",\"processing_tps\":"+to_string(size/result.ttft)+",\"gen_tps\":"+to_string(rate)+
                     ",\"pp_tps\":"+to_string(size/result.ttft)+",\"tg_tps\":"+to_string(rate)+
-                    ",\"peak_memory_gb\":"+to_string(mx::get_peak_memory()/1073741824.)+
+                    ",\"peak_memory_gb\":"+to_string(gbr::get_peak_memory()/1073741824.)+
                     ",\"process_energy_nj\":"+energy+",\"cpu_ns\":"+to_string(end.cpu_ns-start.cpu_ns)+
                     end.disk_fields(start)+",\"chunk\":"+to_string(options.chunk)+","+
                     result.timing_fields()+","+engine.usage().fields(before)+"}";

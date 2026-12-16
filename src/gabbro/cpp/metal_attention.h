@@ -2,8 +2,8 @@
 #include "metal_plan.h"
 
 namespace native {
-struct CacheWrite final:mx::Primitive {
-    CacheWrite():Primitive(mx::default_stream(mx::Device::gpu)){}
+struct CacheWrite final:gbr::Primitive {
+    CacheWrite():Primitive(gbr::default_stream(gbr::Device::gpu)){}
     const char* name() const override{return "DecodeCacheWrite";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Cache write requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
@@ -23,13 +23,13 @@ struct CacheWrite final:mx::Primitive {
                 dst[index]=old[gid.z*head_stride+row*row_stride+gid.x];
             else dst[index]=0;
         })msl").pipeline("cache_rows");
-        auto& e=mx::metal::get_command_encoder(stream());
+        auto& e=gbr::metal::get_command_encoder(stream());
         auto& old=x[0];
         auto& dst=y[0];
         int axis=old.ndim()-2,width=old.shape(axis+1),count=x[1].shape(axis),capacity=dst.shape(axis);
         bool reuse=old.shape()==dst.shape() && old.flags().row_contiguous && old.is_donatable();
         if(reuse) dst.copy_shared_buffer(old);
-        else dst.set_data(mx::allocator::malloc(dst.nbytes()));
+        else dst.set_data(gbr::allocator::malloc(dst.nbytes()));
         e.set_compute_pipeline_state(write.get());
         e.set_input_array(old,0);
         e.set_input_array(x[1],1);
@@ -128,19 +128,19 @@ kernel void gqa_finish(device const half* q,device const half* k,device const ha
 }
 )msl";
 
-struct Attention final:mx::Primitive {
+struct Attention final:gbr::Primitive {
     int blocks;
-    explicit Attention(int parts):Primitive(mx::default_stream(mx::Device::gpu)),blocks(parts){}
+    explicit Attention(int parts):Primitive(gbr::default_stream(gbr::Device::gpu)),blocks(parts){}
     const char* name() const override{return "DecodeAttention";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Attention requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
         static Library lib(gqa_source);
         static auto scan=lib.pipeline("gqa_blocks"),finish=lib.pipeline("gqa_finish");
-        auto& e=mx::metal::get_command_encoder(stream());
+        auto& e=gbr::metal::get_command_encoder(stream());
         int n=x[0].shape(2);
         array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==5),
             uint32_t(x[1].strides(1)),uint32_t(x[1].strides(2)),uint32_t(x[2].strides(1)),uint32_t(x[2].strides(2))};
-        y[0].set_data(mx::allocator::malloc(y[0].nbytes()));
+        y[0].set_data(gbr::allocator::malloc(y[0].nbytes()));
         auto bind=[&](auto kernel){
             e.set_compute_pipeline_state(kernel);
             for(int i=0;i<3;i++) e.set_input_array(x[i],i);
@@ -178,7 +178,7 @@ inline A attention(const A& q,const A& k,const A& v,const optional<A>& mask,int 
     static thread_local map<int,shared_ptr<Attention>> plans;
     auto& plan=plans[parts];
     if(!plan) plan=make_shared<Attention>(parts);
-    vector<A> x{mx::contiguous(q),k,v,start};
+    vector<A> x{gbr::contiguous(q),k,v,start};
     if(mask) x.push_back(*mask);
     return A(q.shape(),q.dtype(),plan,std::move(x));
 }

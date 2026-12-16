@@ -26,15 +26,17 @@ metal_tool() {
     fi
 }
 if [ "${1:-}" = reference ]; then
+    set -- -I"$dir/include/mlx/backend/metal/kernels/metal_3_1"
     source=src/gabbro/metal/sparse_gqa_attention.metal
     target=gabbro_attention_kernels
 else
+    set --
     source=$quant/ane/ane_hybrid.metal
     target=gabbro_quant_matmul_kernels
 fi
 object=$out/$target.air
 metal_tool metal -Ikernels/attention/csrc -I"$quant" -Ikernels/include -I"$dir/include" \
-    -I"$dir/include/mlx/backend/metal/kernels/metal_3_1" -fno-fast-math \
+    "$@" -fno-fast-math \
     -Wno-c++17-extensions -Wno-c++20-extensions -mmacosx-version-min=15.0 \
     -c "$source" -o "$object"
 metal_tool metallib "$object" -o "$out/$target.metallib"

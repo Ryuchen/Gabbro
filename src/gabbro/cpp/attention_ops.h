@@ -32,14 +32,14 @@ inline A rms(const A& x,const A& weight){
     size_t width=weight.size();
     if constexpr(Heads){
         static_assert(Row>=Heads*Pitch);
-        if(x.ndim()!=2 || x.shape(1)!=Row || width>Pitch || x.dtype()!=mx::float16)
+        if(x.ndim()!=2 || x.shape(1)!=Row || width>Pitch || x.dtype()!=gbr::float16)
             throw invalid_argument("Unexpected head projection shape");
     }
-    auto shape=Heads?mx::Shape{1,Heads,x.shape(0),int(width)}:x.shape();
+    auto shape=Heads?gbr::Shape{1,Heads,x.shape(0),int(width)}:x.shape();
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{Heads?size_t(x.shape(0)):x.size()/width,Heads?size_t(Heads):1u,1},{width/4,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
-    return A(shape,mx::float16,plan,{mx::contiguous(x),weight});
+    return A(shape,gbr::float16,plan,{gbr::contiguous(x),weight});
 }
 
 // Qwen4 uses FP32 reciprocal(pow(1e7, j/32)). CPU powf rounds six entries differently.
@@ -53,7 +53,7 @@ inline const A& rope_frequencies(){
         0x1.61bea2p-15f,0x1.ab8882p-16f,0x1.025b56p-16f,0x1.383f88p-17f,
         0x1.796182p-18f,0x1.c8198cp-19f,0x1.139e94p-19f,0x1.4d1c98p-20f,
         0x1.9298aep-21f,0x1.e69336p-22f,0x1.26091cp-22f,0x1.635e88p-23f
-    },{32},mx::float32);
+    },{32},gbr::float32);
     return freq;
 }
 
@@ -79,7 +79,7 @@ inline A rope(const A& x,const A& freq,const A& offset,int stride){
         {kernel,{size_t(x.shape(2)),size_t(x.shape(1)),1},{size_t(x.shape(3)),1,1},
          {in(0),in(1),in(2),in(3),out(0)}}
     },initializer_list<size_t>{});
-    return A(x.shape(),mx::float16,plan,{x,freq,offset,A(stride)});
+    return A(x.shape(),gbr::float16,plan,{x,freq,offset,A(stride)});
 }
 
 inline A attention_gate(const A& query,const A& attended){
@@ -102,6 +102,6 @@ inline A attention_gate(const A& query,const A& attended){
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{16,size_t(n),1},{256,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
-    return A({n,4096},mx::float16,plan,{query,attended});
+    return A({n,4096},gbr::float16,plan,{query,attended});
 }
 }

@@ -6,7 +6,6 @@
 
 int main(int argc,char** argv){
     try{
-        configure_mlx();
         studio_host();
         umask(0077);
         string model,desktop_home;
@@ -96,7 +95,7 @@ int main(int argc,char** argv){
         ListenerGroup readers(service.activity.inbox);
         for(auto [fd,ctx]:listeners.sockets) readers.start(fd,ctx);
         if(!legacy)cout<<"Server ready on port "<<port<<endl;
-        if(legacy)cerr<<"C++/MLX ready at http://127.0.0.1:"<<port<<"/v1\n";
+        if(legacy)cerr<<"C++/Metal ready at http://127.0.0.1:"<<port<<"/v1\n";
         while(true){
             auto connection=service.activity.inbox.next(false,service.state.expiry(service.models));
             if(!connection){service.models.unload();continue;}

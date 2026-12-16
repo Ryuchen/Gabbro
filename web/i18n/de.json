@@ -1170,7 +1170,7 @@
   "bench.results.single.tg_tps": "TG TPS",
   "bench.results.single.e2e_latency": "E2E-Latenz",
   "bench.results.single.throughput": "Durchsatz",
-  "bench.results.single.peak_mem": "MLX-Spitzenbelegung",
+  "bench.results.single.peak_mem": "Metal-Spitzenbelegung",
   "bench.results.batch.section_label": "Kontinuierliche Batch-Verarbeitung",
   "bench.results.batch.subtitle": "PP1024 / TG128",
   "bench.results.batch.batch_size": "Batch-Größe",

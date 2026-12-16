@@ -61,7 +61,7 @@ inline pair<A,A> route(const A& logits){
     auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
         {kernel,{1,size_t(n),1},{32,1,1},{native::in(0),native::out(0),native::out(1)}}
     },initializer_list<size_t>{});
-    auto result=A::make_arrays({{n,8},{n,8}},{mx::uint32,mx::float16},plan,{mx::contiguous(logits)});
+    auto result=A::make_arrays({{n,8},{n,8}},{gbr::uint32,gbr::float16},plan,{gbr::contiguous(logits)});
     return {result[0],result[1]};
 }
 
@@ -313,7 +313,7 @@ inline A router(const A& x,const A& weight){
             {kernel,{16,size_t(n),1},{128,1,1},{in(0),in(1),out(0)}}
         },initializer_list<size_t>{});
     }
-    return A({n,256},mx::float16,plan,{x,weight});
+    return A({n,256},gbr::float16,plan,{x,weight});
 }
 
 
@@ -357,7 +357,7 @@ inline A prompt_router(const A& x,const A& weight){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{32,size_t(n+7)/8,1},{512,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A({n,256},mx::float16,plan,{mx::contiguous(x),weight,A(n)});
+    return A({n,256},gbr::float16,plan,{gbr::contiguous(x),weight,A(n)});
 }
 
 template<int Bits=3>
@@ -402,6 +402,6 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
     }
     auto inputs=verify::expert_inputs(w,prefix,x);
     inputs.push_back(logits);
-    return A({n,2048},mx::float16,plan,std::move(inputs));
+    return A({n,2048},gbr::float16,plan,std::move(inputs));
 }
 }

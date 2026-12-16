@@ -4,8 +4,8 @@ namespace native {
 
 // Short causal queries share K and V across four adjacent query heads.
 // Bind the evaluated cache strides, including slices of larger KV pages.
-struct SplitPrompt final:mx::Primitive {
-    SplitPrompt():Primitive(mx::default_stream(mx::Device::gpu)){}
+struct SplitPrompt final:gbr::Primitive {
+    SplitPrompt():Primitive(gbr::default_stream(gbr::Device::gpu)){}
     const char* name() const override{return "SplitPrompt";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Split attention requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
@@ -139,8 +139,8 @@ struct SplitPrompt final:mx::Primitive {
             uint32_t(x[2].strides(1)),uint32_t(x[2].strides(2))};
         constexpr size_t rows=16*8*40;
         auto scratch=Workspace::acquire(stream(),split->device(),rows*258*sizeof(float));
-        auto& e=mx::metal::get_command_encoder(stream());
-        y[0].set_data(mx::allocator::malloc(y[0].nbytes()));
+        auto& e=gbr::metal::get_command_encoder(stream());
+        y[0].set_data(gbr::allocator::malloc(y[0].nbytes()));
         e.set_compute_pipeline_state(split.get());
         for(int i=0;i<3;i++) e.set_input_array(x[i],i);
         e.set_bytes(dims,3);
@@ -159,6 +159,6 @@ struct SplitPrompt final:mx::Primitive {
 };
 inline A split_prompt_attention(const A& q,const A& k,const A& v){
     static thread_local auto plan=make_shared<SplitPrompt>();
-    return A(q.shape(),mx::float16,plan,{mx::contiguous(q),k,v});
+    return A(q.shape(),gbr::float16,plan,{gbr::contiguous(q),k,v});
 }
 }

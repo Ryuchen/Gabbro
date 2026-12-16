@@ -4,9 +4,9 @@
 namespace native {
 // The QSA-72 path processes 512 selected four-token blocks. The last
 // incomplete block has its own softmax update after the 32 full tiles.
-struct IndexedAttention final:mx::Primitive {
+struct IndexedAttention final:gbr::Primitive {
     int offset;
-    explicit IndexedAttention(int start):Primitive(mx::default_stream(mx::Device::gpu)),offset(start){}
+    explicit IndexedAttention(int start):Primitive(gbr::default_stream(gbr::Device::gpu)),offset(start){}
     const char* name() const override{return "IndexedAttention";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Indexed attention requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
@@ -105,11 +105,11 @@ struct IndexedAttention final:mx::Primitive {
             }
             for(uint i=0;i<8;i++) *(device half2*)(out+8*i)=half2(result[i]/mass);
         })msl").pipeline("indexed_attention");
-        auto& e=mx::metal::get_command_encoder(stream());
+        auto& e=gbr::metal::get_command_encoder(stream());
         array<uint32_t,6> dims{uint32_t(x[0].shape(2)),uint32_t(offset),
             uint32_t(x[1].strides(1)),uint32_t(x[1].strides(2)),
             uint32_t(x[2].strides(1)),uint32_t(x[2].strides(2))};
-        y[0].set_data(mx::allocator::malloc(y[0].nbytes()));
+        y[0].set_data(gbr::allocator::malloc(y[0].nbytes()));
         e.set_compute_pipeline_state(kernel.get());
         for(int i=0;i<4;i++) e.set_input_array(x[i],i);
         e.set_bytes(dims,4);
@@ -118,7 +118,7 @@ struct IndexedAttention final:mx::Primitive {
     }
 };
 inline A indexed_attention(const A& q,const A& k,const A& v,const A& blocks,int offset){
-    return A(q.shape(),mx::float16,make_shared<IndexedAttention>(offset),
-             {mx::contiguous(q),k,v,mx::contiguous(blocks)});
+    return A(q.shape(),gbr::float16,make_shared<IndexedAttention>(offset),
+             {gbr::contiguous(q),k,v,gbr::contiguous(blocks)});
 }
 }

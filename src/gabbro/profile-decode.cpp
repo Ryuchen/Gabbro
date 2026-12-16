@@ -24,7 +24,7 @@ int main(int argc,char** argv){
     }
     int length=stoi(argv[2]),steps=stoi(argv[3]);
     if(length<2 || length>32768 || steps<1 || steps>1024) return 2;
-    configure_mlx();
+    Sampling sampler;
     studio_host();
     gpu_install();
     Weights w(argv[1]);
@@ -33,15 +33,15 @@ int main(int argc,char** argv){
     Session s(w);
     s.prompt_length=length;
     for(int i=0;i<length-1;i+=2048)
-        mx::eval(s.forward({prompt.begin()+i,prompt.begin()+min(length-1,i+2048)}));
-    int token=mx::argmax(s.predict(s.forward({prompt.back()}),w.root)).item<int>();
-    mx::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
+        gbr::eval(s.forward({prompt.begin()+i,prompt.begin()+min(length-1,i+2048)}));
+    int token=sampler.sample(s.predict(s.forward({prompt.back()}),w.root));
+    gbr::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
     for(auto& table:{&w.arrays,&w.prepared}) for(auto& [key,v]:*table){
-        if(!v.is_available() || key.find(".packed_hc.")!=string::npos) continue;
+        if(v.has_primitive() || key.find(".packed_hc.")!=string::npos) continue;
         size_t bytes=v.nbytes();
         if(key.find(".switch_mlp.")!=string::npos) bytes=bytes*8/256;
         if(key.find(".embed_tokens.")!=string::npos) bytes/=v.shape(0);
-        gpu_weight(v.buffer().ptr(),v.offset(),bytes,key.c_str());
+        gpu_weight(v.buffer().metal(),v.offset(),bytes,key.c_str());
     }
     mach_timebase_info_data_t clock;
     mach_timebase_info(&clock);
@@ -51,7 +51,7 @@ int main(int argc,char** argv){
         auto start=Clock::now();
         auto hidden=s.forward({token});
         auto built=seconds(start);
-        token=reference ? mx::argmax(s.predict(hidden,w.root)).item<int>()
+        token=reference ? sampler.sample(s.predict(hidden,w.root))
                         : native::Head::get(w).run(w,hidden)[0];
         auto elapsed=seconds(start);
         auto after=usage();

@@ -97,10 +97,10 @@ kernel void lora_up(device const float* x,device const float* b,device const hal
 
 inline A lora(const A& x,const A& a,const A& b,const A& base){
     int k=x.shape(-1),m=x.size()/k,rank=a.shape(1),n=b.shape(1);
-    if(x.dtype()!=mx::float16 || base.dtype()!=mx::float16 || b.dtype()!=mx::float32 ||
-       (a.dtype()!=mx::float16 && a.dtype()!=mx::bfloat16 && a.dtype()!=mx::float32))
+    if(x.dtype()!=gbr::float16 || base.dtype()!=gbr::float16 || b.dtype()!=gbr::float32 ||
+       (a.dtype()!=gbr::float16 && a.dtype()!=gbr::bfloat16 && a.dtype()!=gbr::float32))
         throw invalid_argument("Unexpected LoRA projection type");
-    string type=a.dtype()==mx::float16?"half":a.dtype()==mx::bfloat16?"bfloat":"float";
+    string type=a.dtype()==gbr::float16?"half":a.dtype()==gbr::bfloat16?"bfloat":"float";
     static thread_local map<string,array<NS::SharedPtr<MTL::ComputePipelineState>,6>> kernels;
     auto& pipes=kernels[type];
     if(!pipes[0]){
@@ -117,6 +117,6 @@ inline A lora(const A& x,const A& a,const A& b,const A& base){
         project(k,rank,0,{in(0),in(1),tmp(0),in(4)}),
         project(rank,n,1,{tmp(0),in(2),in(3),out(0),in(5)})
     },vector<size_t>{0},bit_ceil(max(size_t(2048*128),size_t(m)*rank))*sizeof(float));
-    return A(base.shape(),mx::float16,plan,{x,a,b,base,A({m,rank,k,dense_parts(m,rank,k)}),A({m,n,rank,dense_parts(m,n,rank)})});
+    return A(base.shape(),gbr::float16,plan,{x,a,b,base,A({m,rank,k,dense_parts(m,rank,k)}),A({m,n,rank,dense_parts(m,n,rank)})});
 }
 }

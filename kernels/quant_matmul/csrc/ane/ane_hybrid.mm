@@ -34,17 +34,11 @@
 #include <thread>
 #include <vector>
 
-#include "mlx/allocator.h"
-#include "mlx/backend/metal/device.h"
-#include "mlx/backend/metal/metal.h"
-#include "mlx/backend/metal/utils.h"
-#include "mlx/transforms.h"
-#include "mlx/utils.h"
 
 namespace omlx::quant_matmul {
 namespace {
 
-using namespace mlx::core;
+using namespace gbr;
 
 void load_ane_framework() {
   static const bool loaded = [] {
@@ -403,9 +397,9 @@ struct AneAsyncState {
 
   AneAsyncState() {
     @autoreleasepool {
-      auto &mlx_device = metal::device(Device::gpu);
+      auto &gpu_device = metal::device(Device::gpu);
       id<MTLDevice> device = (__bridge id<MTLDevice>)(static_cast<void *>(
-          mlx_device.mtl_device()));
+          gpu_device.mtl_device()));
       ready_event = [device newSharedEvent];
       done_event = [device newSharedEvent];
       merge_done_event = [device newSharedEvent];
@@ -521,9 +515,9 @@ public:
       fw_execution_options_ = ane_fw_execution_options(execution_options_);
       async_state_ = std::make_shared<AneAsyncState>();
 
-      auto &mlx_device = metal::device(Device::gpu);
+      auto &gpu_device = metal::device(Device::gpu);
       id<MTLDevice> device = (__bridge id<MTLDevice>)(static_cast<void *>(
-          mlx_device.mtl_device()));
+          gpu_device.mtl_device()));
       event_ = [device newSharedEvent];
       if (!event_) {
         throw std::runtime_error("Metal could not create the ANE event.");
@@ -1247,7 +1241,7 @@ class MtpTiles : public Primitive {
         MTL::HandlerFunction([model = model_](MTL::CommandBuffer *) {}));
   }
 
-  DEFINE_NAME(MtpTiles)
+  const char* name() const override { return "MtpTiles"; }
   bool is_equivalent(const Primitive &other) const override {
     auto &rhs = static_cast<const MtpTiles &>(other);
     return model_ == rhs.model_ && first_ == rhs.first_;
@@ -1329,7 +1323,7 @@ class SharedExpertTile : public Primitive {
     cb->addCompletedHandler(MTL::HandlerFunction([model = model_](MTL::CommandBuffer *) {}));
   }
 
-  DEFINE_NAME(SharedExpertTile)
+  const char* name() const override { return "SharedExpertTile"; }
   bool is_equivalent(const Primitive &) const override { return false; }
 
  private:
@@ -1353,7 +1347,7 @@ array AneLinearModel::project_shared(const array &x, const array &scale,
   for (int i = 0; i < x.shape(0); i += width) {
     const int count = std::min(width, x.shape(0) - i);
     const int slot = next_async_slot();
-    auto launch = array({count, 1}, mlx::core::uint8,
+    auto launch = array({count, 1}, gbr::uint8,
         std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, true, i),
         {x, scale});
     async_eval({launch});

@@ -101,28 +101,28 @@ inline const Library& vision_library(){
 
 inline A visual_norm(const A& x,const A& weight,const A& bias){
     if(x.shape(1)!=1152 || weight.size()!=1152 || bias.size()!=1152 ||
-       x.dtype()!=mx::float16 || weight.dtype()!=mx::float16 || bias.dtype()!=mx::float16)
+       x.dtype()!=gbr::float16 || weight.dtype()!=gbr::float16 || bias.dtype()!=gbr::float16)
         throw invalid_argument("Unexpected vision norm layout");
     static auto kernel=vision_library().pipeline("visual_norm");
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t(x.shape(0)),1,1},{160,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A(x.shape(),mx::float16,plan,{x,weight,bias});
+    return A(x.shape(),gbr::float16,plan,{x,weight,bias});
 }
 
 inline A visual_activation(const A& x,const A& bias){
-    if(x.shape(1)!=4304 || bias.size()!=4304 || x.dtype()!=mx::float16 || bias.dtype()!=mx::float16)
+    if(x.shape(1)!=4304 || bias.size()!=4304 || x.dtype()!=gbr::float16 || bias.dtype()!=gbr::float16)
         throw invalid_argument("Unexpected vision MLP layout");
     static auto kernel=vision_library().pipeline("visual_activation");
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{4304/16,size_t(x.shape(0)),1},{16,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
-    return A(x.shape(),mx::float16,plan,{x,bias});
+    return A(x.shape(),gbr::float16,plan,{x,bias});
 }
 
 inline A visual_bias(const A& x,const A& bias,const A* prior=nullptr){
     if(x.ndim()!=2 || x.shape(1)%128 || bias.size()!=size_t(x.shape(1)) ||
-       x.dtype()!=mx::float16 || bias.dtype()!=mx::float16 ||
+       x.dtype()!=gbr::float16 || bias.dtype()!=gbr::float16 ||
        (prior && (prior->shape()!=x.shape() || prior->dtype()!=x.dtype())))
         throw invalid_argument("Unexpected vision bias layout");
     static auto add=vision_library().pipeline("visual_bias");
@@ -137,14 +137,14 @@ inline A visual_bias(const A& x,const A& bias,const A* prior=nullptr){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {prior?residual:add,{bias.size()/128,size_t(x.shape(0)),1},{128,1,1},args}
     },initializer_list<size_t>{});
-    return A(x.shape(),mx::float16,plan,inputs);
+    return A(x.shape(),gbr::float16,plan,inputs);
 }
 
 // The merger uses erf GELU, unlike the transformer blocks. Generate one
 // 128 KiB table for the entire half domain after the FP16 bias addition.
 inline A visual_merger(const A& x,const A& bias){
     if(x.ndim()!=2 || x.shape(1)!=4608 || bias.size()!=4608 ||
-       x.dtype()!=mx::float16 || bias.dtype()!=mx::float16)
+       x.dtype()!=gbr::float16 || bias.dtype()!=gbr::float16)
         throw invalid_argument("Unexpected vision merger layout");
     static auto kernel=vision_library().pipeline("visual_merger");
     static const A table=[]{
@@ -167,34 +167,34 @@ inline A visual_merger(const A& x,const A& bias){
             float v=bit_cast<_Float16>(uint16_t(i));
             data[i]=v*.5f*(1.f+error_function(v*.70710678f));
         }
-        return A(data.begin(),{65536},mx::float16);
+        return A(data.begin(),{65536},gbr::float16);
     }();
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{x.size()/128,1,1},{128,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A(x.shape(),mx::float16,plan,{x,bias,table});
+    return A(x.shape(),gbr::float16,plan,{x,bias,table});
 }
 
 inline A visual_positions(const A& x,const A& bias,const A& table,const A& corners,const A& coeff){
-    if(x.shape(1)!=1152 || bias.size()!=1152 || table.shape()!=mx::Shape{2304,1152} ||
-       x.dtype()!=mx::float16 || bias.dtype()!=mx::float16 || table.dtype()!=mx::float16)
+    if(x.shape(1)!=1152 || bias.size()!=1152 || table.shape()!=gbr::Shape{2304,1152} ||
+       x.dtype()!=gbr::float16 || bias.dtype()!=gbr::float16 || table.dtype()!=gbr::float16)
         throw invalid_argument("Unexpected visual position layout");
     static auto kernel=vision_library().pipeline("visual_positions");
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{x.size()/128,1,1},{128,1,1},{in(0),in(1),in(2),in(3),in(4),out(0)}}
     },initializer_list<size_t>{});
-    return A(x.shape(),mx::float16,plan,{x,bias,table,corners,coeff});
+    return A(x.shape(),gbr::float16,plan,{x,bias,table,corners,coeff});
 }
 
 inline vector<A> visual_heads(const A& qkv,const A& angle){
     int n=qkv.shape(0);
-    if(qkv.shape()!=mx::Shape{n,3456} || qkv.dtype()!=mx::float16)
+    if(qkv.shape()!=gbr::Shape{n,3456} || qkv.dtype()!=gbr::float16)
         throw invalid_argument("Unexpected vision QKV layout");
     static auto kernel=vision_library().pipeline("visual_heads");
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t(n),16,1},{36,1,1},{in(0),in(1),out(0),out(1),out(2)}}
     },initializer_list<size_t>{});
-    return A::make_arrays(vector<mx::Shape>(3,{1,16,n,72}),vector<mx::Dtype>(3,mx::float16),plan,{qkv,angle});
+    return A::make_arrays(vector<gbr::Shape>(3,{1,16,n,72}),vector<gbr::Dtype>(3,gbr::float16),plan,{qkv,angle});
 }
 
 inline A multimodal_rope(const A& x,const A& angle){
@@ -202,6 +202,6 @@ inline A multimodal_rope(const A& x,const A& angle){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t(x.shape(2)),size_t(x.shape(1)),1},{size_t(x.shape(3)),1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
-    return A(x.shape(),mx::float16,plan,{mx::contiguous(x),angle});
+    return A(x.shape(),gbr::float16,plan,{gbr::contiguous(x),angle});
 }
 }

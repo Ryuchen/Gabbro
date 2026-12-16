@@ -15,10 +15,10 @@ int main(){
 CPP
 "$dir/check-host"
 src/gabbro/build-web
-if [ ! -f "$dir/lib/mlx.metallib" ]; then
-    sdk=${1:?Provide the native MLX SDK directory containing include and lib}
-    cp -RL "$sdk/include/mlx" "$sdk/include/metal_cpp" "$dir/include/"
-    cp -L "$sdk/lib/libmlx.dylib" "$sdk/lib/libjaccl.dylib" "$sdk/lib/mlx.metallib" "$dir/lib/"
+if [ ! -f "$dir/include/metal_cpp/Metal/Metal.hpp" ]; then
+    headers=${METAL_CPP:?Set METAL_CPP to the metal-cpp headers directory}
+    test -f "$headers/Metal/Metal.hpp" || { echo "Set METAL_CPP to the metal-cpp headers directory" >&2; exit 1; }
+    cp -RL "$headers" "$dir/include/metal_cpp"
 fi
 src/gabbro/build-json-c
 if [ ! -f "$dir/lib/libpcre2-8.a" ]; then
@@ -46,6 +46,6 @@ sh src/gabbro/build-quant
 
 set -- "$@" -arch arm64 -mcpu=apple-m1 -Wno-unused-parameter
 /usr/bin/clang++ -std=c++20 -Wall -O3 -arch arm64 -mcpu=apple-m1 -fobjc-arc -c "$src/media.mm" -o "$dir/media.o"
-/usr/bin/clang++ "$@" "$dir/media.o" -framework AVFoundation -framework CoreMedia -framework AudioToolbox "$quant/ane/ane_hybrid.mm" -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface  "$src/main.cpp" -L"$dir/lib" -lmlx -lssl -lcrypto -lyaml-cpp.0.8 -lxml2 -lz -lsqlite3 -lcurl -lobjc -framework ImageIO -framework CoreGraphics -framework CoreFoundation -Wl,-rpath,@loader_path/lib \
+/usr/bin/clang++ "$@" "$dir/media.o" -framework AVFoundation -framework CoreMedia -framework AudioToolbox "$quant/ane/ane_hybrid.mm" -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface  "$src/metal_runtime.cpp" "$src/main.cpp" -L"$dir/lib" -lssl -lcrypto -lyaml-cpp.0.8 -lxml2 -lz -lsqlite3 -lcurl -lobjc -framework ImageIO -framework CoreGraphics -framework CoreFoundation -Wl,-rpath,@loader_path/lib \
     "$dir/json-c/lib/libjson-c.a" "$dir/lib/libpcre2-8.a" -o "$dir/gabbro.new"
 mv "$dir/gabbro.new" "$dir/gabbro"

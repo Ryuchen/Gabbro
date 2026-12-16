@@ -6,9 +6,7 @@
 #include <span>
 #include <vector>
 
-#include "mlx/array.h"
-#include "mlx/stream.h"
-#include "mlx/utils.h"
+#include "gabbro/backend.h"
 
 namespace MTL {
 class Buffer;
@@ -66,9 +64,9 @@ public:
   // load time instead of inside the first user request. Input contents are
   // irrelevant; the output is discarded.
   void warmup();
-  mlx::core::array project_tiles(const mlx::core::array &x);
-  mlx::core::array project_shared(const mlx::core::array &x, const mlx::core::array &scale,
-                                  const mlx::core::array &routed);
+  gbr::array project_tiles(const gbr::array &x);
+  gbr::array project_shared(const gbr::array &x, const gbr::array &scale,
+                                  const gbr::array &routed);
   void project_rows(const void *src, void *dst, int rows);
   void end(MTL::CommandBuffer *command_buffer, Ticket ticket);
 

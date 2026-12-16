@@ -36,17 +36,17 @@ inline A expert_swiglu(const A& gate,const optional<A>& up=nullopt){
     static auto packed=lib.pipeline("packed_swiglu"),separate=lib.pipeline("shared_swiglu");
     auto shape=gate.shape();
     shape.back()=512;
-    vector<A> inputs={mx::contiguous(gate)};
+    vector<A> inputs={gbr::contiguous(gate)};
     vector<Binding> bindings={in(0)};
     if(up){
-        inputs.push_back(mx::contiguous(*up));
+        inputs.push_back(gbr::contiguous(*up));
         bindings.push_back(in(1));
     }
     bindings.push_back(out(0));
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {up?separate:packed,{gate.size()/gate.shape(-1),1,1},{128,1,1},bindings}
     },initializer_list<size_t>{});
-    return A(shape,mx::float16,plan,inputs);
+    return A(shape,gbr::float16,plan,inputs);
 }
 
 inline A mix_experts(const A& routed,const A& shared,const A& gate){
@@ -61,7 +61,7 @@ inline A mix_experts(const A& routed,const A& shared,const A& gate){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t(routed.shape(0))*2,1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A(routed.shape(),mx::float16,plan,{routed,mx::contiguous(shared),mx::contiguous(gate)});
+    return A(routed.shape(),gbr::float16,plan,{routed,gbr::contiguous(shared),gbr::contiguous(gate)});
 }
 
 // Shared with the D30 vec/prevec kernels. Preserve the order of the two
@@ -218,7 +218,7 @@ inline A expert_rows(const A& x,const A& ids,const A& tokens,const A& packed,con
     },initializer_list<size_t>{});
     auto shape=ids.shape();
     shape.insert(shape.end(),{1,n});
-    return A(shape,mx::float16,plan,{mx::contiguous(x),ids,packed,scales,biases,tokens});
+    return A(shape,gbr::float16,plan,{gbr::contiguous(x),ids,packed,scales,biases,tokens});
 }
 
 inline A expert_matrix(const A& x,const A& tokens,const vector<A>& blocks,const A& packed,const A& scales,const A& biases,int bits){
@@ -234,7 +234,7 @@ inline A expert_matrix(const A& x,const A& tokens,const vector<A>& blocks,const 
         {pipe,{size_t(n/32),size_t(blocks[0].shape(0)),1},{128,1,1},
          {in(0),in(1),in(2),in(3),in(4),in(5),in(6),in(7),out(0)}}
     },initializer_list<size_t>{});
-    return A({rows,1,n},mx::float16,plan,
-             {mx::contiguous(x),packed,scales,biases,A(layout,{5},mx::int32),blocks[0],blocks[1],tokens});
+    return A({rows,1,n},gbr::float16,plan,
+             {gbr::contiguous(x),packed,scales,biases,A(layout,{5},gbr::int32),blocks[0],blocks[1],tokens});
 }
 }

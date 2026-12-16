@@ -27,7 +27,7 @@ struct Readout {
             int end=min(i+1024,int(ids.size()));
             auto h=session.forward({ids.begin()+i,ids.begin()+end});
             tail=rows(h,end-i-1,end-i);
-            mx::eval(*tail);
+            gbr::eval(*tail);
         }
         return session.mix(engine.weights.root+"hyper_connection_mixer.",*tail,false).first;
     }
@@ -48,7 +48,7 @@ struct Readout {
             vector<A> batch;
             for(size_t i=start;i<min(count,start+server_options.embeddings);i++)
                 batch.push_back(representation(multiple?element(input,i):input));
-            mx::eval(batch);
+            gbr::eval(batch);
             for(size_t i=start;i<start+batch.size();i++){
                 auto& v=batch[i-start];
                 auto vec=own(json_object_new_array());
@@ -73,7 +73,7 @@ struct Readout {
             ids.push_back(token[0]);
         }
         auto scores=native::label_probabilities(logits,ids);
-        mx::eval(scores);
+        gbr::eval(scores);
         return {scores.data<float>(),scores.data<float>()+ids.size()};
     }
     void decisions(Http& client,J req,const string& model,bool legacy){

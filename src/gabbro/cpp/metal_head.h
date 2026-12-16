@@ -36,8 +36,8 @@ kernel void top_token(device const half* logits,device uint* ids,
 
 inline A top_tokens(const A& logits){
     int n=logits.shape(0);
-    if(n<1 || n>4 || logits.shape()!=mx::Shape{n,248320} ||
-       logits.dtype()!=mx::float16 || !logits.flags().row_contiguous)
+    if(n<1 || n>4 || logits.shape()!=gbr::Shape{n,248320} ||
+       logits.dtype()!=gbr::float16 || !logits.flags().row_contiguous)
         throw invalid_argument("Unexpected logits layout");
     static auto top=Library("#include <metal_stdlib>\nusing namespace metal;\n"+head_source).pipeline("top_token");
     static thread_local shared_ptr<Plan> plans[4];
@@ -45,11 +45,11 @@ inline A top_tokens(const A& logits){
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
         {top,{size_t(n),1,1},{1024,1,1},{in(0),out(0)}}
     },initializer_list<size_t>{});
-    return A({n},mx::uint32,plan,{logits});
+    return A({n},gbr::uint32,plan,{logits});
 }
 
 inline vector<float> token_scores(const A& logits){
-    mx::eval(logits);
+    gbr::eval(logits);
     auto values=logits.data<__fp16>();
     return vector<float>(values,values+logits.size());
 }
@@ -66,7 +66,7 @@ inline vector<A> draft_head(const Weights& w,const A& x,const A& selection,int c
         {top,{1,1,1},{1024,1,1},{out(0),out(1),in(4)}}
     },initializer_list<size_t>{});
     vector<A> args{x,w.at(w.head+".weight"),w.at(w.head+".scales"),w.at(w.head+".biases"),selection};
-    return A::make_arrays({{1,count},{1}},{mx::float16,mx::uint32},plan,args);
+    return A::make_arrays({{1,count},{1}},{gbr::float16,gbr::uint32},plan,args);
 }
 
 struct Head {
@@ -99,20 +99,20 @@ struct Head {
     const uint32_t* run(const Weights& w,const A& x){
         const auto& prefix=w.head;
         auto n=x.shape(0);
-        if(n<1 || n>4 || x.shape()!=mx::Shape{n,8192} || x.dtype()!=mx::float16 ||
+        if(n<1 || n>4 || x.shape()!=gbr::Shape{n,8192} || x.dtype()!=gbr::float16 ||
            !x.flags().row_contiguous || w.formats.at(prefix)!=pair{64,6} ||
-           w.at(prefix+".weight").shape()!=mx::Shape{248320,384} ||
-           w.at(prefix+".weight").dtype()!=mx::uint32 ||
-           w.at(prefix+".scales").shape()!=mx::Shape{248320,32} ||
-           w.at(prefix+".biases").shape()!=mx::Shape{248320,32} ||
-           w.at(prefix+".scales").dtype()!=mx::float16 || w.at(prefix+".biases").dtype()!=mx::float16)
+           w.at(prefix+".weight").shape()!=gbr::Shape{248320,384} ||
+           w.at(prefix+".weight").dtype()!=gbr::uint32 ||
+           w.at(prefix+".scales").shape()!=gbr::Shape{248320,32} ||
+           w.at(prefix+".biases").shape()!=gbr::Shape{248320,32} ||
+           w.at(prefix+".scales").dtype()!=gbr::float16 || w.at(prefix+".biases").dtype()!=gbr::float16)
             throw invalid_argument("Unexpected target head layout");
         auto hc=w.root+"hyper_connection_mixer.";
         vector<A> args{x,w.at(hc+"hc_norm.weight")};
         for(auto& key:{hc+"input_mix_weight_down",hc+"input_mix_weight_up",prefix})
             for(auto suffix:{".weight",".scales",".biases"}) args.push_back(w.at(key+suffix));
-        auto results=A::make_arrays({{n,248320},{n}},{mx::float16,mx::uint32},plans[n-1],args);
-        mx::eval(results);
+        auto results=A::make_arrays({{n,248320},{n}},{gbr::float16,gbr::uint32},plans[n-1],args);
+        gbr::eval(results);
         logits=results[0];
         ids=results[1];
         return ids->data<uint32_t>();

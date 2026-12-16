@@ -56,7 +56,7 @@ inline vector<A> gdn_inputs(const A& qkv,const A& previous,const A& conv){
         {kernel,{1,size_t((n+7)/8),64},{32,8,1},{in(0),in(1),in(2),in(3),out(0),out(1),out(2),out(3)}}
     },initializer_list<size_t>{});
     return A::make_arrays({{1,n,16,128},{1,n,16,128},{1,n,32,128},{3,8192}},
-        vector<mx::Dtype>(4,mx::float16),plan,{mx::contiguous(qkv),mx::contiguous(previous),conv,A(n)});
+        vector<gbr::Dtype>(4,gbr::float16),plan,{gbr::contiguous(qkv),gbr::contiguous(previous),conv,A(n)});
 }
 
 inline const string gdn_gate_body=R"metal(
@@ -88,7 +88,7 @@ inline A gdn_output(const A& y,const A& z,const A& weight){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{1,2,size_t(z.shape(0))},{32,16,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A(z.shape(),mx::float16,plan,{mx::contiguous(y),mx::contiguous(z),weight});
+    return A(z.shape(),gbr::float16,plan,{gbr::contiguous(y),gbr::contiguous(z),weight});
 }
 
 // Keep four consecutive key components per SIMD lane. Changing the reduction
@@ -135,10 +135,10 @@ inline vector<A> gdn_update(const A& q,const A& k,const A& v,const A& decay,cons
         {kernel,{1,32,32},{32,4,1},{in(0),in(1),in(2),in(3),in(4),in(5),in(6),in(7),out(0),out(1)}}
     },initializer_list<size_t>{});
     auto result=A::make_arrays({v.shape(),{checkpoints?n:1,32,128,128}},{v.dtype(),state.dtype()},plan,
-        {mx::contiguous(q),mx::contiguous(k),mx::contiguous(v),mx::contiguous(decay),mx::contiguous(beta),
-         mx::contiguous(state),A(n),A(int(checkpoints!=nullptr))});
+        {gbr::contiguous(q),gbr::contiguous(k),gbr::contiguous(v),gbr::contiguous(decay),gbr::contiguous(beta),
+         gbr::contiguous(state),A(n),A(int(checkpoints!=nullptr))});
     if(checkpoints){
-        auto states=mx::split(result[1],n,0);
+        auto states=gbr::split(result[1],n,0);
         checkpoints->assign(states.begin(),states.end()-1);
         result[1]=states.back();
     }
@@ -172,7 +172,7 @@ inline vector<A> activations(const A& log_a,const A& a,const A& bias,const A& b)
             {gate,{1,size_t(n),1},{32,1,1},{in(0),in(1),in(2),in(3),out(0),out(1)}}
         },initializer_list<size_t>{});
     }
-    return A::make_arrays({a.shape(),b.shape()},{mx::float32,mx::float16},plan,{log_a,a,bias,b});
+    return A::make_arrays({a.shape(),b.shape()},{gbr::float32,gbr::float16},plan,{log_a,a,bias,b});
 }
 
 inline A accepted_history(const A& previous,const A& qkv,int keep){
@@ -188,7 +188,7 @@ inline A accepted_history(const A& previous,const A& qkv,int keep){
     static auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{24,1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A({3,8192},mx::float16,plan,{previous,qkv,A(keep)});
+    return A({3,8192},gbr::float16,plan,{previous,qkv,A(keep)});
 }
 
 inline vector<A> recurrent(const A& qkv,const A& previous,const A& conv,const A& decay,
@@ -224,6 +224,6 @@ inline vector<A> recurrent(const A& qkv,const A& previous,const A& conv,const A&
         },initializer_list<size_t>{rows*4096,rows*4096,rows*8192,rows*8192});
     }
     return A::make_arrays({{3,8192},{n,32,128,128},z.shape()},
-        {mx::float16,mx::float32,mx::float16},plan,{qkv,previous,conv,decay,beta,initial,z,weight});
+        {gbr::float16,gbr::float32,gbr::float16},plan,{qkv,previous,conv,decay,beta,initial,z,weight});
 }
 }

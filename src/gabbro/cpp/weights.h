@@ -13,7 +13,7 @@ struct Weights {
         shape[shape.size()-2]+=right.shape(-2);
         size_t a=left.nbytes()/groups,b=right.nbytes()/groups;
         MemoryBudget::current().check("Model load",left.nbytes()+right.nbytes());
-        auto storage=mx::allocator::malloc(left.nbytes()+right.nbytes());
+        auto storage=gbr::allocator::malloc(left.nbytes()+right.nbytes());
         auto dst=static_cast<char*>(storage.buffer().raw_ptr());
         for(size_t i=0;i<groups;i++){
             memcpy(dst,left.data<char>()+i*a,a);
@@ -100,8 +100,8 @@ struct Weights {
         if(!scale && !transpose) return source;
         auto shape=source.shape();
         if(transpose) swap(shape[0],shape[1]);
-        auto dtype=scale?mx::float32:source.dtype();
-        auto storage=mx::allocator::malloc(source.size()*dtype.size());
+        auto dtype=scale?gbr::float32:source.dtype();
+        auto storage=gbr::allocator::malloc(source.size()*dtype.size());
         auto read=[&](auto input){
             using T=remove_cv_t<remove_pointer_t<decltype(input)>>;
             auto raw=storage.buffer().raw_ptr();
@@ -112,19 +112,19 @@ struct Weights {
             }
         };
         switch(source.dtype()){
-            case mx::float16:read(source.data<_Float16>());break;
-            case mx::bfloat16:read(source.data<mx::bfloat16_t>());break;
-            case mx::float32:read(source.data<float>());break;
-            case mx::float64:read(source.data<double>());break;
-            case mx::int8:read(source.data<int8_t>());break;
-            case mx::int16:read(source.data<int16_t>());break;
-            case mx::int32:read(source.data<int32_t>());break;
-            case mx::int64:read(source.data<int64_t>());break;
-            case mx::bool_:
-            case mx::uint8:read(source.data<uint8_t>());break;
-            case mx::uint16:read(source.data<uint16_t>());break;
-            case mx::uint32:read(source.data<uint32_t>());break;
-            case mx::uint64:read(source.data<uint64_t>());break;
+            case gbr::float16:read(source.data<_Float16>());break;
+            case gbr::bfloat16:read(source.data<gbr::bfloat16_t>());break;
+            case gbr::float32:read(source.data<float>());break;
+            case gbr::float64:read(source.data<double>());break;
+            case gbr::int8:read(source.data<int8_t>());break;
+            case gbr::int16:read(source.data<int16_t>());break;
+            case gbr::int32:read(source.data<int32_t>());break;
+            case gbr::int64:read(source.data<int64_t>());break;
+            case gbr::bool_:
+            case gbr::uint8:read(source.data<uint8_t>());break;
+            case gbr::uint16:read(source.data<uint16_t>());break;
+            case gbr::uint32:read(source.data<uint32_t>());break;
+            case gbr::uint64:read(source.data<uint64_t>());break;
             default:throw invalid_argument("Invalid adapter type");
         }
         return A(std::move(storage),shape,dtype);
@@ -177,7 +177,7 @@ struct Weights {
         context=context_limit(config.get());
         auto quant=get(config.get(),"quantization");
         hot.resize(131072);
-        mx::set_cache_limit(1024ULL*1024*1024);
+        gbr::set_cache_limit(1024ULL*1024*1024);
         for(int i=1;i<=7;i++){
             string file=path+"/"+shard(i);
             safetensors::Reader shard(file);
@@ -194,7 +194,7 @@ struct Weights {
                 if((!key.starts_with("vision_tower.") && !key.starts_with("language_model.") && !key.starts_with("mtp.")) || key.find(".shards.")!=string::npos ||
                    key.find(".mtp.")!=string::npos) continue;
                 auto v=shard.read(tensor,true);
-                if(key.ends_with(".linear_attn.conv1d.weight") && v.shape()!=mx::Shape{8192,4,1})
+                if(key.ends_with(".linear_attn.conv1d.weight") && v.shape()!=gbr::Shape{8192,4,1})
                     throw runtime_error("Unexpected GDN convolution layout");
                 if(key.ends_with(".linear_attn.norm.weight") && v.size()!=128)
                     throw runtime_error("Unexpected GDN normalization layout");
@@ -220,18 +220,18 @@ struct Weights {
                 auto& w=at(name+".weight");
                 auto& s=at(name+".scales");
                 auto& b=at(name+".biases");
-                mx::Shape weights{n,k*bits/32},scales{n,k/group};
+                gbr::Shape weights{n,k*bits/32},scales{n,k/group};
                 if(routed){
                     weights.insert(weights.begin(),256);
                     scales.insert(scales.begin(),256);
                 }
-                if(formats.at(name)!=pair{group,bits} || w.dtype()!=mx::uint32 ||
-                   s.dtype()!=mx::float16 || b.dtype()!=mx::float16 ||
+                if(formats.at(name)!=pair{group,bits} || w.dtype()!=gbr::uint32 ||
+                   s.dtype()!=gbr::float16 || b.dtype()!=gbr::float16 ||
                    w.shape()!=weights || s.shape()!=scales || b.shape()!=scales)
                     throw runtime_error("Unexpected projection layout "+name);
             };
             auto& router=at(mlp+"gate.weight");
-            if(router.shape()!=mx::Shape{256,2048} || router.dtype()!=mx::float16)
+            if(router.shape()!=gbr::Shape{256,2048} || router.dtype()!=gbr::float16)
                 throw runtime_error("Unexpected router layout "+mlp);
             auto p=mlp+"switch_mlp.";
             auto gate=p+"gate_proj",up=p+"up_proj",both=p+"gate_up";
@@ -260,13 +260,13 @@ struct Weights {
                 auto& scales=at(key+".scales");
                 auto& biases=at(key+".biases");
                 if(group!=64 || (bits!=4 && bits!=5 && bits!=6) ||
-                   weight.dtype()!=mx::uint32 || weight.shape()!=mx::Shape{outputs,width*bits/32} ||
-                   scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
-                   scales.shape()!=mx::Shape{outputs,width/group} || biases.shape()!=scales.shape())
+                   weight.dtype()!=gbr::uint32 || weight.shape()!=gbr::Shape{outputs,width*bits/32} ||
+                   scales.dtype()!=gbr::float16 || biases.dtype()!=gbr::float16 ||
+                   scales.shape()!=gbr::Shape{outputs,width/group} || biases.shape()!=scales.shape())
                     throw runtime_error("Unexpected HC projection layout "+key);
             };
             auto& norm=at(p+"hc_norm.weight");
-            if(norm.size()!=8192 || norm.dtype()!=mx::float16)
+            if(norm.size()!=8192 || norm.dtype()!=gbr::float16)
                 throw runtime_error("Unexpected HC norm layout "+p);
             projection("input_mix_weight_down",8192,256);
             projection("input_mix_weight_up",256,8192);
@@ -279,9 +279,9 @@ struct Weights {
             auto& w=at(name+".weight");
             auto& s=at(name+".scales");
             auto& b=at(name+".biases");
-            if(formats.at(name)!=pair{64,bits} || w.dtype()!=mx::uint32 ||
-               w.shape()!=mx::Shape{n,k*bits/32} || s.shape()!=mx::Shape{n,k/64} ||
-               b.shape()!=s.shape() || s.dtype()!=mx::float16 || b.dtype()!=mx::float16)
+            if(formats.at(name)!=pair{64,bits} || w.dtype()!=gbr::uint32 ||
+               w.shape()!=gbr::Shape{n,k*bits/32} || s.shape()!=gbr::Shape{n,k/64} ||
+               b.shape()!=s.shape() || s.dtype()!=gbr::float16 || b.dtype()!=gbr::float16)
                 throw runtime_error("Unexpected draft affine layout "+name);
         };
         draft_affine(head,2048,248320,6);
@@ -319,20 +319,20 @@ struct Weights {
         for(auto& [key,v]:arrays){
             bool norm=key.ends_with(".weight") && key.find("norm")!=string::npos &&
                       !key.starts_with("vision_tower.") && v.size()<=8192 &&
-                      (v.dtype()==mx::float16 || v.dtype()==mx::float32);
+                      (v.dtype()==gbr::float16 || v.dtype()==gbr::float32);
             if(!norm) continue;
-            auto storage=mx::allocator::malloc(v.size()*sizeof(float));
+            auto storage=gbr::allocator::malloc(v.size()*sizeof(float));
             auto dst=static_cast<float*>(storage.buffer().raw_ptr());
             auto shift=[&](auto src){
                 for(size_t i=0;i<v.size();i++) dst[i]=float(src[i])+1.f;
             };
-            if(v.dtype()==mx::float16) shift(v.data<__fp16>());
+            if(v.dtype()==gbr::float16) shift(v.data<__fp16>());
             else shift(v.data<float>());
-            prepared.emplace(key,A(std::move(storage),v.shape(),mx::float32));
+            prepared.emplace(key,A(std::move(storage),v.shape(),gbr::float32));
         }
         auto read64=[&](string key,int n){
             auto& a=at(ple+key);
-            if(a.dtype()!=mx::int64 || a.size()!=size_t(n)) throw runtime_error("Invalid PLE metadata");
+            if(a.dtype()!=gbr::int64 || a.size()!=size_t(n)) throw runtime_error("Invalid PLE metadata");
             return vector<int64_t>(a.data<int64_t>(),a.data<int64_t>()+n);
         };
         mult=read64("layer_multipliers",3);
@@ -359,18 +359,18 @@ struct Weights {
         auto it=adapters.find(p);
         if(it==adapters.end()) return y;
         auto& [a,b]=it->second;
-        return native::lora(mx::contiguous(x),a,b,y);
+        return native::lora(gbr::contiguous(x),a,b,y);
     }
     A base_linear(const string& p,const A& x,bool verifying) const {
         auto& w=at(p+".weight");
-        if(w.dtype()!=mx::uint32) return native::dense_projection(mx::contiguous(x),w,verifying);
+        if(w.dtype()!=gbr::uint32) return native::dense_projection(gbr::contiguous(x),w,verifying);
         auto [gs,bits]=formats.at(p);
         return native::prompt_gemm(x,w,at(p+".scales"),at(p+".biases"),gs,bits,verifying);
     }
     A routed(const string& p,const A& x,const A& idx,const A& scores) const {
         int n=x.shape(0);
         bool ordered=n>=16;
-        auto flat=mx::reshape(idx,{-1});
+        auto flat=gbr::reshape(idx,{-1});
         auto layout=ordered?route_permutation(flat):vector<A>{};
         auto experts=ordered?layout[0]:idx;
         const auto& tokens=ordered?layout[1]:idx;

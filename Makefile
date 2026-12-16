@@ -3,7 +3,7 @@
 .NOTPARALLEL:
 
 build:
-	src/gabbro/build "$(MLX_SDK)"
+	src/gabbro/build
 
 web:
 	src/gabbro/build-web

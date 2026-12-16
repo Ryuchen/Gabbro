@@ -28,7 +28,7 @@ struct DraftHead {
             while(extra.size()%8) extra.push_back(extra.back());
             vector<int> layout{n,n+int(extra.size())};
             layout.insert(layout.end(),extra.begin(),extra.end());
-            selection.emplace(layout.begin(),mx::Shape{int(layout.size())},mx::int32);
+            selection.emplace(layout.begin(),gbr::Shape{int(layout.size())},gbr::int32);
             refresh=recent.size()+32;
         }
         auto x=session.w.adapters.empty()?native::draft_mix(session.w,"mtp.hyper_connection_mixer.",hidden,false).first:

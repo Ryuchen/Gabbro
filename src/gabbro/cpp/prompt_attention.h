@@ -95,7 +95,7 @@ inline A full_prompt_attention(const A& q,const A& k,const A& projection){
     static auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{64,16,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A(q.shape(),mx::float16,plan,{mx::contiguous(q),mx::contiguous(k),mx::contiguous(projection)});
+    return A(q.shape(),gbr::float16,plan,{gbr::contiguous(q),gbr::contiguous(k),gbr::contiguous(projection)});
 }
 
 inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& mask=nullopt){
@@ -230,25 +230,25 @@ inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& ma
     // The first chunk can read the original [token, head * width] projection.
     bool projected=v.ndim()==2;
     int layout[]={n,len,projected?256:len*256,projected?512:256};
-    A dims(layout,{4},mx::int32);
+    A dims(layout,{4},gbr::int32);
     auto mul=[&](auto kernel,const A& a,const A& b,int width,const optional<A>& selection){
-        vector<A> inputs{a,mx::contiguous(b),dims};
+        vector<A> inputs{a,gbr::contiguous(b),dims};
         vector<Binding> bindings{in(0),in(1),in(2)};
         if(selection){
-            inputs.push_back(mx::contiguous(*selection));
+            inputs.push_back(gbr::contiguous(*selection));
             bindings.push_back(in(3));
         }
         bindings.push_back(out(0));
         auto plan=make_shared<Plan>(vector<Dispatch>{
             {kernel,{size_t(width+15)/16,size_t(n+15)/16,16},{32,1,1},bindings}
         },initializer_list<size_t>{});
-        return A({1,16,n,width},mx::float16,plan,inputs);
+        return A({1,16,n,width},gbr::float16,plan,inputs);
     };
     auto scores=mul(mask?masked:qk,q,k,len,mask);
     auto norm=make_shared<Plan>(vector<Dispatch>{
         {len>4096?loop:prob,{size_t(n)*16,1,1},{size_t(min(4096,len)+127)/128*32,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
-    A p(scores.shape(),mx::float16,norm,{scores,dims});
+    A p(scores.shape(),gbr::float16,norm,{scores,dims});
     return mul(pv,p,v,256,nullopt);
 }
 }

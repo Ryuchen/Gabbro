@@ -185,7 +185,7 @@ inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biase
     },initializer_list<size_t>{});
     auto shape=x.shape();
     shape.back()=width;
-    return A(shape,mx::float16,plan,{x,packed,scales,biases,A(k),A(n)});
+    return A(shape,gbr::float16,plan,{x,packed,scales,biases,A(k),A(n)});
 }
 
 inline int prompt_parts(int m,int n,int k,int group){
@@ -209,7 +209,7 @@ inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
         if(!sum) sum=lib.pipeline("prompt_sum");
     }
     int layout[]={m,n,k,bits==16?k/parts/16*16:k/parts,parts};
-    A dims(layout,{5},mx::int32);
+    A dims(layout,{5},gbr::int32);
     auto shape=x.shape();
     shape.back()=n;
     vector<A> inputs{x,weights};
@@ -221,12 +221,12 @@ inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {pipe,{size_t((n+31)/32),size_t((m+31)/32),size_t(parts)},{128,1,1},bindings}
     },initializer_list<size_t>{});
-    if(parts==1) return A(shape,mx::float16,plan,inputs);
-    A partials({parts,m,n},mx::float32,plan,inputs);
+    if(parts==1) return A(shape,gbr::float16,plan,inputs);
+    A partials({parts,m,n},gbr::float32,plan,inputs);
     auto reduce=make_shared<Plan>(vector<Dispatch>{
         {sum,{(size_t(m)*n+255)/256,1,1},{256,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
-    return A(shape,mx::float16,reduce,{partials,dims});
+    return A(shape,gbr::float16,reduce,{partials,dims});
 }
 
 inline int dense_parts(int m,int n,int k){
@@ -277,15 +277,15 @@ inline float column_dot(device const X* x,device const W* w,uint k,uint m,
 inline A dense_projection(const A& x,const A& weight,bool verify=false){
     int k=x.shape(-1),m=x.size()/k,n=weight.shape(0);
     if(weight.ndim()!=2 || weight.shape(1)!=k ||
-       (x.dtype()!=mx::float16 && x.dtype()!=mx::float32) ||
-       (weight.dtype()!=mx::float16 && weight.dtype()!=mx::float32))
+       (x.dtype()!=gbr::float16 && x.dtype()!=gbr::float32) ||
+       (weight.dtype()!=gbr::float16 && weight.dtype()!=gbr::float32))
         throw invalid_argument("Unexpected dense projection layout");
     auto shape=x.shape();
     shape.back()=n;
-    auto dtype=x.dtype()==mx::float32 || weight.dtype()==mx::float32?mx::float32:mx::float16;
-    if(!verify && m>1 && n>1 && dtype==mx::float16 && k%16==0)
+    auto dtype=x.dtype()==gbr::float32 || weight.dtype()==gbr::float32?gbr::float32:gbr::float16;
+    if(!verify && m>1 && n>1 && dtype==gbr::float16 && k%16==0)
         return tiled_gemm(x,weight,dense_parts(m,n,k),16,0);
-    auto type=[](mx::Dtype t){return t==mx::float16?"half":"float";};
+    auto type=[](gbr::Dtype t){return t==gbr::float16?"half":"float";};
     static thread_local map<string,array<NS::SharedPtr<MTL::ComputePipelineState>,2>> cache;
     string source=string("#define Input ")+type(x.dtype())+"\n#define Weight "+type(weight.dtype())+
                   "\n#define Result "+type(dtype)+"\n";
@@ -341,9 +341,9 @@ inline A dense_projection(const A& x,const A& weight,bool verify=false){
 inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits,bool verifying=false){
     int k=x.shape(-1),m=x.size()/k,n=weights.shape(0);
     if((group!=32 && group!=64 && group!=128) || bits<2 || bits>8 || bits==7 ||
-       x.dtype()!=mx::float16 || k%group || weights.shape()!=mx::Shape{n,k*bits/32} ||
-       weights.dtype()!=mx::uint32 || scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
-       scales.shape()!=mx::Shape{n,k/group} || biases.shape()!=scales.shape())
+       x.dtype()!=gbr::float16 || k%group || weights.shape()!=gbr::Shape{n,k*bits/32} ||
+       weights.dtype()!=gbr::uint32 || scales.dtype()!=gbr::float16 || biases.dtype()!=gbr::float16 ||
+       scales.shape()!=gbr::Shape{n,k/group} || biases.shape()!=scales.shape())
         throw invalid_argument("Unexpected prompt projection layout");
     if(!verifying && m>=3 && m<=16 && k>=512 && n>=512 && k%128==0 && n%16==0 && int64_t(k)*n>=(1<<21))
         return prompt_matrix(x,weights,scales,biases,group,bits);

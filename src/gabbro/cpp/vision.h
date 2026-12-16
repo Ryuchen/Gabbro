@@ -42,12 +42,12 @@ struct Vision {
             }
             for(int j=0;j<36;j++) angles[i*36+j]=(j<18?y:x)*powf(10000.f,-float(j%18)/18);
         }
-        auto patch=mx::reshape(param("patch_embed.proj.weight"),{1152,1536});
-        if(patch.dtype()!=mx::float16) throw invalid_argument("Unexpected patch projection type");
-        auto state=native::dense_projection(A(pixels.begin(),{n,1536},mx::float16),patch);
+        auto patch=gbr::reshape(param("patch_embed.proj.weight"),{1152,1536});
+        if(patch.dtype()!=gbr::float16) throw invalid_argument("Unexpected patch projection type");
+        auto state=native::dense_projection(A(pixels.begin(),{n,1536},gbr::float16),patch);
         state=native::visual_positions(state,param("patch_embed.proj.bias"),param("pos_embed.weight"),
-            A(corners.begin(),{n,4},mx::int32),A(coeff.begin(),{n,4},mx::float32));
-        A angle(angles.begin(),{1,1,n,36},mx::float32);
+            A(corners.begin(),{n,4},gbr::int32),A(coeff.begin(),{n,4},gbr::float32));
+        A angle(angles.begin(),{1,1,n,36},gbr::float32);
         for(int i=0;i<27;i++){
             auto p="blocks."+to_string(i)+".";
             auto qkv=native::visual_heads(dense(p+"attn.qkv",norm(p+"norm1",state)),angle);
@@ -56,12 +56,12 @@ struct Vision {
             auto a=weights.linear(root+p+"mlp.linear_fc1",norm(p+"norm2",state));
             auto gelu=native::visual_activation(a,param(p+"mlp.linear_fc1.bias"));
             state=dense(p+"mlp.linear_fc2",gelu,&state);
-            if(i%4==3) mx::async_eval({state});
+            if(i%4==3) gbr::async_eval({state});
         }
-        auto merged=mx::reshape(norm("merger.norm",state),{n/4,4608});
+        auto merged=gbr::reshape(norm("merger.norm",state),{n/4,4608});
         auto a=weights.linear(root+"merger.linear_fc1",merged);
         auto result=dense("merger.linear_fc2",native::visual_merger(a,param("merger.linear_fc1.bias")));
-        mx::eval(result);
+        gbr::eval(result);
         return result;
     }
     void image(const string& bytes,vector<int>& ids){
@@ -130,11 +130,11 @@ struct Vision {
         auto emit=[&](const A& x,int origin,int until){
             if(until==cursor) return;
             if(until<cursor || cursor<origin || until-origin>x.shape(0) ||
-               x.ndim()!=2 || x.shape(1)!=2048 || x.dtype()!=mx::float16)
+               x.ndim()!=2 || x.shape(1)!=2048 || x.dtype()!=gbr::float16)
                 throw invalid_argument("Invalid multimodal embedding span");
             size_t slot=inputs.size();
-            inputs.push_back(mx::contiguous(x));
-            inputs.emplace_back(initializer_list<int>{cursor-origin,cursor-start},mx::int32);
+            inputs.push_back(gbr::contiguous(x));
+            inputs.emplace_back(initializer_list<int>{cursor-origin,cursor-start},gbr::int32);
             steps.push_back({kernel,{8,size_t(until-cursor),1},{256,1,1},{in(slot),in(slot+1),out(0)}});
             cursor=until;
         };
@@ -146,7 +146,7 @@ struct Vision {
         }
         emit(text,start,end);
         auto plan=make_shared<Plan>(std::move(steps),initializer_list<size_t>{});
-        return A({text.shape(0),8192},mx::float16,plan,inputs);
+        return A({text.shape(0),8192},gbr::float16,plan,inputs);
     }
     A rotate(const A& x,int start,int stride=1) const {
         int n=x.shape(2);
@@ -158,6 +158,6 @@ struct Vision {
                 angle[i*32+j]=coord*powf(1e7f,-float(j)/32);
             }
         }
-        return native::multimodal_rope(x,A(angle.begin(),{n,32},mx::float32));
+        return native::multimodal_rope(x,A(angle.begin(),{n,32},gbr::float32));
     }
 };

@@ -1,8 +1,84 @@
 #include "decode.h"
-#include "sparse_gqa_attention.h"
 #include "host.h"
 #include <random>
 #include <malloc/malloc.h>
+#include <CommonCrypto/CommonDigest.h>
+
+static int fingerprint(const char* model){
+    studio_host();
+    Weights w(model);
+    auto digest=[](const string& label,const A& value){
+        auto x=gbr::contiguous(value);
+        gbr::eval(x);
+        unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256(x.data<unsigned char>(),x.nbytes(),hash);
+        printf("%s ",label.c_str());
+        for(auto byte:hash) printf("%02x",byte);
+        puts("");
+    };
+    vector<int> prompt(256);
+    iota(prompt.begin(),prompt.end(),1000);
+    {
+        Session s(w);
+        s.prompt_length=prompt.size();
+        digest("prefill",s.forward(prompt));
+        digest("decode",s.forward({310}));
+        digest("logits",s.predict(s.forward({311}),w.root));
+        for(size_t i=0;i<std::size(s.layers);i++)
+            if(s.layers[i].state) digest("state "+to_string(i),*s.layers[i].state);
+    }
+    for(int depth:{0,3}){
+        Sampling options;
+        options.depth=depth;
+        options.limit=32;
+        options.adaptive=false;
+        generate(w,prompt,options,[](int token){printf("%d ",token);return true;});
+        puts("");
+    }
+    Vision vision(w);
+    for(auto [h,b]:vector<pair<int,int>>{{32,32},{64,96},{128,128},{224,256},{256,256},{320,480},{512,512},{1024,1024}}){
+        vector<uint8_t> v(h*b*4),u(v.size());
+        for(size_t i=0;i<v.size();i++){v[i]=(i*71+i/443)%256;u[i]=(i*23+i/7)%256;}
+        digest("vision "+to_string(h),vision.encode(v,h,b,h==b?v:u));
+    }
+    if(ane::ane_fw_events_available()){
+        DraftProjection projection(w,AneMode::on);
+        vector<float> data(2050*2048);
+        for(size_t i=0;i<data.size();i++) data[i]=sin(i*0.017)+cos(i*0.11);
+        auto x=rows(A(data.begin(),{2050,2048},gbr::float16),1,2050);
+        digest("ane",projection.project_shared(w,x,x));
+    }
+    return 0;
+}
+
+#ifdef GABBRO_NATIVE_CHECK
+static void check_failed_graph(){
+    struct Injected {};
+    struct Failure final:gbr::Primitive {
+        const char* name()const override{return "Failure";}
+        void eval_gpu(const vector<A>&,vector<A>&)override{throw Injected{};}
+    };
+    auto start=gbr::get_active_memory();
+    try{
+        A x({1.f,2.f});
+        gbr::eval(A({2},gbr::float16,make_shared<Failure>(),{gbr::astype(x,gbr::float16)}));
+        throw runtime_error("Failed graph returned normally");
+    }catch(const Injected&){
+        if(gbr::get_active_memory()!=start) throw runtime_error("Failed graph retained buffers");
+    }
+}
+int main(int argc,char** argv){
+    check_failed_graph();
+    return argc==2?fingerprint(argv[1]):2;
+}
+#else
+#include "sparse_gqa_attention.h"
+inline void configure_mlx(){
+    // MLX reads command buffer limits when it initializes the Metal device.
+    if(setenv("MLX_MAX_OPS_PER_BUFFER","64",0) || setenv("MLX_MAX_MB_PER_BUFFER","512",0))
+        throw std::runtime_error("Unable to configure MLX command buffers");
+}
+
 // MLX launch reference for the original oMLX HC kernels.
 namespace hc {
 inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject){
@@ -254,6 +330,7 @@ int main(int argc,char** argv){
     // Pin the MLX reference before the first short prompt selects a different recurrence.
     if(setenv("MLX_GATED_DELTA_CHUNK","16",1)) throw runtime_error("Unable to configure GDN reference");
     configure_mlx();
+    if(argc==3 && string_view(argv[1])=="--fingerprint") return fingerprint(argv[2]);
     auto local=studio_host();
     check_json_lifetime();
     check_safetensors();
@@ -1201,3 +1278,4 @@ int main(int argc,char** argv){
     }
     return errors?1:0;
 }
+#endif

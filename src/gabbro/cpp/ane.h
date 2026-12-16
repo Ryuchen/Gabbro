@@ -45,7 +45,7 @@ inline A ane_scale(const A& x,float limit){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t(x.shape(0)),1,1},{512,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
-    return A({x.shape(0),1},mx::float32,plan,{x,A(limit)});
+    return A({x.shape(0),1},gbr::float32,plan,{x,A(limit)});
 }
 
 inline vector<_Float16> ane_weights(const Weights& w,initializer_list<string> keys){
@@ -112,18 +112,18 @@ struct DraftProjection {
         int n=x.shape(0);
         if(prompt && n>=tile && n%tile==0 && ane::ane_fw_events_available()){
             auto y=program->project_tiles(x);
-            mx::eval(y);
+            gbr::eval(y);
             if(program->has_error()) throw runtime_error("ANE tile evaluation failed");
             stats.calls+=n/tile;
             stats.prompt+=n;
             stats.elapsed+=seconds(begin);
             return y;
         }
-        mx::eval(x);
-        if(x.shape()!=mx::Shape{n,2048} || x.dtype()!=mx::float16 || !x.flags().row_contiguous)
+        gbr::eval(x);
+        if(x.shape()!=gbr::Shape{n,2048} || x.dtype()!=gbr::float16 || !x.flags().row_contiguous)
             throw invalid_argument("Expected dense ANE projection rows");
         auto src=x.data<_Float16>();
-        auto storage=mx::allocator::malloc(x.nbytes());
+        auto storage=gbr::allocator::malloc(x.nbytes());
         auto result=static_cast<_Float16*>(storage.buffer().raw_ptr());
         for(int i=0;i<n;i+=tile){
             int count=min(tile,n-i);
@@ -133,7 +133,7 @@ struct DraftProjection {
             (prompt?stats.prompt:stats.decode)+=count;
         }
         stats.elapsed+=seconds(begin);
-        return A(std::move(storage),x.shape(),mx::float16);
+        return A(std::move(storage),x.shape(),gbr::float16);
     }
     DraftProjection(const Weights& w,AneMode mode):prompt_only(mode==AneMode::prompt){
         auto weight=native::ane_weights(w,{name});
@@ -142,20 +142,20 @@ struct DraftProjection {
         // Verify both a full tile and the padded tail before any user request.
         vector<float> input((tile+1)*2048);
         for(size_t i=0;i<input.size();i++) input[i]=sin(i*0.017)+cos(i*0.11);
-        auto x=A(input.begin(),{tile+1,2048},mx::float16);
+        auto x=A(input.begin(),{tile+1,2048},gbr::float16);
         AneUsage probe;
         auto actual=run(x,probe,true);
         if(ane::ane_fw_events_available()){
             vector<float> repeated(5*tile*2048);
             for(size_t i=0;i<repeated.size();i++) repeated[i]=input[i%input.size()];
-            auto tiles=A(repeated.begin(),{5*tile,2048},mx::float16);
+            auto tiles=A(repeated.begin(),{5*tile,2048},gbr::float16);
             auto parallel=run(tiles,probe,true);
             auto serial=run(tiles,probe,false);
             if(memcmp(parallel.data<char>(),serial.data<char>(),parallel.nbytes()))
                 throw runtime_error("ANE tile rollover mismatch");
         }
         auto target=w.linear(name,x);
-        mx::eval(target);
+        gbr::eval(target);
         auto reference=target.data<_Float16>(),output=actual.data<_Float16>();
         double error=0,energy=0;
         for(size_t i=0;i<target.size();i++){

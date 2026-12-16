@@ -3,8 +3,8 @@
 namespace native {
 inline A visual_attention(const A& q,const A& k,const A& v){
     int n=q.shape(2);
-    if(n<=0 || n%4 || q.shape()!=mx::Shape{1,16,n,72} || k.shape()!=q.shape() || v.shape()!=q.shape() ||
-       q.dtype()!=mx::float16 || k.dtype()!=q.dtype() || v.dtype()!=q.dtype())
+    if(n<=0 || n%4 || q.shape()!=gbr::Shape{1,16,n,72} || k.shape()!=q.shape() || v.shape()!=q.shape() ||
+       q.dtype()!=gbr::float16 || k.dtype()!=q.dtype() || v.dtype()!=q.dtype())
         throw invalid_argument("Unexpected vision attention layout");
     // Up to eight patches the reference rounds scaled queries, scores and
     // probabilities to half. Larger grids use online FP32 softmax in tiles of 32.
@@ -113,6 +113,6 @@ inline A visual_attention(const A& q,const A& k,const A& v){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {n<=8?small:n%64?large:aligned,{size_t(n+63)/64,16,1},{256,1,1},{in(0),in(1),in(2),in(3),out(0)}}
     },initializer_list<size_t>{});
-    return A({n,1152},mx::float16,plan,{q,k,v,A(n,mx::int32)});
+    return A({n,1152},gbr::float16,plan,{q,k,v,A(n,gbr::int32)});
 }
 }

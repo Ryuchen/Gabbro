@@ -4,16 +4,16 @@ namespace replay {
 using V = std::vector<A>;
 struct Node {
   std::vector<size_t> inputs;
-  std::vector<mx::Shape> shapes;
-  std::vector<mx::Dtype> types;
-  std::shared_ptr<mx::Primitive> primitive;
+  std::vector<gbr::Shape> shapes;
+  std::vector<gbr::Dtype> types;
+  std::shared_ptr<gbr::Primitive> primitive;
 };
 struct Graph {
   std::vector<Node> ops;
   V constants;
   std::vector<size_t> result;
-  std::vector<mx::Shape> shapes;
-  std::vector<mx::Dtype> types;
+  std::vector<gbr::Shape> shapes;
+  std::vector<gbr::Dtype> types;
   std::vector<bool> used;
   size_t count = 0;
   Graph(const V &args, const V &out) {

@@ -31,7 +31,7 @@ struct Cache {
         else shape[axis]=max(shape[axis],((end[axis]+127)/128)*128);
         slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(),{*slot,x,position?*position:A(offset)});
         if(position || shape==end) return *slot;
-        return mx::slice(*slot,mx::Shape(end.size(),0),end);
+        return gbr::slice(*slot,gbr::Shape(end.size(),0),end);
     }
 };
 
@@ -63,10 +63,10 @@ struct Session {
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
         if(h.shape(0)<=4 && w.adapters.empty() && p.starts_with(w.root)){
-            return native::mix_layer(w,p,decode_window(h.shape(0))?h:mx::contiguous(h),inject);
+            return native::mix_layer(w,p,decode_window(h.shape(0))?h:gbr::contiguous(h),inject);
         }
         auto streams=hc::grouped_norm(h,w.prepared.at(p+"hc_norm.weight"));
-        auto x=mx::reshape(streams,{-1,8192});
+        auto x=gbr::reshape(streams,{-1,8192});
         if(!inject){
             auto low=hc::activate(w.linear(p+"input_mix_weight_down",x));
             return {hc::final_mix(x,w.linear(p+"input_mix_weight_up",low)),halfval(0)};
@@ -77,8 +77,8 @@ struct Session {
             // matrices. Only co-project the validated 1–4 row decode windows.
             if(x.shape(0)<=4 && w.formats.contains(p+"packed_hc") &&
                !w.adapters.contains(down) && !w.adapters.contains(gate)){
-                auto proj=mx::split(w.linear(p+"packed_hc",x),mx::Shape{w.at(down+".weight").shape(0)},1);
-                return {proj[0],mx::contiguous(proj[1])};
+                auto proj=gbr::split(w.linear(p+"packed_hc",x),gbr::Shape{w.at(down+".weight").shape(0)},1);
+                return {proj[0],gbr::contiguous(proj[1])};
             }
             return {w.linear(down,x),w.linear(gate,x)};
         };
@@ -87,7 +87,7 @@ struct Session {
         return hc::combine(x,up,scales);
     }
     static A write(const A& h,const A& branch,const A& scale){
-        return native::residual(mx::contiguous(h),mx::contiguous(branch),scale);
+        return native::residual(gbr::contiguous(h),gbr::contiguous(branch),scale);
     }
     A ple(const string& p,const A& h,const A& emb){
 
@@ -98,7 +98,7 @@ struct Session {
         };
         auto gated=native::ple_gate(h,project("key_proj"),project("value_proj"),
             w.prepared.at(p+"norm_query.weight"),w.prepared.at(p+"norm_key.weight"));
-        static const A empty_prefix(vector<mx::float16_t>(9*8192).begin(),{9,8192},mx::float16);
+        static const A empty_prefix(vector<gbr::float16_t>(9*8192).begin(),{9,8192},gbr::float16);
         auto prefix=ple_state?*ple_state:empty_prefix;
         auto out=native::ple_convolution(h,gated,w.prepared.at(p+"norm_conv.weight"),prefix,w.at(p+"conv1d.weight"));
         if(verifying) windows.push_back(out[1]);
@@ -113,8 +113,8 @@ struct Session {
         };
         auto qkv=project("in_proj_qkv",x,verifying);
         // The kernels only read these initial values. Each session owns the outputs.
-        static const A empty_conv(vector<mx::float16_t>(3*8192).begin(),{3,8192},mx::float16);
-        static const A empty_state(vector<float>(32*128*128).begin(),{1,32,128,128},mx::float32);
+        static const A empty_conv(vector<gbr::float16_t>(3*8192).begin(),{3,8192},gbr::float16);
+        static const A empty_state(vector<float>(32*128*128).begin(),{1,32,128,128},gbr::float32);
         auto previous=cache.conv?*cache.conv:empty_conv;
         if(verifying && !decode_window(x.shape(0))) windows.insert(windows.end(),{previous,qkv});
         auto a=project("in_proj_a",x,false),b=project("in_proj_b",x,false);
@@ -144,29 +144,29 @@ struct Session {
         return w.linear(p+"out_proj",gdn_output(y,z,w.at(p+"norm.weight")),verifying);
     }
     A heads(const A& x,int count,int width) const {
-        return mx::transpose(mx::reshape(x,{1,-1,count,width}),{0,2,1,3});
+        return gbr::transpose(gbr::reshape(x,{1,-1,count,width}),{0,2,1,3});
     }
     A rotate(const A& x,int offset,int stride=1,const optional<A>& pos=nullopt) const {
         if(vision) return vision->rotate(x,offset,stride);
-        return native::rope(pos?x:mx::contiguous(x),native::rope_frequencies(),pos?*pos:A(offset),stride);
+        return native::rope(pos?x:gbr::contiguous(x),native::rope_frequencies(),pos?*pos:A(offset),stride);
     }
     optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,bool reserve,const optional<A>& pos){
         bool planned=pos.has_value();
         int n=qk.shape(0),len=offset+n,blocks=len/4;
-        auto proj=mx::split(qk,mx::Shape{512},1);
+        auto proj=gbr::split(qk,gbr::Shape{512},1);
         auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve,pos);
         if(blocks<=512) return nullopt;
         auto qnorm=native::rms<4,640,128>(qk,w.prepared.at(p+"q_layernorm.weight"));
         auto q=rotate(qnorm,offset,1,pos?*pos:A(offset));
-        auto keys=native::rms(native::pool_keys(planned?raw:mx::contiguous(raw)),w.prepared.at(p+"k_layernorm.weight"));
+        auto keys=native::rms(native::pool_keys(planned?raw:gbr::contiguous(raw)),w.prepared.at(p+"k_layernorm.weight"));
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
-        keys=mx::reshape(keys,{1,1,keys.shape(0),128});
+        keys=gbr::reshape(keys,{1,1,keys.shape(0),128});
         keys=rotate(keys,0,4,A(0));
         auto score=native::score(q,keys);
         if(planned) return native::sparse_mask(score,*pos,raw.shape(0));
         radix_rows+=n;
         if(offset>=2048 && n>=16){
-            return mx::reshape(native::top_blocks(score,offset,true),{1,1,n,512});
+            return gbr::reshape(native::top_blocks(score,offset,true),{1,1,n,512});
         }
         return native::block_mask(native::top_blocks(score,offset,false),offset);
     }
@@ -211,7 +211,7 @@ struct Session {
         }
         if(n==2048 && offset==0)
             return native::attention_gate(query,native::full_prompt_attention(q,k,value));
-        if(mask && mask->dtype()==mx::uint32){
+        if(mask && mask->dtype()==gbr::uint32){
             auto y=native::indexed_attention(q,k,v,*mask,offset);
             return native::attention_gate(query,y);
         }
@@ -225,7 +225,7 @@ struct Session {
         auto logits=!w.adapters.empty()?w.linear(p+"gate",x,verifying):
             planned?native::router(x,w.at(p+"gate.weight")):native::prompt_router(x,w.at(p+"gate.weight"));
         bool target=n<=4 && p.starts_with(w.root);
-        if(target) return native::experts(w,p,planned?x:mx::contiguous(x),logits);
+        if(target) return native::experts(w,p,planned?x:gbr::contiguous(x),logits);
         auto [idx,scores]=verify::route(logits);
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
@@ -274,7 +274,7 @@ struct Session {
     A draft(const vector<int>& next,const A& hidden,Cache& cache,int start,const vector<A>& previous={}){
         bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
         bool planned=!vision && w.adapters.empty() && next.size()<=4 && start+int(next.size())>=prompt_length;
-        A ids(next.begin(),{int(next.size())},mx::int32);
+        A ids(next.begin(),{int(next.size())},gbr::int32);
         for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
         auto input=native::token_streams<1>(w,ids);
         auto h=native::draft_input(w,hidden,input,offload?accelerator:nullptr,start<prompt_length,previous);
@@ -308,7 +308,7 @@ struct Session {
         auto finish=[&]{
             if(checkpoints.empty()) return;
             windows.insert(windows.end(),checkpoints.begin(),checkpoints.end());
-            auto states=mx::split(*cache.state,h.shape(0),0);
+            auto states=gbr::split(*cache.state,h.shape(0),0);
             history.emplace_back(states.begin(),states.end()-1);
             cache.state=states.back();
         };
@@ -394,7 +394,7 @@ struct Session {
         position.emplace(offset);
         for(int id:ids)
             if(id<0 || id>=248320) throw invalid_argument("Invalid embedding ID");
-        A tokens(ids.begin(),{n},mx::int32);
+        A tokens(ids.begin(),{n},gbr::int32);
         auto& plan=plans[decode_window(n)?n-1:0];
         vector<A> inputs;
         vector<optional<A>*> slots;
@@ -442,13 +442,13 @@ struct Session {
         for(int i=0;i<40;i++){
             auto p=w.root+"layers."+to_string(i)+".";
             if(i==1){
-                if(pending.valid()) mx::async_eval({h});
+                if(pending.valid()) gbr::async_eval({h});
                 auto emb=record?inputs[2]:prepare_ple(pending.valid()?pending.get():w.read_rows(ids,prev,older));
                 h=ple(p+"ple.",h,emb);
             }
             h=layer(p,i,h);
             if(n<=4) fused++;
-            if(!record && n>1 && i%4==3) mx::async_eval({h});
+            if(!record && n>1 && i%4==3) gbr::async_eval({h});
         }
         if(record){
             vector<A> outputs{h};

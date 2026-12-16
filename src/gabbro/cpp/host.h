@@ -45,9 +45,3 @@ inline const StudioHost& studio_host(){
         "Gabbro requires Mac Studio Mac13,1, M1 Max, 8P+2E CPU, 24-core GPU and 64 GiB");
     return host;
 }
-
-inline void configure_mlx(){
-    // MLX reads command buffer limits when it initializes the Metal device.
-    if(setenv("MLX_MAX_OPS_PER_BUFFER","64",0) || setenv("MLX_MAX_MB_PER_BUFFER","512",0))
-        throw std::runtime_error("Unable to configure MLX command buffers");
-}

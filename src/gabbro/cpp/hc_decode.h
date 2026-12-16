@@ -289,9 +289,9 @@ inline pair<A,A> mix_layer(const Weights& w,const string& prefix,const A& h,bool
     append(d);
     append(u);
     auto& plan=plans.at(n-1);
-    if(!inject) return {A({n,2048},mx::float16,plan,inputs),halfval(0)};
+    if(!inject) return {A({n,2048},gbr::float16,plan,inputs),halfval(0)};
     append(b);
-    auto result=A::make_arrays({{n,2048},{n,4,1}},{mx::float16,mx::float16},plan,inputs);
+    auto result=A::make_arrays({{n,2048},{n,4,1}},{gbr::float16,gbr::float16},plan,inputs);
     return {result[0],result[1]};
 }
 }

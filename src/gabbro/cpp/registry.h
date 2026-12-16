@@ -72,7 +72,7 @@ struct Registry : ModelIndex {
         if(!current) return;
         current.reset();
         active.clear();
-        mx::clear_cache();
+        gbr::clear_cache();
     }
     Engine& load(const string& id){
         auto it=paths.find(id);
@@ -85,7 +85,7 @@ struct Registry : ModelIndex {
                 active=id;
             }catch(...){
                 current.reset();
-                mx::clear_cache();
+                gbr::clear_cache();
                 throw;
             }
         }
@@ -116,7 +116,7 @@ struct Registry : ModelIndex {
                 rusage_info_v6 usage{};
                 auto budget=MemoryBudget::current();
                 bool measured=proc_pid_rusage(getpid(),RUSAGE_INFO_V6,(rusage_info_t*)&usage)==0;
-                client.respond(string("{\"status\":\"ok\",\"runtime\":\"C++/MLX\",\"version\":")+json_quote(native_version)+",\"ready\":"+
+                client.respond(string("{\"status\":\"ok\",\"runtime\":\"C++/Metal\",\"version\":")+json_quote(native_version)+",\"ready\":"+
                     (current?"true":"false")+",\"active_model\":"+json_quote(active)+
                     ",\"requests\":"+to_string(requests)+",\"generated_tokens\":"+to_string(generated)+
                     ",\"ane_enabled\":"+(current && current->projection?"true":"false")+
@@ -129,7 +129,7 @@ struct Registry : ModelIndex {
                     ",\"memory_headroom_bytes\":"+to_string(budget.remaining())+
                     ",\"prefix_logical_bytes\":"+to_string(current?current->prefix.bytes:0)+
                     ",\"mlx_bytes\":"+to_string(budget.active)+
-                    ",\"mlx_cache_bytes\":"+to_string(mx::get_cache_memory())+
+                    ",\"mlx_cache_bytes\":"+to_string(gbr::get_cache_memory())+
                     ",\"footprint_bytes\":"+(measured?to_string(usage.ri_phys_footprint):"null")+
                     ",\"cached_tokens\":"+to_string(current?current->prefix.latest():0)+"}");
                 return true;
@@ -173,7 +173,7 @@ struct Registry : ModelIndex {
                 current->prefix.clear_hot();
                 fill(current->weights.hot.begin(),current->weights.hot.end(),Weights::HotRow{});
             }
-            mx::clear_cache();
+            gbr::clear_cache();
             client.respond("{\"cleared\":true}");return true;
         }
         if(!path.starts_with("/v1/models/")) return false;

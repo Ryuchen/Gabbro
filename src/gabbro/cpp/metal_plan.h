@@ -1,8 +1,6 @@
 #pragma once
 #include "base.h"
 #include <map>
-#include <mlx/backend/metal/device.h>
-#include <mlx/primitives.h>
 
 namespace native {
 struct Library {
@@ -47,17 +45,17 @@ struct Dispatch {
 struct Workspace {
     static constexpr size_t capacity=4*(8192*2+4*260*4+2048*2);
     NS::SharedPtr<MTL::Buffer> buffer;
-    static void activation(mx::Stream stream,A& dst){
+    static void activation(gbr::Stream stream,A& dst){
         // Two alternating slots cover a chain of layers. An outstanding view,
         // snapshot or encoder reference keeps its slot unavailable for reuse.
-        if(dst.dtype()==mx::float16 && dst.ndim()==2 && dst.shape(0)<=4 &&
+        if(dst.dtype()==gbr::float16 && dst.ndim()==2 && dst.shape(0)<=4 &&
            (dst.shape(1)==8192 || dst.shape(1)==4096 || dst.shape(1)==2048 ||
             dst.shape(1)==512 || dst.shape(1)==640)){
             static thread_local map<array<int,3>,array<optional<A>,2>> pool;
             for(auto& slot:pool[{stream.index,dst.shape(0),dst.shape(1)}]){
                 if(!slot){
                     slot.emplace(dst.shape(),dst.dtype(),nullptr,vector<A>{});
-                    slot->set_data(mx::allocator::malloc(dst.nbytes()));
+                    slot->set_data(gbr::allocator::malloc(dst.nbytes()));
                 }
                 if(slot->is_donatable()){
                     dst.copy_shared_buffer(*slot);
@@ -65,10 +63,10 @@ struct Workspace {
                 }
             }
         }
-        dst.set_data(mx::allocator::malloc(dst.nbytes()));
+        dst.set_data(gbr::allocator::malloc(dst.nbytes()));
     }
-    static auto acquire(mx::Stream stream,MTL::Device* device,size_t size=capacity){
-        static thread_local map<pair<mx::Stream,size_t>,Workspace> pools;
+    static auto acquire(gbr::Stream stream,MTL::Device* device,size_t size=capacity){
+        static thread_local map<pair<gbr::Stream,size_t>,Workspace> pools;
         auto& pool=pools[{stream,size}];
         if(!pool.buffer){
             pool.buffer=NS::TransferPtr(device->newBuffer(size,MTL::ResourceStorageModePrivate));
@@ -77,12 +75,12 @@ struct Workspace {
         return pool.buffer;
     }
 };
-struct Plan final:mx::Primitive {
+struct Plan final:gbr::Primitive {
     vector<Dispatch> steps;
     NS::SharedPtr<MTL::Buffer> workspace;
     vector<size_t> offsets;
     Plan(vector<Dispatch> program,initializer_list<size_t> sizes):
-        Primitive(mx::default_stream(mx::Device::gpu)),steps(std::move(program)){
+        Primitive(gbr::default_stream(gbr::Device::gpu)),steps(std::move(program)){
         size_t used=0;
         for(auto size:sizes){
             used=(used+255)&~size_t(255);
@@ -94,7 +92,7 @@ struct Plan final:mx::Primitive {
         if(used) workspace=Workspace::acquire(stream(),steps.front().kernel->device());
     }
     Plan(vector<Dispatch> program,vector<size_t> layout,size_t bytes):
-        Primitive(mx::default_stream(mx::Device::gpu)),steps(std::move(program)),offsets(std::move(layout)){
+        Primitive(gbr::default_stream(gbr::Device::gpu)),steps(std::move(program)),offsets(std::move(layout)){
         workspace=Workspace::acquire(stream(),steps.front().kernel->device(),bytes);
     }
     const char* name() const override { return "MetalDecode"; }
@@ -102,7 +100,7 @@ struct Plan final:mx::Primitive {
         throw runtime_error("Metal decode requires GPU");
     }
     void eval_gpu(const vector<A>& inputs,vector<A>& outputs) override {
-        auto& encoder=mx::metal::get_command_encoder(stream());
+        auto& encoder=gbr::metal::get_command_encoder(stream());
         for(auto& a:outputs) Workspace::activation(stream(),a);
         for(const auto& step:steps){
             encoder.set_compute_pipeline_state(step.kernel.get());

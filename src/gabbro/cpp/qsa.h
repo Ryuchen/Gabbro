@@ -128,12 +128,12 @@ inline A top_blocks(const A& score,int offset,bool ordered){
     auto pick=make_shared<Plan>(vector<Dispatch>{
         {choose,{1,size_t(n),1},{256,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    A ids({n,512},mx::uint32,pick,{score,A(offset),A(offset+n)});
+    A ids({n,512},gbr::uint32,pick,{score,A(offset),A(offset+n)});
     if(!ordered) return ids;
     auto order=make_shared<Plan>(vector<Dispatch>{
         {sort,{size_t(n),1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A(ids.shape(),mx::uint32,order,{score,A(score.shape(1)),ids});
+    return A(ids.shape(),gbr::uint32,order,{score,A(score.shape(1)),ids});
 }
 
 inline A block_mask(const A& top,int offset){
@@ -142,7 +142,7 @@ inline A block_mask(const A& top,int offset){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {mask,{1,size_t(n),1},{512,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A({1,1,n,offset+n},mx::bool_,plan,{mx::contiguous(top),A(offset),A(offset+n)});
+    return A({1,1,n,offset+n},gbr::bool_,plan,{gbr::contiguous(top),A(offset),A(offset+n)});
 }
 
 inline A pool_keys(const A& rows){
@@ -159,7 +159,7 @@ inline A pool_keys(const A& rows){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t(blocks),1,1},{128,1,1},{in(0),out(0)}}
     },initializer_list<size_t>{});
-    return A({blocks,128},mx::float16,plan,{rows});
+    return A({blocks,128},gbr::float16,plan,{rows});
 }
 
 inline A prompt_score(const A& query,const A& keys){
@@ -192,7 +192,7 @@ inline A prompt_score(const A& query,const A& keys){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t((blocks+7)/8),size_t((n+7)/8),1},{32,1,1},{in(0),in(1),in(2),in(3),out(0)}}
     },initializer_list<size_t>{});
-    return A({n,blocks},mx::float32,plan,{query,keys,A(blocks),A(n)});
+    return A({n,blocks},gbr::float32,plan,{query,keys,A(blocks),A(n)});
 }
 
 inline A score(const A& query,const A& keys){
@@ -232,7 +232,7 @@ inline A score(const A& query,const A& keys){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t((blocks+7)/8),1,1},{32,1,1},{in(0),in(1),in(2),in(3),out(0)}}
     },initializer_list<size_t>{});
-    return A({n,blocks},mx::float32,plan,{query,keys,A(blocks),A(n)});
+    return A({n,blocks},gbr::float32,plan,{query,keys,A(blocks),A(n)});
 }
 
 inline A sparse_mask(const A& score,const A& offset,int capacity){
@@ -247,6 +247,6 @@ inline A sparse_mask(const A& score,const A& offset,int capacity){
             {lib.pipeline("causal_mask"),{1,rows,1},{512,1,1},{tmp(0),in(1),in(2),out(0)}}
         },initializer_list<size_t>{rows*512*sizeof(uint32_t)});
     }
-    return A({1,1,n,capacity},mx::bool_,plan,{score,offset,A(capacity)});
+    return A({1,1,n,capacity},gbr::bool_,plan,{score,offset,A(capacity)});
 }
 }

@@ -115,7 +115,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             next.assign(prompt.begin()+s.draft_offset+1,prompt.begin()+min(size,s.offset+1));
             if(size==s.offset) next.push_back(current);
             else{
-                mx::eval(s.draft(next,*hidden,s.draft_cache,s.draft_offset));
+                gbr::eval(s.draft(next,*hidden,s.draft_cache,s.draft_offset));
                 s.draft_offset=s.offset;
             }
         }
@@ -127,7 +127,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         int end=i==size-1?size:min(i+options.chunk,size-1),n=end-i;
         MemoryBudget::current().check("Prefill");
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
-        mx::eval(*hidden);
+        gbr::eval(*hidden);
         if(prefix && options.store_prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
         if(end==size){
             current=options.sample(s.predict(rows(*hidden,n-1,n),weights.root));
@@ -138,17 +138,17 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             if(end==size) next.push_back(current);
             if(end<size){
                 auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset);
-                mx::eval(d);
+                gbr::eval(d);
                 s.draft_offset+=n;
             }
         }
         i=end;
     }
-    // MLX shares its allocator across requests. Leave room for recycled decode
+    // The buffer pool is shared across requests. Leave room for recycled decode
     // buffers after prefill and restore the caller's limit even on cancellation.
     struct DecodeCache {
-        size_t previous=mx::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
-        ~DecodeCache(){mx::set_cache_limit(previous);}
+        size_t previous=gbr::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
+        ~DecodeCache(){gbr::set_cache_limit(previous);}
     } cache;
     DepthPolicy policy(depth);
     CompletionPolicy budget(depth,size);
@@ -175,7 +175,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             states.clear();
             s.draft_offset+=int(next.size());
             if(proposed){
-                mx::async_eval({d});
+                gbr::async_eval({d});
                 count=0;
             }
             Cache tentative=s.draft_cache;
@@ -205,7 +205,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             if(input.size()==1) next.push_back(options.sample(logits));
             else{
                 auto ids=native::top_tokens(logits);
-                mx::eval(ids);
+                gbr::eval(ids);
                 next.assign(ids.data<uint32_t>(),ids.data<uint32_t>()+input.size());
                 if(options.report) scores=native::token_scores(logits);
             }

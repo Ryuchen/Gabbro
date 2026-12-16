@@ -25,7 +25,7 @@ inline A normalized_embedding(const A& x){
     static thread_local auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{1,1,1},{512,1,1},{in(0),out(0)}}
     },initializer_list<size_t>{});
-    return A({2048},mx::float32,plan,{x});
+    return A({2048},gbr::float32,plan,{x});
 }
 
 inline A label_probabilities(const A& logits,const vector<int>& ids){
@@ -49,7 +49,7 @@ inline A label_probabilities(const A& logits,const vector<int>& ids){
     static thread_local auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{1,1,1},{32,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A({n},mx::float32,plan,{logits,A(ids.begin(),{n},mx::int32),A(n)});
+    return A({n},gbr::float32,plan,{logits,A(ids.begin(),{n},gbr::int32),A(n)});
 }
 
 template<int Streams>
@@ -58,13 +58,13 @@ inline A embedding_rows(const A& ids,const A& weight,int group=0,int bits=0,
     static_assert(Streams==4 || Streams==1);
     if(bits && (!scales || !biases)) throw invalid_argument("Missing affine embedding parameters");
     auto dtype=bits?scales->dtype():weight.dtype();
-    if(ids.ndim()!=1 || ids.dtype()!=mx::int32 || weight.ndim()!=2 ||
-       (dtype!=mx::float16 && dtype!=mx::float32))
+    if(ids.ndim()!=1 || ids.dtype()!=gbr::int32 || weight.ndim()!=2 ||
+       (dtype!=gbr::float16 && dtype!=gbr::float32))
         throw invalid_argument("Unexpected embedding type");
     if(bits){
         if((group!=32 && group!=64 && group!=128) || bits<2 || bits>8 || bits==7 ||
-           weight.dtype()!=mx::uint32 || weight.shape(1)!=64*bits ||
-           scales->shape()!=mx::Shape{weight.shape(0),2048/group} ||
+           weight.dtype()!=gbr::uint32 || weight.shape(1)!=64*bits ||
+           scales->shape()!=gbr::Shape{weight.shape(0),2048/group} ||
            biases->shape()!=scales->shape() || biases->dtype()!=dtype)
             throw invalid_argument("Unexpected affine embedding layout");
     }else if(weight.shape(1)!=2048) throw invalid_argument("Unexpected dense embedding layout");
@@ -76,7 +76,7 @@ inline A embedding_rows(const A& ids,const A& weight,int group=0,int bits=0,
     auto& program=cache[{bits,group,int(dtype.size())}];
     if(!program.kernel){
         auto source="#define STREAMS "+to_string(Streams)+"\n#define BITS "+to_string(bits)+
-                    "\n#define GROUP "+to_string(group)+"\n#define Value "+(dtype==mx::float16?"half":"float");
+                    "\n#define GROUP "+to_string(group)+"\n#define Value "+(dtype==gbr::float16?"half":"float");
         program.kernel=Library(source+R"msl(
         #include <metal_stdlib>
         using namespace metal;
@@ -139,8 +139,8 @@ inline A ple_rows(const Weights& w,const Weights::Packed& packed){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t(n)*8,1,1},{256,1,1},{in(0),in(1),in(2),in(3),out(0)}}
     },initializer_list<size_t>{});
-    return A({n,2048},mx::float16,plan,{
-        A(packed.w.begin(),{n,256},mx::uint32),A(packed.s.begin(),{n,64},mx::uint16),
-        A(packed.b.begin(),{n,64},mx::uint16),w.at(w.ple+"ngram_embedding.weight_scale")});
+    return A({n,2048},gbr::float16,plan,{
+        A(packed.w.begin(),{n,256},gbr::uint32),A(packed.s.begin(),{n,64},gbr::uint16),
+        A(packed.b.begin(),{n,64},gbr::uint16),w.at(w.ple+"ngram_embedding.weight_scale")});
 }
 }

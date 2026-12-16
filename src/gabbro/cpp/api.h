@@ -482,7 +482,7 @@ struct Service {
             if(wire.alternate()){if(!tools) wire.piece(piece);return;}
             if(stream && !tools) client.event(choice(chat?"{\"content\":"+json_quote(piece)+"}":json_quote(piece),"null")+"}");
         };
-        mx::reset_peak_memory();
+        gbr::reset_peak_memory();
         Resources before;
         auto before_ane=engine.usage();
         auto stats=generate(weights,ids,opts,[&](int token){
@@ -522,7 +522,7 @@ struct Service {
             ",\"qsa_radix_rows\":"+to_string(stats.radix_rows)+
             ",\"lookup_drafted\":"+to_string(stats.lookup_drafted)+",\"lookup_accepted\":"+to_string(stats.lookup_accepted)+
             ",\"fused_moe_layers\":"+to_string(stats.fused)+
-            ",\"decode_tps\":"+to_string(rate)+","+stats.timing_fields()+",\"mlx_peak_bytes\":"+to_string(mx::get_peak_memory())+
+            ",\"decode_tps\":"+to_string(rate)+","+stats.timing_fields()+",\"mlx_peak_bytes\":"+to_string(gbr::get_peak_memory())+
             ",\"footprint_end_bytes\":"+to_string(after.r.ri_phys_footprint)+
             ",\"cpu_ns\":"+to_string(after.cpu_ns-before.cpu_ns)+after.disk_fields(before)+
             ",\"process_energy_nj\":"+(before.available && after.available && after.r.ri_energy_nj>=before.r.ri_energy_nj?to_string(after.r.ri_energy_nj-before.r.ri_energy_nj):"null")+"}";

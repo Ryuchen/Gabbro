@@ -59,7 +59,7 @@ inline A ple_gate(const A& h,const A& keys,const A& values,const A& query_scale,
     },initializer_list<size_t>{});
     // A literal divisor contracts to a rounded reciprocal before the FP16 division.
     static const A divisor=halfval(sqrtf(2048));
-    return A(h.shape(),mx::float16,plan,{h,keys,values,query_scale,key_scale,divisor});
+    return A(h.shape(),gbr::float16,plan,{h,keys,values,query_scale,key_scale,divisor});
 }
 
 inline vector<A> ple_convolution(const A& h,const A& gated,const A& scale,const A& prefix,const A& weight){
@@ -99,11 +99,11 @@ inline vector<A> ple_convolution(const A& h,const A& gated,const A& scale,const 
         auto grouping=make_shared<Plan>(vector<Dispatch>{
             {norm,{1,size_t(n)*4,1},{512,1,1},{in(0),in(1),out(0)}}
         },initializer_list<size_t>{});
-        A normalized(h.shape(),mx::float16,grouping,{gated,scale});
+        A normalized(h.shape(),gbr::float16,grouping,{gated,scale});
         auto convolution=make_shared<Plan>(vector<Dispatch>{
             {temporal,{32,size_t(n),1},{256,1,1},{in(0),in(1),in(2),in(3),in(4),out(0),out(1)}}
         },initializer_list<size_t>{});
-        return A::make_arrays({h.shape(),{9,8192}},{mx::float16,mx::float16},convolution,
+        return A::make_arrays({h.shape(),{9,8192}},{gbr::float16,gbr::float16},convolution,
             {h,gated,normalized,prefix,weight});
     }
     auto& plan=plans.at(n-1);
@@ -111,6 +111,6 @@ inline vector<A> ple_convolution(const A& h,const A& gated,const A& scale,const 
         {norm,{1,size_t(n)*4,1},{512,1,1},{in(1),in(2),tmp(0)}},
         {temporal,{32,size_t(n),1},{256,1,1},{in(0),in(1),tmp(0),in(3),in(4),out(0),out(1)}}
     },initializer_list<size_t>{h.nbytes()});
-    return A::make_arrays({h.shape(),{9+n,8192}},{mx::float16,mx::float16},plan,{h,gated,scale,prefix,weight});
+    return A::make_arrays({h.shape(),{9+n,8192}},{gbr::float16,gbr::float16},plan,{h,gated,scale,prefix,weight});
 }
 }

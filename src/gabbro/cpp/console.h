@@ -26,7 +26,7 @@ struct Console {
             "},\"mlx\":{\"name\":\"MLX\",\"version\":\"0.32.5\"}}");
         auto summary=own(json_tokener_parse(activity.summary().c_str()));
         auto list=get(summary.get(),"models");
-        auto bytes=mx::get_active_memory();
+        auto bytes=gbr::get_active_memory();
         uint64_t memory=0;
         size_t size=sizeof memory;
         sysctlbyname("hw.memsize",&memory,&size,nullptr,0);

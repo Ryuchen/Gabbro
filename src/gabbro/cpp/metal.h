@@ -58,7 +58,7 @@ inline vector<A> route_blocks(const A& sorted){
     static auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
         {kernel,{1,1,1},{256,1,1},{native::in(0),native::in(1),native::out(0),native::out(1)}}
     },initializer_list<size_t>{});
-    return A::make_arrays({{limit,3},{1}},{mx::int32,mx::int32},plan,{sorted,A(n)});
+    return A::make_arrays({{limit,3},{1}},{gbr::int32,gbr::int32},plan,{sorted,A(n)});
 }
 
 // One group owns the full histogram. The inverse map restores the original
@@ -94,7 +94,7 @@ inline vector<A> route_permutation(const A& flat){
     static auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
         {kernel,{1,1,1},{256,1,1},{native::in(0),native::in(1),native::out(0),native::out(1),native::out(2)}}
     },initializer_list<size_t>{});
-    return A::make_arrays({{n},{n},{n}},vector<mx::Dtype>(3,mx::uint32),plan,{mx::contiguous(flat),A(n)});
+    return A::make_arrays({{n},{n},{n}},vector<gbr::Dtype>(3,gbr::uint32),plan,{gbr::contiguous(flat),A(n)});
 }
 
 template<bool Sorted>
@@ -122,7 +122,7 @@ inline A combine_routes(const A& out,const A& scores,const vector<A>& layout){
         for(uint i=0;i<4;i++) result[row*2048+column+i]=acc[i];
     })metal").pipeline("combine_routes");
     int n=scores.shape(0);
-    vector<A> inputs={mx::contiguous(out)};
+    vector<A> inputs={gbr::contiguous(out)};
     vector<native::Binding> bindings={native::in(0)};
     if constexpr(Sorted){
         inputs.push_back(layout[2]);
@@ -134,5 +134,5 @@ inline A combine_routes(const A& out,const A& scores,const vector<A>& layout){
     auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
         {kernel,{2,size_t(n),1},{256,1,1},bindings}
     },initializer_list<size_t>{});
-    return A({n,2048},mx::float16,plan,inputs);
+    return A({n,2048},gbr::float16,plan,inputs);
 }

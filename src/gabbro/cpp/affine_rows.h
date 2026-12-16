@@ -232,6 +232,6 @@ inline A affine_rows(const A& x,const A& packed,const A& scales,const A& biases,
         },initializer_list<size_t>{});
     auto shape=x.shape();
     shape.back()=outputs;
-    return A(shape,mx::float16,plan,{x,packed,scales,biases});
+    return A(shape,gbr::float16,plan,{x,packed,scales,biases});
 }
 }

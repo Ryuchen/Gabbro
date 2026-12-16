@@ -87,9 +87,9 @@ inline A grouped_norm(const A& x,const A& scale){
     static auto wide=kernels().pipeline("hc_group_float");
     int n=int(x.size()/8192);
     auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
-        {x.dtype()==mx::float16?group:wide,{1,size_t(4*n),1},{512,1,1},{native::in(0),native::in(1),native::out(0)}}
+        {x.dtype()==gbr::float16?group:wide,{1,size_t(4*n),1},{512,1,1},{native::in(0),native::in(1),native::out(0)}}
     },initializer_list<size_t>{});
-    return A({n,4,2048},mx::float16,plan,{x.dtype()==mx::float16?x:fp32(x),scale});
+    return A({n,4,2048},gbr::float16,plan,{x.dtype()==gbr::float16?x:fp32(x),scale});
 }
 
 inline A activate(const A& down){
@@ -97,7 +97,7 @@ inline A activate(const A& down){
     auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
         {act,{down.size()/256,1,1},{256,1,1},{native::in(0),native::out(0)}}
     },initializer_list<size_t>{});
-    return A(down.shape(),mx::float16,plan,{mx::contiguous(down)});
+    return A(down.shape(),gbr::float16,plan,{gbr::contiguous(down)});
 }
 
 inline A final_mix(const A& x,const A& up){
@@ -106,7 +106,7 @@ inline A final_mix(const A& x,const A& up){
     auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
         {mix,{8,size_t(n),1},{256,1,1},{native::in(0),native::in(1),native::out(0)}}
     },initializer_list<size_t>{});
-    return A({n,2048},mx::float16,plan,{mx::contiguous(x),mx::contiguous(up)});
+    return A({n,2048},gbr::float16,plan,{gbr::contiguous(x),gbr::contiguous(up)});
 }
 
 inline pair<A,A> combine(const A& x,const A& up,const A& inject){
@@ -115,8 +115,8 @@ inline pair<A,A> combine(const A& x,const A& up,const A& inject){
     auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
         {mix,{8,size_t(n),1},{256,1,1},{native::in(0),native::in(1),native::in(2),native::out(0),native::out(1)}}
     },initializer_list<size_t>{});
-    auto result=A::make_arrays({{n,2048},{n,4,1}},{mx::float16,mx::float16},plan,
-                               {mx::contiguous(x),mx::contiguous(up),inject});
+    auto result=A::make_arrays({{n,2048},{n,4,1}},{gbr::float16,gbr::float16},plan,
+                               {gbr::contiguous(x),gbr::contiguous(up),inject});
     return {result[0],result[1]};
 }
 
@@ -140,7 +140,7 @@ inline A chunk_residual(const A& h,const vector<A>& parts,const A& scale){
             scale+=start*4;
             out+=start*8192;
     )msl"+hc::residual_body+"}").pipeline("hc_chunk");
-    vector<A> inputs{mx::contiguous(h),scale};
+    vector<A> inputs{gbr::contiguous(h),scale};
     vector<Dispatch> steps;
     int start=0;
     for(const auto& part:parts){
@@ -152,7 +152,7 @@ inline A chunk_residual(const A& h,const vector<A>& parts,const A& scale){
         start+=part.shape(0);
     }
     auto plan=make_shared<Plan>(std::move(steps),initializer_list<size_t>{});
-    return A(h.shape(),mx::float16,plan,std::move(inputs));
+    return A(h.shape(),gbr::float16,plan,std::move(inputs));
 }
 
 inline A residual(const A& h,const A& branch,const A& scale){
@@ -168,6 +168,6 @@ inline A residual(const A& h,const A& branch,const A& scale){
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
         {pipeline,{h.size()/256,1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A(h.shape(),mx::float16,plan,{h,branch,scale});
+    return A(h.shape(),gbr::float16,plan,{h,branch,scale});
 }
 }
