@@ -1196,8 +1196,8 @@ ane_compile_fp16_linear(std::span<const _Float16> weight, int input_dim, int seq
 
 class MtpTiles : public Primitive {
  public:
-  MtpTiles(Stream stream, std::shared_ptr<AneLinearModel> model)
-      : Primitive(stream), model_(std::move(model)) {}
+  MtpTiles(Stream stream, std::shared_ptr<AneLinearModel> model, int first)
+      : Primitive(stream), model_(std::move(model)), first_(first) {}
 
   void eval_cpu(const std::vector<array> &, std::vector<array> &) override {
     throw std::runtime_error("MTP tiles require Metal");
@@ -1216,11 +1216,16 @@ class MtpTiles : public Primitive {
       enc.end_encoding();
     };
     std::array<int, kAneAsyncSlots> slots;
-    for (size_t i = 0; i < inputs.size(); ++i) {
+    const int width = model_->sequence_length();
+    const int count = std::min<int>(kAneAsyncSlots, (inputs[0].shape(0) - first_) / width);
+    auto &out = outputs[0];
+    if (first_) out.copy_shared_buffer(inputs[1]);
+    else out.set_data(allocator::malloc(out.nbytes()));
+    for (int i = 0; i < count; ++i) {
       int slot = slots[i] = model_->next_async_slot();
       model_->wait_slot_ready_for_reuse(slot);
       enc.set_compute_pipeline_state(transpose);
-      enc.set_input_array(inputs[i], 0);
+      enc.set_input_array(inputs[0], 0, int64_t(first_ + i * width) * model_->input_dim() * sizeof(_Float16));
       enc.set_buffer(model_->input_buffer(slot), 1);
       dispatch(model_->sequence_length(), model_->input_dim());
       auto *cb = enc.get_command_buffer();
@@ -1230,14 +1235,12 @@ class MtpTiles : public Primitive {
       model_->attach_pack_error_guard(cb, event, value);
       model_->submit_fw_async(slot, event, value);
     }
-    for (size_t i = 0; i < outputs.size(); ++i) {
-      auto &out = outputs[i];
-      out.set_data(allocator::malloc(out.nbytes()));
+    for (int i = 0; i < count; ++i) {
       auto *cb = enc.get_command_buffer();
       model_->encode_wait_done(cb, slots[i]);
       enc.set_compute_pipeline_state(transpose);
       enc.set_buffer(model_->output_buffer(slots[i]), 0);
-      enc.set_output_array(out, 1);
+      enc.set_output_array(out, 1, int64_t(first_ + i * width) * model_->output_dim() * sizeof(_Float16));
       dispatch(model_->output_dim(), model_->sequence_length());
       model_->encode_signal_merge(cb, slots[i]);
     }
@@ -1247,11 +1250,13 @@ class MtpTiles : public Primitive {
 
   DEFINE_NAME(MtpTiles)
   bool is_equivalent(const Primitive &other) const override {
-    return model_ == static_cast<const MtpTiles &>(other).model_;
+    auto &rhs = static_cast<const MtpTiles &>(other);
+    return model_ == rhs.model_ && first_ == rhs.first_;
   }
 
  private:
   std::shared_ptr<AneLinearModel> model_;
+  int first_;
 };
 
 array AneLinearModel::project_tiles(const array &x) {
@@ -1260,22 +1265,17 @@ array AneLinearModel::project_tiles(const array &x) {
       x.shape(0) == 0 || x.shape(0) % width) {
     throw std::invalid_argument("Expected complete FP16 MTP tiles");
   }
-  std::vector<array> result;
-  for (int first = 0; first < x.shape(0);) {
-    std::vector<array> inputs;
-    while (first < x.shape(0) && inputs.size() < kAneAsyncSlots) {
-      inputs.push_back(contiguous(slice(x, {first, 0}, {first + width, input_dim()})));
-      first += width;
-    }
-    auto outputs = array::make_arrays(
-        std::vector<Shape>(inputs.size(), {width, output_dim()}),
-        std::vector<Dtype>(inputs.size(), float16),
-        std::make_shared<MtpTiles>(default_stream(Device::gpu), shared_from_this()), inputs);
-    // Submit before another group can wait on reuse of these same slots.
-    eval(outputs);
-    result.insert(result.end(), outputs.begin(), outputs.end());
+  std::optional<array> result;
+  auto stream = default_stream(Device::gpu);
+  for (int first = 0; first < x.shape(0); first += width * kAneAsyncSlots) {
+    std::vector<array> inputs{x};
+    if (result) inputs.push_back(*result);
+    result.emplace(Shape{x.shape(0), output_dim()}, float16,
+                   std::make_shared<MtpTiles>(stream, shared_from_this(), first), inputs);
+    // Complete a group before its IOSurface slots can be reused.
+    eval(*result);
   }
-  return concatenate(result, 0);
+  return *result;
 }
 
 class SharedExpertTile : public Primitive {
