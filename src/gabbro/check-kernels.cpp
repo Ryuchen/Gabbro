@@ -331,6 +331,14 @@ int main(int argc,char** argv){
                 }
             }
         }
+        for(auto [m,k,rank,n]:vector<array<int,4>>{
+                {1,4304,1,32},{17,1152,1,256},{1,2048,7,1},{65,2048,128,32},
+                {33,4304,129,256},{2049,256,256,4}}){
+            auto x=matrix(m,k,mx::float16),a=matrix(k,rank,mx::float16);
+            auto b=matrix(rank,n,mx::float32),base=matrix(m,n,mx::float16);
+            check("LoRA extended "+to_string(rank)+" rows "+to_string(m),native::lora(x,a,b,base),
+                  base+fp16(mx::matmul(mx::matmul(x,a),b)));
+        }
         A ids({4,2,0,4},mx::int32);
         for(auto dtype:{mx::float16,mx::float32}){
             auto dense=matrix(5,2048,dtype);

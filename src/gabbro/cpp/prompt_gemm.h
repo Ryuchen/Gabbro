@@ -226,6 +226,51 @@ inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
     return A(shape,mx::float16,reduce,{partials,dims});
 }
 
+inline int dense_parts(int m,int n,int k){
+    if(k<128 || k<max(m,n) || ((m+15)/16)*((n+15)/16)>2048) return 1;
+    int tiles=((m+31)/32)*((n+31)/32);
+    return clamp(int(bit_ceil(unsigned(k/16/tiles))),2,32);
+}
+
+inline const string column_source=R"msl(
+#include <metal_stdlib>
+using namespace metal;
+template<typename X,typename W>
+inline float column_dot(device const X* x,device const W* w,uint k,uint m,
+                        uint lane,uint warp,threadgroup float* partial){
+    if(m==1){
+        // A scalar dot groups 16-byte reads into four FP32 accumulators.
+        constexpr uint count=sizeof(X)==2 && metal::is_same<W,half>::value?8:4;
+        float result=0;
+        for(uint base=0;base<k;base+=16384){
+            float4 acc=0;
+            for(uint offset=lane*count;offset<1024;offset+=32*count){
+                uint first=base+warp*1024+offset;
+                for(uint j=0;j<count && first+j<k;j++)
+                    acc[j%4]=fma(float(x[first+j]),float(w[first+j]),acc[j%4]);
+            }
+            float sum=simd_sum(acc.x+acc.y+acc.z+acc.w);
+            if(!lane) partial[warp]=sum;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if(!warp) result+=simd_sum(lane<16?partial[lane]:0.f);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+        return result;
+    }
+    uint width=k<=64?4:32,groups=k>64 && k>=16*m?8:1;
+    float sum=0;
+    for(uint i=(warp*32+lane)*4;i<k;i+=width*groups*4){
+        for(uint j=0;j<4 && i+j<k;j++) sum=fma(float(x[i+j]),float(w[i+j]),sum);
+    }
+    for(ushort step=width/2;step>0;step/=2) sum+=simd_shuffle_down(sum,step);
+    if(groups==1) return sum;
+    if(!lane) partial[warp]=sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if(!warp && !lane) for(uint i=1;i<8;i++) sum+=partial[i];
+    return sum;
+}
+)msl";
+
 inline A dense_projection(const A& x,const A& weight){
     int m=x.shape(0),n=weight.shape(0),k=x.shape(1);
     if(m==1){
@@ -253,8 +298,7 @@ inline A dense_projection(const A& x,const A& weight){
         },initializer_list<size_t>{});
         return A({1,n},mx::float16,plan,{x,weight,A(k)});
     }
-    int tiles=((m+31)/32)*((n+31)/32);
-    int parts=(k<max(m,n) || ((m+15)/16)*((n+15)/16)>2048)?1:clamp(int(bit_ceil(unsigned(k/16/tiles))),2,32);
+    int parts=dense_parts(m,n,k);
     return tiled_gemm(x,weight,parts,16,0);
 }
 
