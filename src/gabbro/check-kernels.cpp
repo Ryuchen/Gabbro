@@ -273,8 +273,16 @@ int main(int argc,char** argv){
             auto& ks=w.prepared.at(p+"norm_key.weight");
             auto dot=mx::sum(hc::grouped_norm(h,qs)*hc::grouped_norm(key,ks),-1,true)/halfval(sqrtf(2048));
             auto g=mx::sign(dot)*mx::sqrt(mx::maximum(mx::abs(dot),halfval(1e-6)));
-            check("PLE gate",native::ple_gate(h,key,val,qs,ks),
-                  mx::reshape(mx::sigmoid(g)*mx::expand_dims(val,1),h.shape()));
+            auto gated=mx::reshape(mx::sigmoid(g)*mx::expand_dims(val,1),h.shape());
+            check("PLE gate",native::ple_gate(h,key,val,qs,ks),gated);
+            auto prefix=rnd({9,8192});
+            auto& norm=w.prepared.at(p+"norm_conv.weight");
+            auto& filter=w.at(p+"conv1d.weight");
+            auto out=native::ple_convolution(h,gated,norm,prefix,filter);
+            auto seq=mx::concatenate({prefix,mx::reshape(hc::grouped_norm(gated,norm),h.shape())},0);
+            auto y=mx::conv1d(mx::expand_dims(seq,0),filter,1,0,3,8192);
+            check("PLE history",out[1],seq);
+            check("PLE temporal",out[0],h+(gated+silu(mx::squeeze(y,0))));
         }
         for(int n:{1,2,3,4}){
             int ids[]={248319,0,248044,813};

@@ -11,8 +11,7 @@ inline half hc_gate(half x){
 )msl";
 
 // Match MLX's 2048-wide FP32 reduction tree before rounding once to half.
-inline A grouped_norm(const A& x,const A& scale){
-    static auto run=mx::fast::metal_kernel("m1_group_norm",{"x","scale"},{"out"},R"metal(
+inline const string grouped_body=R"metal(
         uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
         uint start=row*2048,base=lane*STEP;
         float sum=0.f;
@@ -33,7 +32,9 @@ inline A grouped_norm(const A& x,const A& scale){
             uint col=base+j;
             out[start+col]=half((float(x[start+col])*tmp[0])*scale[(row%4)*2048+col]);
         }
-    )metal");
+    )metal";
+inline A grouped_norm(const A& x,const A& scale){
+    static auto run=mx::fast::metal_kernel("m1_group_norm",{"x","scale"},{"out"},grouped_body);
     constexpr int threads=512,step=4;
     int n=int(x.size()/2048);
     return run({x,scale},{{n/4,4,2048}},{mx::float16},{threads,n,1},{threads,1,1},

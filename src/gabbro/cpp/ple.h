@@ -60,4 +60,42 @@ inline A ple_gate(const A& h,const A& keys,const A& values,const A& query_scale,
     static const A divisor=halfval(sqrtf(2048));
     return A(h.shape(),mx::float16,plan,{h,keys,values,query_scale,key_scale,divisor});
 }
+
+inline vector<A> ple_convolution(const A& h,const A& gated,const A& scale,const A& prefix,const A& weight){
+    static Library lib(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void ple_norm(device const half* x,device const float* scale,device half* out,
+        uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+        uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+        constexpr uint STEP=4,N=512;
+    )msl"+hc::grouped_body+R"msl(
+    }
+    kernel void ple_temporal(device const half* h,device const half* gated,device const half* x,
+        device const half* previous,device const half* weights,device half* y,device half* window,
+        uint2 gid [[thread_position_in_grid]]){
+        uint row=gid.y,c=gid.x,i=row*8192+c;
+        if(!row) for(uint t=0;t<9;t++) window[t*8192+c]=previous[t*8192+c];
+        window[9*8192+i]=x[i];
+        float sum=0;
+        for(uint j=0;j<4;j++){
+            uint t=row+j*3;
+            half v=t<9?previous[t*8192+c]:x[(t-9)*8192+c];
+            sum+=float(v)*float(weights[c*4+j]);
+        }
+        half z=half(sum);
+        auto s=1/(1+precise::exp(abs(z)));
+        half delta=half(z<0?s:1-s)*z;
+        half update=gated[i]+delta;
+        y[i]=h[i]+update;
+    })msl");
+    static thread_local array<shared_ptr<Plan>,4> plans;
+    int n=h.shape(0);
+    auto& plan=plans.at(n-1);
+    if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
+        {lib.pipeline("ple_norm"),{1,size_t(n)*4,1},{512,1,1},{in(1),in(2),tmp(0)}},
+        {lib.pipeline("ple_temporal"),{32,size_t(n),1},{256,1,1},{in(0),in(1),tmp(0),in(3),in(4),out(0),out(1)}}
+    },initializer_list<size_t>{h.nbytes()});
+    return A::make_arrays({h.shape(),{9+n,8192}},{mx::float16,mx::float16},plan,{h,gated,scale,prefix,weight});
+}
 }

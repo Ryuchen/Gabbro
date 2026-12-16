@@ -131,6 +131,14 @@ struct Session {
             return mx::reshape(mx::sigmoid(gate)*val,h.shape());
         };
         auto gated=apply_gate();
+        int n=h.shape(0);
+        if(decode_window(n)){
+            auto prefix=ple_state?*ple_state:mx::zeros({9,8192},h.dtype());
+            auto out=native::ple_convolution(h,gated,w.prepared.at(p+"norm_conv.weight"),prefix,w.at(p+"conv1d.weight"));
+            if(verifying) windows.push_back(out[1]);
+            ple_state=rows(out[1],n,n+9);
+            return out[0];
+        }
         auto x=mx::reshape(grouped(p+"norm_conv",gated),h.shape());
         return h+(gated+convolution(p,x,ple_state,3));
     }
