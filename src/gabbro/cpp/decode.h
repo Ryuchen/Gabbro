@@ -205,6 +205,8 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         auto cycle=Clock::now();
         int count=use_cost?budget.choose(options.limit-stats.generated):min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 
+        int available=native::verification_depth(s.offset,min(depth,options.limit-stats.generated-1));
+        count=min(count,available);
         if(flash && use_cost && budget.pause){
             s.capture_flash=false;
             flash.reset();
@@ -213,7 +215,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             policy=DepthPolicy(0);
         }
         vector<int> input{current};
-        int proposed=!flash && depth && !vision && (!use_cost || count)?lookup.propose(input,use_cost?count:min(depth,options.limit-stats.generated-1)):0;
+        int proposed=!flash && depth && !vision && (!use_cost || count)?lookup.propose(input,use_cost?count:available):0;
         if(flash && count) flash->propose(weights,input,count);
         bool defer=!flash && use_cost && !count;
         if(defer){

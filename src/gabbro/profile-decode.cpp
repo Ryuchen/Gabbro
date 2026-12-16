@@ -196,7 +196,7 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
         if(depth && ids[0]!=reference[0]) throw runtime_error("Oracle prefill mismatch");
         for(int i=1;i<steps;){
             MemoryBudget::current().check("Decode");
-            int width=min(depth+1,steps-i);
+            int width=1+native::verification_depth(s.offset,min(depth,steps-i-1));
             vector<int> input{replay?reference[i-1]:ids[i-1]};
             if(width>1) input.insert(input.end(),reference.begin()+i,reference.begin()+i+width-1);
             int prev=s.prev,older=s.older;

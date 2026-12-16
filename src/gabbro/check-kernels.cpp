@@ -892,6 +892,24 @@ int main(int argc,char** argv){
               native::indexed_attention(q,rk,rv,selected,2048));
         check("INT8 prompt",native::prompt_attention(q,pk,pv),native::prompt_attention(q,rk,rv));
     }
+    {
+        constexpr int start=8191,len=start+3;
+        auto q=rnd({1,16,3,256}),k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
+        auto mask=native::block_mask(mx::broadcast_to(mx::arange(512,mx::uint32),{3,512}),start);
+        auto scan=[&](int i,int n){
+            auto query=mx::slice(q,{0,0,i,0},{1,16,i+n,256});
+            auto selected=mx::slice(mask,{0,0,i,0},{1,1,i+n,len});
+            return native::attention(query,k,v,selected,start+i+n,A(start+i));
+        };
+        for(int i=0;i<3;){
+            int n=1+native::verification_depth(start+i,2-i);
+            auto batch=scan(i,n);
+            for(int j=0;j<n;j++)
+                check("verification partition "+to_string(i+j),
+                      mx::slice(batch,{0,0,j,0},{1,16,j+1,256}),scan(i+j,1));
+            i+=n;
+        }
+    }
     for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
         auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
         for(int n:{1,2,3,4}){
