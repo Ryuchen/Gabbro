@@ -918,7 +918,7 @@ int main(int argc,char** argv){
             i+=n;
         }
     }
-    for(auto [offset,n]:vector<pair<int,int>>{{2048,4},{8256,3},{65536,2},{262141,1}}){
+    for(auto [offset,n]:vector<pair<int,int>>{{2048,4},{8256,3},{16385,4},{18431,2},{65536,2},{262141,1}}){
         int length=offset+n,capacity=(length+127)/128*128;
         auto q=rnd({1,16,n,256}),k=rnd({1,2,capacity,256}),v=rnd({1,2,capacity,256});
         auto scores=mx::abs(fp32(rnd({n,capacity/4})));

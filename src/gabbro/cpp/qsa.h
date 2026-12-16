@@ -4,14 +4,6 @@
 // FP32 QSA scores are nonnegative. Walk four bytes from high to low to
 // find the cutoff, then order just the selected 512 entries.
 inline const string radix_body=R"metal(
-        uint row=threadgroup_position_in_grid.y, lane=thread_index_in_threadgroup;
-        uint valid=(uint(start)+row+1)/4;
-        if(valid<512){
-            selected[row*512+lane]=lane;
-            selected[row*512+lane+256]=lane+256;
-            return;
-        }
-        auto base=scores+row*uint(stride);
         threadgroup atomic_uint histogram[256];
         threadgroup uint cutoff,needed;
         threadgroup uint2 counts[8];
@@ -57,8 +49,8 @@ inline const string radix_body=R"metal(
                 next+=counts[i];
             }
             pos+=scanned;
-            if(hit.x) selected[row*512+511-pos.x]=j;
-            if(hit.y && pos.y<needed) selected[row*512+needed-1-pos.y]=j;
+            if(hit.x) EMIT(511-pos.x,j);
+            if(hit.y && pos.y<needed) EMIT(needed-1-pos.y,j);
             threadgroup_barrier(mem_flags::mem_threadgroup);
             scanned=next;
         }
@@ -87,7 +79,45 @@ inline Library& qsa_library(){
             device const uint& capacity,device uint* selected,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
             uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
             uint stride=capacity/4;
+        uint row=threadgroup_position_in_grid.y, lane=thread_index_in_threadgroup;
+        uint valid=(uint(start)+row+1)/4;
+        if(valid<512){
+            selected[row*512+lane]=lane;
+            selected[row*512+lane+256]=lane+256;
+            return;
+        }
+        auto base=scores+row*uint(stride);
+        #define EMIT(slot,id) selected[row*512+(slot)]=(id)
         )msl"+radix_body+R"msl(
+        #undef EMIT
+        }
+        kernel void local_topk(device const float* scores,device const uint& start,device const uint& capacity,
+            device const uint& tile,device float* candidates,device uint* ids,
+            uint2 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]],
+            uint2 grid [[threadgroups_per_grid]]){
+            uint first=group.x*tile,end=(start+group.y+1)/4;
+            if(first>=end) return;
+            uint valid=min(end-first,tile),dst=(group.y*grid.x+group.x)*512;
+            auto base=scores+group.y*(capacity/4)+first;
+            // Equal scores retain their index order within and across tiles.
+            #define EMIT(slot,id) {candidates[dst+(slot)]=base[id];ids[dst+(slot)]=first+(id);}
+            if(valid<=512){
+                for(uint i=lane;i<valid;i+=256) EMIT(i,i);
+                return;
+            }
+        )msl"+radix_body+R"msl(
+        #undef EMIT
+        }
+        kernel void merge_topk(device const float* candidates,device const uint* ids,
+            device const uint& start,device const uint& capacity,device const uint& tile,
+            device uint* selected,uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
+            uint end=(start+row+1)/4;
+            uint valid=end/tile*512+min(end%tile,512u);
+            uint offset=row*((capacity/4+tile-1)/tile)*512;
+            auto base=candidates+offset;
+            #define EMIT(slot,id) selected[row*512+(slot)]=ids[offset+(id)]
+        )msl"+radix_body+R"msl(
+        #undef EMIT
         }
         kernel void causal_mask(device const uint* indices,device const int& start,
             device const uint& stride,device bool* mask,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
@@ -348,17 +378,27 @@ inline A score(const A& query,const A& keys){
 inline A partition_index(const A& score,const A& start,int capacity,int parts){
     int n=score.shape(0),buckets=parts/4,words=(capacity+32*parts-1)/(32*parts);
     if(buckets*words>2048) throw length_error("QSA partition index exceeds 256K");
-    static thread_local array<shared_ptr<Plan>,4> plans;
-    auto& plan=plans.at(n-1);
+    constexpr int tile=4096;
+    size_t tiles=(capacity/4+tile-1)/tile,rows=n;
+    static thread_local map<pair<int,size_t>,shared_ptr<Plan>> plans;
+    auto& plan=plans[{n,tiles}];
     if(!plan){
         auto& lib=qsa_library();
-        size_t rows=n;
-        plan=make_shared<Plan>(vector<Dispatch>{
-            {lib.pipeline("choose_blocks"),{1,rows,1},{256,1,1},{in(0),in(1),in(2),tmp(0)}},
-            {lib.pipeline("partition_index"),{rows,1,1},{256,1,1},{tmp(0),in(1),in(3),in(4),out(0)}}
-        },initializer_list<size_t>{rows*512*sizeof(uint32_t)});
+        vector<Dispatch> steps;
+        size_t bytes=rows*512*sizeof(uint32_t);
+        vector<size_t> offsets{0};
+        if(tiles>1){
+            offsets.insert(offsets.end(),{bytes,bytes*(1+tiles)});
+            bytes*=1+2*tiles;
+            steps.push_back({lib.pipeline("local_topk"),{tiles,rows,1},{256,1,1},{in(0),in(1),in(2),in(5),tmp(1),tmp(2)}});
+            steps.push_back({lib.pipeline("merge_topk"),{rows,1,1},{256,1,1},{tmp(1),tmp(2),in(1),in(2),in(5),tmp(0)}});
+        }else{
+            steps.push_back({lib.pipeline("choose_blocks"),{1,rows,1},{256,1,1},{in(0),in(1),in(2),tmp(0)}});
+        }
+        steps.push_back({lib.pipeline("partition_index"),{rows,1,1},{256,1,1},{tmp(0),in(1),in(3),in(4),out(0)}});
+        plan=make_shared<Plan>(std::move(steps),std::move(offsets),bytes);
     }
-    return A({n,buckets,words},gbr::uint32,plan,{score,start,A(capacity),A(buckets),A(words)});
+    return A({n,buckets,words},gbr::uint32,plan,{score,start,A(capacity),A(buckets),A(words),A(tile)});
 }
 
 inline A sparse_mask(const A& score,const A& offset,int capacity){
