@@ -13,11 +13,18 @@ struct GlobalSettings {
         optional<ModelIndex> index;
         bool key_changed;
     };
+    static void read_runtime(Sampling& value,J root){
+        if(auto v=get(root,"mtp_strategy")) value.strategy=str(v);
+        if(value.strategy!="default" && value.strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
+    }
+    static void write_runtime(J root,const Sampling& value){
+        set_json(root,"mtp_strategy",json_quote(value.strategy));
+    }
     static string initial(){
         Sampling values;
         return "{\"chunk\":"+to_string(values.chunk)+",\"mtp_depth\":"+to_string(values.depth)+
                        ",\"adaptive_mtp\":"+(values.adaptive?"true":"false")+
-                       R"(,"usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
+                       R"(,"mtp_strategy":"cost","usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
                        R"("server":{},"model":{},"memory":{},"scheduler":{"prefill_priority":"context"},"cache":{},"mcp":{},"huggingface":{},"network":{},"auth":{},"idle_timeout":{"idle_timeout_seconds":null},"logging":{},"ui":{"language":"zh"}})";
     }
     Changes update(J root,const Registry& models,const Depot& depot){
@@ -27,6 +34,8 @@ struct GlobalSettings {
         value.adaptive=flag(root,"adaptive_mtp",value.adaptive);
         auto next=copy_json(state.data.get());
         auto updated=get(next.get(),"global");
+        read_runtime(value,root);
+        write_runtime(updated,value);
         set_json(updated,"chunk",to_string(value.chunk));
         set_json(updated,"mtp_depth",to_string(value.depth));
         set_json(updated,"adaptive_mtp",value.adaptive?"true":"false");
@@ -152,6 +161,7 @@ struct GlobalSettings {
             set_json(sampling,k.c_str(),field?dump(field):v);
         }
         set_json(settings.get(),"success","true");
+        write_runtime(settings.get(),defaults);
         set_json(settings.get(),"chunk",to_string(defaults.chunk));
         set_json(settings.get(),"mtp_depth",to_string(defaults.depth));
         set_json(settings.get(),"adaptive_mtp",defaults.adaptive?"true":"false");

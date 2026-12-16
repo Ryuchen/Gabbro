@@ -125,6 +125,7 @@ struct Service {
         links.key=state.key();
         auto config=get(state.data.get(),"global");
         history.enabled=flag(config,"usage_history",true);
+        GlobalSettings::read_runtime(defaults,config);
         defaults.depth=integer(config,"mtp_depth",defaults.depth,0,3);
         defaults.chunk=integer(config,"chunk",defaults.chunk,32,8192);
         defaults.adaptive=flag(config,"adaptive_mtp",defaults.adaptive);
@@ -349,7 +350,7 @@ struct Service {
         integer(req,"n",1,1,1);
         Sampling opts=inference_defaults();
         opts.store_prefix=client.cache_write;
-        auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):"default";
+        auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):defaults.strategy;
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
         opts.cost_aware=strategy=="cost";
         opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);

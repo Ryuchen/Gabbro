@@ -9,6 +9,7 @@ struct Cancelled {};
 
 struct Sampling {
     function<void()> poll;
+    string strategy="cost";
     double temperature=0,top_p=1,min_p=0,presence=0,frequency=0,repetition=1;
     unordered_map<int,int> counts;
     unordered_map<int,double> bias;
@@ -165,7 +166,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         int count=use_cost?budget.choose(options.limit-stats.generated):min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 
         vector<int> input{current};
-        int proposed=depth && !vision?lookup.propose(input,min(depth,options.limit-stats.generated-1)):0;
+        int proposed=depth && !vision && (!use_cost || count)?lookup.propose(input,use_cost?count:min(depth,options.limit-stats.generated-1)):0;
         bool defer=use_cost && !count;
         if(defer){
             delayed.insert(delayed.end(),next.begin(),next.end());states.push_back(*hidden);

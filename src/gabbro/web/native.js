@@ -103,6 +103,8 @@
           <input required class="border rounded-lg px-3 py-2" type="number" min="0" max="3" name="mtp_depth"></label>
         <label class="flex items-center justify-between">${label('自适应 MTP','Adaptive MTP')}
           <input type="checkbox" name="adaptive_mtp"></label>
+        <label class="flex items-center justify-between">${label('自适应策略','Adaptive policy')}
+          <select name="mtp_strategy"><option value="cost">Cost</option><option value="default">Default</option></select></label>
         <label class="flex items-center justify-between">ANE · ${label('本次运行','Current session')}
           <select class="border rounded-lg px-3 py-2" name="ane">
             <option value="off">${label('关闭','Off')}</option>
@@ -187,6 +189,7 @@
         try {
             const mode = fields.ane.value
             await request('/admin/api/global-settings', {chunk:fields.chunk.valueAsNumber,
+                mtp_strategy:fields.mtp_strategy.value,
                 mtp_depth:fields.mtp_depth.valueAsNumber, adaptive_mtp:fields.adaptive_mtp.checked})
             if (mode !== form.dataset.mode) {
                 await request('/api/ane', {enabled:mode !== 'off', prompt_only:mode === 'prompt'})
@@ -204,6 +207,7 @@
             const settings = await request('/admin/api/global-settings')
             const status = await request('/api/status')
             fields.chunk.value = settings.chunk
+            fields.mtp_strategy.value = settings.mtp_strategy
             fields.mtp_depth.value = settings.mtp_depth
             fields.adaptive_mtp.checked = settings.adaptive_mtp
             fields.ane.value = form.dataset.mode = status.ane_mode

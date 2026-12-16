@@ -44,7 +44,7 @@ struct CompletionPolicy {
     int limit,round=0,pause=0,backoff=24,off=0;
     double cost[4]={.0242,.0365,.049,.0615};
     double hit[3]={3,3,3},seen[3]={4,4,4};
-    bool probing=false;
+    bool probing=false,measured=false;
     CompletionPolicy(int maximum,int context):limit(std::clamp(maximum,0,3)){
         double extra=.001*std::min(8.,std::max(0.,(context-512)/1024.));
         for(auto& c:cost)c+=extra;
@@ -59,6 +59,7 @@ struct CompletionPolicy {
             return std::min(limit,2);
         }
         if(!round)return std::min({limit,2,left-1});
+        if(!measured)return 0;
         // Expected completion time. A rejection at position j advances j+1 tokens.
         int n=std::min(left,32);
         double value[33]={};
@@ -80,6 +81,12 @@ struct CompletionPolicy {
     }
     void record(int d,int accepted,double elapsed,bool lookup){
         if(lookup)return;
+        if(!d && !measured){
+            cost[0]=elapsed;
+            measured=true;
+            round++;
+            return;
+        }
         if(round++ && !probing)
             cost[d]+=.15*(std::clamp(elapsed,.65*cost[d],1.45*cost[d])-cost[d]);
         if(!d){off++;return;}
