@@ -9,7 +9,7 @@ using namespace metal;
 
 template <int bits>
 inline constexpr short hc_pack_factor() {
-    return bits == 5 ? 8 : (bits == 6 ? 4 : 32 / bits);
+    return (bits == 3 || bits == 5) ? 8 : (bits == 6 ? 4 : 32 / bits);
 }
 
 template <int bits>
@@ -21,7 +21,18 @@ inline constexpr short hc_bytes_per_pack() {
 template <typename T, int N, int bits>
 inline float hc_load_vector(const device T* x, thread float* xt) {
     float sum = 0.0f;
-    if (bits == 4) {
+    if constexpr(bits==2 || bits==3){
+        constexpr uint pack=bits==2?4:8;
+        for(uint i=0;i<N;i+=pack){
+            float subtotal=0;
+            for(uint j=0;j<pack;j++){
+                float value=x[i+j];
+                subtotal+=value;
+                xt[i+j]=value/float(1u<<((j*bits)%8));
+            }
+            sum+=subtotal;
+        }
+    } else if (bits == 4) {
         for (int i = 0; i < N; i += 4) {
             sum += float(x[i]) + float(x[i + 1]) + float(x[i + 2]) + float(x[i + 3]);
             xt[i] = x[i];
@@ -67,7 +78,18 @@ inline float hc_qdot(
     float bias,
     float sum) {
     float accum = 0.0f;
-    if (bits == 4) {
+    if constexpr(bits==2){
+        for(int i=0;i<N;i+=4){
+            uint code=w[i/4];
+            accum+=xt[i]*(code&3)+xt[i+1]*(code&12)+xt[i+2]*(code&48)+xt[i+3]*(code&192);
+        }
+    } else if constexpr(bits==3){
+        for(int i=0;i<N;i++){
+            int byte=i*3/8,shift=i*3%8;
+            accum+=xt[i]*(w[byte]&(7u<<shift));
+            if(shift>5) accum+=(xt[i]*256.f)*(w[byte+1]&(7u>>(8-shift)));
+        }
+    } else if (bits == 4) {
         const device uint16_t* ws = (const device uint16_t*)w;
         for (int i = 0; i < N / 4; ++i) {
             accum +=
@@ -166,7 +188,8 @@ kernel void affine_rows(device const half* x,device const uchar* weights,
 #endif
                      uint3 group [[threadgroup_position_in_grid]],
                      uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
-    constexpr int width=(INPUTS==256 && (BITS==4 || BITS==5)?1:2)*hc_pack_factor<BITS>();
+    constexpr int pack=hc_pack_factor<BITS>();
+    constexpr int width=(BITS==2 || INPUTS%(64*pack)?1:2)*pack;
     uint base=group.x*8+simd*4;
     if(base>=OUTPUTS) return;
     float acc[4]={};
@@ -198,7 +221,8 @@ inline A affine_rows(const A& x,const A& packed,const A& scales,const A& biases,
     };
     static thread_local map<array<int,4>,Layout> projections;
     auto& layout=projections[{inputs,outputs,bits,group}];
-    auto& plan=layout.plans.at(n-1);
+    shared_ptr<Plan> prompt;
+    auto& plan=n>13?prompt:layout.plans.at(n-1);
     if(!layout.kernel){
         Library lib("#include <metal_stdlib>\n"+hc::projection_math+affine_source(inputs,outputs,bits,group));
         layout.kernel=lib.pipeline("affine_rows");

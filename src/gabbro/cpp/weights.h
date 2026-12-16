@@ -363,23 +363,9 @@ struct Weights {
     }
     A base_linear(const string& p,const A& x,bool verifying) const {
         auto& w=at(p+".weight");
-        // Batched matrix-vector products keep the one-token reduction order.
-        auto batch=[n=x.shape(0)](const A& t){
-            return mx::broadcast_to(t,{n,t.shape(0),t.shape(1)});
-        };
         if(w.dtype()!=mx::uint32) return native::dense_projection(mx::contiguous(x),w,verifying);
         auto [gs,bits]=formats.at(p);
-        auto& s=at(p+".scales");
-        auto& b=at(p+".biases");
-        if((!verifying || x.shape(0)<=4) && (p.starts_with(root) || p.starts_with("mtp.") || p==head) &&
-           (gs==64 || gs==128) && (bits==4 || bits==5 || bits==6 || bits==8))
-            return native::prompt_gemm(x,w,s,b,gs,bits,verifying);
-        // MLX 0.32.5 changes reduction order on wide 3-4 row projections.
-        if(verifying && x.shape(0)>=3){
-            auto y=mx::quantized_matmul(mx::expand_dims(x,1),batch(w),batch(s),batch(b),true,gs,bits);
-            return mx::squeeze(y,1);
-        }
-        return mx::quantized_matmul(x,w,s,b,true,gs,bits);
+        return native::prompt_gemm(x,w,at(p+".scales"),at(p+".biases"),gs,bits,verifying);
     }
     A routed(const string& p,const A& x,const A& idx,const A& scores) const {
         int n=x.shape(0);

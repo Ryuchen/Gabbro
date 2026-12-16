@@ -73,7 +73,10 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
         half4 w1=fma(half4(hi),half4(scale),half4(bias));
         #else
         uint4 lo,hi;
-        #if BITS==8
+        #if BITS==2
+        lo=(uint4(src[0])>>uint4(0,2,4,6))&3;
+        hi=(uint4(src[1])>>uint4(0,2,4,6))&3;
+        #elif BITS==8
         lo=uint4(*(device const uchar4*)src);
         hi=uint4(*(device const uchar4*)(src+4));
         #else
@@ -136,11 +139,11 @@ kernel void prompt_sum(device const float* partials,constant Dims& d,
 
 // Wide 3-16 row products accumulate unrounded affine weights in four
 // independent stripes. The 32-row tile path rounds each weight to half.
-inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biases,int bits){
+inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biases,int group,int bits){
     int k=x.shape(-1),n=x.size()/k,width=packed.shape(0);
-    static thread_local map<int,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
-    auto& pipeline=pipelines[bits];
-    if(!pipeline) pipeline=Library("#define BITS "+to_string(bits)+"\n"+R"msl(
+    static thread_local map<pair<int,int>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
+    auto& pipeline=pipelines[{group,bits}];
+    if(!pipeline) pipeline=Library("#define GROUP "+to_string(group)+"\n#define BITS "+to_string(bits)+"\n"+R"msl(
     #include <metal_stdlib>
     #include <metal_simdgroup_matrix>
     using namespace metal;
@@ -162,7 +165,7 @@ inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biase
                     uint word=weights[byte];
                     if(shift+BITS>8) word|=uint(weights[byte+1])<<8;
                     uint q=(word>>shift)&((1u<<BITS)-1);
-                    a.thread_elements()[i]=fma(float(q),float(scales[index/64]),float(biases[index/64]));
+                    a.thread_elements()[i]=fma(float(q),float(scales[index/GROUP]),float(biases[index/GROUP]));
                     b.thread_elements()[i]=token+i<rows?float(x[(token+i)*K+base+16*r+j]):0.f;
                 }
                 simdgroup_multiply_accumulate(acc,a,b,acc);
@@ -188,8 +191,8 @@ inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biase
 inline int prompt_parts(int m,int n,int k,int group){
     // Changing the split changes the FP32 reduction tree.
     int tiles=((m+31)/32)*((n+31)/32);
-    int parts=1;
-    while(tiles*parts*2<=512 && k%(parts*2*group)==0) parts*=2;
+    int parts=max(1,min(512/tiles,k/group));
+    while(k%(parts*group)) --parts;
     return parts;
 }
 
@@ -337,13 +340,15 @@ inline A dense_projection(const A& x,const A& weight,bool verify=false){
 
 inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits,bool verifying=false){
     int k=x.shape(-1),m=x.size()/k,n=weights.shape(0);
-    if(x.dtype()!=mx::float16 || k%group || weights.shape()!=mx::Shape{n,k*bits/32} ||
+    if((group!=32 && group!=64 && group!=128) || bits<2 || bits>8 || bits==7 ||
+       x.dtype()!=mx::float16 || k%group || weights.shape()!=mx::Shape{n,k*bits/32} ||
        weights.dtype()!=mx::uint32 || scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
        scales.shape()!=mx::Shape{n,k/group} || biases.shape()!=scales.shape())
         throw invalid_argument("Unexpected prompt projection layout");
-    if(!verifying && m>=3 && m<=16 && k>=2048 && n>=2048 && group==64 && !(n%8))
-        return prompt_matrix(x,weights,scales,biases,bits);
-    if(m<(k==256 || k==8192?7:14))
+    if(!verifying && m>=3 && m<=16 && k>=512 && n>=512 && k%128==0 && n%16==0 && int64_t(k)*n>=(1<<21))
+        return prompt_matrix(x,weights,scales,biases,group,bits);
+    int limit=max(k,n)<=2048?14:max(k,n)<=4096?10:7;
+    if(verifying || m<limit)
         return affine_rows(x,weights,scales,biases,group,bits);
     int parts=prompt_parts(m,n,k,group);
     return tiled_gemm(x,weights,parts,bits,group,{scales,biases});

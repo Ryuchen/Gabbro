@@ -84,6 +84,8 @@ void check(string name,A a,A b){
     cout<<name<<" "<<mismatch<<"/"<<a.size()<<" max="<<mx::max(diff).item<float>()<<endl;
     if(mismatch) errors++;
 }
+inline A silu(const A& x) { return mx::sigmoid(x)*x; }
+
 static A reference_embedding(const Weights& w,const A& idx){
     auto p=w.root+"embed_tokens";
     auto take=[&](string k){return mx::take(w.at(p+k),idx,0);};
@@ -137,7 +139,8 @@ static void check_prompt_gemm(){
     mt19937 gen(731);
     for(auto [bits,group,k,n]:vector<array<int,4>>{
             {4,64,2048,2048},{5,64,2048,2048},{6,64,4096,2048},{8,64,2048,4096},
-            {4,64,2048,640},{4,64,256,8192},{5,64,256,8192},{6,64,256,8192},{6,64,8192,4},{8,128,512,2048},{8,64,2048,1}}){
+            {4,64,2048,640},{4,64,256,8192},{5,64,256,8192},{6,64,256,8192},{6,64,8192,4},{8,128,512,2048},{8,64,2048,1},
+            {2,32,2048,1024},{3,64,2048,1024},{3,128,512,256},{5,32,4096,512}}){
         vector<uint32_t> codes(n*k*bits/32);
         for(auto& code:codes) code=gen();
         A packed(codes.begin(),{n,k*bits/32},mx::uint32);
@@ -151,7 +154,7 @@ static void check_prompt_gemm(){
                 auto view=rows(mx::concatenate({-x,x},0),m,2*m);
                 check("offset prompt GEMM "+to_string(m),native::prompt_gemm(view,packed,scale,bias,group,bits),expected);
             }
-            if(m==3 || m==4){
+            if(m==3 || m==4 || (m==16 && bits==3)){
                 vector<A> single;
                 for(int i=0;i<m;i++) single.push_back(mx::quantized_matmul(
                     rows(x,i,i+1),packed,scale,bias,true,group,bits));

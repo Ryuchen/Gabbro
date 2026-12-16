@@ -40,7 +40,6 @@ inline double seconds(Clock::time_point t) {
 inline A halfval(float x) { return A(x,mx::float16); }
 inline A fp16(const A& x) { return mx::astype(x,mx::float16); }
 inline A fp32(const A& x) { return mx::astype(x,mx::float32); }
-inline A silu(const A& x) { return mx::sigmoid(x)*x; }
 inline A rows(const A& x,int start,int end) {
     return mx::slice(x,{start,0},{end,x.shape(1)});
 }
