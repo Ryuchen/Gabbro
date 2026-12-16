@@ -19,7 +19,7 @@ struct GlobalSettings {
         value.warm_interval=real_option(root,"gpu_keep_warm_interval",value.warm_interval,0,60);
         if(value.warm_interval && value.warm_interval<.05) throw invalid_argument("Minimum GPU tick interval is 0.05s");
         value.warm_window=integer(root,"gpu_keep_warm_idle_window",value.warm_window,0,3600);
-        value.thinking_budget=integer(root,"thinking_budget_tokens",value.thinking_budget,-1,8192);
+        value.thinking_default=integer(root,"thinking_budget_tokens",value.thinking_default,-1,8192);
         value.dflash=flag(root,"dflash_enabled",value.dflash);
         if(auto v=get(root,"mtp_strategy")) value.strategy=str(v);
         if(value.strategy!="default" && value.strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
@@ -28,7 +28,7 @@ struct GlobalSettings {
         set_json(root,"burst_decode_mode",json_quote(value.burst));
         set_json(root,"gpu_keep_warm_interval",to_string(value.warm_interval));
         set_json(root,"gpu_keep_warm_idle_window",to_string(value.warm_window));
-        set_json(root,"thinking_budget_tokens",to_string(value.thinking_budget));
+        set_json(root,"thinking_budget_tokens",to_string(value.thinking_default));
         set_json(root,"dflash_enabled",value.dflash?"true":"false");
         set_json(root,"mtp_strategy",json_quote(value.strategy));
     }

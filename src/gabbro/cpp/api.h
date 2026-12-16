@@ -110,6 +110,7 @@ struct Service {
     int64_t serial=0,log_count=0;
     Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services,const fs::path& directory,int port)
         :state((server_options.official?server_options.state_root:directory)/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state,directory.parent_path().parent_path()/"data/bench_corpora"),links(services),models(path,extra,mode,lazy),defaults(opts){
+        defaults.flash_path=(directory/"dflash2/model.safetensors").string();
         accuracy.data=directory/"eval-data";
         activity.job_control=[this](Http& c){
             if(c.path=="/admin/api/stats" && c.method=="GET"){
@@ -351,21 +352,14 @@ struct Service {
         integer(req,"n",1,1,1);
         Sampling opts=inference_defaults();
         if(auto mode=get(req,"burst_decode_mode")) opts.burst_seconds=Sampling::burst_limit(str(mode));
-        opts.thinking_budget=-1;
         opts.store_prefix=client.cache_write;
         auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):defaults.strategy;
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
-        opts.cost_aware=strategy=="cost";
+        opts.strategy=strategy;
         opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
         opts.dflash=flag(req,"dflash_enabled",defaults.dflash);
-        if(opts.dflash){
-            if(!opts.depth) throw invalid_argument("DFlash2 needs a positive verification depth");
-            if(!engine.flash)
-                engine.flash=make_unique<FlashWeights>((console.directory.parent_path()/"dflash2/model.safetensors").string());
-            opts.flash_weights=engine.flash.get();
-        }else engine.flash.reset();
         opts.temperature=real_option(req,"temperature",0,0,2);
         opts.top_p=real_option(req,"top_p",1,1e-10,1);
         opts.min_p=real_option(req,"min_p",0,0,1);
@@ -409,7 +403,7 @@ struct Service {
         if(chat || (tokenize && get(req,"messages"))){
             auto kwargs=get(req,"chat_template_kwargs");
             bool thinking=flag(kwargs,"enable_thinking",flag(req,"enable_thinking"));
-            int budget=integer(req,"thinking_budget_tokens",defaults.thinking_budget,-1,8192);
+            int budget=integer(req,"thinking_budget_tokens",defaults.thinking_default,-1,8192);
             if(thinking && flag(req,"add_generation_prompt",true) && flag(req,"thinking_budget_enabled",budget>=0))
                 opts.thinking_budget=budget<0?-1:min(budget,max(0,opts.limit-2));
             ids=tokenizer.chat(get(req,"messages"),thinking,&media,tools,flag(req,"add_generation_prompt",true));
@@ -455,6 +449,7 @@ struct Service {
         if(ids.empty() || ids.size()+opts.limit>size_t(context))
             throw invalid_argument("Expected 1 to "+to_string(context)+" total tokens");
         bool return_ids=flag(req,"return_token_ids");
+        engine.prepare_draft(opts);
         if(return_ids && stream) throw invalid_argument("return_token_ids requires non-streaming output");
         string token_list;
         Text text;

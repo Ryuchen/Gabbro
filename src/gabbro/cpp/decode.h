@@ -21,7 +21,8 @@ struct Sampling {
     string burst="off";
     double warm_interval=0;
     int warm_window=30;
-    int thinking_budget=-1;
+    int thinking_default=-1,thinking_budget=-1;
+    string flash_path;
     bool dflash=false;
     const FlashWeights* flash_weights=nullptr;
     string strategy="cost";
@@ -57,6 +58,7 @@ struct Sampling {
             if(report) report(ptr,width,id);
             return id;
         };
+        if(thinking_budget==0) return finish(248069);
         if(constrain) return finish(constrain(ptr,width));
         if(!temperature) return finish(int(max_element(ptr,ptr+width)-ptr));
 
@@ -139,7 +141,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         stats.cached=s.offset;
         if(size==s.offset){
             int n=hidden->shape(0);
-            current=confirm(options.thinking_budget==0?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
+            current=confirm(options.thinking_budget==0 && !options.report?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
         if(depth && !flash){
@@ -162,7 +164,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         if(flash) flash->commit(s.flash_layers,n);
         if(prefix && options.store_prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
         if(end==size){
-            current=confirm(options.thinking_budget==0?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
+            current=confirm(options.thinking_budget==0 && !options.report?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
         if(depth && !flash){
@@ -258,7 +260,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         int width=int(scores.size()/input.size());
         for(size_t j=0;j<input.size();j++){
             bool close=options.thinking_budget==0;
-            if(width) next.push_back(close?248069:options.sample(scores.data()+j*width,width));
+            if(width) next.push_back(options.sample(scores.data()+j*width,width));
             if(close) next[j]=248069;
             confirm(next[j]);
             if(j+1<input.size() && next[j]!=input[j+1]){
