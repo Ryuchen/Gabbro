@@ -4,13 +4,6 @@
 // FP32 QSA scores are nonnegative. Walk four bytes from high to low to
 // find the cutoff, then order just the selected 512 entries.
 inline const string radix_body=R"metal(
-        uint row=threadgroup_position_in_grid.y, lane=thread_index_in_threadgroup;
-        uint valid=(uint(start)+row+1)/4;
-        if(valid<512){
-            selected[row*512+lane]=lane;
-            selected[row*512+lane+256]=lane+256;
-            return;
-        }
         auto base=scores+row*uint(stride);
         threadgroup atomic_uint histogram[256];
         threadgroup uint cutoff,needed;
@@ -57,8 +50,8 @@ inline const string radix_body=R"metal(
                 next+=counts[i];
             }
             pos+=scanned;
-            if(hit.x) selected[row*512+511-pos.x]=j;
-            if(hit.y && pos.y<needed) selected[row*512+needed-1-pos.y]=j;
+            if(hit.x) EMIT(511-pos.x,j);
+            if(hit.y && pos.y<needed) EMIT(needed-1-pos.y,j);
             threadgroup_barrier(mem_flags::mem_threadgroup);
             scanned=next;
         }
@@ -87,29 +80,46 @@ inline Library& qsa_library(){
             device const uint& capacity,device uint* selected,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
             uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
             uint stride=capacity/4;
+        uint row=threadgroup_position_in_grid.y, lane=thread_index_in_threadgroup;
+        uint valid=(uint(start)+row+1)/4;
+        if(valid<512){
+            selected[row*512+lane]=lane;
+            selected[row*512+lane+256]=lane+256;
+            return;
+        }
+        #define EMIT(slot,id) selected[row*512+(slot)]=(id)
         )msl"+radix_body+R"msl(
+        #undef EMIT
         }
         kernel void causal_mask(device const uint* indices,device const int& start,
             device const uint& stride,device bool* mask,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
             uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
         )msl"+mask_body+R"msl(
         }
-        kernel void partition_index(device const uint* selected,device const uint& start,
-            device const uint& buckets,device const uint& words,device uint* index,
+        inline void mark(threadgroup atomic_uint* bitmap,uint buckets,uint words,uint block){
+            uint rank=block/buckets;
+            uint at=(block%buckets)*words+rank/32;
+            atomic_fetch_or_explicit(bitmap+at,1u<<(rank%32),memory_order_relaxed);
+        }
+        // Decode writes membership directly in softmax partition order.
+        kernel void attention_topk(device const float* scores,device const uint& start,
+            constant uint& stride,constant uint& buckets,constant uint& words,device uint* index,
             uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
-            threadgroup atomic_uint bits[2048];
-            uint size=buckets*words,end=start+row+1;
-            for(uint i=lane;i<size;i+=256) atomic_store_explicit(bits+i,0u,memory_order_relaxed);
+            threadgroup atomic_uint bitmap[2048];
+            uint size=buckets*words,end=start+row+1,valid=end/4;
+            for(uint i=lane;i<size;i+=256) atomic_store_explicit(bitmap+i,0u,memory_order_relaxed);
             threadgroup_barrier(mem_flags::mem_threadgroup);
-            for(uint i=lane;i<512+uint(end%4!=0);i+=256){
-                uint block=i==512?end/4:selected[row*512+i];
-                uint rank=block/buckets;
-                uint at=(block%buckets)*words+rank/32;
-                atomic_fetch_or_explicit(bits+at,1u<<(rank%32),memory_order_relaxed);
+            if(!lane && end%4) mark(bitmap,buckets,words,valid);
+            if(valid<=512){
+                for(uint i=lane;i<valid;i+=256) mark(bitmap,buckets,words,i);
+            }else{
+                #define EMIT(slot,id) mark(bitmap,buckets,words,id)
+                )msl"+radix_body+R"msl(
+                #undef EMIT
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
             for(uint i=lane;i<size;i+=256)
-                index[row*size+i]=atomic_load_explicit(bits+i,memory_order_relaxed);
+                index[row*size+i]=atomic_load_explicit(bitmap+i,memory_order_relaxed);
         }
         kernel void order_blocks(device const float* score,device const uint& stride,
             device const uint* selected,device uint* ordered,
@@ -342,23 +352,6 @@ inline A score(const A& query,const A& keys){
         {kernel,{size_t((blocks+7)/8),1,1},{32,1,1},{in(0),in(1),in(2),in(3),out(0)}}
     },initializer_list<size_t>{});
     return A({n,blocks},gbr::float32,plan,{query,keys,A(blocks),A(n)});
-}
-
-// Four adjacent softmax partitions share the same sorted four-token blocks.
-inline A partition_index(const A& score,const A& start,int capacity,int parts){
-    int n=score.shape(0),buckets=parts/4,words=(capacity+32*parts-1)/(32*parts);
-    if(buckets*words>2048) throw length_error("QSA partition index exceeds 256K");
-    static thread_local array<shared_ptr<Plan>,4> plans;
-    auto& plan=plans.at(n-1);
-    if(!plan){
-        auto& lib=qsa_library();
-        size_t rows=n;
-        plan=make_shared<Plan>(vector<Dispatch>{
-            {lib.pipeline("choose_blocks"),{1,rows,1},{256,1,1},{in(0),in(1),in(2),tmp(0)}},
-            {lib.pipeline("partition_index"),{rows,1,1},{256,1,1},{tmp(0),in(1),in(3),in(4),out(0)}}
-        },initializer_list<size_t>{rows*512*sizeof(uint32_t)});
-    }
-    return A({n,buckets,words},gbr::uint32,plan,{score,start,A(capacity),A(buckets),A(words)});
 }
 
 inline A sparse_mask(const A& score,const A& offset,int capacity){

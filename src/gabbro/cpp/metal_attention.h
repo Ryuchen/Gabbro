@@ -1,5 +1,6 @@
 #pragma once
 #include "kv_int8.h"
+#include "qsa.h"
 
 namespace native {
 struct CacheWrite final:gbr::Primitive {
@@ -156,26 +157,46 @@ struct Attention final:gbr::Primitive {
         static auto scan=lib.pipeline("gqa_blocks"),finish=lib.pipeline("gqa_finish");
         auto& e=gbr::metal::get_command_encoder(stream());
         int n=x[0].shape(2);
-        array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==5?(x[4].dtype()==gbr::uint32?2:1):0),
+        bool indexed=x.size()==5 && x[4].dtype()==gbr::float32;
+        if(indexed && !blocks) throw invalid_argument("Indexed attention needs partitions");
+        array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==5?(indexed?2:1):0),
             uint32_t(x[1].strides(1)),uint32_t(x[1].strides(2)),uint32_t(x[2].strides(1)),uint32_t(x[2].strides(2))};
         y[0].set_data(gbr::allocator::malloc(y[0].nbytes()));
-        auto bind=[&](auto kernel){
+        auto bind=[&](auto kernel,MTL::Buffer* buf=nullptr,size_t offset=0){
             e.set_compute_pipeline_state(kernel);
             for(int i=0;i<3;i++) e.set_input_array(x[i],i);
-            e.set_input_array(x.size()==5?x[4]:x[0],3);
+            if(buf) e.set_buffer(buf,3,offset);
+            else e.set_input_array(x.size()==5?x[4]:x[0],3);
             e.set_input_array(x[3],8);
             e.set_bytes(layout,4);
         };
         if(blocks){
-            bind(scan.get());
             size_t count=16*n*blocks;
             size_t stats=count*256*sizeof(uint16_t);
-            auto scratch=Workspace::acquire(stream(),scan->device(),stats+count*2*sizeof(float));
+            size_t offset=stats+count*2*sizeof(float);
+            int buckets=blocks/4,words=(x[1].shape(2)+32*blocks-1)/(32*blocks);
+            size_t bytes=indexed?n*buckets*words*sizeof(uint32_t):0;
+            auto scratch=Workspace::acquire(stream(),scan->device(),offset+bytes);
+            if(indexed){
+                if(buckets*words>2048) throw length_error("QSA partition index exceeds 256K");
+                static auto topk=qsa_library().pipeline("attention_topk");
+                e.set_compute_pipeline_state(topk.get());
+                e.set_input_array(x[4],0);
+                e.set_input_array(x[3],1);
+                e.set_bytes(int(x[4].shape(1)),2);
+                e.set_bytes(buckets,3);
+                e.set_bytes(words,4);
+                e.set_buffer(scratch.get(),5,offset);
+                e.dispatch_threadgroups({size_t(n),1,1},{256,1,1});
+                // All scan groups consume the same per-row Top-K result.
+                e.barrier();
+            }
+            bind(scan.get(),indexed?scratch.get():nullptr,offset);
             e.set_buffer(scratch.get(),5,0);
             e.set_buffer(scratch.get(),6,stats);
             e.dispatch_threadgroups({2,1,size_t(blocks)},{32,8,size_t(n)});
             e.barrier();
-            bind(finish.get());
+            bind(finish.get(),indexed?scratch.get():nullptr,offset);
             e.set_buffer(scratch.get(),5,0);
             e.set_buffer(scratch.get(),6,stats);
         }else{

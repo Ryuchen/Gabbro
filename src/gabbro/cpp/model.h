@@ -154,7 +154,6 @@ struct Session {
         return native::rope(pos?x:gbr::contiguous(x),native::rope_frequencies(),pos?*pos:A(offset),stride);
     }
     optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,int capacity,const optional<A>& pos){
-        bool planned=pos.has_value();
         int n=qk.shape(0),len=offset+n,blocks=len/4;
         auto proj=gbr::split(qk,gbr::Shape{512},1);
         auto& scale=w.prepared.at(p+"k_layernorm.weight");
@@ -168,7 +167,7 @@ struct Session {
         keys=gbr::reshape(keys,{1,1,keys.shape(0),128});
         if(vision) keys=rotate(keys,0,4,A(0));
         auto score=native::score(q,keys);
-        if(n<=4) return native::partition_index(score,planned?*pos:A(offset),capacity,native::partitions(len));
+        if(n<=4) return score;
         radix_rows+=n;
         if(offset>=2048 && n>=16){
             return gbr::reshape(native::top_blocks(score,offset,true),{1,1,n,512});

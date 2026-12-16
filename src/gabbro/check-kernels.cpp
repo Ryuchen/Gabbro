@@ -924,9 +924,8 @@ int main(int argc,char** argv){
         auto scores=mx::abs(fp32(rnd({n,capacity/4})));
         for(auto raw:{scores,mx::zeros_like(scores)}){
             auto dense=native::sparse_mask(raw,A(offset),capacity);
-            auto index=native::partition_index(raw,A(offset),capacity,native::partitions(length));
             auto compare=[&](const A& keys,const A& values){
-                check("indexed decode "+to_string(length),native::attention(q,keys,values,index,length,A(offset)),
+                check("fused indexed decode "+to_string(length),native::attention(q,keys,values,raw,length,A(offset)),
                       native::attention(q,keys,values,dense,length,A(offset)));
             };
             compare(k,v);
