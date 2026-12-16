@@ -257,7 +257,7 @@ inline float column_dot(device const X* x,device const W* w,uint k,uint m,
         }
         return result;
     }
-    uint width=k<=64?4:32,groups=k>64 && k>=16*m?8:1;
+    uint width=m==0?8:k<=64?4:32,groups=m && k>64 && k>=16*m?8:1;
     float sum=0;
     for(uint i=(warp*32+lane)*4;i<k;i+=width*groups*4){
         for(uint j=0;j<4 && i+j<k;j++) sum=fma(float(x[i+j]),float(w[i+j]),sum);
@@ -271,35 +271,68 @@ inline float column_dot(device const X* x,device const W* w,uint k,uint m,
 }
 )msl";
 
-inline A dense_projection(const A& x,const A& weight){
-    int m=x.shape(0),n=weight.shape(0),k=x.shape(1);
-    if(m==1){
-        static auto kernel=Library(R"msl(
-        #include <metal_stdlib>
-        using namespace metal;
-        kernel void dense_vector(device const half* x,device const half* w,device const int& k,
-            device half* out,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
-            uint simd [[simdgroup_index_in_threadgroup]]){
-            uint row=group*16+simd*4;
-            float acc[4]={};
-            for(uint i=4*lane;i<k;i+=128){
-                for(uint j=0;j<4;j++){
-                    float a=x[i+j];
-                    for(uint r=0;r<4;r++) acc[r]+=a*float(w[(row+r)*k+i+j]);
+inline A dense_projection(const A& x,const A& weight,bool verify=false){
+    int k=x.shape(-1),m=x.size()/k,n=weight.shape(0);
+    if(weight.ndim()!=2 || weight.shape(1)!=k ||
+       (x.dtype()!=mx::float16 && x.dtype()!=mx::float32) ||
+       (weight.dtype()!=mx::float16 && weight.dtype()!=mx::float32))
+        throw invalid_argument("Unexpected dense projection layout");
+    auto shape=x.shape();
+    shape.back()=n;
+    auto dtype=x.dtype()==mx::float32 || weight.dtype()==mx::float32?mx::float32:mx::float16;
+    if(!verify && m>1 && n>1 && dtype==mx::float16 && k%16==0)
+        return tiled_gemm(x,weight,dense_parts(m,n,k),16,0);
+    auto type=[](mx::Dtype t){return t==mx::float16?"half":"float";};
+    static thread_local map<string,array<NS::SharedPtr<MTL::ComputePipelineState>,2>> cache;
+    string source=string("#define Input ")+type(x.dtype())+"\n#define Weight "+type(weight.dtype())+
+                  "\n#define Result "+type(dtype)+"\n";
+    auto& pipes=cache[source];
+    if(!pipes[0]){
+        Library lib(source+column_source+R"msl(
+        #include <metal_simdgroup_matrix>
+        kernel void dense_vector(device const Input* x,device const Weight* w,constant uint4& d,
+            device Result* out,uint2 pos [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
+            uint warp [[simdgroup_index_in_threadgroup]]){
+            threadgroup float partial[16];
+            uint row=pos.y,col=pos.x;
+            float acc=column_dot(x+row*d.z,w+col*d.z,d.z,d.w,lane,warp,partial);
+            if(!lane && !warp) out[row*d.y+col]=Result(acc);
+        }
+        kernel void dense_tile(device const Input* x,device const Weight* w,constant uint4& d,
+            device Result* out,uint2 tile [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
+            uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
+            uint row=tile.y*8+r,col=tile.x*8+c;
+            uint span=d.z/d.w/16*16;
+            float2 total=0;
+            for(uint p=0;p<d.w;p++){
+                auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
+                uint length=p+1==d.w?d.z-p*span:span;
+                uint tail=d.w==1?length%16:0;
+                for(uint block=0;block<length;block+=8){
+                    uint i=p*span+(block<tail?length-tail+block:block-((tail+7)/8)*8);
+                    simdgroup_float8x8 left,right;
+                    for(uint j=0;j<2;j++){
+                        left.thread_elements()[j]=row<d.x && i+c+j<d.z?float(x[row*d.z+i+c+j]):0;
+                        right.thread_elements()[j]=col+j<d.y && i+r<d.z?float(w[(col+j)*d.z+i+r]):0;
+                    }
+                    simdgroup_multiply_accumulate(acc,left,right,acc);
                 }
+                total+=reinterpret_cast<thread float2&>(acc.thread_elements());
             }
-            for(uint r=0;r<4;r++){
-                for(uint step=16;step;step/=2) acc[r]+=simd_shuffle_down(acc[r],step);
-                if(!lane) out[row+r]=half(acc[r]);
-            }
-        })msl").pipeline("dense_vector");
-        auto plan=make_shared<Plan>(vector<Dispatch>{
-            {kernel,{size_t(n/16),1,1},{128,1,1},{in(0),in(1),in(2),out(0)}}
-        },initializer_list<size_t>{});
-        return A({1,n},mx::float16,plan,{x,weight,A(k)});
+            if(row<d.x) for(uint j=0;j<2;j++) if(col+j<d.y) out[row*d.y+col+j]=Result(total[j]);
+        })msl");
+        pipes={lib.pipeline("dense_vector"),lib.pipeline("dense_tile")};
     }
-    int parts=dense_parts(m,n,k);
-    return tiled_gemm(x,weight,parts,16,0);
+    bool vector_product=verify || m==1 || n==1;
+    // Zero selects the eight-lane reduction for batched single-column verification.
+    int outputs=n==1?(verify && m>1?0:m):n;
+    int parts=vector_product?outputs:dense_parts(m,n,k);
+    size_t tile=vector_product?1:8;
+    size_t threads=!vector_product?32:outputs==1?512:outputs && k>64 && k>=16*outputs?256:32;
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {pipes[vector_product?0:1],{(n+tile-1)/tile,(m+tile-1)/tile,1},{threads,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A(shape,dtype,plan,{x,weight,A({m,n,k,parts})});
 }
 
 inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits,bool verifying=false){

@@ -367,15 +367,7 @@ struct Weights {
         auto batch=[n=x.shape(0)](const A& t){
             return mx::broadcast_to(t,{n,t.shape(0),t.shape(1)});
         };
-        if(w.dtype()!=mx::uint32){
-            if(p.starts_with("vision_tower.") && x.ndim()==2 && w.ndim()==2 &&
-               x.dtype()==mx::float16 && w.dtype()==mx::float16 && x.shape(1)==w.shape(1) &&
-               w.shape(0)%16==0 && w.shape(1)%16==0 && w.shape(1)>=32)
-                return native::dense_projection(mx::contiguous(x),w);
-            auto wt=mx::transpose(w);
-            if(verifying) return mx::squeeze(mx::matmul(mx::expand_dims(x,1),batch(wt)),1);
-            return mx::matmul(x,wt);
-        }
+        if(w.dtype()!=mx::uint32) return native::dense_projection(mx::contiguous(x),w,verifying);
         auto [gs,bits]=formats.at(p);
         auto& s=at(p+".scales");
         auto& b=at(p+".biases");

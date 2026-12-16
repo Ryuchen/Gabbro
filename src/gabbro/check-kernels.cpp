@@ -339,6 +339,15 @@ int main(int argc,char** argv){
             check("LoRA extended "+to_string(rank)+" rows "+to_string(m),native::lora(x,a,b,base),
                   base+fp16(mx::matmul(mx::matmul(x,a),b)));
         }
+        for(auto [m,n,k]:vector<array<int,3>>{{3,1,2048},{4,256,2048},{17,5,513},{1,4,8192}}){
+            for(auto dtype:{mx::float16,mx::float32}){
+                auto x=matrix(m,k,mx::float16),w=matrix(n,k,dtype),wt=mx::transpose(w);
+                check("dense projection "+to_string(n),native::dense_projection(x,w),mx::matmul(x,wt));
+                auto batch=mx::broadcast_to(wt,{m,k,n});
+                check("dense verification "+to_string(n),native::dense_projection(x,w,true),
+                      mx::squeeze(mx::matmul(mx::expand_dims(x,1),batch),1));
+            }
+        }
         A ids({4,2,0,4},mx::int32);
         for(auto dtype:{mx::float16,mx::float32}){
             auto dense=matrix(5,2048,dtype);
