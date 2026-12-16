@@ -487,8 +487,8 @@ inline A router(const A& x,const A& weight){
 }
 
 
-// The M1 Max 2–4 row router uses 16 contiguous K partitions and a
-// sequential FP32 fold. A one-row GEMV uses a different reduction tree.
+// M1 Max multirow routing folds 16 contiguous K partitions in FP32.
+// The single-row GEMV uses a different reduction tree.
 inline A draft_router(const A& x,const A& weight){
     if(x.shape(0)==1) return router(x,weight);
     static auto kernel=Library(R"msl(

@@ -241,6 +241,31 @@ struct Weights {
             if(inject) projection("block_inject_weight",8192,4);
         };
         validate_hc(root+"hyper_connection_mixer.",false);
+        validate_hc("mtp.hyper_connection_mixer.",false);
+        for(string side:{"attn","mlp"}) validate_hc("mtp.layers.0."+side+"_hyper_connection.",true);
+        auto draft_affine=[&](const string& name,int k,int n,int bits){
+            auto& w=at(name+".weight");
+            auto& s=at(name+".scales");
+            auto& b=at(name+".biases");
+            if(formats.at(name)!=pair{64,bits} || w.dtype()!=mx::uint32 ||
+               w.shape()!=mx::Shape{n,k*bits/32} || s.shape()!=mx::Shape{n,k/64} ||
+               b.shape()!=s.shape() || s.dtype()!=mx::float16 || b.dtype()!=mx::float16)
+                throw runtime_error("Unexpected draft affine layout "+name);
+        };
+        draft_affine(head,2048,248320,6);
+        draft_affine("mtp.fc_hidden",2048,2048,4);
+        draft_affine("mtp.fc_embedding",2048,2048,4);
+        string attn="mtp.layers.0.self_attn.";
+        draft_affine(attn+"q_proj",2048,8192,4);
+        draft_affine(attn+"o_proj",4096,2048,4);
+        draft_affine(attn+"k_proj",2048,512,4);
+        draft_affine(attn+"v_proj",2048,512,4);
+        draft_affine(attn+"indexer.index_qk_proj",2048,640,4);
+        auto& gate=at("mtp.layers.0.mlp.gate.weight");
+        if(gate.shape()!=mx::Shape{256,2048} || gate.dtype()!=mx::float16 ||
+           at("mtp.pre_fc_norm_embedding.weight").size()!=2048 ||
+           at("mtp.pre_fc_norm_hidden.weight").size()!=8192)
+            throw runtime_error("Unexpected draft router or normalization layout");
         // A shared affine layout allows one projection without requantizing.
         // Keep the original views for independently adapted LoRA branches.
         for(int i=0;i<40;i++) for(string side:{"attn","mlp"}){

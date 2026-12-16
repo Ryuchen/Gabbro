@@ -23,7 +23,7 @@ struct DraftHead {
             prefix=n;
             set<int> seen;
             for(size_t i=recent.size();i>0 && i+8192>recent.size() && seen.size()<1024;i--)
-                if(recent[i-1]>=prefix) seen.insert(recent[i-1]);
+                if(recent[i-1]>=prefix && recent[i-1]<248320) seen.insert(recent[i-1]);
             extra.assign(seen.begin(),seen.end());
             while(extra.size()%8) extra.push_back(extra.back());
             vector<int> layout{n,n+int(extra.size())};
