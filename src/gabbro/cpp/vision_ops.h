@@ -56,6 +56,11 @@ inline const Library& vision_library(){
         uint i=pos.y*size.x+pos.x;
         y[i]=prior[i]+(x[i]+b[pos.x]);
     }
+    kernel void visual_streams(device const half* x,constant int2& offsets,device half* y,
+        uint2 pos [[thread_position_in_grid]]){
+        half v=x[(offsets.x+pos.y)*2048+pos.x];
+        for(uint k=0;k<4;k++) y[((offsets.y+pos.y)*4+k)*2048+pos.x]=v;
+    }
     kernel void visual_positions(device const half* x,device const half* bias,device const half* table,
         device const int4* corners,device const float4* coeff,device half* y,uint i [[thread_position_in_grid]]){
         uint row=i/1152,j=i%1152;

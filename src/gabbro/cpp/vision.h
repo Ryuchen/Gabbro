@@ -118,14 +118,34 @@ struct Vision {
         }
         fill_text(size);
     }
-    A embed(const A& text,int start) const {
-        auto result=text;
+    A streams(const A& text,int start) const {
+        using namespace native;
+        static auto kernel=vision_library().pipeline("visual_streams");
+        vector<A> inputs;
+        vector<Dispatch> steps;
+        int cursor=start,end=start+text.shape(0);
+        // Emit disjoint segments directly into all four HC streams, even
+        // when a prefill chunk starts or ends inside an image.
+        auto emit=[&](const A& x,int origin,int until){
+            if(until==cursor) return;
+            if(until<cursor || cursor<origin || until-origin>x.shape(0) ||
+               x.ndim()!=2 || x.shape(1)!=2048 || x.dtype()!=mx::float16)
+                throw invalid_argument("Invalid multimodal embedding span");
+            size_t slot=inputs.size();
+            inputs.push_back(mx::contiguous(x));
+            inputs.emplace_back(initializer_list<int>{cursor-origin,cursor-start},mx::int32);
+            steps.push_back({kernel,{8,size_t(until-cursor),1},{256,1,1},{in(slot),in(slot+1),out(0)}});
+            cursor=until;
+        };
         for(auto& span:spans){
-            int lo=max(start,span.start),hi=min(start+text.shape(0),span.start+span.w*span.h);
-            if(lo<hi) result=mx::slice_update(result,rows(span.embeddings,lo-span.start,hi-span.start),
-                                               {lo-start,0},{hi-start,2048});
+            int lo=max(start,span.start),hi=min(end,span.start+span.w*span.h);
+            if(lo>=hi) continue;
+            emit(text,start,lo);
+            emit(span.embeddings,span.start,hi);
         }
-        return result;
+        emit(text,start,end);
+        auto plan=make_shared<Plan>(std::move(steps),initializer_list<size_t>{});
+        return A({text.shape(0),8192},mx::float16,plan,inputs);
     }
     A rotate(const A& x,int start,int stride=1) const {
         int n=x.shape(2);

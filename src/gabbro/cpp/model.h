@@ -276,7 +276,7 @@ struct Session {
         bool planned=!vision && w.adapters.empty() && next.size()<=4 && start+int(next.size())>=prompt_length;
         A ids(next.begin(),{int(next.size())},mx::int32);
         auto format=w.formats.find(w.root+"embed_tokens");
-        bool packed=!vision && format!=w.formats.end() && format->second==pair{64,8};
+        bool packed=format!=w.formats.end() && format->second==pair{64,8};
         if(packed)
             for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
         auto input=packed?native::token_streams<1>(w,ids):w.embed(ids);
@@ -395,7 +395,7 @@ struct Session {
         verifying=verify;
         int n=int(ids.size()),end=offset+n;
         position.emplace(offset);
-        if(!vision) for(int id:ids)
+        for(int id:ids)
             if(id<0 || id>=248320) throw invalid_argument("Invalid embedding ID");
         A tokens(ids.begin(),{n},mx::int32);
         auto& plan=plans[decode_window(n)?n-1:0];
@@ -443,11 +443,10 @@ struct Session {
         }
         auto streams=[&]{
             auto format=w.formats.find(w.root+"embed_tokens");
-            if(!vision && format!=w.formats.end() && format->second==pair(64,8)){
-                return native::token_streams(w,tokens);
-            }
-            auto embeddings=w.embed(tokens);
-            if(vision) embeddings=vision->embed(embeddings,offset);
+            bool packed=format!=w.formats.end() && format->second==pair(64,8);
+            if(packed && !vision) return native::token_streams(w,tokens);
+            auto embeddings=packed?native::token_streams<1>(w,tokens):w.embed(tokens);
+            if(vision) return vision->streams(embeddings,offset);
             return mx::tile(embeddings,vector<int>{1,4});
         };
         auto h=streams();

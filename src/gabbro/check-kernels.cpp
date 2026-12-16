@@ -801,6 +801,18 @@ int main(int argc,char** argv){
             A tokens(ids,{n},mx::int32);
             check("token streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));
         }
+        {
+            Vision media(w);
+            A ids({0,248053,248056,248056,248056,248056,248054,248053,248057,248057,248054,248319},mx::int32);
+            auto text=native::token_streams<1>(w,ids);
+            auto image=rows(text,5,9),video=rows(text,0,2);
+            check("visual token embeddings",text,w.embed(ids));
+            media.spans={{2,2,2,image},{8,1,2,video}};
+            auto full=mx::concatenate({rows(text,0,2),image,rows(text,6,8),video,rows(text,10,12)},0);
+            for(auto [lo,hi]:vector<pair<int,int>>{{0,12},{1,4},{3,5},{4,9},{9,12},{11,12}})
+                check("vision streams "+to_string(lo),media.streams(rows(text,lo,hi),lo),
+                      mx::tile(rows(full,lo,hi),vector<int>{1,4}));
+        }
         for(int n:{5,8,9,32,33,96,97,160,161,2048,2049}){
             auto x=rnd({n,2048});
             auto& gate=w.at(w.root+"layers.0.mlp.gate.weight");
