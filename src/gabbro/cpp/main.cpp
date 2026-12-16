@@ -111,8 +111,8 @@ int main(int argc,char** argv){
             if(!connection){
                 if(Clock::now()>=expiry) service.models.unload();
                 else{
-                    static const vector<__fp16> zeros(248320);
-                    static const A idle(zeros.begin(),{1,248320},gbr::float16);
+                    const vector<__fp16> zeros(248320);
+                    const A idle(zeros.begin(),{1,248320},gbr::float16);
                     gbr::eval(native::top_tokens(idle));
                     tick=Clock::now();
                 }
