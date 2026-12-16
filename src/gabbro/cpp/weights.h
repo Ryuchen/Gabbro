@@ -2,6 +2,7 @@
 #include "metal.h"
 #include "safetensors.h"
 #include "expert_gather.h"
+#include "lora.h"
 #include <cstring>
 #include <future>
 
@@ -357,6 +358,10 @@ struct Weights {
         if(!adapters.empty()){
             if(auto it=adapters.find(p);it!=adapters.end()){
                 auto& [a,b]=it->second;
+                if(x.ndim()==2 && x.shape(1)==2048 && x.shape(0)<=2048 && x.dtype()==mx::float16 &&
+                   y.dtype()==mx::float16 && a.shape(1)%4==0 && a.shape(1)<=128 && b.shape(1)>=256 &&
+                   (a.dtype()==mx::float16 || a.dtype()==mx::bfloat16 || a.dtype()==mx::float32))
+                    return native::lora(mx::contiguous(x),a,b,y);
                 y=y+mx::astype(mx::matmul(mx::matmul(x,a),b),y.dtype());
             }
         }

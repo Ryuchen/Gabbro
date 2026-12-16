@@ -296,6 +296,26 @@ int main(int argc,char** argv){
             check("LoRA B",right,original*A(1.317f));
         }
     }
+    {
+        mt19937 random(316);
+        uniform_real_distribution<float> value(-.1f,.1f);
+        auto matrix=[&](int m,int n,mx::Dtype dtype){
+            vector<float> data(m*n);
+            for(auto& x:data) x=value(random);
+            return A(data.begin(),{m,n},dtype);
+        };
+        for(auto dtype:{mx::float16,mx::bfloat16,mx::float32}){
+            for(int rank:{4,16,20,24,64,128}){
+                auto a=matrix(2048,rank,dtype),b=matrix(rank,512,mx::float32);
+                for(int m:{1,4,129,224,225}){
+                    auto x=rows(matrix(m+1,2048,mx::float16),1,m+1);
+                    auto base=matrix(m,512,mx::float16);
+                    auto expected=base+fp16(mx::matmul(mx::matmul(x,a),b));
+                    check("LoRA rank "+to_string(rank)+" rows "+to_string(m),native::lora(x,a,b,base),expected);
+                }
+            }
+        }
+    }
     MemoryBudget small{1024,1000};
     if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
         throw runtime_error("Incorrect memory headroom");
