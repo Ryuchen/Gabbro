@@ -50,8 +50,4 @@ inline void configure_mlx(){
     // MLX reads command buffer limits when it initializes the Metal device.
     if(setenv("MLX_MAX_OPS_PER_BUFFER","64",0) || setenv("MLX_MAX_MB_PER_BUFFER","512",0))
         throw std::runtime_error("Unable to configure MLX command buffers");
-    // MLX otherwise chooses the process-wide GDN path from the first
-    // prompt length. A short warmup must not change later predictions.
-    if(setenv("MLX_GATED_DELTA_CHUNK","16",0))
-        throw std::runtime_error("Unable to configure MLX GDN prefill");
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "ane.h"
 #include "gdn.h"
+#include "gdn_prompt.h"
 #include "embedding.h"
 #include "ple.h"
 #include "hc.h"
@@ -163,7 +164,7 @@ struct Session {
         auto q=parts[0],k=parts[1],v=parts[2];
         cache.conv=parts[3];
         auto result=offset<prompt_length
-            ? mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),cache.state)
+            ? native::prompt_delta(q,k,v,decay,beta,*cache.state)
             : gdn_update(q,k,v,decay,beta,*cache.state,verifying?&history.emplace_back():nullptr);
         cache.state=result[1];
         auto& y=result[0];

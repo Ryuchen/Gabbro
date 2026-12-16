@@ -96,6 +96,8 @@ static void check_json_lifetime(){
     cout<<"PASS nested JSON allocation lifetime"<<endl;
 }
 int main(int argc,char** argv){
+    // Pin the MLX reference before the first short prompt selects a different recurrence.
+    if(setenv("MLX_GATED_DELTA_CHUNK","16",1)) throw runtime_error("Unable to configure GDN reference");
     configure_mlx();
     auto local=studio_host();
     check_json_lifetime();
@@ -237,6 +239,15 @@ int main(int argc,char** argv){
         },true);
         check("decay",gates[0],gate({log_a,a,bias})[0]);
         check("beta",gates[1],mx::sigmoid(b));
+    }
+    for(int n:{1,2,3,7,8,9,16,17,65,257,2048}){
+        auto q=rnd({1,n,16,128},.1f),k=rnd({1,n,16,128},.1f),v=rnd({1,n,32,128});
+        auto decay=mx::sigmoid(fp32(rnd({n,32},n==17?20.f:2.f))),beta=mx::sigmoid(rnd({n,32}));
+        auto state=fp32(rnd({1,32,128,128}));
+        auto ref=mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),state);
+        auto actual=native::prompt_delta(q,k,v,decay,beta,state);
+        check("prompt GDN output "+to_string(n),actual[0],ref[0]);
+        check("prompt GDN state "+to_string(n),actual[1],ref[1]);
     }
     for(int count:{2052,2176,65539}){
         auto x=rnd({count,128},12);
