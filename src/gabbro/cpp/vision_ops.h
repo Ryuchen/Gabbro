@@ -7,6 +7,45 @@ inline const Library& vision_library(){
     #include <metal_stdlib>
     using namespace metal;
     #pragma clang fp contract(off)
+    kernel void visual_norm(device const half* x,device const half* w,device const half* b,device half* y,
+        uint row [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]]){
+        // Match the two centered reductions, including the padded final SIMD group.
+        threadgroup float sums[5];
+        uint pos=row*1152+t*8;
+        float values[8],mean=0;
+        for(uint i=0;i<8;i++){
+            values[i]=t<144?float(x[pos+i]):0.f;
+            mean+=values[i];
+        }
+        for(uint pass=0;pass<2;pass++){
+            float partial=pass?0.f:mean;
+            if(pass && t<144){
+                for(uint i=0;i<8;i++){
+                    values[i]-=mean;
+                    partial=fma(values[i],values[i],partial);
+                }
+            }
+            partial=simd_sum(partial);
+            if(t%32==0) sums[t/32]=partial;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            float total=simd_sum(t%32<5?sums[t%32]:0.f)/1152.f;
+            if(!pass) mean=total;
+            else if(t<144){
+                float scale=precise::rsqrt(total+1e-6f);
+                for(uint i=0;i<8;i++){
+                    uint j=t*8+i;
+                    y[pos+i]=fma(half(values[i]*scale),w[j],b[j]);
+                }
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+    kernel void visual_activation(device const half* x,device const half* b,device half* y,
+        uint2 pos [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]]){
+        uint j=pos.x*16+t,i=pos.y*4304+j;
+        float v=float(x[i]+b[j]);
+        y[i]=half(v*.5f*(1.f+precise::tanh(.79788456f*v*(1.f+.044715f*v*v))));
+    }
     kernel void visual_positions(device const half* x,device const half* bias,device const half* table,
         device const int4* corners,device const float4* coeff,device half* y,uint i [[thread_position_in_grid]]){
         uint row=i/1152,j=i%1152;
@@ -37,6 +76,27 @@ inline const Library& vision_library(){
     }
     )msl");
     return lib;
+}
+
+inline A visual_norm(const A& x,const A& weight,const A& bias){
+    if(x.shape(1)!=1152 || weight.size()!=1152 || bias.size()!=1152 ||
+       x.dtype()!=mx::float16 || weight.dtype()!=mx::float16 || bias.dtype()!=mx::float16)
+        throw invalid_argument("Unexpected vision norm layout");
+    static auto kernel=vision_library().pipeline("visual_norm");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t(x.shape(0)),1,1},{160,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A(x.shape(),mx::float16,plan,{x,weight,bias});
+}
+
+inline A visual_activation(const A& x,const A& bias){
+    if(x.shape(1)!=4304 || bias.size()!=4304 || x.dtype()!=mx::float16 || bias.dtype()!=mx::float16)
+        throw invalid_argument("Unexpected vision MLP layout");
+    static auto kernel=vision_library().pipeline("visual_activation");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{4304/16,size_t(x.shape(0)),1},{16,1,1},{in(0),in(1),out(0)}}
+    },initializer_list<size_t>{});
+    return A(x.shape(),mx::float16,plan,{x,bias});
 }
 
 inline A visual_positions(const A& x,const A& bias,const A& table,const A& corners,const A& coeff){

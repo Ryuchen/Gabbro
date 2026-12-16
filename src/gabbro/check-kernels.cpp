@@ -366,6 +366,11 @@ int main(int argc,char** argv){
         auto corners=mx::reshape(mx::arange(n*4,mx::int32),{n,4}),coeff=random({n,4},mx::float32);
         auto ref=x+bias+fp16(mx::sum(mx::take(table,corners,0)*mx::reshape(coeff,{n,4,1}),1));
         check("vision positions",native::visual_positions(x,bias,table,corners,coeff),ref);
+        auto weight=random({1152});
+        check("vision norm",native::visual_norm(x,weight,bias),mx::fast::layer_norm(x,weight,bias,1e-6));
+        auto mlp=random({n,4304}),b1=random({4304}),f=fp32(mlp+b1);
+        check("vision activation",native::visual_activation(mlp,b1),
+              fp16(f*A(.5f)*(A(1.f)+mx::tanh(A(.79788456f)*f*(A(1.f)+A(.044715f)*f*f)))));
         auto text=mx::swapaxes(random({1,n,4,128}),1,2),angles=random({1,1,n,32},mx::float32);
         auto parts=mx::split(text,2,-1);
         check("multimodal rope",native::multimodal_rope(text,angles),mx::concatenate({rot(parts[0],angles),parts[1]},-1));

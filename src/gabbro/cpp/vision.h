@@ -22,7 +22,7 @@ struct Vision {
             return weights.linear(root+name,x)+param(name+".bias");
         };
         auto norm=[&](string name,const A& x){
-            return mx::fast::layer_norm(x,param(name+".weight"),param(name+".bias"),1e-6);
+            return native::visual_norm(x,param(name+".weight"),param(name+".bias"));
         };
         vector<float> pixels(n*1536),angles(n*36),coeff(n*4);
         vector<int> corners(n*4);
@@ -52,9 +52,9 @@ struct Vision {
             auto qkv=native::visual_heads(dense(p+"attn.qkv",norm(p+"norm1",state)),angle);
             auto out=mx::fast::scaled_dot_product_attention(qkv[0],qkv[1],qkv[2],1.f/sqrtf(72));
             state=state+dense(p+"attn.proj",mx::reshape(mx::swapaxes(out,1,2),{n,1152}));
-            auto a=fp32(dense(p+"mlp.linear_fc1",norm(p+"norm2",state)));
-            auto gelu=a*A(.5f)*(A(1.f)+mx::tanh(A(.79788456f)*a*(A(1.f)+A(.044715f)*a*a)));
-            state=state+dense(p+"mlp.linear_fc2",fp16(gelu));
+            auto a=weights.linear(root+p+"mlp.linear_fc1",norm(p+"norm2",state));
+            auto gelu=native::visual_activation(a,param(p+"mlp.linear_fc1.bias"));
+            state=state+dense(p+"mlp.linear_fc2",gelu);
             if(i%4==3) mx::async_eval({state});
         }
         auto merged=mx::reshape(norm("merger.norm",state),{n/4,4608});
