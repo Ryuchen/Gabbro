@@ -232,7 +232,7 @@ inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& ma
     int layout[]={n,len,projected?256:len*256,projected?512:256};
     A dims(layout,{4},mx::int32);
     auto mul=[&](auto kernel,const A& a,const A& b,int width,const optional<A>& selection){
-        vector<A> inputs{mx::contiguous(a),mx::contiguous(b),dims};
+        vector<A> inputs{a,mx::contiguous(b),dims};
         vector<Binding> bindings{in(0),in(1),in(2)};
         if(selection){
             inputs.push_back(mx::contiguous(*selection));

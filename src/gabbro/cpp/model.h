@@ -157,11 +157,11 @@ struct Session {
         auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve,pos);
         if(blocks<=512) return nullopt;
         auto qnorm=native::rms<4,640,128>(qk,w.prepared.at(p+"q_layernorm.weight"));
-        auto q=rotate(qnorm,offset,1,pos);
+        auto q=rotate(qnorm,offset,1,pos?*pos:A(offset));
         auto keys=native::rms(native::pool_keys(planned?raw:mx::contiguous(raw)),w.prepared.at(p+"k_layernorm.weight"));
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
         keys=mx::reshape(keys,{1,1,keys.shape(0),128});
-        keys=vision?vision->rotate(keys,0,4):native::rope(keys,native::rope_frequencies(),A(0),4);
+        keys=rotate(keys,0,4,A(0));
         auto score=native::score(q,keys);
         if(planned) return native::sparse_mask(score,*pos,raw.shape(0));
         radix_rows+=n;
@@ -195,9 +195,10 @@ struct Session {
                        const A& index,Cache& cache,int offset,const optional<A>& pos){
         bool planned=pos.has_value();
         auto normalized=native::rms<16,8192,512>(query,w.prepared.at(p+"q_norm.weight"));
-        auto q=rotate(normalized,offset,1,pos);
+        auto start=pos?*pos:A(offset);
+        auto q=rotate(normalized,offset,1,start);
         auto knorm=native::rms<2,512,256>(key,w.prepared.at(p+"k_norm.weight"));
-        auto k=rotate(knorm,offset,1,pos);
+        auto k=rotate(knorm,offset,1,start);
         auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
         k=Cache::extend(cache.keys,k,2,offset,reserve,pos);
@@ -205,7 +206,7 @@ struct Session {
         auto mask=selection(p+"indexer.",index,cache,offset,reserve,pos);
         int n=query.shape(0);
         if(n<=4){
-            auto y=native::attention(q,k,v,mask,offset+n,pos?*pos:A(offset));
+            auto y=native::attention(q,k,v,mask,offset+n,start);
             return native::attention_gate(query,y);
         }
         if(n==2048 && offset==0)
