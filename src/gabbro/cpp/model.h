@@ -247,11 +247,8 @@ struct Session {
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
         auto gated=[&]{
-            if(offload && n>=32){
-                auto pair=mx::split(accelerator->project_shared(w,x,routed),2,1);
-                return silu(pair[0])*pair[1];
-            }
-            return silu(w.linear(name+"gate_proj",x))*w.linear(name+"up_proj",x);
+            if(offload && n>=32) return native::expert_swiglu(accelerator->project_shared(w,x,routed));
+            return native::expert_swiglu(w.linear(name+"gate_proj",x),w.linear(name+"up_proj",x));
         };
         auto shared=w.linear(name+"down_proj",gated());
         return routed+mx::sigmoid(w.linear(p+"shared_expert_gate",x))*shared;

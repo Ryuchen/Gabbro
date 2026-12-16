@@ -375,8 +375,8 @@ struct Weights {
             if(n<128) return native::expert_rows(activation,experts,tokens,w,s,b,formats.at(name).second);
             return native::expert_matrix(activation,tokens,blocks,w,s,b,formats.at(name).second);
         };
-        auto pair=mx::split(project(p+"gate_up",x),2,-1);
-        auto out=project(p+"down_proj",silu(pair[0])*pair[1]);
+        auto pair=project(p+"gate_up",x);
+        auto out=project(p+"down_proj",native::expert_swiglu(pair));
         if(ordered) return combine_routes(out,layout[2],scores);
         return mx::sum(mx::reshape(out,{n,8,2048})*mx::expand_dims(scores,2),1);
     }

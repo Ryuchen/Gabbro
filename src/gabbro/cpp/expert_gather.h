@@ -2,6 +2,53 @@
 #include "prompt_gemm.h"
 
 namespace native {
+inline const string expert_sigmoid=R"msl(
+
+using namespace metal;
+
+// MLX 0.32.3 Sigmoid, evaluated in T as the compiled swiglu does.
+template <typename U>
+inline U omlx_mlx_sigmoid(U x) {
+  auto y = 1 / (1 + metal::precise::exp(metal::abs(x)));
+  return (x < 0) ? y : 1 - y;
+}
+
+)msl";
+inline A expert_swiglu(const A& gate,const optional<A>& up=nullopt){
+    static auto lib=Library("#include <metal_stdlib>\n"+expert_sigmoid+R"msl(
+    inline half4 activate(half4 g,half4 u){
+        half4 result;
+        for(uint i=0;i<4;i++){
+            half t=g[i]*omlx_mlx_sigmoid(g[i]);
+            result[i]=t*u[i];
+        }
+        return result;
+    }
+    kernel void packed_swiglu(device const half4* pair,device half4* result,
+                              uint i [[thread_position_in_grid]]){
+        uint base=i+(i/128)*128;
+        result[i]=activate(pair[base],pair[base+128]);
+    }
+    kernel void shared_swiglu(device const half4* g,device const half4* u,device half4* result,
+                              uint i [[thread_position_in_grid]]){
+        result[i]=activate(g[i],u[i]);
+    })msl");
+    static auto packed=lib.pipeline("packed_swiglu"),separate=lib.pipeline("shared_swiglu");
+    auto shape=gate.shape();
+    shape.back()=512;
+    vector<A> inputs={mx::contiguous(gate)};
+    vector<Binding> bindings={in(0)};
+    if(up){
+        inputs.push_back(mx::contiguous(*up));
+        bindings.push_back(in(1));
+    }
+    bindings.push_back(out(0));
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {up?separate:packed,{gate.size()/gate.shape(-1),1,1},{128,1,1},bindings}
+    },initializer_list<size_t>{});
+    return A(shape,mx::float16,plan,inputs);
+}
+
 // Shared with the D30 vec/prevec kernels. Preserve the order of the two
 // contributions to fields split across byte boundaries.
 inline const string expert_dot=R"msl(

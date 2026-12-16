@@ -65,17 +65,7 @@ inline pair<A,A> route(const A& logits){
     return {result[0],result[1]};
 }
 
-inline const string header=R"msl(
-
-using namespace metal;
-
-// MLX 0.32.3 Sigmoid, evaluated in T as the compiled swiglu does.
-template <typename U>
-inline U omlx_mlx_sigmoid(U x) {
-  auto y = 1 / (1 + metal::precise::exp(metal::abs(x)));
-  return (x < 0) ? y : 1 - y;
-}
-
+inline const string header=native::expert_sigmoid+R"msl(
 // swiglu(gate, up) of the compiled mlx-vlm activation: both rounded to T,
 // silu(gate) = gate * sigmoid(gate), then times up, each op in T.
 template <typename T, int RPS>

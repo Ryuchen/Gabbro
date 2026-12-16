@@ -301,6 +301,13 @@ int main(int argc,char** argv){
         }
         if(restored!=ids) throw runtime_error("Incorrect expert block mapping");
     }
+    for(int n:{1,15,16,128,2048}){
+        auto pair=rnd({n,1,1024},12.f);
+        auto parts=mx::split(pair,2,-1);
+        auto expected=silu(parts[0])*parts[1];
+        check("packed SwiGLU",native::expert_swiglu(pair),expected);
+        check("shared SwiGLU",native::expert_swiglu(parts[0],parts[1]),expected);
+    }
     for(int n:{16,1024}){
         auto scores=mx::softmax(rnd({n,8}),1,true);
         auto idx=mx::astype(mx::abs(fp32(rnd({n*8},255.875))),mx::uint32);
