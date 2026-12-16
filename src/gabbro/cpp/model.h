@@ -419,6 +419,7 @@ struct Session {
         prev=packed.prev;
         older=packed.older;
         hot_hits+=packed.hits;
+        if(decode_window(packed.w.size()/256)) return native::ple_rows(w,packed);
         return w.unpack(packed);
     }
 

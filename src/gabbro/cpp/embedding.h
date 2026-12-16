@@ -30,4 +30,24 @@ inline A token_streams(const Weights& w,const A& ids){
         throw invalid_argument("Unexpected token embedding layout");
     return A({n,8192},mx::float16,plan,{ids,packed,scale,bias});
 }
+inline A ple_rows(const Weights& w,const Weights::Packed& packed){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void expand_ple(device const uchar* data,device const bfloat* scales,
+        device const bfloat* biases,device const half* multiplier,device half* y,
+        uint i [[thread_position_in_grid]]){
+        uint g=i/32;
+        uchar code=(data[i/2]>>((i%2)*4))&15;
+        bfloat value=scales[g]*code+biases[g];
+        y[i]=half(value)*multiplier[0];
+    })msl").pipeline("expand_ple");
+    int n=int(packed.w.size()/256);
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t(n)*8,1,1},{256,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+    },initializer_list<size_t>{});
+    return A({n,2048},mx::float16,plan,{
+        A(packed.w.begin(),{n,256},mx::uint32),A(packed.s.begin(),{n,64},mx::uint16),
+        A(packed.b.begin(),{n,64},mx::uint16),w.at(w.ple+"ngram_embedding.weight_scale")});
+}
 }
