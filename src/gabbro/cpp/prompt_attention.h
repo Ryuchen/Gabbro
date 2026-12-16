@@ -2,6 +2,102 @@
 #include "metal_plan.h"
 
 namespace native {
+// A full initial chunk has no partial query or key tiles. Each SIMD pair
+// sums the two 128-channel dot products before the online softmax.
+inline A full_prompt_attention(const A& q,const A& k,const A& v){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    #include <metal_simdgroup_matrix>
+    using namespace metal;
+    [[max_total_threads_per_threadgroup(256)]] kernel void fused_prompt(device const half* q,device const half* k,device const half* v,
+        device half* out,uint3 tile [[threadgroup_position_in_grid]],
+        uint lane [[thread_index_in_simdgroup]],uint warp [[simdgroup_index_in_threadgroup]]){
+        uint side=warp%2,group=warp/2,tid=warp*32+lane;
+        constexpr uint n=2048;
+        uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
+        uint row=tile.x*32+group*8+r;
+        uint off=(tile.y*n+row)*256+side*128+c;
+        q+=off;
+        out+=off;
+        k+=(tile.y/8)*n*256;
+        v+=(tile.y/8)*n*256;
+        float peak=-FLT_MAX,mass=0;
+        half2 query[16];
+        float2 result[16];
+        #pragma unroll
+        for(ushort i=0;i<16;i++){
+            result[i]=0;
+            query[i]=*(device const half2*)(q+i*8);
+        }
+        threadgroup half cache[24*256];
+        threadgroup float4 sums[256];
+        for(uint base=0;base<tile.x*32+32;base+=16){
+            uint y=tid/16,z=tid%16*8;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            for(uint e=0;e<16;e+=4){
+                uint d=(tid%64)*4;
+                uint l=tid/64+e;
+                for(uint j=0;j<4;j++) cache[(d+j)*24+l]=k[(base+l)*256+d+j];
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto lo=make_filled_simdgroup_matrix<float,8,8>(0.f);
+            auto hi=lo;
+            #pragma unroll
+            for(ushort i=0;i<16;i++){
+                simdgroup_half8x8 left,right0,right1;
+                reinterpret_cast<thread half2&>(left.thread_elements())=query[i];
+                reinterpret_cast<thread half2&>(right0.thread_elements())=*(threadgroup half2*)(cache+(side*128+i*8+r)*24+c);
+                reinterpret_cast<thread half2&>(right1.thread_elements())=*(threadgroup half2*)(cache+(side*128+i*8+r)*24+c+8);
+                simdgroup_barrier(mem_flags::mem_none);
+                simdgroup_multiply_accumulate(lo,left,right0,lo);
+                simdgroup_multiply_accumulate(hi,left,right1,hi);
+            }
+            float4 a=float4(reinterpret_cast<thread float2&>(lo.thread_elements()),reinterpret_cast<thread float2&>(hi.thread_elements()));
+            sums[tid]=a;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            a=(a+sums[tid^32])*(M_LOG2E_F/16.f);
+            if(base>=tile.x*32){
+                for(uint i=0;i<4;i++) if(base+(i/2)*8+c+i%2>row) a[i]=-INFINITY;
+            }
+            for(uint j=0;j<2;j++){
+                *((threadgroup half4*)(cache+y*264+z+j*128))=*((device const half4*)(v+(base+y)*256+z+j*128));
+                *((threadgroup half4*)(cache+y*264+z+j*128+4))=*((device const half4*)(v+(base+y)*256+z+j*128+4));
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            float next=max(peak,max(max(a.x,a.y),max(a.z,a.w)));
+            next=max(next,simd_shuffle_xor(next,1));
+            next=max(next,simd_shuffle_xor(next,8));
+            float factor=fast::exp2(peak-next);
+            a=fast::exp2(a-next);
+            float2 s=float2(a.x+a.y,a.z+a.w);
+            s+=simd_shuffle_xor(s,1);
+            s+=simd_shuffle_xor(s,8);
+            mass=mass*factor+(s.x+s.y);
+            peak=next;
+            reinterpret_cast<thread float2&>(lo.thread_elements())=a.xy;
+            reinterpret_cast<thread float2&>(hi.thread_elements())=a.zw;
+            #pragma unroll
+            for(ushort i=0;i<16;i++){
+                simdgroup_float8x8 accum;
+                reinterpret_cast<thread float2&>(accum.thread_elements())=result[i]*factor;
+                simdgroup_half8x8 v0,v1;
+                reinterpret_cast<thread half2&>(v0.thread_elements())=*(threadgroup half2*)(cache+r*264+side*128+i*8+c);
+                reinterpret_cast<thread half2&>(v1.thread_elements())=*(threadgroup half2*)(cache+(r+8)*264+side*128+i*8+c);
+                simdgroup_barrier(mem_flags::mem_none);
+                simdgroup_multiply_accumulate(accum,lo,v0,accum);
+                simdgroup_multiply_accumulate(accum,hi,v1,accum);
+                result[i]=reinterpret_cast<thread float2&>(accum.thread_elements());
+            }
+        }
+        #pragma unroll
+        for(ushort i=0;i<16;i++) *(device half2*)(out+i*8)=half2(result[i]/mass);
+    })msl").pipeline("fused_prompt");
+    static auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{64,16,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A(q.shape(),mx::float16,plan,{mx::contiguous(q),mx::contiguous(k),mx::contiguous(v)});
+}
+
 inline A prompt_attention(const A& q,const A& k,const A& v){
     static auto lib=Library(R"msl(
     #include <metal_stdlib>

@@ -236,7 +236,9 @@ struct Session {
             auto y=native::attention(q,k,v,mask,offset+n,pos?*pos:A(offset));
             return native::attention_gate(query,y);
         }
-        // Fused SDPA rounds differently at 2048 queries and for 5-8 queries with 128 or more keys.
+        if(n==2048 && offset==0)
+            return native::attention_gate(query,native::full_prompt_attention(q,k,v));
+        // Split SDPA rounds differently for 5-8 queries with 128 or more keys.
         if(!mask && n<2048 && (n>8 || k.shape(2)<128))
             return native::attention_gate(query,native::prompt_attention(q,k,v));
         auto y=mask && mask->dtype()==mx::uint32 ?

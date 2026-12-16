@@ -449,6 +449,12 @@ int main(int argc,char** argv){
         check("prompt sdpa "+to_string(n)+"x"+to_string(len),native::prompt_attention(q,k,v),
               mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
     }
+    {
+        auto q=rnd({1,16,2048,256}),k=rnd({1,2,2048,256});
+        auto v=mx::swapaxes(rnd({1,2048,2,256}),1,2);
+        check("full prompt sdpa",native::full_prompt_attention(q,k,v),
+              mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
+    }
     for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
         auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
         for(int n:{1,2,3,4}){
