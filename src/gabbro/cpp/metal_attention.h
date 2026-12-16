@@ -44,76 +44,135 @@ struct CacheWrite final:mx::Primitive {
     }
 };
 
-// MLX 0.32.5 metallib ABI. Partition boundaries affect FP16 partial rounding.
+inline const string gqa_source=R"msl(
+#include <metal_stdlib>
+using namespace metal;
+struct Layout {
+    uint length,rows,parts,masked,kh,ks,vh,vs;
+};
+struct Accumulator {
+    float peak=-FLT_MAX;
+    float mass=0;
+    float values[8]={};
+    void scan(device const half* query,device const half* k,device const half* v,
+              device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride){
+        uint head=row/d.rows,token=row%d.rows;
+        float q[8];
+        for(uint i=0;i<8;i++) q[i]=float(query[row*256+lane*8+i])*0.0625f;
+        k+=(head/8)*d.kh+lane*8;
+        v+=(head/8)*d.vh+lane*8;
+        uint end=d.masked?d.length:d.length-d.rows+token+1;
+        for(uint t=part;t<end;t+=stride){
+            if(d.masked && !mask[token*d.length+t]) continue;
+            float dot=0;
+            for(uint i=0;i<8;i++) dot+=q[i]*float(k[t*d.ks+i]);
+            float score=simd_sum(dot),next=max(peak,score);
+            float a=fast::exp(peak-next),b=fast::exp(score-next);
+            peak=next;
+            mass=mass*a+b;
+            for(uint i=0;i<8;i++) values[i]=values[i]*a+b*float(v[t*d.vs+i]);
+        }
+    }
+};
+kernel void gqa_blocks(device const half* q,device const half* k,device const half* v,
+    device const bool* mask,constant Layout& d,device half* partial,device float2* stats,
+    uint3 group [[threadgroup_position_in_grid]],uint3 tid [[thread_position_in_threadgroup]]){
+    uint row=(group.x*8+tid.y)*d.rows+tid.z;
+    Accumulator acc;
+    acc.scan(q,k,v,mask,d,row,tid.x,group.z,d.parts);
+    uint index=row*d.parts+group.z;
+    if(!tid.x) stats[index]=float2(acc.peak,acc.mass);
+    for(uint i=0;i<8;i++) partial[index*256+tid.x*8+i]=half(acc.values[i]);
+}
+kernel void gqa_finish(device const half* q,device const half* k,device const half* v,
+    device const bool* mask,constant Layout& d,device const half* partial,device const float2* stats,
+    device half* out,uint3 group [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
+    uint row=group.x*d.rows+group.y;
+    threadgroup float2 local[32];
+    threadgroup float cross[1024];
+    Accumulator acc;
+    float multiplier=1.f,denom=0;
+    if(d.parts==0){
+        acc.scan(q,k,v,mask,d,row,lane,simd,32);
+        if(!lane) local[simd]=float2(acc.peak,acc.mass);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float2 s=local[lane];
+        multiplier=fast::exp(s.x-simd_max(s.x));
+        denom=simd_sum(s.y*multiplier);
+    }else{
+        uint base=row*d.parts;
+        float peak=-FLT_MAX;
+        for(uint i=lane;i<d.parts;i+=32) peak=max(peak,stats[base+i].x);
+        peak=simd_max(peak);
+        for(uint i=0;i<d.parts;i+=32){
+            float2 s=stats[base+i+lane];
+            denom+=s.y*fast::exp(s.x-peak);
+            uint block=base+i+simd;
+            float scale=fast::exp(stats[block].x-peak);
+            for(uint j=0;j<8;j++)
+                acc.values[j]+=scale*float(partial[block*256+lane*8+j]);
+        }
+        denom=simd_sum(denom);
+    }
+    for(uint i=0;i<8;i++){
+        cross[32*lane+simd]=acc.values[i];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float value=simd_sum(cross[32*simd+lane]*multiplier);
+        if(!lane) out[row*256+simd*8+i]=half(denom==0?value:value/denom);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+)msl";
+
 struct Attention final:mx::Primitive {
     int blocks;
-    MTL::ComputePipelineState *first,*reduce=nullptr;
-    Attention(int parts,bool causal,bool mask,bool narrow):Primitive(mx::default_stream(mx::Device::gpu)),blocks(parts){
-        auto& device=mx::metal::device(mx::Device::gpu);
-        bool off=false;
-        int window=0;
-        string kernel=blocks?"sdpa_vector_2pass_1_float16_t_256_256":"sdpa_vector_float16_t_256_256";
-        if(narrow) kernel+="_tk1";
-        string key="gabbro_"+kernel+to_string(blocks)+(mask?"mask":causal?"causal":"all");
-        first=device.get_kernel(kernel,key,{
-            {&mask,MTL::DataTypeBool,20},{&off,MTL::DataTypeBool,21},
-            {&causal,MTL::DataTypeBool,22},{&mask,MTL::DataTypeBool,23},
-            {&off,MTL::DataTypeBool,24},{&off,MTL::DataTypeBool,25},
-            {&blocks,MTL::DataTypeInt,26},{&window,MTL::DataTypeInt,27}});
-        if(blocks) reduce=device.get_kernel("sdpa_vector_2pass_2_float16_t_256");
-    }
+    explicit Attention(int parts):Primitive(mx::default_stream(mx::Device::gpu)),blocks(parts){}
     const char* name() const override{return "DecodeAttention";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Attention requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
+        static Library lib(gqa_source);
+        static auto scan=lib.pipeline("gqa_blocks"),finish=lib.pipeline("gqa_finish");
         auto& e=mx::metal::get_command_encoder(stream());
-        int n=x[0].shape(2),len=x[1].shape(2);
+        int n=x[0].shape(2);
+        array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==4),
+            uint32_t(x[1].strides(1)),uint32_t(x[1].strides(2)),uint32_t(x[2].strides(1)),uint32_t(x[2].strides(2))};
         y[0].set_data(mx::allocator::malloc(y[0].nbytes()));
-        e.set_compute_pipeline_state(first);
-        for(int i=0;i<3;i++) e.set_input_array(x[i],i);
-        vector<A> scratch;
-        int shift=blocks?2:0;
+        auto bind=[&](auto kernel){
+            e.set_compute_pipeline_state(kernel);
+            for(int i=0;i<3;i++) e.set_input_array(x[i],i);
+            e.set_input_array(x.size()==4?x[3]:x[0],3);
+            e.set_bytes(layout,4);
+        };
         if(blocks){
-            for(int i=0;i<3;i++){
-                A a({16*n*blocks*(i?1:256)},i?mx::float32:mx::float16,nullptr,{});
-                a.set_data(mx::allocator::malloc(a.nbytes()));
-                e.set_output_array(a,i+3);
-                scratch.push_back(a);
-            }
-        }else{
-            e.set_output_array(y[0],3);
-            e.set_bytes(8,4);
-        }
-        e.set_bytes(len,5+shift);
-        for(int i=1;i<=2;i++){
-            e.set_bytes(size_t(x[i].strides(1)),4+2*i+shift);
-            e.set_bytes(size_t(x[i].strides(2)),5+2*i+shift);
-        }
-        e.set_bytes(1.f/16,10+shift);
-        if(x.size()==4){
-            e.set_input_array(x[3],13);
-            e.set_bytes(1,15);
-            e.set_bytes(len,16);
-            e.set_bytes(0,17);
-        }
-        MTL::Size grid(16,n,1),threads(1024,1,1);
-        if(blocks){
+            bind(scan.get());
+            int count=16*n*blocks;
+            A partial({count,256},mx::float16,nullptr,{}),stats({count,2},mx::float32,nullptr,{});
+            partial.set_data(mx::allocator::malloc(partial.nbytes()));
+            stats.set_data(mx::allocator::malloc(stats.nbytes()));
+            e.set_output_array(partial,5);
+            e.set_output_array(stats,6);
             e.dispatch_threadgroups({2,1,size_t(blocks)},{32,8,size_t(n)});
-            e.set_compute_pipeline_state(reduce);
-            for(int i=0;i<3;i++) e.set_input_array(scratch[i],i);
-            e.set_output_array(y[0],3);
-            e.set_bytes(blocks,4);
-            for(auto& a:scratch) e.add_temporary(a);
+            bind(finish.get());
+            e.set_input_array(partial,5);
+            e.set_input_array(stats,6);
+            e.add_temporary(partial);
+            e.add_temporary(stats);
+        }else{
+            bind(finish.get());
+            e.set_input_array(x[0],5);
+            e.set_input_array(x[0],6);
         }
-        e.dispatch_threadgroups(grid,threads);
+        e.set_output_array(y[0],7);
+        e.dispatch_threadgroups({16,size_t(n),1},{1024,1,1});
     }
 };
 inline A attention(const A& q,const A& k,const A& v,const optional<A>& mask){
     int len=k.shape(2);
     int parts=len<1024?0:len==1024?64:len<=8192?128:len<=32768?256:len<=65536?512:1024;
-    int mode=mask?(q.shape(2)==4?3:2):q.shape(2)>1?1:0;
-    static thread_local map<pair<int,int>,shared_ptr<Attention>> plans;
-    auto& plan=plans[{parts,mode}];
-    if(!plan) plan=make_shared<Attention>(parts,mode==1,mode>=2,mode==3);
+    static thread_local map<int,shared_ptr<Attention>> plans;
+    auto& plan=plans[parts];
+    if(!plan) plan=make_shared<Attention>(parts);
     vector<A> x{mx::contiguous(q),k,v};
     if(mask) x.push_back(mx::contiguous(*mask));
     return A(q.shape(),q.dtype(),plan,std::move(x));
