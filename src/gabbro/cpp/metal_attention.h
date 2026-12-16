@@ -68,7 +68,7 @@ struct Accumulator {
         for(uint i=0;i<8;i++) values[i]=values[i]*a+b*float(kv_read(v+t*d.vs,lane*8+i));
     }
     void scan(device const half* query,device const half* k,device const half* v,
-              device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride,uint start){
+              device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride,uint start,uint task){
         uint head=row/d.rows,token=row%d.rows;
         float q[8];
         for(uint i=0;i<8;i++) q[i]=float(query[row*256+lane*8+i])*0.0625f;
@@ -76,14 +76,12 @@ struct Accumulator {
         v+=(head/8)*d.vh;
         uint end=start+token+1;
         if(d.masked==2){
-            uint words=(d.length+32*stride-1)/(32*stride);
-            auto bits=reinterpret_cast<device const uint*>(mask)+token*(stride/4)*(words+1)+(part/4)*words;
-            // Keep the original per-partition time order, including a partial tail.
-            for(uint w=0;w<words;w++){
-                for(uint active=bits[w];active;active&=active-1){
-                    uint t=part+stride*(32*w+ctz(active));
-                    if(t<end) visit(q,k,v,d,t,lane);
-                }
+            uint buckets=stride/4;
+            auto schedule=reinterpret_cast<device const uint*>(mask)+token*(buckets+257);
+            auto ids=reinterpret_cast<device const ushort*>(schedule+buckets)+((task>>8)&1023);
+            for(uint i=0;i<(task>>18);i++){
+                uint t=uint(ids[i])*4+part%4;
+                if(t<end) visit(q,k,v,d,t,lane);
             }
         }else{
             for(uint t=part;t<end;t+=stride)
@@ -95,20 +93,21 @@ kernel void gqa_blocks(device const half* q,device const half* k,device const ha
     device const bool* mask,constant Layout& d,device half* partial,device float2* stats,device const uint& start [[buffer(8)]],
     uint3 group [[threadgroup_position_in_grid]],uint3 tid [[thread_position_in_threadgroup]]){
     uint token=group.y+tid.z,row=(group.x*8+tid.y)*d.rows+token;
-    uint part=group.z;
+    uint part=group.z,task=0;
     if(d.masked==2){
-        uint words=(d.length+32*d.parts-1)/(32*d.parts),buckets=d.parts/4;
-        auto schedule=reinterpret_cast<device const uint*>(mask)+(token*(words+1)+words)*buckets;
-        uint task=schedule[group.z/4];
-        // Dispatch heavy buckets first but reduce in the original partition order.
-        part=(task&0x7fffffffu)*4+group.z%4;
-        if(task>>31){
+        uint buckets=d.parts/4;
+        auto schedule=reinterpret_cast<device const uint*>(mask)+token*(buckets+257);
+        task=schedule[group.z];
+        // Adjacent SIMD groups walk the four contiguous rows of the same KV block.
+        row=(group.x*2+tid.y/4)*d.rows+token;
+        part=(task&255)*4+tid.y%4;
+        if(!(task>>18)){
             if(!tid.x) stats[row*d.parts+part]=float2(-FLT_MAX,0.f);
             return;
         }
     }
     Accumulator acc;
-    acc.scan(q,k,v,mask,d,row,tid.x,part,d.parts,start);
+    acc.scan(q,k,v,mask,d,row,tid.x,part,d.parts,start,task);
     uint index=row*d.parts+part;
     if(!tid.x) stats[index]=float2(acc.peak,acc.mass);
     for(uint i=0;i<8;i++) partial[index*256+tid.x*8+i]=half(acc.values[i]);
@@ -123,7 +122,7 @@ kernel void gqa_finish(device const half* q,device const half* k,device const ha
     Accumulator acc;
     float multiplier=1.f,denom=0;
     if(d.parts==0){
-        acc.scan(q,k,v,mask,d,row,lane,simd,32,start);
+        acc.scan(q,k,v,mask,d,row,lane,simd,32,start,0);
         if(!lane) local[simd]=float2(acc.peak,acc.mass);
         threadgroup_barrier(mem_flags::mem_threadgroup);
         float2 s=local[lane];
@@ -186,7 +185,7 @@ struct Attention final:gbr::Primitive {
             auto scratch=Workspace::acquire(stream(),scan->device(),stats+count*2*sizeof(float));
             e.set_buffer(scratch.get(),5,0);
             e.set_buffer(scratch.get(),6,stats);
-            if(layout[3]==2) e.dispatch_threadgroups({2,size_t(n),size_t(blocks)},{32,8,1});
+            if(layout[3]==2) e.dispatch_threadgroups({8,size_t(n),size_t(blocks/4)},{32,8,1});
             else e.dispatch_threadgroups({2,1,size_t(blocks)},{32,8,size_t(n)});
             e.barrier();
             bind(finish.get());

@@ -127,8 +127,8 @@ inline Library& qsa_library(){
         kernel void partition_index(device const uint* selected,device const uint& start,
             device const uint& buckets,device const uint& words,device uint* index,
             uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
-            threadgroup atomic_uint bits[2048],counts[3];
-            if(lane<3) atomic_store_explicit(counts+lane,0u,memory_order_relaxed);
+            threadgroup atomic_uint bits[2048],counts[4];
+            if(lane<4) atomic_store_explicit(counts+lane,0u,memory_order_relaxed);
             uint size=buckets*words,end=start+row+1;
             for(uint i=lane;i<size;i+=256) atomic_store_explicit(bits+i,0u,memory_order_relaxed);
             threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -139,12 +139,11 @@ inline Library& qsa_library(){
                 atomic_fetch_or_explicit(bits+at,1u<<(rank%32),memory_order_relaxed);
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
-            auto dst=index+row*(size+buckets);
+            auto dst=index+row*(buckets+257);
             uint load=0,queue=0,slot=0;
             if(lane<buckets){
                 for(uint i=lane*words;i<(lane+1)*words;i++){
                     uint value=atomic_load_explicit(bits+i,memory_order_relaxed);
-                    dst[i]=value;
                     load+=popcount(value);
                 }
                 queue=load*buckets>512?0:(load?1:2);
@@ -153,7 +152,15 @@ inline Library& qsa_library(){
             threadgroup_barrier(mem_flags::mem_threadgroup);
             if(lane<buckets){
                 for(uint i=0;i<queue;i++) slot+=atomic_load_explicit(counts+i,memory_order_relaxed);
-                dst[size+slot]=load?lane:lane|0x80000000u;
+                uint first=atomic_fetch_add_explicit(counts+3,load,memory_order_relaxed);
+                // One 16-bit block addresses four consecutive KV rows, up to 256K.
+                dst[slot]=lane|(first<<8)|(load<<18);
+                auto ids=reinterpret_cast<device ushort*>(dst+buckets)+first;
+                for(uint w=0;w<words;w++){
+                    uint active=atomic_load_explicit(bits+lane*words+w,memory_order_relaxed);
+                    for(;active;active&=active-1)
+                        *ids++=ushort(lane+buckets*(32*w+ctz(active)));
+                }
             }
         }
         kernel void order_blocks(device const float* score,device const uint& stride,
@@ -392,7 +399,7 @@ inline A score(const A& query,const A& keys){
 // Four adjacent softmax partitions share the same sorted four-token blocks.
 inline A partition_index(const A& score,const A& start,int capacity,int parts){
     int n=score.shape(0),buckets=parts/4,words=(capacity+32*parts-1)/(32*parts);
-    if(buckets*words>2048) throw length_error("QSA partition index exceeds 256K");
+    if(capacity>262144 || buckets>256 || buckets*words>2048) throw length_error("QSA partition index exceeds 256K");
     constexpr int tile=4096;
     size_t tiles=(capacity/4+tile-1)/tile,rows=n;
     static thread_local map<pair<int,size_t>,shared_ptr<Plan>> plans;
@@ -413,7 +420,8 @@ inline A partition_index(const A& score,const A& start,int capacity,int parts){
         steps.push_back({lib.pipeline("partition_index"),{rows,1,1},{256,1,1},{tmp(0),in(1),in(3),in(4),out(0)}});
         plan=make_shared<Plan>(std::move(steps),std::move(offsets),bytes);
     }
-    return A({n,buckets,words+1},gbr::uint32,plan,{score,start,A(capacity),A(buckets),A(words),A(tile)});
+    // 512 winners and at most one causal tail, two ushort IDs per word.
+    return A({n,buckets+257},gbr::uint32,plan,{score,start,A(capacity),A(buckets),A(words),A(tile)});
 }
 
 inline A sparse_mask(const A& score,const A& offset,int capacity){
