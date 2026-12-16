@@ -70,3 +70,10 @@ engine before comparing costs. Operator isolation measures one projection
 at a time. Fused GDN prework, MoE routing, cache activity and overlap can
 change whole-request traffic. Never attribute all DRAM bytes to the LM head
 or count bound buffer sizes as hardware reads.
+
+## Qwen4 采样与草稿回归
+
+1. 用相同输入、分块、温度和固定种子发送非流式请求，打开 `return_token_ids`，关闭前缀缓存。以 `mtp_depth=0` 为参考。分别检查固定深度 1、2、3 和成本调度，逐项比较完整 ID 序列。先确认 `metrics.drafted` 大于零，避免把全部串行执行误判为验证成功。
+2. 在代码和自然语言输入上分别运行，记录 `depth_counts`、草稿接受数、首 token 延迟和 Decode 速度。成本策略需要在请求内测量各种深度。相同输入长度下，接受率差异可以改变调度结果。
+3. 安装[指定的外部草稿权重](../src/gabbro/README.md#qwen4-生成策略)后，`make check` 自动执行 DFlash2 采样对照。独立复测时确认 `dflash_active` 为真且缓存命中数为零。草稿候选可以不同，目标模型在相同采样条件下应输出相同 token。
+4. 单测 Burst Decode 时固定深度，检查流式事件顺序和取消请求。单测保温时固定空闲时长，分别记录空闲能耗与下一条请求的首 token 延迟。保温窗口设得比卸载期限更长，验证模型仍按时卸载。

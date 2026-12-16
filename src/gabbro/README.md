@@ -85,11 +85,25 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 | POST /v1/decisions、/v1/systemone | 文字谓词、选择和评分读出，使用单 token 标签 |
 | DELETE /api/cache | 清空当前模型的前缀和热点行缓存，不删除已保存的 Responses |
 
-支持 temperature、top_p、top_k、min_p、seed、logit_bias、presence_penalty、frequency_penalty、repetition_penalty、max_tokens、stop。非零温度或分数调整走单步采样。聊天默认关闭思考。chat_template_kwargs.enable_thinking 可开启。工具支持 auto、none、required 和指定函数，强制工具模式需关闭思考。工具调用由客户端执行。声明工具时，服务先收集结果再发送结构化调用。
+支持 temperature、top_p、top_k、min_p、seed、logit_bias、presence_penalty、frequency_penalty、repetition_penalty、max_tokens、stop。非零温度和分数调整可与 MTP 同用。每个位置只从目标分布抽样一次，下一位置的惩罚只计入已确认的历史。约束解码使用单步路径。聊天默认关闭思考。chat_template_kwargs.enable_thinking 可开启。工具支持 auto、none、required 和指定函数，强制工具模式需关闭思考。工具调用由客户端执行。声明工具时，服务先收集结果再发送结构化调用。
 
 图片通过 chat 的 image_url 或 Responses 的 input_image 传入 base64 data URL，Messages 支持 base64 image。每条请求最多 4 张，HTTP 请求体上限 12 MiB。图像使用 ImageIO 解码为 sRGB，并经过 27 层视觉编码、空间合并及多维旋转位置编码。不读取任意本机文件，也不自动下载远程 URL。聊天还接受 video_url 的 MP4 或 MOV data URL。最多十分钟，每段均匀采样至多八对帧，按两帧卷积及时间戳编码，每个请求合计最多八个视觉片段。视频不提取音轨。
 
-Qwen4 贪心生成沿用默认 MTP 调度。在单次请求中设置 `"mtp_strategy":"cost"`、`"adaptive_mtp":true` 和大于零的 `mtp_depth`，可启用按剩余生成时间选择验证深度的实验路径。启用 ANE 且硬件支持固件事件时，这条路径还会将至少 32 行的 MTP 共享专家 Gate/Up 投影交给 ANE。该模式与默认模式共享模型权重，额外的 ANE 程序在首次使用时加载。
+### Qwen4 生成策略
+
+管理页的 Gabbro · M1 Max 面板保存全局配置。生成请求可覆盖下表中的前三类配置及外部草稿开关。GPU 保温按服务配置执行。
+
+| 配置 | 行为 |
+| --- | --- |
+| `mtp_depth`、`adaptive_mtp`、`mtp_strategy` | 深度 0 关闭草稿，1–3 指定最多提议几行。关闭自适应后按固定深度验证，末尾受剩余输出长度限制。自适应时 `cost` 在当前请求内测量各深度耗时，按接受率估算完成时间。选 `default` 可使用原有吞吐策略。 |
+| `burst_decode_mode` | `off` 每轮处理控制请求。其他档位 light、balanced、aggressive 每 50、100、200 ms 或每 64 轮处理一次，先到为准。时间在轮次边界检查，长算子可能延后取消。流式输出仍逐段发送。 |
+| `thinking_budget_tokens` | 默认 -1 不限。开启思考的聊天请求中，0 立即关闭思考，正数限制思考内容长度。总输出预算优先，尽量留出结束标记和一个回答 token。请求可用 `thinking_budget_enabled=false` 取消上限。 |
+| `dflash_enabled` | 默认关闭。开启后外部草稿替代内嵌 MTP，仍由目标模型验证。要求正深度，关闭前缀复用和 ANE 草稿投影，不支持结构化输出。 |
+| `gpu_keep_warm_interval`、`gpu_keep_warm_idle_window` | 间隔 0 表示关闭。开启时每 0.05–60 秒提交一次小型 Metal 计算。最后一次使用后仅在指定窗口内运行，默认窗口 30 秒，模型卸载后停止。 |
+
+内嵌 MTP 的成本策略在 ANE 可用且启用时可将至少 32 行的共享专家 Gate/Up 送往 ANE。预热和首次编译都会影响短请求的调度。响应中的 `metrics.depth_counts` 按 0、1、2、3 的顺序记录各深度执行轮数。
+
+外部草稿只适配 [incoai/Qwen4-35B-A3B-DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) 的 BF16 单文件权重。将 `model.safetensors` 放在二进制旁的 `dflash2/` 子目录，项目构建对应 `.dev/cpp/dflash2/model.safetensors`。本机验证的 SHA-256 为 `9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1`。权重加载时转换到 FP16。Metal 执行矩阵投影，C++ 在 CPU 上执行草稿注意力、卷积和候选重排。草稿只缓存已确认的目标行。成本策略判断继续生成草稿不划算时，本次请求停止采集隐藏状态，余下输出走单步目标模型。用 `metrics.dflash_active` 查看是否启用过该路径，结合 `drafted` 和 `accepted` 判断收益。
 
 Qwen4 文本请求的输入与输出合计最多 65,536 token。实际限制取决于检查点和保存的上下文设置。单次输出最多 8192。cache_prompt=false 绕过前缀缓存。前缀按 token 压缩树找到同一生成模式下最长的已保存快照，包含 GDN、PLE、KV 和草稿状态。直接用 --model 启动时最多保留八个快照，逻辑总量取 2 GiB 和内存预算的 1/16 中较小者。serve 使用配置的上限。写入时还受当前预算余量约束。图片不参与前缀复用。Responses 默认存于进程内，最多 32 条且合计不超过 32 MiB，store=false 关闭当次保存。退出进程后清除。
 
@@ -125,7 +139,7 @@ Qwen4 文本请求的输入与输出合计最多 65,536 token。实际限制取�
 
 默认在 M1 Max 上把 MTP 的 mtp.fc_embedding 从 4 位权重解量化为 FP16，使用仓库原有 AppleNeuralEngine 私有接口及 32、128 行的 IOSurface 执行。模型加载时以 129 行输入对照 GPU，比较两种分块的整体相对 L2 误差。误差超过 1% 或编译失败会报错。系统更新可能影响私有接口，--ane off 可以显式使用纯 CPU 与 GPU 路径。
 
-ANE 仅处理草稿模型的一处投影。目标模型仍由 GPU 验证。最后一段提示词的草稿计算在首 token 后发生，因此 ane_prompt_rows 按输入来源划分，不能等同于首 token 前的计算量。温度采样、分数调整、约束解码、深度为零和只生成一个 token 的短请求可以没有 ANE 调用。ane_calls 仅记录实际完成的执行，ane_wall_ms 包含准备数据和同步。固定验证深度可在请求中指定 adaptive_mtp=false 和 mtp_depth=3。动态调度依据实测时延改变验证窗口，窗口大小会影响浮点计算路径。
+ANE 仅处理草稿模型的一处投影。目标模型仍由 GPU 验证。最后一段提示词的草稿计算在首 token 后发生，因此 ane_prompt_rows 按输入来源划分，不能等同于首 token 前的计算量。外部草稿、约束解码、深度为零和只生成一个 token 的短请求可以没有 ANE 调用。ane_calls 仅记录实际完成的执行，ane_wall_ms 包含准备数据和同步。固定验证深度可在请求中指定 adaptive_mtp=false 和 mtp_depth=3。动态调度依据实测时延改变验证窗口，窗口大小会影响浮点计算路径。
 
 ~~~sh
 curl -sS http://127.0.0.1:18092/api/status
