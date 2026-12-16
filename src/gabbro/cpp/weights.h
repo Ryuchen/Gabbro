@@ -2,6 +2,7 @@
 #include "metal.h"
 #include "memory_budget.h"
 #include "prompt_gemm.h"
+#include "expert_gather.h"
 #include <future>
 
 // Keep PLE on disk. Each token touches 16 rows across 128 quantized tables.
@@ -372,6 +373,9 @@ struct Weights {
             auto& w=at(name+".weight");
             auto& s=at(name+".scales");
             auto& b=at(name+".biases");
+            // The grouped MMA rounds dequantized weights to half. Below 128
+            // tokens MLX 0.32.5 instead applies the scale to the FP32 dot.
+            if(n<128) return native::expert_rows(activation,experts,w,s,b,formats.at(name).second);
             if(!blocks.empty())
                 return omlx::quant_matmul::affine_gather_qmm_blocks(
                     mx::contiguous(activation),w,s,b,blocks[0],blocks[1],64,3,31);

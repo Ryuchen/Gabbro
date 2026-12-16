@@ -94,6 +94,30 @@ static A reference_projection(const Weights& w,const string& name,const A& x,boo
     for(int i=0;i<x.shape(0);i++) out.push_back(project(rows(x,i,i+1)));
     return mx::concatenate(out,0);
 }
+static void check_expert_projections(const Weights& w){
+    for(auto prefix:{w.root+"layers.0.",string("mtp.layers.0.")}){
+        for(int n:{1,5,15,16,127}){
+            vector<uint32_t> routes(n*8);
+            for(int i=0;i<n*8;i++) routes[i]=i%3?uint32_t(i*37%256):255;
+            bool sorted=n>=16;
+            if(sorted) sort(routes.begin(),routes.end());
+            auto ids=A(routes.begin(),sorted?mx::Shape{n*8}:mx::Shape{n,8},mx::uint32);
+            for(int k:{2048,512}){
+                string name=prefix+"mlp.switch_mlp."+(k==2048?"gate_up":"down_proj");
+                auto& packed=w.at(name+".weight");
+                auto& scale=w.at(name+".scales");
+                auto& bias=w.at(name+".biases");
+                int bits=w.formats.at(name).second;
+                auto x=rnd(sorted?mx::Shape{n*8,1,k}:mx::Shape{n,k==2048?1:8,1,k});
+                auto expected=mx::gather_qmm(x,packed,scale,bias,nullopt,ids,true,64,bits,"affine",nullopt,sorted);
+                auto actual=native::expert_rows(x,ids,packed,scale,bias,bits);
+                if(actual.shape()!=expected.shape()) throw runtime_error("Expert projection layout mismatch");
+                check(name+" n="+to_string(n),actual,expected);
+            }
+        }
+    }
+}
+
 static void check_prompt_gemm(){
     mt19937 gen(731);
     for(auto [bits,group,k,n]:vector<array<int,4>>{
@@ -423,6 +447,7 @@ int main(int argc,char** argv){
         Weights w(argv[2]);
         check_ple(w);
         check_prompt_gemm();
+        check_expert_projections(w);
         for(int n:{1,2,3,4,5,9,10,129,2048}){
             auto p=w.root+"layers.1.ple.";
             auto h=rnd({n,8192}),emb=rnd({n,2048});
