@@ -257,6 +257,7 @@ struct Service {
             GlobalSettings settings{state,desktop,defaults,history.enabled};
             if(client.method=="POST"){
                 auto changes=settings.update(client.parse().get(),models,depot);
+                if(!defaults.dflash && models.current) models.current->flash.reset();
                 if(changes.key_changed){state.sessions.clear();links.key=state.key();}
                 if(!history.enabled) recent.clear();
                 if(changes.index) models.install(std::move(*changes.index));
@@ -358,6 +359,13 @@ struct Service {
         opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
+        opts.dflash=flag(req,"dflash_enabled",defaults.dflash);
+        if(opts.dflash){
+            if(!opts.depth) throw invalid_argument("DFlash2 needs a positive verification depth");
+            if(!engine.flash)
+                engine.flash=make_unique<FlashWeights>((console.directory.parent_path()/"dflash2/model.safetensors").string());
+            opts.flash_weights=engine.flash.get();
+        }else engine.flash.reset();
         opts.temperature=real_option(req,"temperature",0,0,2);
         opts.top_p=real_option(req,"top_p",1,1e-10,1);
         opts.min_p=real_option(req,"min_p",0,0,1);
@@ -386,6 +394,7 @@ struct Service {
             if(tools || opts.temperature || get(req,"stop") || flag(req,"enable_thinking") ||
                flag(get(req,"chat_template_kwargs"),"enable_thinking"))
                 throw invalid_argument("Structured output requires greedy generation without tools, thinking or stop");
+            if(opts.dflash) throw invalid_argument("DFlash2 cannot verify structured output");
             grammar.emplace(tokenizer,format);
             opts.constrain=[&](const float* p,int n){return grammar->choose(p,n);};
         }

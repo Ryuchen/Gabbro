@@ -8,6 +8,7 @@
 struct Engine {
     Tokenizer tokenizer;
     Weights weights;
+    unique_ptr<FlashWeights> flash;
     Prefix prefix;
     unique_ptr<DraftProjection> projection;
     Engine(Tokenizer&& prepared,const string& path,AneMode mode,const string& adapter):

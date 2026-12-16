@@ -113,6 +113,8 @@
           <input required type="number" min="0" max="3600" name="gpu_keep_warm_idle_window"></label>
         <label class="flex items-center justify-between">${label('思考上限（-1 不限）','Thinking tokens (-1 unlimited)')}
           <input required type="number" min="-1" max="8192" name="thinking_budget_tokens"></label>
+        <label class="flex items-center justify-between">${label('外部 DFlash2 草稿','DFlash2 draft')}
+          <input type="checkbox" name="dflash_enabled"></label>
         <label class="flex items-center justify-between">ANE · ${label('本次运行','Current session')}
           <select class="border rounded-lg px-3 py-2" name="ane">
             <option value="off">${label('关闭','Off')}</option>
@@ -201,6 +203,7 @@
                 gpu_keep_warm_interval:fields.gpu_keep_warm_interval.valueAsNumber,
                 gpu_keep_warm_idle_window:fields.gpu_keep_warm_idle_window.valueAsNumber,
                 thinking_budget_tokens:fields.thinking_budget_tokens.valueAsNumber,
+                dflash_enabled:fields.dflash_enabled.checked,
                 mtp_strategy:fields.mtp_strategy.value,
                 mtp_depth:fields.mtp_depth.valueAsNumber, adaptive_mtp:fields.adaptive_mtp.checked})
             if (mode !== form.dataset.mode) {
@@ -223,6 +226,7 @@
             fields.gpu_keep_warm_interval.valueAsNumber = settings.gpu_keep_warm_interval
             fields.gpu_keep_warm_idle_window.valueAsNumber = settings.gpu_keep_warm_idle_window
             fields.thinking_budget_tokens.valueAsNumber = settings.thinking_budget_tokens
+            fields.dflash_enabled.checked = settings.dflash_enabled
             fields.mtp_strategy.value = settings.mtp_strategy
             fields.mtp_depth.value = settings.mtp_depth
             fields.adaptive_mtp.checked = settings.adaptive_mtp

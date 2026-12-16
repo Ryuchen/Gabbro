@@ -320,6 +320,12 @@ async function check(){
       assert.deepEqual(verified.token_ids,sampled.token_ids)
       assert.deepEqual(verified.choices,sampled.choices)
     }
+    if(fs.existsSync(path.join(root,"dflash2/model.safetensors"))){
+      const result=await infer({...sampling,dflash_enabled:true,mtp_depth:3,adaptive_mtp:false})
+      assert.equal(result.metrics.dflash_active,true)
+      assert(result.metrics.drafted>0)
+      assert.deepEqual(result.token_ids,sampled.token_ids)
+    }
     for(const budget of [0,2]){
       const r=await fetch(url+"/v1/chat/completions",{method:"POST",headers,body:JSON.stringify({
         model:id,messages:[{role:"user",content:"Compute 27*31."}],enable_thinking:true,

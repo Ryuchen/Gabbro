@@ -1,5 +1,6 @@
 #pragma once
 #include "proposals.h"
+#include "dflash.h"
 #include "prefix.h"
 #include "metal_head.h"
 #include <random>
@@ -21,6 +22,8 @@ struct Sampling {
     double warm_interval=0;
     int warm_window=30;
     int thinking_budget=-1;
+    bool dflash=false;
+    const FlashWeights* flash_weights=nullptr;
     string strategy="cost";
     double temperature=0,top_p=1,min_p=0,presence=0,frequency=0,repetition=1;
     unordered_map<int,int> counts;
@@ -72,6 +75,7 @@ struct Sampling {
     }
 };
 struct Stats {
+    bool external_draft=false;
     int cached=0,hot_hits=0,overlaps=0;
 
     int captures=0,replays=0,fused=0;
@@ -81,7 +85,7 @@ struct Stats {
     int rounds[4]={};
     double draft_s=0,verify_s=0;
     string timing_fields() const {
-        return "\"drafted\":"+to_string(drafted)+",\"accepted\":"+to_string(accepted)+
+        return string("\"dflash_active\":")+(external_draft?"true,":"false,")+"\"drafted\":"+to_string(drafted)+",\"accepted\":"+to_string(accepted)+
             ",\"draft_wall_ms\":"+to_string(draft_s*1000)+",\"verify_wall_ms\":"+to_string(verify_s*1000)+
             ",\"depth_counts\":["+to_string(rounds[0])+","+to_string(rounds[1])+","+
             to_string(rounds[2])+","+to_string(rounds[3])+"]";
@@ -92,10 +96,18 @@ struct Stats {
 template<class Emit>
 Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr,DraftProjection* accelerator=nullptr){
     Session s(weights);
+    optional<FlashDraft> flash;
+    if(options.flash_weights){
+        flash.emplace(*options.flash_weights);
+        s.capture_flash=true;
+        prefix=nullptr;
+        accelerator=nullptr;
+    }
     s.accelerator=accelerator;
     s.prompt_length=int(prompt.size());
     s.vision=vision;
     Stats stats;
+    stats.external_draft=flash.has_value();
     DraftHead head(prompt);
     PromptLookup lookup(prompt);
     auto start=Clock::now();
@@ -130,7 +142,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             current=confirm(options.thinking_budget==0?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
-        if(depth){
+        if(depth && !flash){
             next.assign(prompt.begin()+s.draft_offset+1,prompt.begin()+min(size,s.offset+1));
             if(size==s.offset) next.push_back(current);
             else{
@@ -147,12 +159,13 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         MemoryBudget::current().check("Prefill");
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
         gbr::eval(*hidden);
+        if(flash) flash->commit(s.flash_layers,n);
         if(prefix && options.store_prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
         if(end==size){
             current=confirm(options.thinking_budget==0?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
-        if(depth){
+        if(depth && !flash){
             next.assign(prompt.begin()+i+1,prompt.begin()+min(end+1,size));
             if(end==size) next.push_back(current);
             if(end<size){
@@ -187,15 +200,16 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         int count=use_cost?budget.choose(options.limit-stats.generated):min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 
         vector<int> input{current};
-        int proposed=depth && !vision && (!use_cost || count)?lookup.propose(input,use_cost?count:min(depth,options.limit-stats.generated-1)):0;
-        bool defer=use_cost && !count;
+        int proposed=!flash && depth && !vision && (!use_cost || count)?lookup.propose(input,use_cost?count:min(depth,options.limit-stats.generated-1)):0;
+        if(flash && count) flash->propose(weights,input,count);
+        bool defer=!flash && use_cost && !count;
         if(defer){
             delayed.insert(delayed.end(),next.begin(),next.end());states.push_back(*hidden);
         }else if(!states.empty()){
             delayed.insert(delayed.end(),next.begin(),next.end());next.swap(delayed);delayed.clear();
             if(s.draft_offset+int(next.size())!=s.offset)throw runtime_error("draft alignment");
         }
-        if(depth && !defer){
+        if(!flash && depth && !defer){
             // draft_offset bounds the confirmed prefix. Speculative rows beyond
             // it are overwritten before attention or QSA can read them again.
             auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset,states);
@@ -254,6 +268,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             stats.accepted+=next.size()-1;
             s.settle(input,int(next.size()),prev,older);
         }
+        if(flash) flash->commit(s.flash_layers,int(next.size()));
         double elapsed=seconds(cycle);
         stats.draft_s+=draft_time;
         stats.verify_s+=elapsed-draft_time;
