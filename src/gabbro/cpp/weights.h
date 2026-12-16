@@ -207,10 +207,31 @@ struct Weights {
         }
         // Store Gate/Up contiguously, releasing the original tensors per layer.
         for(int i=0;i<41;i++){
-            string p=(i==40?"mtp.layers.0.":root+"layers."+to_string(i)+".")+"mlp.switch_mlp.";
+            string mlp=(i==40?"mtp.layers.0.":root+"layers."+to_string(i)+".")+"mlp.";
+            auto validate=[&](const string& name,int k,int n,int group,int bits,bool routed){
+                auto& w=at(name+".weight");
+                auto& s=at(name+".scales");
+                auto& b=at(name+".biases");
+                mx::Shape weights{n,k*bits/32},scales{n,k/group};
+                if(routed){
+                    weights.insert(weights.begin(),256);
+                    scales.insert(scales.begin(),256);
+                }
+                if(formats.at(name)!=pair{group,bits} || w.dtype()!=mx::uint32 ||
+                   s.dtype()!=mx::float16 || b.dtype()!=mx::float16 ||
+                   w.shape()!=weights || s.shape()!=scales || b.shape()!=scales)
+                    throw runtime_error("Unexpected projection layout "+name);
+            };
+            auto p=mlp+"switch_mlp.";
             auto gate=p+"gate_proj",up=p+"up_proj",both=p+"gate_up";
-            if(formats.at(gate)!=make_pair(64,i==40?4:3) || formats.at(gate)!=formats.at(p+"down_proj") || formats.at(gate)!=formats.at(up))
-                throw runtime_error("Unexpected affine MoE weights");
+            int bits=i==40?4:3;
+            validate(gate,2048,512,64,bits,true);
+            validate(up,2048,512,64,bits,true);
+            validate(p+"down_proj",512,2048,64,bits,true);
+            validate(mlp+"shared_expert.gate_proj",2048,512,128,8,false);
+            validate(mlp+"shared_expert.up_proj",2048,512,128,8,false);
+            validate(mlp+"shared_expert.down_proj",512,2048,128,8,false);
+            validate(mlp+"shared_expert_gate",2048,1,64,8,false);
             for(string suffix:{".weight",".scales",".biases"}){
                 auto packed=mx::concatenate({at(gate+suffix),at(up+suffix)},1);
                 mx::eval(packed);

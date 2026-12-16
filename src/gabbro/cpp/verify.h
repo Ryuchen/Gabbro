@@ -272,25 +272,11 @@ inline const string down_body=R"msl(
     }
     }
 )msl";
-inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x,int routed_bits=3){
-    auto add=[&](vector<A>& args,string prefix,int bits,int group,int width,int outputs){
-        auto name=p+prefix;
-        auto& w=weights.at(name+".weight");
-        auto& s=weights.at(name+".scales");
-        auto& b=weights.at(name+".biases");
-        if(weights.formats.at(name)!=pair(group,bits) || w.dtype()!=mx::uint32 ||
-           s.dtype()!=mx::float16 || b.dtype()!=mx::float16 ||
-           w.size()!=size_t(outputs)*width*bits/32 || s.size()!=size_t(outputs)*width/group ||
-           s.shape()!=b.shape()) throw runtime_error("Unexpected projection layout "+name);
-        args.insert(args.end(),{w,s,b});
-    };
+inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x){
     vector<A> args{x};
-    add(args,"switch_mlp.gate_up",routed_bits,64,2048,256*1024);
-    add(args,"shared_expert.gate_proj",8,128,2048,512);
-    add(args,"shared_expert.up_proj",8,128,2048,512);
-    add(args,"shared_expert_gate",8,64,2048,1);
-    add(args,"switch_mlp.down_proj",routed_bits,64,512,256*2048);
-    add(args,"shared_expert.down_proj",8,128,512,2048);
+    for(auto prefix:{"switch_mlp.gate_up","shared_expert.gate_proj","shared_expert.up_proj",
+                     "shared_expert_gate","switch_mlp.down_proj","shared_expert.down_proj"})
+        for(auto suffix:{".weight",".scales",".biases"}) args.push_back(weights.at(p+prefix+suffix));
     return args;
 }
 inline int gate_blocks(int m,bool share){
@@ -409,7 +395,7 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
                 {tmp(2),in(13),in(14),in(15),in(16),in(17),in(18),tmp(0),tmp(1),out(0)}}
         },initializer_list<size_t>{rows*8*4,rows*8*2,rows*4609*2});
     }
-    auto inputs=verify::expert_inputs(w,prefix,x,Bits);
+    auto inputs=verify::expert_inputs(w,prefix,x);
     inputs.push_back(logits);
     return A({n,2048},mx::float16,plan,std::move(inputs));
 }
