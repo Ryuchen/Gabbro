@@ -13,7 +13,7 @@ class Buffer;
 class CommandBuffer;
 } // namespace MTL
 
-namespace omlx::quant_matmul {
+namespace gabbro::quant_matmul {
 
 class AneLinearModel : public std::enable_shared_from_this<AneLinearModel> {
 public:
@@ -84,4 +84,4 @@ bool ane_fw_events_available();
 std::shared_ptr<AneLinearModel> ane_compile_fp16_linear(
     std::span<const _Float16> weight, int input_dim, int sequence_length);
 
-} // namespace omlx::quant_matmul
+} // namespace gabbro::quant_matmul

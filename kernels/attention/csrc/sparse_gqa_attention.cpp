@@ -13,7 +13,7 @@
 #include "mlx/ops.h"
 #include "mlx/utils.h"
 
-namespace omlx::attention {
+namespace gabbro::attention {
 
 namespace {
 
@@ -140,7 +140,7 @@ public:
                                   MTL::Size(32, wm, 1));
   }
 
-  DEFINE_NAME(OMLXSparseGQAAttention)
+  DEFINE_NAME(GABBROSparseGQAAttention)
   DEFINE_INPUT_OUTPUT_SHAPE()
   bool is_equivalent(const Primitive &other) const override {
     const auto &rhs = static_cast<const SparseGQAAttentionPrimitive &>(other);
@@ -188,4 +188,4 @@ array sparse_gqa_attention(const array &queries, const array &keys,
                std::vector<array>{queries, keys, values, selected_blocks});
 }
 
-} // namespace omlx::attention
+} // namespace gabbro::attention

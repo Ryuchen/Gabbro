@@ -30,7 +30,7 @@
     {"serve","--tls-key","TLS_KEY","str","","Path to the PEM private key for HTTPS. Must match --tls-cert"},
     {"serve","--base-path","BASE_PATH","str","","Base directory for Gabbro data"},
     {"serve","--api-key","API_KEY","str","","API key for authentication (required for non-loopback binds)"},
-    {"serve","--headless","","str","","Serve the inference and admin APIs without the web UI. Not saved to settings; same as OMLX_HEADLESS=1"},
+    {"serve","--headless","","str","","Serve the inference and admin APIs without the web UI. Not saved to settings; same as GABBRO_HEADLESS=1"},
     {"launch","--model","MODEL","str","","Model to use (interactive selection if not specified)"},
     {"launch","--host","HOST","str","","Gabbro server host (default: from settings or 127.0.0.1)"},
     {"launch","--port","PORT","int","","Gabbro server port (default: from settings or 8000)"},

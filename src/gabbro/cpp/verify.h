@@ -74,7 +74,7 @@ METAL_FUNC void swiglu_store(thread const float* result, device T* yp, uint simd
     for (int row = 0; row < RPS; row++) {
       T g = static_cast<T>(result[row]);
       T u = static_cast<T>(result[row + RPS]);
-      T t = g * omlx_mlx_sigmoid<T>(g);
+      T t = g * gabbro_mlx_sigmoid<T>(g);
       yp[row] = t * u;
     }
   }
@@ -260,7 +260,7 @@ inline const string down_body=R"msl(
       }
       T sg;
       if constexpr (metal::is_same<T, half>::value) {
-        sg = omlx_mlx_sigmoid<T>(x[TOPK * K + KS]);
+        sg = gabbro_mlx_sigmoid<T>(x[TOPK * K + KS]);
       } else {
         const float g = float(x[TOPK * K + KS]);
         const T e = T(1.0f + float(T(metal::precise::exp(metal::abs(g)))));

@@ -119,11 +119,11 @@ struct Http {
                 if(key=="authorization" && value.starts_with("Bearer ")) credential=value.substr(7);
                 else if(key=="x-api-key") credential=value;
             }
-            if(key=="x-omlx-cache" || key=="x-omlx-cache-store"){
+            if(key=="x-gabbro-cache" || key=="x-gabbro-cache-store"){
                 value.erase(value.find_last_not_of(" \t")+1);
                 if(!strcasecmp(value.c_str(),"off")){
                     cache_write=false;
-                    if(key=="x-omlx-cache") cache_read=false;
+                    if(key=="x-gabbro-cache") cache_read=false;
                 }
             }
             if(key=="cookie") cookie=value;

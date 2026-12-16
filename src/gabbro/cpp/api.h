@@ -244,7 +244,7 @@ struct Service {
             for(size_t i=recent.size()-min(recent.size(),count);i<recent.size();i++){
                 auto row=own(json_tokener_parse(recent[i].c_str()));
                 auto stamp=History::local(json_object_get_int64(get(row.get(),"created")),"%Y-%m-%d %H:%M:%S");
-                logs+=stamp+",000 - omlx.inference - INFO - "+recent[i]+"\n";
+                logs+=stamp+",000 - gabbro.inference - INFO - "+recent[i]+"\n";
             }
             client.respond("{\"log_file\":\"inference\",\"available_files\":[\"inference\"],\"total_lines\":"+
                            to_string(log_count)+",\"logs\":"+json_quote(logs)+"}");

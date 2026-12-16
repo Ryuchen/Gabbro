@@ -7,7 +7,7 @@
         ja: ['万', '億', '兆'],
         ko: ['만', '억', '조'],
     };
-    const SCALE_STORAGE_KEY = 'omlx-number-scale';
+    const SCALE_STORAGE_KEY = 'gabbro-number-scale';
 
     function countLocale() {
         return typeof document !== 'undefined' ? document.documentElement?.lang || 'en' : 'en';
@@ -75,5 +75,5 @@
         }
     }
 
-    window.omlxCount = { eastAsian, exact, scale: getScale, setScale };
+    window.gabbroCount = { eastAsian, exact, scale: getScale, setScale };
 })();

@@ -846,7 +846,7 @@ int main(int argc,char** argv){
         auto blocks=native::top_blocks(fp32(rnd({n,len/4})),offset,true);
         auto selected=mx::reshape(blocks,{1,1,n,512});
         check("indexed sdpa "+to_string(len),native::indexed_attention(q,k,v,selected,offset),
-              omlx::attention::sparse_gqa_attention(q,k,v,selected,1.f/16,offset,72,64));
+              gabbro::attention::sparse_gqa_attention(q,k,v,selected,1.f/16,offset,72,64));
     }
     for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
         auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
