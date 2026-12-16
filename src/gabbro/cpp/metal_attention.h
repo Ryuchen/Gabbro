@@ -3,8 +3,7 @@
 
 namespace native {
 struct CacheWrite final:mx::Primitive {
-    int start;
-    explicit CacheWrite(int offset):Primitive(mx::default_stream(mx::Device::gpu)),start(offset){}
+    CacheWrite():Primitive(mx::default_stream(mx::Device::gpu)){}
     const char* name() const override{return "DecodeCacheWrite";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Cache write requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
@@ -34,12 +33,13 @@ struct CacheWrite final:mx::Primitive {
         e.set_input_array(old,0);
         e.set_input_array(x[1],1);
         e.set_output_array(dst,2);
-        e.set_bytes(start,3);
+        e.set_input_array(x[2],3);
         e.set_bytes(count,4);
         e.set_bytes(capacity,5);
         e.set_bytes(axis?int(old.strides(1)):0,6);
         e.set_bytes(int(old.strides(axis)),7);
-        e.set_bytes(reuse?start:0,8);
+        if(reuse) e.set_input_array(x[2],8);
+        else e.set_bytes(0,8);
         e.dispatch_threadgroups({1,size_t(reuse?count:capacity),axis?2ul:1ul},{size_t(width),1,1});
     }
 };
@@ -55,13 +55,13 @@ struct Accumulator {
     float mass=0;
     float values[8]={};
     void scan(device const half* query,device const half* k,device const half* v,
-              device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride){
+              device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride,uint start){
         uint head=row/d.rows,token=row%d.rows;
         float q[8];
         for(uint i=0;i<8;i++) q[i]=float(query[row*256+lane*8+i])*0.0625f;
         k+=(head/8)*d.kh+lane*8;
         v+=(head/8)*d.vh+lane*8;
-        uint end=d.masked?d.length:d.length-d.rows+token+1;
+        uint end=start+token+1;
         for(uint t=part;t<end;t+=stride){
             if(d.masked && !mask[token*d.length+t]) continue;
             float dot=0;
@@ -75,18 +75,18 @@ struct Accumulator {
     }
 };
 kernel void gqa_blocks(device const half* q,device const half* k,device const half* v,
-    device const bool* mask,constant Layout& d,device half* partial,device float2* stats,
+    device const bool* mask,constant Layout& d,device half* partial,device float2* stats,device const uint& start [[buffer(8)]],
     uint3 group [[threadgroup_position_in_grid]],uint3 tid [[thread_position_in_threadgroup]]){
     uint row=(group.x*8+tid.y)*d.rows+tid.z;
     Accumulator acc;
-    acc.scan(q,k,v,mask,d,row,tid.x,group.z,d.parts);
+    acc.scan(q,k,v,mask,d,row,tid.x,group.z,d.parts,start);
     uint index=row*d.parts+group.z;
     if(!tid.x) stats[index]=float2(acc.peak,acc.mass);
     for(uint i=0;i<8;i++) partial[index*256+tid.x*8+i]=half(acc.values[i]);
 }
 kernel void gqa_finish(device const half* q,device const half* k,device const half* v,
     device const bool* mask,constant Layout& d,device const half* partial,device const float2* stats,
-    device half* out,uint3 group [[threadgroup_position_in_grid]],
+    device half* out,device const uint& start [[buffer(8)]],uint3 group [[threadgroup_position_in_grid]],
     uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
     uint row=group.x*d.rows+group.y;
     threadgroup float2 local[32];
@@ -94,7 +94,7 @@ kernel void gqa_finish(device const half* q,device const half* k,device const ha
     Accumulator acc;
     float multiplier=1.f,denom=0;
     if(d.parts==0){
-        acc.scan(q,k,v,mask,d,row,lane,simd,32);
+        acc.scan(q,k,v,mask,d,row,lane,simd,32,start);
         if(!lane) local[simd]=float2(acc.peak,acc.mass);
         threadgroup_barrier(mem_flags::mem_threadgroup);
         float2 s=local[lane];
@@ -135,13 +135,14 @@ struct Attention final:mx::Primitive {
         static auto scan=lib.pipeline("gqa_blocks"),finish=lib.pipeline("gqa_finish");
         auto& e=mx::metal::get_command_encoder(stream());
         int n=x[0].shape(2);
-        array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==4),
+        array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==5),
             uint32_t(x[1].strides(1)),uint32_t(x[1].strides(2)),uint32_t(x[2].strides(1)),uint32_t(x[2].strides(2))};
         y[0].set_data(mx::allocator::malloc(y[0].nbytes()));
         auto bind=[&](auto kernel){
             e.set_compute_pipeline_state(kernel);
             for(int i=0;i<3;i++) e.set_input_array(x[i],i);
-            e.set_input_array(x.size()==4?x[3]:x[0],3);
+            e.set_input_array(x.size()==5?x[4]:x[0],3);
+            e.set_input_array(x[3],8);
             e.set_bytes(layout,4);
         };
         if(blocks){
@@ -166,13 +167,15 @@ struct Attention final:mx::Primitive {
         if(blocks) e.barrier();
     }
 };
-inline A attention(const A& q,const A& k,const A& v,const optional<A>& mask){
-    int len=k.shape(2);
-    int parts=len<1024?0:len==1024?64:len<=8192?128:len<=32768?256:len<=65536?512:1024;
+inline int partitions(int len){
+    return len<1024?0:len==1024?64:len<=8192?128:len<=32768?256:len<=65536?512:1024;
+}
+inline A attention(const A& q,const A& k,const A& v,const optional<A>& mask,int len,const A& start){
+    int parts=partitions(len);
     static thread_local map<int,shared_ptr<Attention>> plans;
     auto& plan=plans[parts];
     if(!plan) plan=make_shared<Attention>(parts);
-    vector<A> x{mx::contiguous(q),k,v};
+    vector<A> x{mx::contiguous(q),k,v,start};
     if(mask) x.push_back(mx::contiguous(*mask));
     return A(q.shape(),q.dtype(),plan,std::move(x));
 }

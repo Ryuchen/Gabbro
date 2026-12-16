@@ -125,7 +125,7 @@ inline A score(const A& query,const A& keys){
     return A({n,blocks},mx::float32,plan,{query,keys,A(blocks),A(n)});
 }
 
-inline A sparse_mask(const A& score,int offset){
+inline A sparse_mask(const A& score,const A& offset,int capacity){
     int n=score.shape(0);
     static thread_local array<shared_ptr<Plan>,4> plans;
     auto& plan=plans.at(n-1);
@@ -134,24 +134,23 @@ inline A sparse_mask(const A& score,int offset){
         #include <metal_stdlib>
         using namespace metal;
         kernel void choose_blocks(device const float* scores,device const int& start,
-            device uint* selected,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+            device const uint& capacity,device uint* selected,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
             uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
             uint3 groups [[threadgroups_per_grid]]){
-            uint stride=(start+groups.y)/4;
+            uint stride=capacity/4;
         )msl"+radix_body+R"msl(
         }
         kernel void causal_mask(device const uint* indices,device const int& start,
-            device bool* mask,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+            device const uint& stride,device bool* mask,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
             uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
             uint3 groups [[threadgroups_per_grid]]){
-            uint stride=start+groups.y;
         )msl"+mask_body+"}");
         size_t rows=n;
         plan=make_shared<Plan>(vector<Dispatch>{
-            {lib.pipeline("choose_blocks"),{1,rows,1},{256,1,1},{in(0),in(1),tmp(0)}},
-            {lib.pipeline("causal_mask"),{1,rows,1},{512,1,1},{tmp(0),in(1),out(0)}}
+            {lib.pipeline("choose_blocks"),{1,rows,1},{256,1,1},{in(0),in(1),in(2),tmp(0)}},
+            {lib.pipeline("causal_mask"),{1,rows,1},{512,1,1},{tmp(0),in(1),in(2),out(0)}}
         },initializer_list<size_t>{rows*512*sizeof(uint32_t)});
     }
-    return A({1,1,n,offset+n},mx::bool_,plan,{mx::contiguous(score),A(offset)});
+    return A({1,1,n,capacity},mx::bool_,plan,{mx::contiguous(score),offset,A(capacity)});
 }
 }

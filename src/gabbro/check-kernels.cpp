@@ -205,7 +205,7 @@ int main(int argc,char** argv){
                 for(auto raw:{scores,mx::zeros_like(scores)}){
                     auto masked=mx::where(mx::arange(blocks)<cutoff,raw,A(-INFINITY));
                     auto ids=mx::slice(mx::argpartition(masked,blocks-512,1),{0,blocks-512},{n,blocks});
-                    check("planned sparse mask",native::sparse_mask(raw,offset),qsa_decode_mask(ids,offset));
+                    check("planned sparse mask",native::sparse_mask(raw,A(offset),length),qsa_decode_mask(ids,offset));
                 }
             }
             vector<uint8_t> expected(n*length);
@@ -235,7 +235,7 @@ int main(int argc,char** argv){
             auto q=rnd({1,16,n,256});
             optional<A> mask;
             if(len>=2052) mask=qsa_decode_mask(mx::broadcast_to(mx::arange(512,mx::uint32),{n,512}),len-n);
-            check("sdpa "+to_string(len)+" x"+to_string(n),native::attention(q,k,v,mask),
+            check("sdpa "+to_string(len)+" x"+to_string(n),native::attention(q,k,v,mask,len,A(len-n)),
                   mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask));
         }
     }

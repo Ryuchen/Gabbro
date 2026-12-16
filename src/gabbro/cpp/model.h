@@ -16,13 +16,14 @@ struct Cache {
         slot=slot?mx::concatenate({*slot,x},axis):x;
         return *slot;
     }
-    static A extend(optional<A>& slot,const A& x,int axis,int offset,bool reserve){
+    static A extend(optional<A>& slot,const A& x,int axis,int offset,bool reserve,const optional<A>& position=nullopt){
         if(!slot) return append(slot,x,axis);
         if(reserve && x.shape(axis)<=4){
             auto shape=slot->shape(),end=x.shape();
             end[axis]+=offset;
             shape[axis]=max(shape[axis],((end[axis]+127)/128)*128);
-            slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(offset),{*slot,mx::contiguous(x)});
+            slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(),{*slot,mx::contiguous(x),position?*position:A(offset)});
+            if(position) return *slot;
             return mx::slice(*slot,mx::Shape(end.size(),0),end);
         }
         if(!reserve && slot->shape(axis)==offset) return append(slot,x,axis);
@@ -51,7 +52,7 @@ struct Session {
     LayerPlan graphs[40][4];
     int captures=0,replays=0,fused=0,hot_hits=0,overlaps=0;
 
-    optional<A> ple_state;
+    optional<A> ple_state,position;
     DraftProjection* accelerator=nullptr;
     bool shared_expert=false;
     int prompt_length=0,radix_rows=0;
@@ -175,7 +176,7 @@ struct Session {
         static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},native::rope_body);
         // Round the positive power before taking its reciprocal, as in MRoPE.
         static const A freq=mx::reciprocal(mx::power(A(1e7f),mx::arange(32,mx::float32)/A(32.f)));
-        if(planned) return native::rope(x,freq,offset,stride);
+        if(planned) return native::rope(x,freq,position && stride==1?*position:A(offset),stride);
         return run({x,freq,A(offset),A(x.shape(2))},{x.shape()},{x.dtype()},
                    {int(x.size()),1,1},{256,1,1},{{"WIDTH",x.shape(3)},{"STRIDE",stride}},nullopt,false,{})[0];
     }
@@ -185,15 +186,16 @@ struct Session {
     optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,bool reserve,bool planned){
         int n=qk.shape(0),len=offset+n,blocks=len/4;
         auto proj=mx::split(qk,mx::Shape{512},1);
-        auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve);
+        auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve,planned?position:nullopt);
         if(blocks<=512) return nullopt;
+        if(planned) blocks=raw.shape(0)/4;
         auto q=rotate(attention_norm(p+"q_layernorm",heads(proj[0],4,128),planned),offset,planned);
         auto pool=mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1);
         auto keys=attention_norm(p+"k_layernorm",fp16(pool),planned);
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
         keys=mx::reshape(keys,{1,1,blocks,128});
         keys=rotate(keys,0,planned,4);
-        if(planned) return native::sparse_mask(native::score(q,keys),offset);
+        if(planned) return native::sparse_mask(native::score(q,keys),*position,raw.shape(0));
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
         score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
         if(offset>=16384 && n>=16){
@@ -244,13 +246,13 @@ struct Session {
         auto k=rotate(attention_norm(p+"k_norm",heads(key,2,256),planned),offset,planned);
         auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
-        k=Cache::extend(cache.keys,k,2,offset,reserve);
-        v=Cache::extend(cache.values,v,2,offset,reserve);
+        k=Cache::extend(cache.keys,k,2,offset,reserve,planned?position:nullopt);
+        v=Cache::extend(cache.values,v,2,offset,reserve,planned?position:nullopt);
         auto mask=selection(p+"indexer.",index,cache,offset,reserve,planned);
         auto y=
             mask && mask->dtype()==mx::uint32 ?
                 omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
-            planned?native::attention(q,k,v,mask):
+            planned?native::attention(q,k,v,mask,offset+query.shape(0),*position):
             mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
         if(planned) return native::attention_gate(query,y);
         y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
@@ -408,6 +410,7 @@ struct Session {
     A forward(const vector<int>& ids,bool verify=false){
 
         verifying=verify;
+        position.emplace(offset);
 
         future<Weights::Packed> pending;
         if(ids.size()>=32){

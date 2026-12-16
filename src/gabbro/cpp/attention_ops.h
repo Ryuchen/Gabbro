@@ -37,7 +37,7 @@ inline const string rope_body=R"metal(
             float l=x[i],r=x[i+32];
             y[i]=half(l*c-r*s);y[i+32]=half(r*c+l*s);
         )metal";
-inline A rope(const A& x,const A& freq,int offset,int stride){
+inline A rope(const A& x,const A& freq,const A& offset,int stride){
     static auto kernel=Library(R"msl(
     #include <metal_stdlib>
     using namespace metal;
@@ -51,7 +51,7 @@ inline A rope(const A& x,const A& freq,int offset,int stride){
         {kernel,{size_t(x.shape(2)),size_t(x.shape(1)),1},{size_t(x.shape(3)),1,1},
          {in(0),in(1),in(2),in(3),out(0)}}
     },initializer_list<size_t>{});
-    return A(x.shape(),mx::float16,plan,{x,freq,A(offset),A(stride)});
+    return A(x.shape(),mx::float16,plan,{x,freq,offset,A(stride)});
 }
 
 inline A attention_gate(const A& query,const A& attended){
