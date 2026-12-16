@@ -304,6 +304,14 @@ int main(int argc,char** argv){
             for(auto& x:data) x=value(random);
             return A(data.begin(),{m,n},dtype);
         };
+        for(int k:{256,512,1024,4096,8192}){
+            auto a=matrix(k,16,mx::float32),b=matrix(16,256,mx::float32);
+            for(int m:{1,4,257,513}){
+                auto x=matrix(m,k,mx::float16);
+                auto base=matrix(m,256,mx::float16);
+                check("LoRA width "+to_string(k),native::lora(x,a,b,base),base+fp16(mx::matmul(mx::matmul(x,a),b)));
+            }
+        }
         for(auto dtype:{mx::float16,mx::bfloat16,mx::float32}){
             for(int rank:{4,16,20,24,64,128}){
                 auto a=matrix(2048,rank,dtype),b=matrix(rank,512,mx::float32);
@@ -960,6 +968,15 @@ int main(int argc,char** argv){
         auto check_head=[&](Session& session,const A& hidden){
             auto mixed=session.mix(w.root+"hyper_connection_mixer.",hidden,false).first;
             auto logits=reference_projection(w,w.head,mixed,session.verifying);
+            if(hidden.shape(0)==1){
+                auto h=fp32(mixed);
+                check("Qwen4 embedding",native::normalized_embedding(mixed),
+                      mx::reshape(h*mx::rsqrt(mx::sum(mx::square(h))+A(1e-12f)),{2048}));
+                vector<int> labels{0,13,258,248319};
+                auto selected=mx::take(logits,A(labels.begin(),{4},mx::int32),1);
+                check("Qwen4 scores",native::label_probabilities(logits,labels),
+                      mx::reshape(mx::softmax(fp32(selected),1,true),{4}));
+            }
             check("session logits",session.predict(hidden,w.root),logits);
             check("standalone top tokens",native::top_tokens(session.predict(hidden,w.root)),mx::argmax(logits,1));
             auto ids=mx::argmax(logits,1);

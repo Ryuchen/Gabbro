@@ -83,9 +83,9 @@ inline A lora(const A& x,const A& a,const A& b,const A& base){
         Library lib("#define Weight "+type+"\n#define Mid "+(type=="half"?"half":"float")+"\n"+lora_source);
         pipes={lib.pipeline("lora_vector"),lib.pipeline("lora_expand"),lib.pipeline("lora_down"),lib.pipeline("lora_up")};
     }
-    // Preserve the split-K reduction order of the 2048-channel projection.
+    // Preserve the split-K reduction order of the low-rank projection.
     int tiles=((m+31)/32)*((rank+31)/32);
-    int parts=clamp(int(bit_ceil(unsigned(128/tiles))),2,32);
+    int parts=m>k?1:clamp(int(bit_ceil(unsigned(k/16/tiles))),2,32);
     size_t rows=(m+7)/8,step=m==1?4:8;
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {pipes[m==1?0:2],{(rank+step-1)/step,rows,1},{m==1?128u:32u,1,1},{in(0),in(1),tmp(0),in(4)}},
