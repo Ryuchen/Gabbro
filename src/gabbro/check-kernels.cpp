@@ -234,7 +234,7 @@ int main(int argc,char** argv){
         auto query=rnd({n,8192},12),attended=rnd({1,16,n,256});
         auto scale_q=fp32(rnd({256}));
         auto unpacked=mx::transpose(mx::split(mx::reshape(query,{1,n,16,512}),2,3)[0],{0,2,1,3});
-        check("packed query rms",native::rms<true>(query,scale_q),fp16(mx::fast::rms_norm(unpacked,scale_q,1e-6)));
+        check("packed query rms",native::rms<16,8192,512>(query,scale_q),fp16(mx::fast::rms_norm(unpacked,scale_q,1e-6)));
         auto gate=mx::split(mx::reshape(query,{n,16,512}),2,2)[1];
         check("attention gate",native::attention_gate(query,attended),
               mx::reshape(mx::swapaxes(attended,1,2),{n,4096})*mx::sigmoid(mx::reshape(gate,{n,4096})));

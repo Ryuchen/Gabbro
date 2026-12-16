@@ -2,9 +2,9 @@
 #include "metal_plan.h"
 
 namespace native {
-template<bool PackedQuery=false>
+template<int Heads=0,int Row=0,int Pitch=0>
 inline A rms(const A& x,const A& weight){
-    static auto kernel=Library(string(PackedQuery?"#define PACKED_QUERY 1\n":"#define PACKED_QUERY 0\n")+R"msl(
+    static auto kernel=Library("#define ROW "+to_string(Row)+"\n#define PITCH "+to_string(Pitch)+"\n"+R"msl(
     #include <metal_stdlib>
     using namespace metal;
     kernel void attention_rms(device const half* x,device const float* scale,device half* y,
@@ -12,9 +12,9 @@ inline A rms(const A& x,const A& weight){
         uint3 groups [[threadgroups_per_grid]],uint3 size [[threads_per_threadgroup]]){
         uint width=size.x*4,base=group.x*width+lane*4;
         uint src=base;
-        #if PACKED_QUERY
-        // Input [token, head, query | gate], output [head, token, query].
-        src=(group.x*16+group.y)*512+lane*4;
+        #if ROW
+        // Read the projection in token order and write normalized heads.
+        src=group.x*ROW+group.y*PITCH+lane*4;
         base+=group.y*groups.x*width;
         #endif
         float sum=0;
@@ -30,13 +30,14 @@ inline A rms(const A& x,const A& weight){
         for(uint i=0;i<4;i++) y[base+i]=half((float(x[src+i])*inv)*scale[lane*4+i]);
     })msl").pipeline("attention_rms");
     size_t width=weight.size();
-    if constexpr(PackedQuery){
-        if(x.ndim()!=2 || x.shape(1)!=8192 || width!=256 || x.dtype()!=mx::float16)
-            throw invalid_argument("Unexpected packed query shape");
+    if constexpr(Heads){
+        static_assert(Row>=Heads*Pitch);
+        if(x.ndim()!=2 || x.shape(1)!=Row || width>Pitch || x.dtype()!=mx::float16)
+            throw invalid_argument("Unexpected head projection shape");
     }
-    auto shape=PackedQuery?mx::Shape{1,16,x.shape(0),256}:x.shape();
+    auto shape=Heads?mx::Shape{1,Heads,x.shape(0),int(width)}:x.shape();
     auto plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{PackedQuery?size_t(x.shape(0)):x.size()/width,PackedQuery?16u:1u,1},{width/4,1,1},{in(0),in(1),out(0)}}
+        {kernel,{Heads?size_t(x.shape(0)):x.size()/width,Heads?size_t(Heads):1u,1},{width/4,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
     return A(shape,mx::float16,plan,{mx::contiguous(x),weight});
 }

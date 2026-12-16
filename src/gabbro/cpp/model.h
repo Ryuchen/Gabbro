@@ -26,7 +26,7 @@ struct Cache {
             auto shape=slot->shape(),end=x.shape();
             end[axis]+=offset;
             shape[axis]=max(shape[axis],((end[axis]+127)/128)*128);
-            slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(),{*slot,mx::contiguous(x),position?*position:A(offset)});
+            slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(),{*slot,x,position?*position:A(offset)});
             if(position) return *slot;
             return mx::slice(*slot,mx::Shape(end.size(),0),end);
         }
@@ -205,7 +205,9 @@ struct Session {
         auto proj=mx::split(qk,mx::Shape{512},1);
         auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve,pos);
         if(blocks<=512) return nullopt;
-        auto q=rotate(attention_norm(p+"q_layernorm",heads(proj[0],4,128),planned),offset,planned,1,pos);
+        auto qnorm=planned?native::rms<4,640,128>(qk,w.prepared.at(p+"q_layernorm.weight")):
+            norm(p+"q_layernorm",heads(proj[0],4,128));
+        auto q=rotate(qnorm,offset,planned,1,pos);
         auto pool=planned?native::pool_keys(raw):
             fp16(mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1));
         auto keys=attention_norm(p+"k_layernorm",pool,planned);
@@ -260,10 +262,12 @@ struct Session {
                        const A& index,Cache& cache,int offset,const optional<A>& pos){
         bool planned=pos.has_value();
         auto parts=mx::split(mx::reshape(query,{-1,16,512}),2,2);
-        auto normalized=planned?native::rms<true>(query,w.prepared.at(p+"q_norm.weight")):
+        auto normalized=planned?native::rms<16,8192,512>(query,w.prepared.at(p+"q_norm.weight")):
             norm(p+"q_norm",heads(parts[0],16,256));
         auto q=rotate(normalized,offset,planned,1,pos);
-        auto k=rotate(attention_norm(p+"k_norm",heads(key,2,256),planned),offset,planned,1,pos);
+        auto knorm=planned?native::rms<2,512,256>(key,w.prepared.at(p+"k_norm.weight")):
+            norm(p+"k_norm",heads(key,2,256));
+        auto k=rotate(knorm,offset,planned,1,pos);
         auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
         k=Cache::extend(cache.keys,k,2,offset,reserve,pos);

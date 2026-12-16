@@ -13,11 +13,12 @@ struct CacheWrite final:mx::Primitive {
         kernel void cache_rows(device const half* old,device const half* rows,device half* dst,
             constant uint& start,constant uint& count,constant uint& capacity,
             constant uint& head_stride,constant uint& row_stride,constant uint& first,
+            constant uint& new_head_stride,constant uint& new_row_stride,
             uint3 gid [[thread_position_in_grid]],uint3 grid [[threads_per_grid]]){
             uint row=first+gid.y;
             uint index=(gid.z*capacity+row)*grid.x+gid.x;
             if(row>=start && row<start+count)
-                dst[index]=rows[(gid.z*count+row-start)*grid.x+gid.x];
+                dst[index]=rows[gid.z*new_head_stride+(row-start)*new_row_stride+gid.x];
             else if(row<start)
                 dst[index]=old[gid.z*head_stride+row*row_stride+gid.x];
             else dst[index]=0;
@@ -40,6 +41,8 @@ struct CacheWrite final:mx::Primitive {
         e.set_bytes(int(old.strides(axis)),7);
         if(reuse) e.set_input_array(x[2],8);
         else e.set_bytes(0,8);
+        e.set_bytes(axis?int(x[1].strides(1)):0,9);
+        e.set_bytes(int(x[1].strides(axis)),10);
         e.dispatch_threadgroups({1,size_t(reuse?count:capacity),axis?2ul:1ul},{size_t(width),1,1});
     }
 };
