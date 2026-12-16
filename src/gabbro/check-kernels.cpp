@@ -367,6 +367,8 @@ int main(int argc,char** argv){
         auto ref=x+bias+fp16(mx::sum(mx::take(table,corners,0)*mx::reshape(coeff,{n,4,1}),1));
         check("vision positions",native::visual_positions(x,bias,table,corners,coeff),ref);
         auto weight=random({1152});
+        check("vision bias",native::visual_bias(x,bias),x+bias);
+        check("vision residual",native::visual_bias(x,bias,&ref),ref+(x+bias));
         check("vision norm",native::visual_norm(x,weight,bias),mx::fast::layer_norm(x,weight,bias,1e-6));
         auto mlp=random({n,4304}),b1=random({4304}),f=fp32(mlp+b1);
         check("vision activation",native::visual_activation(mlp,b1),

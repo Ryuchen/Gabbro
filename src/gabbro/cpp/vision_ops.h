@@ -46,6 +46,16 @@ inline const Library& vision_library(){
         float v=float(x[i]+b[j]);
         y[i]=half(v*.5f*(1.f+precise::tanh(.79788456f*v*(1.f+.044715f*v*v))));
     }
+    kernel void visual_bias(device const half* x,device const half* b,device half* y,
+        uint2 pos [[thread_position_in_grid]],uint2 size [[threads_per_grid]]){
+        uint i=pos.y*size.x+pos.x;
+        y[i]=x[i]+b[pos.x];
+    }
+    kernel void visual_residual(device const half* x,device const half* b,device const half* prior,
+        device half* y,uint2 pos [[thread_position_in_grid]],uint2 size [[threads_per_grid]]){
+        uint i=pos.y*size.x+pos.x;
+        y[i]=prior[i]+(x[i]+b[pos.x]);
+    }
     kernel void visual_positions(device const half* x,device const half* bias,device const half* table,
         device const int4* corners,device const float4* coeff,device half* y,uint i [[thread_position_in_grid]]){
         uint row=i/1152,j=i%1152;
@@ -97,6 +107,26 @@ inline A visual_activation(const A& x,const A& bias){
         {kernel,{4304/16,size_t(x.shape(0)),1},{16,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
     return A(x.shape(),mx::float16,plan,{x,bias});
+}
+
+inline A visual_bias(const A& x,const A& bias,const A* prior=nullptr){
+    if(x.ndim()!=2 || x.shape(1)%128 || bias.size()!=size_t(x.shape(1)) ||
+       x.dtype()!=mx::float16 || bias.dtype()!=mx::float16 ||
+       (prior && (prior->shape()!=x.shape() || prior->dtype()!=x.dtype())))
+        throw invalid_argument("Unexpected vision bias layout");
+    static auto add=vision_library().pipeline("visual_bias");
+    static auto residual=vision_library().pipeline("visual_residual");
+    vector<A> inputs{x,bias};
+    vector<Binding> args{in(0),in(1)};
+    if(prior){
+        inputs.push_back(*prior);
+        args.push_back(in(2));
+    }
+    args.push_back(out(0));
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {prior?residual:add,{bias.size()/128,size_t(x.shape(0)),1},{128,1,1},args}
+    },initializer_list<size_t>{});
+    return A(x.shape(),mx::float16,plan,inputs);
 }
 
 inline A visual_positions(const A& x,const A& bias,const A& table,const A& corners,const A& coeff){
