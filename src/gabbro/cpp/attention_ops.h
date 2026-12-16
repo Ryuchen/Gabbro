@@ -2,17 +2,24 @@
 #include "metal_plan.h"
 
 namespace native {
+template<bool PackedQuery=false>
 inline A rms(const A& x,const A& weight){
-    static auto kernel=Library(R"msl(
+    static auto kernel=Library(string(PackedQuery?"#define PACKED_QUERY 1\n":"#define PACKED_QUERY 0\n")+R"msl(
     #include <metal_stdlib>
     using namespace metal;
     kernel void attention_rms(device const half* x,device const float* scale,device half* y,
         uint lane [[thread_index_in_threadgroup]],uint3 group [[threadgroup_position_in_grid]],
-        uint3 size [[threads_per_threadgroup]]){
+        uint3 groups [[threadgroups_per_grid]],uint3 size [[threads_per_threadgroup]]){
         uint width=size.x*4,base=group.x*width+lane*4;
+        uint src=base;
+        #if PACKED_QUERY
+        // Input [token, head, query | gate], output [head, token, query].
+        src=(group.x*16+group.y)*512+lane*4;
+        base+=group.y*groups.x*width;
+        #endif
         float sum=0;
         for(uint i=0;i<4;i++){
-            float v=x[base+i];
+            float v=x[src+i];
             sum+=v*v;
         }
         threadgroup float partial[2];
@@ -20,13 +27,18 @@ inline A rms(const A& x,const A& weight){
         if(lane%32==0) partial[lane/32]=sum;
         threadgroup_barrier(mem_flags::mem_threadgroup);
         float inv=precise::rsqrt((partial[0]+(width==256?partial[1]:0.f))/float(width)+1e-6f);
-        for(uint i=0;i<4;i++) y[base+i]=half((float(x[base+i])*inv)*scale[lane*4+i]);
+        for(uint i=0;i<4;i++) y[base+i]=half((float(x[src+i])*inv)*scale[lane*4+i]);
     })msl").pipeline("attention_rms");
     size_t width=weight.size();
+    if constexpr(PackedQuery){
+        if(x.ndim()!=2 || x.shape(1)!=8192 || width!=256 || x.dtype()!=mx::float16)
+            throw invalid_argument("Unexpected packed query shape");
+    }
+    auto shape=PackedQuery?mx::Shape{1,16,x.shape(0),256}:x.shape();
     auto plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{x.size()/width,1,1},{width/4,1,1},{in(0),in(1),out(0)}}
+        {kernel,{PackedQuery?size_t(x.shape(0)):x.size()/width,PackedQuery?16u:1u,1},{width/4,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
-    return A(x.shape(),mx::float16,plan,{mx::contiguous(x),weight});
+    return A(shape,mx::float16,plan,{mx::contiguous(x),weight});
 }
 
 inline const string rope_body=R"metal(

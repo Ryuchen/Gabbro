@@ -256,7 +256,9 @@ struct Session {
     A attend_projected(const string& p,const A& query,const A& key,const A& value,
                        const A& index,Cache& cache,int offset,bool planned){
         auto parts=mx::split(mx::reshape(query,{-1,16,512}),2,2);
-        auto q=rotate(attention_norm(p+"q_norm",heads(parts[0],16,256),planned),offset,planned);
+        auto normalized=planned?native::rms<true>(query,w.prepared.at(p+"q_norm.weight")):
+            norm(p+"q_norm",heads(parts[0],16,256));
+        auto q=rotate(normalized,offset,planned);
         auto k=rotate(attention_norm(p+"k_norm",heads(key,2,256),planned),offset,planned);
         auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
