@@ -8,5 +8,5 @@ test -s "$dir/gabbro_quant_matmul_kernels.metallib" || { echo "Run make build fi
 /usr/bin/clang++ -O2 -std=c++20 -isystem "$dir/json-c/include" -isystem "$dir/include" -Isrc/gabbro/cpp -Ikernels/include -isystem "$dir/include/metal_cpp" -D_METAL_ -DACCELERATE_NEW_LAPACK \
     -arch arm64 -mcpu=apple-m1 -Ikernels/quant_matmul/csrc \
     src/gabbro/profile-decode.cpp src/gabbro/profile-metal.mm \
-    kernels/quant_matmul/csrc/ane/ane_hybrid.mm -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface src/gabbro/cpp/metal_runtime.cpp "$dir/json-c/lib/libjson-c.a" -o "$dir/profile-decode"
+    kernels/quant_matmul/csrc/ane/ane_hybrid.mm -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -lIOReport -framework IOSurface src/gabbro/cpp/metal_runtime.cpp "$dir/json-c/lib/libjson-c.a" -o "$dir/profile-decode"
 exec "$dir/profile-decode" "$@"
