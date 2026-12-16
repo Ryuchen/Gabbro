@@ -246,15 +246,10 @@ struct Session {
         int n=x.shape(0);
         bool planned=decode_window(n) && w.adapters.empty() && p.starts_with(w.root);
         auto logits=planned?native::router(x,w.at(p+"gate.weight")):w.linear(p+"gate",x,nullopt,verifying);
-        if(n<=4 && p.starts_with(w.root)){
-            if(decode_window(n)) return native::experts(w,p,x,logits);
-            auto [idx,scores]=verify::route(logits);
-            return verify::window(w,p,x,idx,scores,verifying && n>=2);
-        }
-        auto scores=mx::softmax(logits,-1,true);
-        auto idx=mx::slice(mx::argpartition(scores,248,1),{0,248},{n,256});
-        scores=mx::take_along_axis(scores,idx,1);
-        scores=scores/mx::sum(scores,1,true);
+        bool target=n<=4 && p.starts_with(w.root);
+        if(target && decode_window(n)) return native::experts(w,p,x,logits);
+        auto [idx,scores]=verify::route(logits);
+        if(target) return verify::window(w,p,x,idx,scores,verifying && n>=2);
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
         auto gated=[&]{

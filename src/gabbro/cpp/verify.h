@@ -48,11 +48,20 @@ inline const string route_body=R"metal(
             }
         }
     )metal";
+inline const string selector=R"msl(
+    using namespace metal;
+    kernel void select_eight(device const half* logits,device uint* indices,device half* scores,
+        uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+        uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+)msl"+route_body+"}\n";
+
 inline pair<A,A> route(const A& logits){
-    static auto run=mx::fast::metal_kernel("m1_route_eight",{"logits"},{"indices","scores"},route_body);
+    static auto kernel=native::Library("#include <metal_stdlib>\n"+selector).pipeline("select_eight");
     int n=logits.shape(0);
-    auto result=run({logits},{{n,8},{n,8}},{mx::uint32,mx::float16},
-                    {32,n,1},{32,1,1},{},nullopt,false,{});
+    auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
+        {kernel,{1,size_t(n),1},{32,1,1},{native::in(0),native::out(0),native::out(1)}}
+    },initializer_list<size_t>{});
+    auto result=A::make_arrays({{n,8},{n,8}},{mx::uint32,mx::float16},plan,{mx::contiguous(logits)});
     return {result[0],result[1]};
 }
 
@@ -534,11 +543,7 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
         Library lib("#include <metal_stdlib>\n"+verify::header+
             "constant constexpr int M="+to_string(n)+R"msl(;
             using T=half;
-            kernel void select_eight(device const half* logits,device uint* indices,device half* scores,
-                uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
-                uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
-            )msl"+verify::route_body+R"msl(
-            }
+            )msl"+verify::selector+R"msl(
             kernel void expert_gate(device const half* x,device const uint* w,
                 device const half* scales,device const half* biases,device const uint* rhs,
                 device const uint* sg_w,device const half* sg_s,device const half* sg_b,

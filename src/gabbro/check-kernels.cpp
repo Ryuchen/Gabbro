@@ -172,6 +172,8 @@ int main(int argc,char** argv){
         check("planned convolution",actual[0],parts[3]);
         check("planned states",actual[1],mx::concatenate(snapshots,0));
         check("planned gate",actual[2],gdn_output(ref[0],z,weight));
+    }
+    for(int n:{1,2,3,4,5,16,129,2048}){
         auto x=rnd({n,256},5.f);
         for(auto logits:{x,mx::zeros_like(x),mx::round(x)}){
             auto [idx,scores]=verify::route(logits);
