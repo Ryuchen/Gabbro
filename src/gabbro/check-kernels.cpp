@@ -96,7 +96,7 @@ static A reference_projection(const Weights& w,const string& name,const A& x,boo
 }
 static void check_expert_projections(const Weights& w){
     for(auto prefix:{w.root+"layers.0.",string("mtp.layers.0.")}){
-        for(int n:{1,5,15,16,127}){
+        for(int n:{1,5,15,16,127,128,129,513,1024}){
             vector<uint32_t> routes(n*8);
             for(int i=0;i<n*8;i++) routes[i]=i%3?uint32_t(i*37%256):255;
             bool sorted=n>=16;
@@ -110,7 +110,8 @@ static void check_expert_projections(const Weights& w){
                 int bits=w.formats.at(name).second;
                 auto x=rnd(sorted?mx::Shape{n*8,1,k}:mx::Shape{n,k==2048?1:8,1,k});
                 auto expected=mx::gather_qmm(x,packed,scale,bias,nullopt,ids,true,64,bits,"affine",nullopt,sorted);
-                auto actual=native::expert_rows(x,ids,packed,scale,bias,bits);
+                auto actual=n<128?native::expert_rows(x,ids,packed,scale,bias,bits):
+                    native::expert_matrix(x,route_blocks(ids),packed,scale,bias,bits);
                 if(actual.shape()!=expected.shape()) throw runtime_error("Expert projection layout mismatch");
                 check(name+" n="+to_string(n),actual,expected);
             }
@@ -609,7 +610,7 @@ int main(int argc,char** argv){
             for(int n:{1,2,3,4}){
                 auto x=rows(mx::reshape(streams,{16,2048}),0,n);
                 check("router logits "+to_string(i)+" x"+to_string(n),
-                      native::router(x,w.at(p+".weight")),w.linear(p,x,nullopt,n>1));
+                      native::router(x,w.at(p+".weight")),w.linear(p,x,n>1));
             }
         }
         for(int i=0;i<40;i++) if(i%4!=3){
@@ -738,7 +739,7 @@ int main(int argc,char** argv){
             window.verifying=true;
             for(int i=0;i<40;i++){
                 string p=w.root+"layers."+to_string(i)+".mlp.";
-                auto logits=w.linear(p+"gate",x,nullopt,true);
+                auto logits=w.linear(p+"gate",x,true);
                 auto [routes,probs]=verify::route(logits);
                 check("planned experts "+to_string(n)+"/"+to_string(i),native::experts(w,p,x,logits),
                       verify::window(w,p,x,routes,probs,true));

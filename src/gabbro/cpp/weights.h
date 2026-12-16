@@ -1,7 +1,6 @@
 #pragma once
 #include "metal.h"
 #include "memory_budget.h"
-#include "prompt_gemm.h"
 #include "expert_gather.h"
 #include <future>
 
@@ -324,8 +323,8 @@ struct Weights {
         for(int i=0;i<16;i++) if(sizes[i]<=0 || offsets[i]<0 ||
             uint64_t(offsets[i])+sizes[i]>end) throw runtime_error("Invalid PLE dimensions");
     }
-    A linear(const string& p,const A& x,optional<A> experts={},bool verifying=false) const {
-        auto y=base_linear(p,x,experts,verifying);
+    A linear(const string& p,const A& x,bool verifying=false) const {
+        auto y=base_linear(p,x,verifying);
         if(!adapters.empty()){
             if(auto it=adapters.find(p);it!=adapters.end()){
                 auto& [a,b]=it->second;
@@ -334,7 +333,7 @@ struct Weights {
         }
         return y;
     }
-    A base_linear(const string& p,const A& x,optional<A> experts,bool verifying) const {
+    A base_linear(const string& p,const A& x,bool verifying) const {
         auto& w=at(p+".weight");
         // Batched matrix-vector products keep the one-token reduction order.
         auto batch=[n=x.shape(0)](const A& t){
@@ -348,7 +347,6 @@ struct Weights {
         auto [gs,bits]=formats.at(p);
         auto& s=at(p+".scales");
         auto& b=at(p+".biases");
-        if(experts) return mx::gather_qmm(x,w,s,b,nullopt,experts,true,gs,bits);
         if((!verifying || x.shape(0)<=4) && (p.starts_with(root) || p.starts_with("mtp.") || p==head) &&
            (gs==64 || gs==128) && (bits==4 || bits==5 || bits==6 || bits==8))
             return native::prompt_gemm(x,w,s,b,gs,bits,verifying);
@@ -368,7 +366,7 @@ struct Weights {
         auto inputs=ordered?mx::expand_dims(mx::take(x,layout[1],0),1):
                             mx::reshape(x,{n,1,1,2048});
         vector<A> blocks;
-        if(n>=1024 && formats.at(p+"gate_up").second==3) blocks=route_blocks(experts);
+        if(n>=128) blocks=route_blocks(experts);
         auto project=[&](const string& name,const A& activation){
             auto& w=at(name+".weight");
             auto& s=at(name+".scales");
@@ -376,10 +374,7 @@ struct Weights {
             // The grouped MMA rounds dequantized weights to half. Below 128
             // tokens MLX 0.32.5 instead applies the scale to the FP32 dot.
             if(n<128) return native::expert_rows(activation,experts,w,s,b,formats.at(name).second);
-            if(!blocks.empty())
-                return omlx::quant_matmul::affine_gather_qmm_blocks(
-                    mx::contiguous(activation),w,s,b,blocks[0],blocks[1],64,3,31);
-            return mx::gather_qmm(activation,w,s,b,nullopt,experts,true,64,formats.at(name).second,"affine",nullopt,ordered);
+            return native::expert_matrix(activation,blocks,w,s,b,formats.at(name).second);
         };
         auto pair=mx::split(project(p+"gate_up",inputs),2,-1);
         auto out=project(p+"down_proj",silu(pair[0])*pair[1]);

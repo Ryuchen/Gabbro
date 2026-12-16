@@ -16,17 +16,30 @@ using Result=half;
 #endif
 kernel void prompt_gemm(device const half* x,device const uchar* packed,
     device const half* scales,device const half* biases,constant Dims& d,
+#ifdef EXPERTS
+    device const int* blocks,device const int* count,
+#endif
     device Result* output,uint3 tile [[threadgroup_position_in_grid]],
     uint tid [[thread_index_in_threadgroup]],uint warp [[simdgroup_index_in_threadgroup]],
     uint lane [[thread_index_in_simdgroup]]){
     threadgroup half lhs[32*40],rhs[32*40];
-    uint first=tile.y*32,base=tile.x*32;
+    uint first=tile.y*32,base=tile.x*32,limit=d.m;
+#ifdef EXPERTS
+    if(tile.y>=uint(count[0])) return;
+    first=blocks[3*tile.y];
+    uint expert=blocks[3*tile.y+1];
+    limit=first+blocks[3*tile.y+2];
+    uint start=expert*d.n*d.k;
+    packed+=start/8*BITS;
+    scales+=start/GROUP;
+    biases+=start/GROUP;
+#endif
     uint row=tid/4,col=tid%4*8;
     uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
     uint m=(warp/2)*16+r,n=(warp%2)*16+c;
     auto acc00=make_filled_simdgroup_matrix<float,8,8>(0.f);
     auto acc01=acc00,acc10=acc00,acc11=acc00;
-    uint a=min(first+row,d.m-1),b=min(base+row,d.n-1);
+    uint a=min(first+row,limit-1),b=min(base+row,d.n-1);
     uint stride=d.k;
     uint firstK=tile.z*d.span+col;
     device const half* xp=x+a*stride+firstK;
@@ -34,6 +47,14 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     uint group=(b*stride+firstK)/GROUP;
     for(uint start=0;start<d.span;start+=32){
         float scale=scales[group+start/GROUP],bias=biases[group+start/GROUP];
+        #if BITS==3
+        auto bytes=*(device const packed_uchar3*)src;
+        uint word=uint(bytes.x)|(uint(bytes.y)<<8)|(uint(bytes.z)<<16);
+        ushort4 lo=(ushort4(word)>>ushort4(0,3,6,9))&7;
+        ushort4 hi=(ushort4(word>>12)>>ushort4(0,3,6,9))&7;
+        half4 w0=fma(half4(lo),half4(scale),half4(bias));
+        half4 w1=fma(half4(hi),half4(scale),half4(bias));
+        #else
         uint4 lo,hi;
         #if BITS==8
         lo=uint4(*(device const uchar4*)src);
@@ -50,6 +71,7 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
         #endif
         half4 w0=half4(fma(float4(lo),float4(scale),float4(bias)));
         half4 w1=half4(fma(float4(hi),float4(scale),float4(bias)));
+        #endif
         threadgroup_barrier(mem_flags::mem_threadgroup);
         *(threadgroup half4*)(rhs+row*40+col)=w0;
         *(threadgroup half4*)(rhs+row*40+col+4)=w1;
@@ -75,7 +97,7 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     }
     for(uint i=0;i<2;i++){
         uint y=first+m+i*8;
-        if(y>=d.m) continue;
+        if(y>=limit) continue;
         device Result* dest=output+(tile.z*d.m+y)*d.n;
         for(uint j=0;j<2;j++){
             uint z=base+n+j;

@@ -1,5 +1,5 @@
 #pragma once
-#include "metal_plan.h"
+#include "prompt_gemm.h"
 
 namespace native {
 // Shared with the D30 vec/prevec kernels. Preserve the order of the two
@@ -155,5 +155,22 @@ inline A expert_rows(const A& x,const A& ids,const A& packed,const A& scales,con
     auto shape=ids.shape();
     shape.insert(shape.end(),{1,n});
     return A(shape,mx::float16,plan,{mx::contiguous(x),ids,packed,scales,biases,A(int(rows/(x.size()/k)))});
+}
+
+inline A expert_matrix(const A& x,const vector<A>& blocks,const A& packed,const A& scales,const A& biases,int bits){
+    static thread_local map<int,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
+    auto& pipe=pipelines[bits];
+    if(!pipe){
+        Library lib("#define EXPERTS\n#define GROUP 64\n#define SPLIT 0\n#define BITS "+to_string(bits)+"\n"+prompt_source);
+        pipe=lib.pipeline("prompt_gemm");
+    }
+    int rows=x.shape(0),n=packed.shape(1),k=x.shape(-1);
+    int layout[]={rows,n,k,k,1};
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {pipe,{size_t(n/32),size_t(blocks[0].shape(0)),1},{128,1,1},
+         {in(0),in(1),in(2),in(3),in(4),in(5),in(6),out(0)}}
+    },initializer_list<size_t>{});
+    return A({rows,1,n},mx::float16,plan,
+             {mx::contiguous(x),packed,scales,biases,A(layout,{5},mx::int32),blocks[0],blocks[1]});
 }
 }

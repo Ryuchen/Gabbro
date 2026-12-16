@@ -124,7 +124,7 @@ struct Session {
         int n=h.shape(0);
         auto project=[&](const string& key){
             if(decode_window(n) && w.adapters.empty()) return native::project(w,p+key,emb);
-            return w.linear(p+key,emb,nullopt,verifying);
+            return w.linear(p+key,emb,verifying);
         };
         auto gated=native::ple_gate(h,project("key_proj"),project("value_proj"),
             w.prepared.at(p+"norm_query.weight"),w.prepared.at(p+"norm_key.weight"));
@@ -138,7 +138,7 @@ struct Session {
         auto project=[&](const string& name,const A& input,bool verify){
             if(decode_window(input.shape(0)) && w.adapters.empty())
                 return native::project(w,p+name,input);
-            return w.linear(p+name,input,nullopt,verify);
+            return w.linear(p+name,input,verify);
         };
         auto qkv=project("in_proj_qkv",x,verifying);
         auto previous=cache.conv?*cache.conv:mx::zeros({3,8192},mx::float16);
@@ -167,7 +167,7 @@ struct Session {
             : gdn_update(q,k,v,decay,beta,*cache.state,verifying?&history.emplace_back():nullptr);
         cache.state=result[1];
         auto& y=result[0];
-        return w.linear(p+"out_proj",gdn_output(y,z,w.at(p+"norm.weight")),nullopt,verifying);
+        return w.linear(p+"out_proj",gdn_output(y,z,w.at(p+"norm.weight")),verifying);
     }
     A heads(const A& x,int count,int width) const {
         return mx::transpose(mx::reshape(x,{1,-1,count,width}),{0,2,1,3});
@@ -213,10 +213,10 @@ struct Session {
         return mx::concatenate(parts,0);
     }
     A attend_range(const string& p,const A& x,Cache& cache,int offset){
-        auto gated=attend_projected(p,w.linear(p+"q_proj",x,nullopt,verifying),
+        auto gated=attend_projected(p,w.linear(p+"q_proj",x,verifying),
             w.linear(p+"k_proj",x),w.linear(p+"v_proj",x),w.linear(p+"indexer.index_qk_proj",x),
             cache,offset,nullopt);
-        return w.linear(p+"o_proj",gated,nullopt,verifying);
+        return w.linear(p+"o_proj",gated,verifying);
     }
     A attend_projected(const string& p,const A& query,const A& key,const A& value,
                        const A& index,Cache& cache,int offset,const optional<A>& pos){
@@ -240,7 +240,7 @@ struct Session {
     A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);
         bool planned=decode_window(n) && w.adapters.empty() && p.starts_with(w.root);
-        auto logits=planned?native::router(x,w.at(p+"gate.weight")):w.linear(p+"gate",x,nullopt,verifying);
+        auto logits=planned?native::router(x,w.at(p+"gate.weight")):w.linear(p+"gate",x,verifying);
         bool target=n<=4 && p.starts_with(w.root);
         if(target) return native::experts(w,p,planned?x:mx::contiguous(x),logits);
         auto [idx,scores]=verify::route(logits);
@@ -282,7 +282,7 @@ struct Session {
         verifying=false;
     }
     A predict(const A& h,const string& prefix) const {
-        return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first,nullopt,verifying);
+        return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first,verifying);
     }
     A draft_attention(const string& p,const A& x,Cache& cache,int start){
         auto gated=attend_projected(p,w.linear(p+"q_proj",x),
