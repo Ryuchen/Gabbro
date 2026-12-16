@@ -1,6 +1,7 @@
 #pragma once
 #include "metal.h"
 #include "memory_budget.h"
+#include "prompt_gemm.h"
 #include <future>
 
 // Keep PLE on disk. Each token touches 16 rows across 128 quantized tables.
@@ -352,6 +353,9 @@ struct Weights {
             auto y=mx::quantized_matmul(mx::expand_dims(x,1),batch(w),batch(s),batch(b),true,gs,bits);
             return mx::squeeze(y,1);
         }
+        if(x.size()/x.shape(-1)>16 && (p.starts_with(root) || p.starts_with("mtp.")) &&
+           (gs==64 || gs==128) && (bits==4 || bits==5 || bits==6 || bits==8))
+            return native::prompt_gemm(x,w,s,b,gs,bits);
         return mx::quantized_matmul(x,w,s,b,true,gs,bits);
     }
     A routed(const string& p,const A& x,const A& idx,const A& scores) const {

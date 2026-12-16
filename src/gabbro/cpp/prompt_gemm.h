@@ -1,0 +1,137 @@
+#pragma once
+#include "metal_plan.h"
+
+namespace native {
+// A 32x32 output tile reuses both operands across four SIMD groups.
+// The packed row is decoded in eight-value runs, including odd bit widths.
+inline const string prompt_source=R"msl(
+#include <metal_stdlib>
+#include <metal_simdgroup_matrix>
+using namespace metal;
+struct Dims {uint m,n,k,span,parts;};
+#if SPLIT
+using Result=float;
+#else
+using Result=half;
+#endif
+kernel void prompt_gemm(device const half* x,device const uchar* packed,
+    device const half* scales,device const half* biases,constant Dims& d,
+    device Result* output,uint3 tile [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],uint warp [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]){
+    threadgroup half lhs[32*40],rhs[32*40];
+    uint first=tile.y*32,base=tile.x*32;
+    uint row=tid/4,col=tid%4*8;
+    uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
+    uint m=(warp/2)*16+r,n=(warp%2)*16+c;
+    auto acc00=make_filled_simdgroup_matrix<float,8,8>(0.f);
+    auto acc01=acc00,acc10=acc00,acc11=acc00;
+    uint a=min(first+row,d.m-1),b=min(base+row,d.n-1);
+    uint stride=d.k;
+    uint firstK=tile.z*d.span+col;
+    device const half* xp=x+a*stride+firstK;
+    device const uchar* src=packed+((b*stride+firstK)/8)*BITS;
+    uint group=(b*stride+firstK)/GROUP;
+    for(uint start=0;start<d.span;start+=32){
+        float scale=scales[group+start/GROUP],bias=biases[group+start/GROUP];
+        uint4 lo,hi;
+        #if BITS==8
+        lo=uint4(*(device const uchar4*)src);
+        hi=uint4(*(device const uchar4*)(src+4));
+        #else
+        uint bits=0;
+        #pragma unroll
+        for(uint i=0;i<4;i++) bits|=uint(src[i])<<(8*i);
+        lo=(uint4(bits)>>uint4(0,BITS,2*BITS,3*BITS))&((1u<<BITS)-1);
+        bits>>=4*BITS;
+        #pragma unroll
+        for(uint i=4;i<BITS;i++) bits|=uint(src[i])<<(8*i-4*BITS);
+        hi=(uint4(bits)>>uint4(0,BITS,2*BITS,3*BITS))&((1u<<BITS)-1);
+        #endif
+        half4 w0=half4(fma(float4(lo),float4(scale),float4(bias)));
+        half4 w1=half4(fma(float4(hi),float4(scale),float4(bias)));
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        *(threadgroup half4*)(rhs+row*40+col)=w0;
+        *(threadgroup half4*)(rhs+row*40+col+4)=w1;
+        *(threadgroup half4*)(lhs+row*40+col)=*(device const half4*)xp;
+        *(threadgroup half4*)(lhs+row*40+col+4)=*(device const half4*)(xp+4);
+        xp+=32;
+        src+=4*BITS;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        #pragma unroll
+        for(uint k=0;k<32;k+=8){
+            simdgroup_half8x8 a0,a1,b0,b1;
+            for(uint j=0;j<2;j++){
+                a0.thread_elements()[j]=lhs[m*40+k+c+j];
+                a1.thread_elements()[j]=lhs[(m+8)*40+k+c+j];
+                b0.thread_elements()[j]=rhs[(n+j)*40+k+r];
+                b1.thread_elements()[j]=rhs[(n+8+j)*40+k+r];
+            }
+            simdgroup_multiply_accumulate(acc00,a0,b0,acc00);
+            simdgroup_multiply_accumulate(acc01,a0,b1,acc01);
+            simdgroup_multiply_accumulate(acc10,a1,b0,acc10);
+            simdgroup_multiply_accumulate(acc11,a1,b1,acc11);
+        }
+    }
+    for(uint i=0;i<2;i++){
+        uint y=first+m+i*8;
+        if(y>=d.m) continue;
+        device Result* dest=output+(tile.z*d.m+y)*d.n;
+        for(uint j=0;j<2;j++){
+            uint z=base+n+j;
+            if(z<d.n) dest[z]=Result(i?acc10.thread_elements()[j]:acc00.thread_elements()[j]);
+            if(z+8<d.n) dest[z+8]=Result(i?acc11.thread_elements()[j]:acc01.thread_elements()[j]);
+        }
+    }
+}
+kernel void prompt_sum(device const float* partials,constant Dims& d,
+    device half* y,uint i [[thread_position_in_grid]]){
+    uint stride=d.m*d.n;
+    if(i>=stride) return;
+    float sum=0;
+    for(uint j=0;j<d.parts;j++) sum+=partials[j*stride+i];
+    y[i]=half(sum);
+}
+)msl";
+
+inline int prompt_parts(int m,int n,int k,int group){
+    // Changing the split changes the FP32 reduction tree.
+    int tiles=((m+31)/32)*((n+31)/32);
+    int parts=1;
+    while(tiles*parts*2<=512 && k%(parts*2*group)==0) parts*=2;
+    return parts;
+}
+
+inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits){
+    int k=x.shape(-1),m=x.size()/k,n=weights.shape(0);
+    if(x.dtype()!=mx::float16 || k%group || weights.shape()!=mx::Shape{n,k*bits/32} ||
+       weights.dtype()!=mx::uint32 || scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
+       scales.shape()!=mx::Shape{n,k/group} || biases.shape()!=scales.shape())
+        throw invalid_argument("Unexpected prompt projection layout");
+    int parts=prompt_parts(m,n,k,group);
+    static thread_local map<array<int,3>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
+    auto& pipe=pipelines[{group,bits,int(parts>1)}];
+    auto& sum=pipelines[{0,0,0}];
+    if(!pipe){
+        Library lib("#define GROUP "+to_string(group)+"\n#define BITS "+to_string(bits)+
+                    "\n#define SPLIT "+to_string(int(parts>1))+"\n"+prompt_source);
+        pipe=lib.pipeline("prompt_gemm");
+        if(!sum) sum=lib.pipeline("prompt_sum");
+    }
+    int layout[]={m,n,k,k/parts,parts};
+    A dims(layout,{5},mx::int32);
+    auto shape=x.shape();
+    shape.back()=n;
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {pipe,{size_t((n+31)/32),size_t((m+31)/32),size_t(parts)},{128,1,1},
+         {in(0),in(1),in(2),in(3),in(4),out(0)}}
+    },initializer_list<size_t>{});
+    vector<A> inputs{mx::contiguous(x),weights,scales,biases,dims};
+    if(parts==1) return A(shape,mx::float16,plan,inputs);
+    A partials({parts,m,n},mx::float32,plan,inputs);
+    auto reduce=make_shared<Plan>(vector<Dispatch>{
+        {sum,{(size_t(m)*n+255)/256,1,1},{256,1,1},{in(0),in(1),out(0)}}
+    },initializer_list<size_t>{});
+    return A(shape,mx::float16,reduce,{partials,dims});
+}
+}

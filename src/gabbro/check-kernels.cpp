@@ -18,6 +18,22 @@ void check(string name,A a,A b){
     cout<<name<<" "<<mismatch<<"/"<<a.size()<<" max="<<mx::max(diff).item<float>()<<endl;
     if(mismatch) errors++;
 }
+static void check_prompt_gemm(){
+    mt19937 gen(731);
+    for(auto [bits,group,k,n]:vector<array<int,4>>{
+            {4,64,2048,640},{5,64,256,8192},{6,64,8192,4},{8,128,512,2048},{8,64,2048,1}}){
+        vector<uint32_t> codes(n*k*bits/32);
+        for(auto& code:codes) code=gen();
+        A packed(codes.begin(),{n,k*bits/32},mx::uint32);
+        auto scale=rnd({n,k/group},.025f),bias=rnd({n,k/group});
+        for(int m:{17,32,33,129}){
+            auto x=rnd({m,k});
+            auto expected=mx::quantized_matmul(x,packed,scale,bias,true,group,bits);
+            check("prompt GEMM "+to_string(bits)+"b m="+to_string(m),
+                native::prompt_gemm(x,packed,scale,bias,group,bits),expected);
+        }
+    }
+}
 static void check_ple(const Weights& w){
     vector<int> ids{248319,813,493,1527,248044,328,9};
     for(int i=0;i<512;i++) ids.push_back(i*479);
@@ -275,6 +291,7 @@ int main(int argc,char** argv){
     if(argc==3){
         Weights w(argv[2]);
         check_ple(w);
+        check_prompt_gemm();
         for(int n:{1,2,3,4,5,9,10,129,2048}){
             auto p=w.root+"layers.1.ple.";
             auto h=rnd({n,8192}),emb=rnd({n,2048});
