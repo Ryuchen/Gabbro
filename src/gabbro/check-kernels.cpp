@@ -566,15 +566,20 @@ int main(int argc,char** argv){
                 check("draft mix "+p,actual.first,ref.first);
                 if(inject) check("draft scale",actual.second,ref.second);
             }
-            auto x=text.norm("mtp.pre_fc_norm_embedding",w.embed(ids));
-            auto state=text.norm("mtp.pre_fc_norm_hidden",h);
+            auto token=native::token_streams<1>(w,ids);
+            auto x=fp16(mx::fast::rms_norm(w.embed(ids),w.prepared.at("mtp.pre_fc_norm_embedding.weight"),1e-6));
+            check("draft token norm",native::draft_norm(token,w.prepared.at("mtp.pre_fc_norm_embedding.weight")),x);
+            auto wide=fp32(token)+A(.000031f);
+            auto weight=w.prepared.at("mtp.pre_fc_norm_embedding.weight");
+            check("draft FP32 token norm",native::draft_norm(wide,weight),fp16(mx::fast::rms_norm(wide,weight,1e-6)));
+            auto state=fp16(mx::fast::rms_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight"),1e-6));
             check("draft hidden norm",native::draft_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight")),state);
             auto reference=[&](string p,const A& a){
                 return mx::quantized_matmul(a,w.at(p+".weight"),w.at(p+".scales"),w.at(p+".biases"),true,64,4);
             };
             auto emb=reference("mtp.fc_embedding",x);
             auto branch=reference("mtp.fc_hidden",mx::reshape(state,{n,4,2048}));
-            check("draft input",native::draft_input(w,h,ids),mx::reshape(branch+mx::expand_dims(emb,1),h.shape()));
+            check("draft input",native::draft_input(w,h,token,nullptr,false),mx::reshape(branch+mx::expand_dims(emb,1),h.shape()));
         }
         for(int start:{31,2051}){
             Cache ref;

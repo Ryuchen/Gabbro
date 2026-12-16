@@ -75,9 +75,6 @@ struct Session {
     bool decode_window(int n) const {
         return offset>=prompt_length && (n==1 || (verifying && n>=2 && n<=4));
     }
-    A norm(const string& p,const A& x) const {
-        return fp16(mx::fast::rms_norm(x,w.prepared.at(p+".weight"),1e-6));
-    }
     A grouped(const string& p,const A& x) const {
         auto scale=mx::reshape(w.prepared.at(p+".weight"),{4,2048});
         if(x.dtype()==mx::float16) return hc::grouped_norm(x,scale);
@@ -303,19 +300,12 @@ struct Session {
         bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
         bool planned=!vision && w.adapters.empty() && next.size()<=4 && start+int(next.size())>=prompt_length;
         A ids(next.begin(),{int(next.size())},mx::int32);
-        auto h=[&]{
-            auto format=w.formats.find(w.root+"embed_tokens");
-            bool packed=!vision && format!=w.formats.end() && format->second==pair{64,8};
-            if(packed){
-                for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
-                if(!offload && w.adapters.empty()) return native::draft_input(w,hidden,ids);
-            }
-            auto input=norm("mtp.pre_fc_norm_embedding",packed?native::token_streams<1>(w,ids):w.embed(ids));
-            auto emb=offload?accelerator->run(input,accelerator->usage,start<prompt_length)
-                            :w.linear(DraftProjection::name,input);
-            auto streams=mx::reshape(norm("mtp.pre_fc_norm_hidden",hidden),{-1,4,2048});
-            return mx::reshape(mx::expand_dims(emb,1)+w.linear("mtp.fc_hidden",streams),{-1,8192});
-        }();
+        auto format=w.formats.find(w.root+"embed_tokens");
+        bool packed=!vision && format!=w.formats.end() && format->second==pair{64,8};
+        if(packed)
+            for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
+        auto input=packed?native::token_streams<1>(w,ids):w.embed(ids);
+        auto h=native::draft_input(w,hidden,input,offload?accelerator:nullptr,start<prompt_length);
         string p="mtp.layers.0.";
         auto mixer=[&](const string& name,const A& input){
             return planned?native::draft_mix(w,name,input,true):mix(name,input);
