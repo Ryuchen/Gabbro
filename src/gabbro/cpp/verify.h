@@ -86,7 +86,7 @@ METAL_FUNC void project(
     const device uint8_t* wa,const device T* sa,const device T* ba,size_t row_a,
     const device uint8_t* wb,const device T* sb,const device T* bb,size_t row_b,
     const device T* input,uint lane,thread F* result,const device T* other=nullptr) {
-  constexpr int width=bits==3?16:8;
+  constexpr int width=bits==8?8:16;
   constexpr int stride=K*bits/8;
   static_assert(K%(32*width)==0 && group%width==0);
   for(int r=0;r<NA+NB;r++) result[r]=0;
@@ -105,6 +105,11 @@ METAL_FUNC void project(
              x[i+4]+x[i+5]+x[i+6]+x[i+7];
         a[i]=x[i]; a[i+1]=x[i+1]/8.f; a[i+2]=x[i+2]/64.f; a[i+3]=x[i+3]/2.f;
         a[i+4]=x[i+4]/16.f; a[i+5]=x[i+5]/128.f; a[i+6]=x[i+6]/4.f; a[i+7]=x[i+7]/32.f;
+      }
+    }else if constexpr(bits==4){
+      for(int i=0;i<16;i+=4){
+        sum+=x[i]+x[i+1]+x[i+2]+x[i+3];
+        a[i]=x[i]; a[i+1]=x[i+1]/16.f; a[i+2]=x[i+2]/256.f; a[i+3]=x[i+3]/4096.f;
       }
     }else{
       for(int i=0;i<8;i++){a[i]=x[i];sum+=a[i];}
@@ -184,6 +189,13 @@ METAL_FUNC void project(
       dot+=half(ushort(us[2] & 0x1c00u)) * ((a[14] / 256.0f));
       dot+=half(ushort(us[2] & 0xe000u)) * ((a[15] / 256.0f));
         }
+      }else if constexpr(bits==4){
+        const auto words=(const device ushort*)p;
+        for(int i=0;i<4;i++){
+          ushort v=words[i];
+          dot+=a[4*i]*float(v&15)+a[4*i+1]*float(v&240)+
+               a[4*i+2]*float(v&3840)+a[4*i+3]*float(v&61440);
+        }
       }else{
         for(int i=0;i<8;i++) dot+=a[i]*p[i];
       }
@@ -193,10 +205,10 @@ METAL_FUNC void project(
   for(int r=0;r<NA+NB;r++) result[r]=simd_sum(result[r]);
 }
 )msl";
-inline string code(string src,bool pre){
+inline string code(string src,bool pre,int bits=3){
     for(auto name:{"rt","rd","st","sd","gt"}){
         string key=string(name)+"::qmv_rows<";
-        string variant=name[0]=='r'?(pre?"3,64,true,":"3,64,false,"):
+        string variant=name[0]=='r'?(bits==4?"4,64,false,":pre?"3,64,true,":"3,64,false,"):
                        name[0]=='s'?"8,128,false,":"8,64,false,";
         for(auto pos=src.find(key);pos!=string::npos;pos=src.find(key))
             src.replace(pos,key.size(),"project<"+variant);
@@ -396,7 +408,7 @@ struct Kernels {
             {"y"},code(down_body,pre),header);
     }
 };
-inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x){
+inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x,int routed_bits=3){
     auto add=[&](vector<A>& args,string prefix,int bits,int group,int width,int outputs){
         auto name=p+prefix;
         auto& w=weights.at(name+".weight");
@@ -409,11 +421,11 @@ inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x
         args.insert(args.end(),{w,s,b});
     };
     vector<A> args{x};
-    add(args,"switch_mlp.gate_up",3,64,2048,256*1024);
+    add(args,"switch_mlp.gate_up",routed_bits,64,2048,256*1024);
     add(args,"shared_expert.gate_proj",8,128,2048,512);
     add(args,"shared_expert.up_proj",8,128,2048,512);
     add(args,"shared_expert_gate",8,64,2048,1);
-    add(args,"switch_mlp.down_proj",3,64,512,256*2048);
+    add(args,"switch_mlp.down_proj",routed_bits,64,512,256*2048);
     add(args,"shared_expert.down_proj",8,128,512,2048);
     return args;
 }
@@ -475,6 +487,7 @@ inline A router(const A& x,const A& weight){
 }
 
 
+template<int Bits=3>
 inline A experts(const Weights& w,const string& prefix,const A& x,const A& logits){
     int n=x.shape(0);
     static thread_local shared_ptr<Plan> plans[4];
@@ -498,7 +511,7 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
                 uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
                 constexpr int K=2048,NI=512,NS=512,RPS=2,NSG=2,TOPK=8;
                 constexpr bool SHARE=M>1;
-            )msl"+verify::code(verify::up_body,n==4)+R"msl(
+            )msl"+verify::code(verify::up_body,n==4,Bits)+R"msl(
             }
             kernel void expert_down(device const half* x,device const uint* w,
                 device const half* scales,device const half* biases,device const uint* sd_w,
@@ -508,7 +521,7 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
                 uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
                 uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
                 constexpr int K=512,KS=512,N=2048,TOPK=8,NPART=9,RPS=M==1?2:4;
-            )msl"+verify::code(verify::down_body,n==4)+"}");
+            )msl"+verify::code(verify::down_body,n==4,Bits)+"}");
         size_t rows=n,blocks=verify::gate_blocks(n,n>1);
         plan=make_shared<Plan>(vector<Dispatch>{
             {lib.pipeline("select_eight"),{1,rows,1},{32,1,1},{in(19),tmp(0),tmp(1)}},
@@ -518,7 +531,7 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
                 {tmp(2),in(13),in(14),in(15),in(16),in(17),in(18),tmp(0),tmp(1),out(0)}}
         },initializer_list<size_t>{rows*8*4,rows*8*2,rows*4609*2});
     }
-    auto inputs=verify::expert_inputs(w,prefix,x);
+    auto inputs=verify::expert_inputs(w,prefix,x,Bits);
     inputs.push_back(logits);
     return A({n,2048},mx::float16,plan,std::move(inputs));
 }

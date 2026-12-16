@@ -363,7 +363,9 @@ struct Session {
         offset=target;
         h=planned?native::residual(h,branch,scale):write(h,branch,scale);
         auto [in,gate]=mixer(p+"mlp_hyper_connection.",h);
-        auto out=moe(p+"mlp.",in,shared_expert && offload);
+        auto out=planned && !(shared_expert && offload)?
+            native::experts<4>(w,p+"mlp.",in,w.linear(p+"mlp.gate",in)):
+            moe(p+"mlp.",in,shared_expert && offload);
         return planned?native::residual(h,out,gate):write(h,out,gate);
     }
     // Attention positions, page lengths and QSA masks must be rebound between
