@@ -139,6 +139,10 @@ static void check_prompt_gemm(){
             auto expected=mx::quantized_matmul(x,packed,scale,bias,true,group,bits);
             check("prompt GEMM "+to_string(bits)+"b m="+to_string(m),
                 native::prompt_gemm(x,packed,scale,bias,group,bits),expected);
+            if(bits==4 && k==2048 && n==2048){
+                auto view=rows(mx::concatenate({-x,x},0),m,2*m);
+                check("offset prompt GEMM "+to_string(m),native::prompt_gemm(view,packed,scale,bias,group,bits),expected);
+            }
             if(m==3 || m==4){
                 vector<A> single;
                 for(int i=0;i<m;i++) single.push_back(mx::quantized_matmul(

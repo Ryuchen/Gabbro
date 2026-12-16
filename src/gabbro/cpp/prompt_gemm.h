@@ -175,7 +175,7 @@ inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biase
     },initializer_list<size_t>{});
     auto shape=x.shape();
     shape.back()=width;
-    return A(shape,mx::float16,plan,{mx::contiguous(x),packed,scales,biases,A(k),A(n)});
+    return A(shape,mx::float16,plan,{x,packed,scales,biases,A(k),A(n)});
 }
 
 inline int prompt_parts(int m,int n,int k,int group){
@@ -202,7 +202,7 @@ inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
     A dims(layout,{5},mx::int32);
     auto shape=x.shape();
     shape.back()=n;
-    vector<A> inputs{mx::contiguous(x),weights};
+    vector<A> inputs{x,weights};
     inputs.insert(inputs.end(),affine);
     inputs.push_back(dims);
     vector<Binding> bindings;
@@ -228,7 +228,7 @@ inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases
     if(!verifying && m>=3 && m<=16 && k>=2048 && n>=2048 && group==64 && !(n%8))
         return prompt_matrix(x,weights,scales,biases,bits);
     if(m<(k==256 || k==8192?7:14))
-        return affine_rows(mx::contiguous(x),weights,scales,biases,group,bits);
+        return affine_rows(x,weights,scales,biases,group,bits);
     int parts=prompt_parts(m,n,k,group);
     return tiled_gemm(x,weights,parts,bits,group,{scales,biases});
 }
