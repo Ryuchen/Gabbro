@@ -270,6 +270,20 @@ async function check(){
     const encoded=await embeddings.json()
     assert.equal(encoded.data?.length,3,encoded.detail)
     assert.deepEqual(encoded.data.map(item=>item.index),[0,1,2])
+    for(const {embedding} of encoded.data){
+      assert.equal(embedding.length,2048)
+      assert(Math.abs(Math.hypot(...embedding)-1)<1e-5)
+    }
+    const decision=await fetch(url+"/v1/decisions",{method:"POST",headers,body:JSON.stringify({
+      model:id,input:"Paris",questions:[{name:"Country",type:"choice",choices:[{value:"France"},{value:"Italy"}]}]
+    })})
+    const answer=await decision.json()
+    assert.equal(decision.status,200,answer.detail)
+    const {choice,probabilities,confidence}=answer.answers[0]
+    assert.deepEqual(probabilities.map(p=>p.value),["France","Italy"])
+    assert(Math.abs(probabilities[0].probability+probabilities[1].probability-1)<2e-6)
+    assert.equal(confidence,Math.max(...probabilities.map(p=>p.probability)))
+    assert.equal(confidence,probabilities.find(p=>p.value===choice).probability)
     assert.deepEqual(list.data.map(x=>x.id),[id])
     const payload={model:id,mtp_depth:0,prompt:"Paris is the capital of",temperature:0,max_tokens:5}
     const infer=async()=>{const r=await fetch(url+"/v1/completions",{method:"POST",headers,body:JSON.stringify(payload)})

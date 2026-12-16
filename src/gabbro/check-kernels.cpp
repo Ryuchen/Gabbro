@@ -316,6 +316,22 @@ int main(int argc,char** argv){
             }
         }
     }
+    {
+        vector<float> data(2048);
+        for(int i=0;i<32;i++){
+            for(int j=0;j<2048;j++) data[j]=sin(j*.37*i)*i;
+            auto x=A(data.begin(),{1,2048},mx::float16);
+            auto h=fp32(x);
+            check("normalized embedding",native::normalized_embedding(x),
+                  mx::reshape(h*mx::rsqrt(mx::sum(mx::square(h))+A(1e-12f)),{2048}));
+            if(i<2 || i>26) continue;
+            vector<int> ids(i);
+            for(int j=0;j<i;j++) ids[j]=(j*59+11)%2048;
+            auto selected=mx::take(x,A(ids.begin(),{i},mx::int32),1);
+            check("label probabilities "+to_string(i),native::label_probabilities(x,ids),
+                  mx::reshape(mx::softmax(fp32(selected),1,true),{i}));
+        }
+    }
     MemoryBudget small{1024,1000};
     if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
         throw runtime_error("Incorrect memory headroom");
