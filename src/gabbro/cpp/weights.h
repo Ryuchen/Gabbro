@@ -419,13 +419,6 @@ struct Weights {
         auto out=project(p+"down_proj",native::expert_swiglu(pair));
         return ordered?combine_routes<true>(out,scores,layout):combine_routes<false>(out,scores,layout);
     }
-    A embed(const A& idx) const {
-        auto p=root+"embed_tokens";
-        if(!formats.contains(p)) return mx::take(at(p+".weight"),idx,0);
-        auto [gs,bits]=formats.at(p);
-        auto take=[&](string k){return mx::take(at(p+k),idx,0);};
-        return mx::dequantize(take(".weight"),take(".scales"),take(".biases"),gs,bits);
-    }
     Packed read_rows(const vector<int>& ids,int prev,int older) const {
         Packed packed(int(ids.size())*16,prev,older);
 

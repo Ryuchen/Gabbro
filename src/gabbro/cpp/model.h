@@ -275,11 +275,8 @@ struct Session {
         bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
         bool planned=!vision && w.adapters.empty() && next.size()<=4 && start+int(next.size())>=prompt_length;
         A ids(next.begin(),{int(next.size())},mx::int32);
-        auto format=w.formats.find(w.root+"embed_tokens");
-        bool packed=format!=w.formats.end() && format->second==pair{64,8};
-        if(packed)
-            for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
-        auto input=packed?native::token_streams<1>(w,ids):w.embed(ids);
+        for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
+        auto input=native::token_streams<1>(w,ids);
         auto h=native::draft_input(w,hidden,input,offload?accelerator:nullptr,start<prompt_length,previous);
         string p="mtp.layers.0.";
         auto mixer=[&](const string& name,const A& input){
@@ -441,15 +438,7 @@ struct Session {
             pending=async(launch::async,[this,&ids,p=prev,o=older]{return w.read_rows(ids,p,o);});
             overlaps++;
         }
-        auto streams=[&]{
-            auto format=w.formats.find(w.root+"embed_tokens");
-            bool packed=format!=w.formats.end() && format->second==pair(64,8);
-            if(packed && !vision) return native::token_streams(w,tokens);
-            auto embeddings=packed?native::token_streams<1>(w,tokens):w.embed(tokens);
-            if(vision) return vision->streams(embeddings,offset);
-            return mx::tile(embeddings,vector<int>{1,4});
-        };
-        auto h=streams();
+        auto h=vision?vision->streams(native::token_streams<1>(w,tokens),offset):native::token_streams(w,tokens);
         for(int i=0;i<40;i++){
             auto p=w.root+"layers."+to_string(i)+".";
             if(i==1){

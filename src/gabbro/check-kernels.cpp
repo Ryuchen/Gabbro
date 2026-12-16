@@ -84,6 +84,14 @@ void check(string name,A a,A b){
     cout<<name<<" "<<mismatch<<"/"<<a.size()<<" max="<<mx::max(diff).item<float>()<<endl;
     if(mismatch) errors++;
 }
+static A reference_embedding(const Weights& w,const A& idx){
+    auto p=w.root+"embed_tokens";
+    auto take=[&](string k){return mx::take(w.at(p+k),idx,0);};
+    if(!w.formats.contains(p)) return take(".weight");
+    auto [gs,bits]=w.formats.at(p);
+    return mx::dequantize(take(".weight"),take(".scales"),take(".biases"),gs,bits);
+}
+
 static A reference_projection(const Weights& w,const string& name,const A& x,bool verify=false){
     auto [group,bits]=w.formats.at(name);
     auto project=[&](const A& input){
@@ -165,8 +173,8 @@ static void check_ple(const Weights& w){
     auto biases=mx::view(A(packed.b.begin(),{count,4},mx::uint16),mx::bfloat16);
     auto rows=mx::dequantize(A(packed.w.begin(),{count,16},mx::uint32),scales,biases,32,4);
     A tokens(ids.begin(),{int(ids.size())},mx::int32);
-    check("prompt draft embedding",native::token_streams<1>(w,tokens),w.embed(tokens));
-    check("prompt streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));
+    check("prompt draft embedding",native::token_streams<1>(w,tokens),reference_embedding(w,tokens));
+    check("prompt streams",native::token_streams(w,tokens),mx::tile(reference_embedding(w,tokens),vector<int>{1,4}));
     auto expected=mx::reshape(fp16(rows)*w.at(w.ple+"ngram_embedding.weight_scale"),{-1,2048});
     check("Metal PLE rows",native::ple_rows(w,packed),expected);
     check("cached PLE BF16 rows",native::ple_rows(w,cached),expected);
@@ -321,6 +329,21 @@ int main(int argc,char** argv){
                     auto expected=base+fp16(mx::matmul(mx::matmul(x,a),b));
                     check("LoRA rank "+to_string(rank)+" rows "+to_string(m),native::lora(x,a,b,base),expected);
                 }
+            }
+        }
+        A ids({4,2,0,4},mx::int32);
+        for(auto dtype:{mx::float16,mx::float32}){
+            auto dense=matrix(5,2048,dtype);
+            check("dense embedding",native::embedding_rows<4>(ids,dense),
+                  mx::tile(mx::take(dense,ids,0),vector<int>{1,4}));
+            for(int bits:{2,3,4,5,6,8}) for(int group:{32,64,128}){
+                vector<uint32_t> data(5*64*bits);
+                for(auto& code:data) code=random();
+                A weight(data.begin(),{5,64*bits},mx::uint32);
+                auto scale=matrix(5,2048/group,dtype),bias=matrix(5,2048/group,dtype);
+                auto ref=mx::take(mx::dequantize(weight,scale,bias,group,bits),ids,0);
+                check("embedding "+to_string(bits)+"b g="+to_string(group),
+                      native::embedding_rows<1>(ids,weight,group,bits,&scale,&bias),ref);
             }
         }
     }
@@ -812,14 +835,14 @@ int main(int argc,char** argv){
         for(int n:{1,2,3,4}){
             int ids[]={248319,0,248044,813};
             A tokens(ids,{n},mx::int32);
-            check("token streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));
+            check("token streams",native::token_streams(w,tokens),mx::tile(reference_embedding(w,tokens),vector<int>{1,4}));
         }
         {
             Vision media(w);
             A ids({0,248053,248056,248056,248056,248056,248054,248053,248057,248057,248054,248319},mx::int32);
             auto text=native::token_streams<1>(w,ids);
             auto image=rows(text,5,9),video=rows(text,0,2);
-            check("visual token embeddings",text,w.embed(ids));
+            check("visual token embeddings",text,reference_embedding(w,ids));
             media.spans={{2,2,2,image},{8,1,2,video}};
             auto full=mx::concatenate({rows(text,0,2),image,rows(text,6,8),video,rows(text,10,12)},0);
             for(auto [lo,hi]:vector<pair<int,int>>{{0,12},{1,4},{3,5},{4,9},{9,12},{11,12}})
@@ -852,7 +875,7 @@ int main(int argc,char** argv){
                 if(inject) check("draft scale",actual.second,ref.second);
             }
             auto token=native::token_streams<1>(w,ids);
-            auto x=fp16(mx::fast::rms_norm(w.embed(ids),w.prepared.at("mtp.pre_fc_norm_embedding.weight"),1e-6));
+            auto x=fp16(mx::fast::rms_norm(reference_embedding(w,ids),w.prepared.at("mtp.pre_fc_norm_embedding.weight"),1e-6));
             check("draft token norm",native::draft_norm(token,w.prepared.at("mtp.pre_fc_norm_embedding.weight")),x);
             auto wide=fp32(token)+A(.000031f);
             auto weight=w.prepared.at("mtp.pre_fc_norm_embedding.weight");

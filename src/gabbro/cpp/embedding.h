@@ -52,35 +52,76 @@ inline A label_probabilities(const A& logits,const vector<int>& ids){
     return A({n},mx::float32,plan,{logits,A(ids.begin(),{n},mx::int32),A(n)});
 }
 
-template<int Streams=4>
-inline A token_streams(const Weights& w,const A& ids){
+template<int Streams>
+inline A embedding_rows(const A& ids,const A& weight,int group=0,int bits=0,
+                        const A* scales=nullptr,const A* biases=nullptr){
     static_assert(Streams==4 || Streams==1);
-    static auto kernel=Library("#define STREAMS "+to_string(Streams)+"\n"+R"msl(
-    #include <metal_stdlib>
-    using namespace metal;
-    kernel void token_streams(device const int* ids,device const uchar* packed,
-        device const half* scales,device const half* biases,device half* streams,
-        uint2 pos [[thread_position_in_grid]]){
-        uint i=uint(ids[pos.y])*2048+pos.x;
-        half value=scales[i/64]*packed[i]+biases[i/64];
-        for(uint stream=0;stream<STREAMS;stream++) streams[(STREAMS*pos.y+stream)*2048+pos.x]=value;
-    })msl").pipeline("token_streams");
-    static thread_local array<shared_ptr<Plan>,4> plans;
+    if(bits && (!scales || !biases)) throw invalid_argument("Missing affine embedding parameters");
+    auto dtype=bits?scales->dtype():weight.dtype();
+    if(ids.ndim()!=1 || ids.dtype()!=mx::int32 || weight.ndim()!=2 ||
+       (dtype!=mx::float16 && dtype!=mx::float32))
+        throw invalid_argument("Unexpected embedding type");
+    if(bits){
+        if((group!=32 && group!=64 && group!=128) || bits<2 || bits>8 || bits==7 ||
+           weight.dtype()!=mx::uint32 || weight.shape(1)!=64*bits ||
+           scales->shape()!=mx::Shape{weight.shape(0),2048/group} ||
+           biases->shape()!=scales->shape() || biases->dtype()!=dtype)
+            throw invalid_argument("Unexpected affine embedding layout");
+    }else if(weight.shape(1)!=2048) throw invalid_argument("Unexpected dense embedding layout");
+    struct Program {
+        NS::SharedPtr<MTL::ComputePipelineState> kernel;
+        array<shared_ptr<Plan>,4> plans;
+    };
+    static thread_local map<array<int,3>,Program> cache;
+    auto& program=cache[{bits,group,int(dtype.size())}];
+    if(!program.kernel){
+        auto source="#define STREAMS "+to_string(Streams)+"\n#define BITS "+to_string(bits)+
+                    "\n#define GROUP "+to_string(group)+"\n#define Value "+(dtype==mx::float16?"half":"float");
+        program.kernel=Library(source+R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void token_streams(device const int* ids,
+        #if BITS
+            device const uchar* packed,device const Value* scales,device const Value* biases,
+        #else
+            device const Value* dense,
+        #endif
+            device Value* streams,uint2 pos [[thread_position_in_grid]]){
+            uint i=uint(ids[pos.y])*2048+pos.x;
+        #if BITS
+            uint byte=i/8*BITS+(i%8)*BITS/8,shift=(i*BITS)%8;
+            uint word=packed[byte];
+            if(shift+BITS>8) word|=uint(packed[byte+1])<<8;
+            uint code=(word>>shift)&((1u<<BITS)-1);
+            Value value=fma(scales[i/GROUP],Value(code),biases[i/GROUP]);
+        #else
+            Value value=dense[i];
+        #endif
+            for(uint s=0;s<STREAMS;s++) streams[(STREAMS*pos.y+s)*2048+pos.x]=value;
+        })msl").pipeline("token_streams");
+    }
     int n=ids.shape(0);
     shared_ptr<Plan> prompt;
-    auto& plan=n>4?prompt:plans.at(n-1);
-    if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{8,size_t(n),1},{256,1,1},{in(0),in(1),in(2),in(3),out(0)}}
-    },initializer_list<size_t>{});
+    auto& plan=n>4?prompt:program.plans.at(n-1);
+    if(!plan){
+        auto args=bits?vector<Binding>{in(0),in(1),in(2),in(3),out(0)}:vector<Binding>{in(0),in(1),out(0)};
+        plan=make_shared<Plan>(vector<Dispatch>{
+            {program.kernel,{8,size_t(n),1},{256,1,1},args}
+        },initializer_list<size_t>{});
+    }
+    if(bits) return A({n,2048*Streams},dtype,plan,{ids,weight,*scales,*biases});
+    return A({n,2048*Streams},dtype,plan,{ids,weight});
+}
+
+template<int Streams=4>
+inline A token_streams(const Weights& w,const A& ids){
     auto p=w.root+"embed_tokens";
-    auto& packed=w.at(p+".weight");
-    auto& scale=w.at(p+".scales");
-    auto& bias=w.at(p+".biases");
-    if(packed.shape()!=mx::Shape{248320,512} || packed.dtype()!=mx::uint32 ||
-       scale.shape()!=mx::Shape{248320,32} || bias.shape()!=scale.shape() ||
-       scale.dtype()!=mx::float16 || bias.dtype()!=mx::float16)
-        throw invalid_argument("Unexpected token embedding layout");
-    return A({n,2048*Streams},mx::float16,plan,{ids,packed,scale,bias});
+    auto& weight=w.at(p+".weight");
+    if(weight.shape(0)!=248320) throw invalid_argument("Unexpected vocabulary size");
+    auto format=w.formats.find(p);
+    if(format==w.formats.end()) return embedding_rows<Streams>(ids,weight);
+    auto [group,bits]=format->second;
+    return embedding_rows<Streams>(ids,weight,group,bits,&w.at(p+".scales"),&w.at(p+".biases"));
 }
 inline A ple_rows(const Weights& w,const Weights::Packed& packed){
     static auto kernel=Library(R"msl(
