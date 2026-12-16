@@ -308,6 +308,10 @@ int main(int argc,char** argv){
         check("packed SwiGLU",native::expert_swiglu(pair),expected);
         check("shared SwiGLU",native::expert_swiglu(parts[0],parts[1]),expected);
     }
+    for(int n:{1,15,16,513}){
+        auto routed=rnd({n,2048}),shared=rnd({n,2048}),gate=rnd({n,1},12.f);
+        check("shared gate",native::mix_experts(routed,shared,gate),routed+mx::sigmoid(gate)*shared);
+    }
     for(int n:{1,5,15}){
         auto scores=mx::softmax(rnd({n,8}),1,true);
         auto values=rnd({n,8,1,2048});

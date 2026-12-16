@@ -251,7 +251,7 @@ struct Session {
             return native::expert_swiglu(w.linear(name+"gate_proj",x),w.linear(name+"up_proj",x));
         };
         auto shared=w.linear(name+"down_proj",gated());
-        return routed+mx::sigmoid(w.linear(p+"shared_expert_gate",x))*shared;
+        return native::mix_experts(routed,shared,w.linear(p+"shared_expert_gate",x));
     }
     // Restore every state at the accepted prefix, including the PLE convolution.
     void settle(const vector<int>& input,int keep,int first,int second){

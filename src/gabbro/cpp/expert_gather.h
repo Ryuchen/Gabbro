@@ -49,6 +49,21 @@ inline A expert_swiglu(const A& gate,const optional<A>& up=nullopt){
     return A(shape,mx::float16,plan,inputs);
 }
 
+inline A mix_experts(const A& routed,const A& shared,const A& gate){
+    static auto kernel=Library("#include <metal_stdlib>\n"+expert_sigmoid+R"msl(
+    kernel void mix_experts(device const half4* routed,device const half4* shared,
+                            device const half* gate,device half4* result,
+                            uint i [[thread_position_in_grid]]){
+        half scale=omlx_mlx_sigmoid(gate[i/512]);
+        half4 weighted=scale*shared[i];
+        result[i]=routed[i]+weighted;
+    })msl").pipeline("mix_experts");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t(routed.shape(0))*2,1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A(routed.shape(),mx::float16,plan,{routed,mx::contiguous(shared),mx::contiguous(gate)});
+}
+
 // Shared with the D30 vec/prevec kernels. Preserve the order of the two
 // contributions to fields split across byte boundaries.
 inline const string expert_dot=R"msl(
