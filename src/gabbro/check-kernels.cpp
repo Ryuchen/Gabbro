@@ -196,11 +196,13 @@ static void check_json_lifetime(){
     cout<<"PASS nested JSON allocation lifetime"<<endl;
 }
 static void check_safetensors(){
-    auto path=(filesystem::temp_directory_path()/("gabbro-"+to_string(getpid())+".safetensors")).string();
+    auto dir=(filesystem::temp_directory_path()/"gabbro-XXXXXX").string();
+    if(!mkdtemp(dir.data())) throw runtime_error("Cannot create tensor fixture directory");
+    auto path=dir+"/test.safetensors";
     struct Cleanup {
-        string path;
-        ~Cleanup(){unlink(path.c_str());}
-    } cleanup{path};
+        string path,dir;
+        ~Cleanup(){unlink(path.c_str());rmdir(dir.c_str());}
+    } cleanup{path,dir};
     auto data=mx::arange(24,mx::float32);
     auto view=mx::transpose(mx::reshape(data,{4,6}));
     mx::save_safetensors(path,{{"strided",mx::contiguous(view)},{"count",A(17)}},{{"label","a:b"}});
@@ -209,6 +211,13 @@ static void check_safetensors(){
     if(file.metadata.at("label")!="a:b" || loaded.at("count").item<int>()!=17 ||
        loaded.at("strided").shape()!=view.shape()) throw runtime_error("Invalid imported tensor metadata");
     check("MLX safetensors import",loaded.at("strided"),view);
+    filesystem::remove(path);
+    auto slice=rows(view,1,5);
+    safetensors::save(path,{{"strided",slice},{"count",A(17)}},{{"label","a:b"}});
+    auto [reference,metadata]=mx::load_safetensors(path);
+    if(metadata.at("label")!="a:b" || reference.at("count").item<int>()!=17 ||
+       reference.at("strided").shape()!=slice.shape()) throw runtime_error("Invalid exported tensor metadata");
+    check("MLX safetensors export",reference.at("strided"),slice);
     auto bf16=mx::view(mx::arange(65536,mx::uint16),mx::bfloat16);
     mx::save_safetensors(path,{{"bf16",bf16}},{});
     safetensors::Reader weights(path);

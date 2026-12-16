@@ -3,6 +3,7 @@
 #include <bit>
 #include <cerrno>
 #include <climits>
+#include <cstdio>
 #include <tuple>
 
 namespace safetensors {
@@ -150,4 +151,57 @@ struct Reader {
         return result;
     }
 };
+
+inline void save(const string& path,const unordered_map<string,A>& arrays,
+                 const unordered_map<string,string>& metadata){
+    auto header=own(json_object_new_object());
+    auto meta=json_object_new_object();
+    json_object_object_add(header.get(),"__metadata__",meta);
+    for(auto& [key,value]:metadata)
+        json_object_object_add(meta,key.c_str(),json_object_new_string_len(value.data(),int(value.size())));
+    vector<A> values;
+    size_t offset=0;
+    for(auto& [key,v]:arrays){
+        auto type=find_if(begin(formats),end(formats),[&](auto f){return f.second==v.dtype();});
+        if(type==end(formats) || key=="__metadata__") throw invalid_argument("Invalid cache tensor");
+        auto info=json_object_new_object();
+        json_object_object_add(header.get(),key.c_str(),info);
+        json_object_object_add(info,"dtype",json_object_new_string(type->first.data()));
+        auto shape=json_object_new_array();
+        json_object_object_add(info,"shape",shape);
+        for(int n:v.shape()) json_object_array_add(shape,json_object_new_int(n));
+        auto offsets=json_object_new_array();
+        json_object_object_add(info,"data_offsets",offsets);
+        json_object_array_add(offsets,json_object_new_uint64(offset));
+        offset+=v.nbytes();
+        json_object_array_add(offsets,json_object_new_uint64(offset));
+        values.push_back(v);
+    }
+    mx::eval(values);
+    string text=json_object_to_json_string_ext(header.get(),JSON_C_TO_STRING_PLAIN);
+    text.resize((text.size()+7)&~size_t(7),' ');
+    uint64_t len=text.size();
+    unique_ptr<FILE,decltype(&fclose)> output(fopen(path.c_str(),"wbx"),fclose);
+    if(!output) throw runtime_error("Cannot create cache file");
+    auto emit=[&](const void* data,size_t bytes){
+        if(fwrite(data,1,bytes,output.get())!=bytes) throw runtime_error("Cache write failed");
+    };
+    emit(&len,sizeof(len));
+    emit(text.data(),len);
+    for(auto& v:values){
+        if(!v.size()) continue;
+        // A KV snapshot can be a transposed projection or a view of a larger page.
+        int rank=int(v.ndim());
+        size_t run=1;
+        while(rank && (v.shape(rank-1)==1 || v.strides(rank-1)==int64_t(run))){
+            run*=v.shape(--rank);
+        }
+        auto write_rows=[&](auto&& self,int axis,int64_t index)->void{
+            if(axis==rank) return emit(v.data<char>()+index*v.itemsize(),run*v.itemsize());
+            for(int i=0;i<v.shape(axis);i++) self(self,axis+1,index+i*v.strides(axis));
+        };
+        write_rows(write_rows,0,0);
+    }
+    if(fclose(output.release())) throw runtime_error("Cannot close cache file");
+}
 }

@@ -278,11 +278,20 @@ async function check(){
     assert.equal(first.metrics.cached_tokens,0)
     assert(second.metrics.cached_tokens>0)
     assert.deepEqual(second.choices,first.choices)
+    payload.mtp_depth=3
+    const drafted=await infer()
+    assert.equal(drafted.metrics.cached_tokens,0)
+    payload.mtp_depth=0
     await stop()
     await serve(["--api-key","fake-token"],port)
     const disk=await infer()
     assert.equal(disk.metrics.cached_tokens,first.usage.prompt_tokens)
     assert.deepEqual(disk.choices,first.choices)
+    payload.mtp_depth=3
+    const restored=await infer()
+    assert.equal(restored.metrics.cached_tokens,drafted.usage.prompt_tokens)
+    assert.deepEqual(restored.choices,drafted.choices)
+    payload.mtp_depth=0
     await stop()
     await serve(["--api-key","fake-token","--no-cache"],port)
     assert.equal((await infer()).metrics.cached_tokens,0)
