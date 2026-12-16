@@ -10,6 +10,7 @@
 #include "draft_hc.h"
 #include "qsa.h"
 #include "metal_attention.h"
+#include "prompt_attention.h"
 #include "attention_ops.h"
 #include "verify.h"
 #include "graph.h"
@@ -235,6 +236,9 @@ struct Session {
             auto y=native::attention(q,k,v,mask,offset+n,pos?*pos:A(offset));
             return native::attention_gate(query,y);
         }
+        // Fused SDPA rounds differently at 2048 queries and for 5-8 queries with 128 or more keys.
+        if(!mask && n<2048 && (n>8 || k.shape(2)<128))
+            return native::attention_gate(query,native::prompt_attention(q,k,v));
         auto y=mask && mask->dtype()==mx::uint32 ?
             omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
             mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);

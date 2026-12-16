@@ -443,6 +443,12 @@ int main(int argc,char** argv){
         check("initial sdpa "+to_string(n),native::attention(q,k,v,nullopt,n,A(0)),
               mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
     }
+    for(auto [n,len]:vector<pair<int,int>>{{5,5},{8,127},{9,128},{64,64},{129,258},{258,2051},{2047,2047}}){
+        auto q=rnd({1,16,n,256}),k=rnd({1,2,len,256});
+        auto v=mx::swapaxes(rnd({1,len,2,256}),1,2);
+        check("prompt sdpa "+to_string(n)+"x"+to_string(len),native::prompt_attention(q,k,v),
+              mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
+    }
     for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
         auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
         for(int n:{1,2,3,4}){
