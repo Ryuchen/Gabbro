@@ -1,0 +1,31 @@
+#pragma once
+#include "metal_plan.h"
+
+namespace native {
+inline A rms(const A& x,const A& weight){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void attention_rms(device const half* x,device const float* scale,device half* y,
+        uint lane [[thread_index_in_threadgroup]],uint3 group [[threadgroup_position_in_grid]],
+        uint3 size [[threads_per_threadgroup]]){
+        uint width=size.x*4,base=group.x*width+lane*4;
+        float sum=0;
+        for(uint i=0;i<4;i++){
+            float v=x[base+i];
+            sum+=v*v;
+        }
+        threadgroup float partial[2];
+        sum=simd_sum(sum);
+        if(lane%32==0) partial[lane/32]=sum;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float inv=precise::rsqrt((partial[0]+(width==256?partial[1]:0.f))/float(width)+1e-6f);
+        for(uint i=0;i<4;i++) y[base+i]=half((float(x[base+i])*inv)*scale[lane*4+i]);
+    })msl").pipeline("attention_rms");
+    size_t width=weight.size();
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{x.size()/width,1,1},{width/4,1,1},{in(0),in(1),out(0)}}
+    },initializer_list<size_t>{});
+    return A(x.shape(),mx::float16,plan,{mx::contiguous(x),weight});
+}
+}

@@ -5,6 +5,7 @@
 #include "metal_projection.h"
 #include "qsa.h"
 #include "metal_attention.h"
+#include "attention_ops.h"
 #include "verify.h"
 #include "graph.h"
 #include "vision.h"
@@ -184,14 +185,17 @@ struct Session {
         return run({x,freq,A(offset),A(x.shape(2))},{x.shape()},{x.dtype()},
                    {int(x.size()),1,1},{256,1,1},{{"WIDTH",x.shape(3)},{"STRIDE",stride}},nullopt,false,{})[0];
     }
+    A attention_norm(const string& p,const A& x,bool planned) const {
+        return planned?native::rms(x,w.prepared.at(p+".weight")):norm(p,x);
+    }
     optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,bool reserve,bool planned){
         int n=qk.shape(0),len=offset+n,blocks=len/4;
         auto proj=mx::split(qk,mx::Shape{512},1);
         auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve);
         if(blocks<=512) return nullopt;
-        auto q=rotate(norm(p+"q_layernorm",heads(proj[0],4,128)),offset);
+        auto q=rotate(attention_norm(p+"q_layernorm",heads(proj[0],4,128),planned),offset);
         auto pool=mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1);
-        auto keys=norm(p+"k_layernorm",fp16(pool));
+        auto keys=attention_norm(p+"k_layernorm",fp16(pool),planned);
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
         keys=mx::reshape(keys,{1,1,blocks,128});
         keys=rotate(keys,0,4);
@@ -242,8 +246,8 @@ struct Session {
     A attend_projected(const string& p,const A& query,const A& key,const A& value,
                        const A& index,Cache& cache,int offset,bool planned){
         auto parts=mx::split(mx::reshape(query,{-1,16,512}),2,2);
-        auto q=rotate(norm(p+"q_norm",heads(parts[0],16,256)),offset);
-        auto k=rotate(norm(p+"k_norm",heads(key,2,256)),offset);
+        auto q=rotate(attention_norm(p+"q_norm",heads(parts[0],16,256),planned),offset);
+        auto k=rotate(attention_norm(p+"k_norm",heads(key,2,256),planned),offset);
         auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
         k=Cache::extend(cache.keys,k,2,offset,reserve);
