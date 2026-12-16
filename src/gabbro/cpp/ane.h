@@ -18,6 +18,31 @@ struct AneUsage {
     }
 };
 
+namespace native {
+inline vector<_Float16> ane_weights(const Weights& w,initializer_list<string> keys){
+    vector<_Float16> dense;
+    for(auto& key:keys){
+        auto [group,bits]=w.formats.at(key);
+        auto& q=w.at(key+".weight");
+        auto scale=w.at(key+".scales").data<_Float16>();
+        auto bias=w.at(key+".biases").data<_Float16>();
+        auto packed=q.data<uint8_t>();
+        size_t count=q.nbytes()*8/bits,start=dense.size();
+        dense.resize(start+count);
+        for(size_t i=0;i<count;i+=group){
+            float s=scale[i/group],b=bias[i/group];
+            // The affine product and bias round together to FP16.
+            for(int j=0;j<group;j++){
+                size_t k=i+j;
+                int value=bits==4?(packed[k/2]>>((k%2)*4))&15:packed[k];
+                dense[start+k]=_Float16(value*s+b);
+            }
+        }
+    }
+    return dense;
+}
+}
+
 struct DraftProjection {
     static constexpr int tile=128;
     static constexpr auto name="mtp.fc_embedding";
@@ -35,14 +60,18 @@ struct DraftProjection {
                 if(w.formats.at(p+key)!=make_pair(128,8))
                     throw runtime_error("Expected group-128 Q8 shared expert");
             }
-            auto pack=[&](string suffix){
-                return mx::concatenate({w.at(p+"gate_proj"+suffix),w.at(p+"up_proj"+suffix)},0);
-            };
-            auto weight=mx::contiguous(fp32(fp16(mx::dequantize(
-                pack(".weight"),pack(".scales"),pack(".biases"),128,8))));
-            auto norm=mx::sqrt(mx::sum(mx::square(weight),1));
-            scale_limit=32752.f/max(1.f,mx::max(norm).item<float>());
-            expert=ane::ane_compile_fp16_linear(weight,512);
+            auto weight=native::ane_weights(w,{p+"gate_proj",p+"up_proj"});
+            double maximum=1;
+            for(size_t i=0;i<weight.size();i+=2048){
+                double sum=0;
+                for(int j=0;j<2048;j++){
+                    float v=weight[i+j];
+                    sum+=v*v;
+                }
+                maximum=max(maximum,sum);
+            }
+            scale_limit=32752.f/sqrtf(float(maximum));
+            expert=ane::ane_compile_fp16_linear(weight,2048,512);
         }
         auto norm=mx::sqrt(mx::sum(mx::square(fp32(x)),1,true));
         auto exponent=mx::floor(mx::log2(A(scale_limit)/mx::maximum(norm,A(1.e-8f))));
@@ -78,14 +107,9 @@ struct DraftProjection {
         return A(result.begin(),{n,2048},mx::float16);
     }
     DraftProjection(const Weights& w,AneMode mode):prompt_only(mode==AneMode::prompt){
-        auto [group,bits]=w.formats.at(name);
-        string p=name;
-        auto weight=mx::contiguous(fp32(mx::dequantize(w.at(p+".weight"),w.at(p+".scales"),
-                                                      w.at(p+".biases"),group,bits)));
-        mx::eval(weight);
-        if(weight.shape()!=mx::Shape{2048,2048}) throw runtime_error("Unexpected MTP projection");
-        program=ane::ane_compile_fp16_linear(weight,tile);
-        short_program=ane::ane_compile_fp16_linear(weight,32);
+        auto weight=native::ane_weights(w,{name});
+        program=ane::ane_compile_fp16_linear(weight,2048,tile);
+        short_program=ane::ane_compile_fp16_linear(weight,2048,32);
         // Verify both a full tile and the padded tail before any user request.
         vector<float> input((tile+1)*2048);
         for(size_t i=0;i<input.size();i++) input[i]=sin(i*0.017)+cos(i*0.11);

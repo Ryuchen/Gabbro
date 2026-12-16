@@ -355,14 +355,6 @@ NSString *fp16_linear_mil(int input_dim, int output_dim, int sequence_length) {
           input_dim, output_dim, sequence_length];
 }
 
-std::vector<_Float16> fp16_rows(const float *weight, int output_dim,
-                                int input_dim) {
-  std::vector<_Float16> result(static_cast<size_t>(output_dim) * input_dim);
-  std::transform(weight, weight + result.size(), result.begin(),
-                 [](float value) { return static_cast<_Float16>(value); });
-  return result;
-}
-
 IOSurfaceRef make_surface(size_t byte_count) {
   const size_t allocation = std::max<size_t>(
       65536, (byte_count + 65535) & ~static_cast<size_t>(65535));
@@ -374,10 +366,6 @@ IOSurfaceRef make_surface(size_t byte_count) {
     (id)kIOSurfaceAllocSize : @(allocation),
     (id)kIOSurfacePixelFormat : @0,
   });
-}
-
-bool row_contiguous(const array &value) {
-  return value.flags().row_contiguous && value.strides(-1) == 1;
 }
 
 NSString *ane_fw_signal_option_key() {
@@ -484,17 +472,16 @@ constexpr std::chrono::seconds kAneWaitTimeout{30};
 
 class AneLinearModel::Impl {
 public:
-  Impl(const float *weight, int output_dim, int input_dim, int sequence_length)
-      : input_dim_(input_dim), output_dim_(output_dim),
+  Impl(std::span<const _Float16> weight, int input_dim, int sequence_length)
+      : input_dim_(input_dim), output_dim_(int(weight.size() / input_dim)),
         sequence_length_(sequence_length) {
     @autoreleasepool {
       load_ane_framework();
       execution_options_ = [@{} copy];
-      auto dense = fp16_rows(weight, output_dim_, input_dim_);
-      weight_bytes_ = dense.size() * sizeof(dense.front());
+      weight_bytes_ = weight.size_bytes();
       NSData *mil = [fp16_linear_mil(input_dim_, output_dim_, sequence_length_)
           dataUsingEncoding:NSUTF8StringEncoding];
-      NSData *data_blob = make_blob(dense.data(), weight_bytes_);
+      NSData *data_blob = make_blob(weight.data(), weight_bytes_);
 
       NSDictionary *weights = @{
         @"@model_path/weights/weight_data.bin" :
@@ -1195,18 +1182,15 @@ bool ane_fw_events_available() {
 }
 
 std::shared_ptr<AneLinearModel>
-ane_compile_fp16_linear(const array &weight, int sequence_length) {
+ane_compile_fp16_linear(std::span<const _Float16> weight, int input_dim, int sequence_length) {
   if (!ane_available()) {
     throw std::runtime_error("Private ANE runtime is unavailable.");
   }
-  if (weight.dtype() != float32 || weight.ndim() != 2 ||
-      !row_contiguous(weight) || sequence_length <= 1) {
-    throw std::invalid_argument(
-        "ANE fp16 weight must be a contiguous rank-2 float32 MLX array.");
+  if (input_dim <= 0 || weight.empty() || weight.size() % input_dim ||
+      weight.size() / input_dim > INT_MAX || sequence_length <= 1) {
+    throw std::invalid_argument("Invalid ANE FP16 matrix dimensions");
   }
-  auto impl = std::make_unique<AneLinearModel::Impl>(
-      weight.data<float>(), static_cast<int>(weight.shape(0)),
-      static_cast<int>(weight.shape(1)), sequence_length);
+  auto impl = std::make_unique<AneLinearModel::Impl>(weight, input_dim, sequence_length);
   return std::shared_ptr<AneLinearModel>(new AneLinearModel(std::move(impl)));
 }
 

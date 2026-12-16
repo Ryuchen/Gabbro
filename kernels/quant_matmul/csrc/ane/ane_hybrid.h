@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "mlx/array.h"
@@ -77,12 +78,12 @@ private:
   std::unique_ptr<Impl> impl_;
 
   friend std::shared_ptr<AneLinearModel>
-  ane_compile_fp16_linear(const mlx::core::array &, int);
+  ane_compile_fp16_linear(std::span<const _Float16>, int, int);
 };
 
 bool ane_available();
 bool ane_fw_events_available();
 std::shared_ptr<AneLinearModel> ane_compile_fp16_linear(
-    const mlx::core::array &weight, int sequence_length);
+    std::span<const _Float16> weight, int input_dim, int sequence_length);
 
 } // namespace omlx::quant_matmul

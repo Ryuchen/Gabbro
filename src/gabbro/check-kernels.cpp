@@ -618,6 +618,22 @@ int main(int argc,char** argv){
         }
         for(auto& [key,scale]:w.prepared)
             check("prepared "+key,scale,fp32(w.at(key))+A(1.f));
+        auto check_ane_weights=[&](initializer_list<string> keys){
+            auto dense=native::ane_weights(w,keys);
+            size_t offset=0;
+            for(auto& key:keys){
+                auto [group,bits]=w.formats.at(key);
+                auto expected=mx::dequantize(w.at(key+".weight"),w.at(key+".scales"),w.at(key+".biases"),group,bits);
+                mx::eval(expected);
+                if(offset+expected.size()>dense.size() || expected.dtype()!=mx::float16 ||
+                   memcmp(dense.data()+offset,expected.data<char>(),expected.nbytes()))
+                    throw runtime_error("ANE weight mismatch: "+key);
+                offset+=expected.size();
+            }
+            if(offset!=dense.size()) throw runtime_error("Invalid ANE weight length");
+        };
+        check_ane_weights({DraftProjection::name});
+        check_ane_weights({"mtp.layers.0.mlp.shared_expert.gate_proj","mtp.layers.0.mlp.shared_expert.up_proj"});
         check_ple(w);
         check_prompt_gemm();
         check_expert_projections(w);
