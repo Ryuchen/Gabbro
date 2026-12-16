@@ -82,7 +82,8 @@ inline A attention_gate(const A& query,const A& attended){
     })msl").pipeline("gate_heads");
     static thread_local array<shared_ptr<Plan>,4> plans;
     int n=query.shape(0);
-    auto& plan=plans.at(n-1);
+    shared_ptr<Plan> prompt;
+    auto& plan=n<=4?plans.at(n-1):prompt;
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{16,size_t(n),1},{256,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});

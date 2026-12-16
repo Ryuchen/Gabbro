@@ -177,17 +177,11 @@ struct Session {
     A heads(const A& x,int count,int width) const {
         return mx::transpose(mx::reshape(x,{1,-1,count,width}),{0,2,1,3});
     }
-    A rotate(const A& x,int offset,bool planned,int stride=1,const optional<A>& pos=nullopt) const {
+    A rotate(const A& x,int offset,int stride=1,const optional<A>& pos=nullopt) const {
         if(vision) return vision->rotate(x,offset,stride);
-        static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},native::rope_body);
         // Round the positive power before taking its reciprocal, as in MRoPE.
         static const A freq=mx::reciprocal(mx::power(A(1e7f),mx::arange(32,mx::float32)/A(32.f)));
-        if(planned) return native::rope(x,freq,pos?*pos:A(offset),stride);
-        return run({x,freq,A(offset),A(x.shape(2))},{x.shape()},{x.dtype()},
-                   {int(x.size()),1,1},{256,1,1},{{"WIDTH",x.shape(3)},{"STRIDE",stride}},nullopt,false,{})[0];
-    }
-    A attention_norm(const string& p,const A& x,bool planned) const {
-        return planned?native::rms(x,w.prepared.at(p+".weight")):norm(p,x);
+        return native::rope(pos?x:mx::contiguous(x),freq,pos?*pos:A(offset),stride);
     }
     optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,bool reserve,const optional<A>& pos){
         bool planned=pos.has_value();
@@ -195,15 +189,12 @@ struct Session {
         auto proj=mx::split(qk,mx::Shape{512},1);
         auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve,pos);
         if(blocks<=512) return nullopt;
-        auto qnorm=planned?native::rms<4,640,128>(qk,w.prepared.at(p+"q_layernorm.weight")):
-            norm(p+"q_layernorm",heads(proj[0],4,128));
-        auto q=rotate(qnorm,offset,planned,1,pos);
-        auto pool=planned?native::pool_keys(raw):
-            fp16(mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1));
-        auto keys=attention_norm(p+"k_layernorm",pool,planned);
+        auto qnorm=native::rms<4,640,128>(qk,w.prepared.at(p+"q_layernorm.weight"));
+        auto q=rotate(qnorm,offset,1,pos);
+        auto keys=native::rms(native::pool_keys(planned?raw:mx::contiguous(raw)),w.prepared.at(p+"k_layernorm.weight"));
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
         keys=mx::reshape(keys,{1,1,keys.shape(0),128});
-        keys=rotate(keys,0,planned,4);
+        keys=rotate(keys,0,4);
         if(planned) return native::sparse_mask(native::score(q,keys),*pos,raw.shape(0));
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
         score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
@@ -251,13 +242,10 @@ struct Session {
     A attend_projected(const string& p,const A& query,const A& key,const A& value,
                        const A& index,Cache& cache,int offset,const optional<A>& pos){
         bool planned=pos.has_value();
-        auto parts=mx::split(mx::reshape(query,{-1,16,512}),2,2);
-        auto normalized=planned?native::rms<16,8192,512>(query,w.prepared.at(p+"q_norm.weight")):
-            norm(p+"q_norm",heads(parts[0],16,256));
-        auto q=rotate(normalized,offset,planned,1,pos);
-        auto knorm=planned?native::rms<2,512,256>(key,w.prepared.at(p+"k_norm.weight")):
-            norm(p+"k_norm",heads(key,2,256));
-        auto k=rotate(knorm,offset,planned,1,pos);
+        auto normalized=native::rms<16,8192,512>(query,w.prepared.at(p+"q_norm.weight"));
+        auto q=rotate(normalized,offset,1,pos);
+        auto knorm=native::rms<2,512,256>(key,w.prepared.at(p+"k_norm.weight"));
+        auto k=rotate(knorm,offset,1,pos);
         auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
         k=Cache::extend(cache.keys,k,2,offset,reserve,pos);
@@ -268,9 +256,7 @@ struct Session {
                 omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
             planned?native::attention(q,k,v,mask,offset+query.shape(0),*pos):
             mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
-        if(planned) return native::attention_gate(query,y);
-        y=mx::reshape(mx::swapaxes(y,1,2),{-1,4096});
-        return y*mx::sigmoid(mx::reshape(parts[1],y.shape()));
+        return native::attention_gate(query,planned?y:mx::contiguous(y));
     }
     A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);

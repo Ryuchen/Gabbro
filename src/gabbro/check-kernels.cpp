@@ -269,7 +269,7 @@ int main(int argc,char** argv){
         auto x=rnd({1,16,513,width},4),weight=fp32(rnd({width}));
         check("attention rms "+to_string(width),native::rms(x,weight),fp16(mx::fast::rms_norm(x,weight,1e-6)));
     }
-    for(int n:{1,2,3,4}){
+    for(int n:{1,2,3,4,17,513}){
         auto query=rnd({n,8192},12),attended=rnd({1,16,n,256});
         auto scale_q=fp32(rnd({256}));
         auto unpacked=mx::transpose(mx::split(mx::reshape(query,{1,n,16,512}),2,3)[0],{0,2,1,3});
@@ -409,7 +409,11 @@ int main(int argc,char** argv){
             auto x=rnd({1,4,513,width});
             for(int stride:{1,4}){
                 int pos=stride==1?65535:0;
-                check("rotate heads",text.rotate(x,pos,true,stride),text.rotate(x,pos,false,stride));
+                static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},native::rope_body);
+                auto freq=mx::reciprocal(mx::power(A(1e7f),mx::arange(32,mx::float32)/A(32.f)));
+                auto ref=run({x,freq,A(pos),A(x.shape(2))},{x.shape()},{x.dtype()},
+                             {int(x.size()),1,1},{256,1,1},{{"WIDTH",width},{"STRIDE",stride}},nullopt,false,{})[0];
+                check("rotate heads",text.rotate(x,pos,stride),ref);
             }
         }
         Sampling options;
@@ -430,11 +434,11 @@ int main(int argc,char** argv){
         Session seed(w);
         for(int width:{128,256}){
             auto x=rnd({1,2,7,width});
-            auto rotated=seed.rotate(x,2048,false,4);
+            auto rotated=seed.rotate(x,2048,4);
             vector<A> separate;
             for(int i=0;i<7;i++){
                 auto row=mx::slice(x,{0,0,i,0},{1,2,i+1,width});
-                separate.push_back(seed.rotate(row,2048+4*i,false));
+                separate.push_back(seed.rotate(row,2048+4*i));
             }
             check("RoPE block positions",rotated,mx::concatenate(separate,2));
             check("RoPE passthrough",mx::slice(rotated,{0,0,0,64},{1,2,7,width}),
