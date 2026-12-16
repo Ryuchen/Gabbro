@@ -77,7 +77,7 @@ struct Accumulator {
         uint end=start+token+1;
         if(d.masked==2){
             uint words=(d.length+32*stride-1)/(32*stride);
-            auto bits=reinterpret_cast<device const uint*>(mask)+(token*(stride/4)+part/4)*words;
+            auto bits=reinterpret_cast<device const uint*>(mask)+token*(stride/4)*(words+1)+(part/4)*words;
             // Keep the original per-partition time order, including a partial tail.
             for(uint w=0;w<words;w++){
                 for(uint active=bits[w];active;active&=active-1){
@@ -94,10 +94,22 @@ struct Accumulator {
 kernel void gqa_blocks(device const half* q,device const half* k,device const half* v,
     device const bool* mask,constant Layout& d,device half* partial,device float2* stats,device const uint& start [[buffer(8)]],
     uint3 group [[threadgroup_position_in_grid]],uint3 tid [[thread_position_in_threadgroup]]){
-    uint row=(group.x*8+tid.y)*d.rows+tid.z;
+    uint token=group.y+tid.z,row=(group.x*8+tid.y)*d.rows+token;
+    uint part=group.z;
+    if(d.masked==2){
+        uint words=(d.length+32*d.parts-1)/(32*d.parts),buckets=d.parts/4;
+        auto schedule=reinterpret_cast<device const uint*>(mask)+(token*(words+1)+words)*buckets;
+        uint task=schedule[group.z/4];
+        // Dispatch heavy buckets first but reduce in the original partition order.
+        part=(task&0x7fffffffu)*4+group.z%4;
+        if(task>>31){
+            if(!tid.x) stats[row*d.parts+part]=float2(-FLT_MAX,0.f);
+            return;
+        }
+    }
     Accumulator acc;
-    acc.scan(q,k,v,mask,d,row,tid.x,group.z,d.parts,start);
-    uint index=row*d.parts+group.z;
+    acc.scan(q,k,v,mask,d,row,tid.x,part,d.parts,start);
+    uint index=row*d.parts+part;
     if(!tid.x) stats[index]=float2(acc.peak,acc.mass);
     for(uint i=0;i<8;i++) partial[index*256+tid.x*8+i]=half(acc.values[i]);
 }
@@ -126,6 +138,7 @@ kernel void gqa_finish(device const half* q,device const half* k,device const ha
             float2 s=stats[base+i+lane];
             denom+=s.y*fast::exp(s.x-peak);
             uint block=base+i+simd;
+            if(d.masked==2 && stats[block].y==0.f) continue;
             float scale=fast::exp(stats[block].x-peak);
             for(uint j=0;j<8;j++)
                 acc.values[j]+=scale*float(partial[block*256+lane*8+j]);
@@ -173,7 +186,8 @@ struct Attention final:gbr::Primitive {
             auto scratch=Workspace::acquire(stream(),scan->device(),stats+count*2*sizeof(float));
             e.set_buffer(scratch.get(),5,0);
             e.set_buffer(scratch.get(),6,stats);
-            e.dispatch_threadgroups({2,1,size_t(blocks)},{32,8,size_t(n)});
+            if(layout[3]==2) e.dispatch_threadgroups({2,size_t(n),size_t(blocks)},{32,8,1});
+            else e.dispatch_threadgroups({2,1,size_t(blocks)},{32,8,size_t(n)});
             e.barrier();
             bind(finish.get());
             e.set_buffer(scratch.get(),5,0);

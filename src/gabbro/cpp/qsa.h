@@ -127,7 +127,8 @@ inline Library& qsa_library(){
         kernel void partition_index(device const uint* selected,device const uint& start,
             device const uint& buckets,device const uint& words,device uint* index,
             uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
-            threadgroup atomic_uint bits[2048];
+            threadgroup atomic_uint bits[2048],counts[3];
+            if(lane<3) atomic_store_explicit(counts+lane,0u,memory_order_relaxed);
             uint size=buckets*words,end=start+row+1;
             for(uint i=lane;i<size;i+=256) atomic_store_explicit(bits+i,0u,memory_order_relaxed);
             threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -138,8 +139,22 @@ inline Library& qsa_library(){
                 atomic_fetch_or_explicit(bits+at,1u<<(rank%32),memory_order_relaxed);
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
-            for(uint i=lane;i<size;i+=256)
-                index[row*size+i]=atomic_load_explicit(bits+i,memory_order_relaxed);
+            auto dst=index+row*(size+buckets);
+            uint load=0,queue=0,slot=0;
+            if(lane<buckets){
+                for(uint i=lane*words;i<(lane+1)*words;i++){
+                    uint value=atomic_load_explicit(bits+i,memory_order_relaxed);
+                    dst[i]=value;
+                    load+=popcount(value);
+                }
+                queue=load*buckets>512?0:(load?1:2);
+                slot=atomic_fetch_add_explicit(counts+queue,1u,memory_order_relaxed);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if(lane<buckets){
+                for(uint i=0;i<queue;i++) slot+=atomic_load_explicit(counts+i,memory_order_relaxed);
+                dst[size+slot]=load?lane:lane|0x80000000u;
+            }
         }
         kernel void order_blocks(device const float* score,device const uint& stride,
             device const uint* selected,device uint* ordered,
@@ -398,7 +413,7 @@ inline A partition_index(const A& score,const A& start,int capacity,int parts){
         steps.push_back({lib.pipeline("partition_index"),{rows,1,1},{256,1,1},{tmp(0),in(1),in(3),in(4),out(0)}});
         plan=make_shared<Plan>(std::move(steps),std::move(offsets),bytes);
     }
-    return A({n,buckets,words},gbr::uint32,plan,{score,start,A(capacity),A(buckets),A(words),A(tile)});
+    return A({n,buckets,words+1},gbr::uint32,plan,{score,start,A(capacity),A(buckets),A(words),A(tile)});
 }
 
 inline A sparse_mask(const A& score,const A& offset,int capacity){

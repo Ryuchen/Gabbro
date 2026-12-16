@@ -922,7 +922,9 @@ int main(int argc,char** argv){
         int length=offset+n,capacity=(length+127)/128*128;
         auto q=rnd({1,16,n,256}),k=rnd({1,2,capacity,256}),v=rnd({1,2,capacity,256});
         auto scores=mx::abs(fp32(rnd({n,capacity/4})));
-        for(auto raw:{scores,mx::zeros_like(scores)}){
+        vector<float> skew(scores.size());
+        for(size_t i=0;i<skew.size();i++) skew[i]=i%32==0?1.f:0.f;
+        for(auto raw:{scores,mx::zeros_like(scores),A(skew.begin(),scores.shape(),mx::float32)}){
             auto dense=native::sparse_mask(raw,A(offset),capacity);
             auto index=native::partition_index(raw,A(offset),capacity,native::partitions(length));
             auto compare=[&](const A& keys,const A& values){
