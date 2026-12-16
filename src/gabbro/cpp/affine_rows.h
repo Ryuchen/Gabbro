@@ -219,8 +219,9 @@ kernel void affine_rows(device const half* x,device const uchar* weights,
 }
 
 inline Dispatch affine_dispatch(int inputs,int outputs,int bits,int group,int n,vector<Binding> bindings){
-    // Share a vocabulary weight block across the window without changing the K reduction order.
-    int tile=inputs==2048 && outputs==248320 && bits==6 && group==64 && n<=4?n:1;
+    // Shared blocks retain each row's single-token reduction order.
+    bool wide=inputs>=2048 && outputs>=2048 && group==64 && (bits==5 || bits==6 || bits==8);
+    int tile=wide && n<=4?n:1;
     int columns=tile>1?2:4;
     static thread_local map<array<int,5>,NS::SharedPtr<MTL::ComputePipelineState>> kernels;
     auto& kernel=kernels[{inputs,outputs,bits,group,tile}];
