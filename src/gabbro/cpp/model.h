@@ -12,6 +12,7 @@
 #include "metal_attention.h"
 #include "prompt_attention.h"
 #include "split_attention.h"
+#include "indexed_attention.h"
 #include "attention_ops.h"
 #include "verify.h"
 #include "graph.h"
@@ -240,8 +241,8 @@ struct Session {
         if(n==2048 && offset==0)
             return native::attention_gate(query,native::full_prompt_attention(q,k,v));
         if(mask && mask->dtype()==mx::uint32){
-            auto y=omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64);
-            return native::attention_gate(query,mx::contiguous(y));
+            auto y=native::indexed_attention(q,k,v,*mask,offset);
+            return native::attention_gate(query,y);
         }
         auto y=!mask && n<=8 && k.shape(2)>=128?native::split_prompt_attention(q,k,v):
             native::prompt_attention(q,k,v,mask);

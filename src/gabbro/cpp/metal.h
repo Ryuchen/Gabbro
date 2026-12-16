@@ -1,6 +1,5 @@
 #pragma once
 #include "metal_plan.h"
-#include "sparse_gqa_attention.h"
 
 // Sorted route block layout matches the oMLX affine gather kernel.
 inline vector<A> route_blocks(const A& sorted){

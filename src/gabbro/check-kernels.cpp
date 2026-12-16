@@ -1,4 +1,5 @@
 #include "decode.h"
+#include "sparse_gqa_attention.h"
 #include "host.h"
 #include <random>
 #include <malloc/malloc.h>
@@ -469,6 +470,15 @@ int main(int argc,char** argv){
         auto mask=native::block_mask(selected,len-n);
         check("masked prompt sdpa "+to_string(len),native::prompt_attention(q,k,v,mask),
               mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"",mask));
+    }
+    for(auto [n,offset]:vector<pair<int,int>>{{16,2048},{17,2051},{65,4099},{256,16384}}){
+        int len=n+offset;
+        auto q=rnd({1,16,n,256},2.f),k=rnd({1,2,len,256},2.f);
+        auto v=mx::swapaxes(rnd({1,len,2,256}),1,2);
+        auto blocks=native::top_blocks(fp32(rnd({n,len/4})),offset,true);
+        auto selected=mx::reshape(blocks,{1,1,n,512});
+        check("indexed sdpa "+to_string(len),native::indexed_attention(q,k,v,selected,offset),
+              omlx::attention::sparse_gqa_attention(q,k,v,selected,1.f/16,offset,72,64));
     }
     for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
         auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
