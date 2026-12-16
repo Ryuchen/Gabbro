@@ -110,6 +110,7 @@ struct Service {
     int64_t serial=0,log_count=0;
     Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services,const fs::path& directory,int port)
         :state((server_options.official?server_options.state_root:directory)/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state,directory.parent_path().parent_path()/"data/bench_corpora"),links(services),models(path,extra,mode,lazy),defaults(opts){
+        defaults.flash_path=(directory/"dflash2/model.safetensors").string();
         accuracy.data=directory/"eval-data";
         activity.job_control=[this](Http& c){
             if(c.path=="/admin/api/stats" && c.method=="GET"){
@@ -125,6 +126,7 @@ struct Service {
         links.key=state.key();
         auto config=get(state.data.get(),"global");
         history.enabled=flag(config,"usage_history",true);
+        GlobalSettings::read_runtime(defaults,config);
         defaults.depth=integer(config,"mtp_depth",defaults.depth,0,3);
         defaults.chunk=integer(config,"chunk",defaults.chunk,32,8192);
         defaults.adaptive=flag(config,"adaptive_mtp",defaults.adaptive);
@@ -256,6 +258,7 @@ struct Service {
             GlobalSettings settings{state,desktop,defaults,history.enabled};
             if(client.method=="POST"){
                 auto changes=settings.update(client.parse().get(),models,depot);
+                if(!defaults.dflash && models.current) models.current->flash.reset();
                 if(changes.key_changed){state.sessions.clear();links.key=state.key();}
                 if(!history.enabled) recent.clear();
                 if(changes.index) models.install(std::move(*changes.index));
@@ -348,13 +351,15 @@ struct Service {
 
         integer(req,"n",1,1,1);
         Sampling opts=inference_defaults();
+        if(auto mode=get(req,"burst_decode_mode")) opts.burst_seconds=Sampling::burst_limit(str(mode));
         opts.store_prefix=client.cache_write;
-        auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):"default";
+        auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):defaults.strategy;
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
-        opts.cost_aware=strategy=="cost";
+        opts.strategy=strategy;
         opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
+        opts.dflash=flag(req,"dflash_enabled",defaults.dflash);
         opts.temperature=real_option(req,"temperature",0,0,2);
         opts.top_p=real_option(req,"top_p",1,1e-10,1);
         opts.min_p=real_option(req,"min_p",0,0,1);
@@ -383,6 +388,7 @@ struct Service {
             if(tools || opts.temperature || get(req,"stop") || flag(req,"enable_thinking") ||
                flag(get(req,"chat_template_kwargs"),"enable_thinking"))
                 throw invalid_argument("Structured output requires greedy generation without tools, thinking or stop");
+            if(opts.dflash) throw invalid_argument("DFlash2 cannot verify structured output");
             grammar.emplace(tokenizer,format);
             opts.constrain=[&](const float* p,int n){return grammar->choose(p,n);};
         }
@@ -397,6 +403,9 @@ struct Service {
         if(chat || (tokenize && get(req,"messages"))){
             auto kwargs=get(req,"chat_template_kwargs");
             bool thinking=flag(kwargs,"enable_thinking",flag(req,"enable_thinking"));
+            int budget=integer(req,"thinking_budget_tokens",defaults.thinking_default,-1,8192);
+            if(thinking && flag(req,"add_generation_prompt",true) && flag(req,"thinking_budget_enabled",budget>=0))
+                opts.thinking_budget=budget<0?-1:min(budget,max(0,opts.limit-2));
             ids=tokenizer.chat(get(req,"messages"),thinking,&media,tools,flag(req,"add_generation_prompt",true));
             if(required){
                 if(thinking) throw invalid_argument("Forced tools require thinking off");
@@ -440,6 +449,7 @@ struct Service {
         if(ids.empty() || ids.size()+opts.limit>size_t(context))
             throw invalid_argument("Expected 1 to "+to_string(context)+" total tokens");
         bool return_ids=flag(req,"return_token_ids");
+        engine.prepare_draft(opts);
         if(return_ids && stream) throw invalid_argument("return_token_ids requires non-streaming output");
         string token_list;
         Text text;

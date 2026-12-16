@@ -14,7 +14,7 @@ check(){
 }
 /usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check 'C++/Metal'
 /usr/bin/curl -q --noproxy '*' -fsS "$address/v1/models" | check 'Qwen4-35B-A3B-oQ3e-mtp'
-/usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check '"version":"0.8.7r4"'
+/usr/bin/curl -q --noproxy '*' -fsS "$address/health" | check '"version":"0.9.1"'
 echo "PASS health and models"
 for page in dashboard chat; do
     html=$(/usr/bin/curl -q --noproxy '*' -fsS "$address/admin/$page")

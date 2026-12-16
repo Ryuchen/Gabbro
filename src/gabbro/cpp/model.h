@@ -37,6 +37,8 @@ struct Cache {
 
 // All recurrent, PLE and attention state belongs to one generation.
 struct Session {
+    bool capture_flash=false;
+    vector<A> flash_layers;
     const Weights& w;
     const Vision* vision=nullptr;
     Cache layers[40];
@@ -399,7 +401,8 @@ struct Session {
         vector<A> inputs;
         vector<optional<A>*> slots;
         int capacity=layers[3].keys?layers[3].keys->shape(2):0;
-        bool record=decode_window(n) && !vision && w.adapters.empty() &&
+        flash_layers.clear();
+        bool record=!capture_flash && decode_window(n) && !vision && w.adapters.empty() &&
             capacity>=end && capacity%128==0 && graphs[0][n-1].body;
         if(record){
             slots.reserve(1+size(layers)*2+size(layers)/4);
@@ -447,6 +450,8 @@ struct Session {
                 h=ple(p+"ple.",h,emb);
             }
             h=layer(p,i,h);
+            if(capture_flash && i>=19 && i<=35 && i%4==3)
+                flash_layers.push_back(mix(w.root+"hyper_connection_mixer.",h,false).first);
             if(n<=4) fused++;
             if(!record && n>1 && i%4==3) gbr::async_eval({h});
         }
