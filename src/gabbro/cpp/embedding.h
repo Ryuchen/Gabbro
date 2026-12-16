@@ -18,7 +18,8 @@ inline A token_streams(const Weights& w,const A& ids){
     })msl").pipeline("token_streams");
     static thread_local array<shared_ptr<Plan>,4> plans;
     int n=ids.shape(0);
-    auto& plan=plans.at(n-1);
+    shared_ptr<Plan> prompt;
+    auto& plan=n>4?prompt:plans.at(n-1);
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{8,size_t(n),1},{256,1,1},{in(0),in(1),in(2),in(3),out(0)}}
     },initializer_list<size_t>{});

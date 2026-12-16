@@ -346,11 +346,13 @@ struct Session {
         bool planned=!vision && w.adapters.empty() && next.size()<=4 && start+int(next.size())>=prompt_length;
         A ids(next.begin(),{int(next.size())},mx::int32);
         auto h=[&]{
-            if(planned && !offload && w.formats.at(w.root+"embed_tokens")==pair{64,8}){
+            auto format=w.formats.find(w.root+"embed_tokens");
+            bool packed=!vision && format!=w.formats.end() && format->second==pair{64,8};
+            if(packed){
                 for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
-                return native::draft_input(w,hidden,ids);
+                if(planned && !offload) return native::draft_input(w,hidden,ids);
             }
-            auto input=norm("mtp.pre_fc_norm_embedding",w.embed(ids));
+            auto input=norm("mtp.pre_fc_norm_embedding",packed?native::token_streams<1>(w,ids):w.embed(ids));
             auto emb=offload?accelerator->run(input,accelerator->usage,start<prompt_length)
                             :w.linear(DraftProjection::name,input);
             auto streams=mx::reshape(norm("mtp.pre_fc_norm_hidden",hidden),{-1,4,2048});
@@ -464,15 +466,14 @@ struct Session {
         prev=packed.prev;
         older=packed.older;
         hot_hits+=packed.hits;
-        if(decode_window(packed.w.size()/256)) return native::ple_rows(w,packed);
-        return w.unpack(packed);
+        return native::ple_rows(w,packed);
     }
 
     A forward(const vector<int>& ids,bool verify=false){
         verifying=verify;
         int n=int(ids.size()),end=offset+n;
         position.emplace(offset);
-        if(decode_window(n) && !vision) for(int id:ids)
+        if(!vision) for(int id:ids)
             if(id<0 || id>=248320) throw invalid_argument("Invalid embedding ID");
         A tokens(ids.begin(),{n},mx::int32);
         auto& plan=plans[decode_window(n)?n-1:0];
@@ -520,7 +521,7 @@ struct Session {
         }
         auto streams=[&]{
             auto format=w.formats.find(w.root+"embed_tokens");
-            if(decode_window(n) && !vision && format!=w.formats.end() && format->second==pair(64,8)){
+            if(!vision && format!=w.formats.end() && format->second==pair(64,8)){
                 return native::token_streams(w,tokens);
             }
             auto embeddings=w.embed(tokens);

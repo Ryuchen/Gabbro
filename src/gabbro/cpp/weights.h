@@ -389,14 +389,5 @@ struct Weights {
         packed.prev=prev;packed.older=older;
         return packed;
     }
-    A unpack(Packed& packed) const {
-        auto& w=packed.w;
-        auto& s=packed.s;
-        auto& b=packed.b;
-        int n=int(w.size()/16);
-        // Dequantize in the checkpoint dtype before converting rows to the activation dtype.
-        auto bf=[&](auto& v){ return mx::view(A(v.begin(),{n,4},mx::uint16),mx::bfloat16); };
-        auto values=mx::dequantize(A(w.begin(),{n,16},mx::uint32),bf(s),bf(b),32,4);
-        return mx::reshape(fp16(values)*at(ple+"ngram_embedding.weight_scale"),{-1,2048});
-    }
+
 };

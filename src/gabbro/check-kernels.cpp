@@ -29,8 +29,10 @@ static void check_ple(const Weights& w){
     auto scales=mx::view(A(packed.s.begin(),{count,4},mx::uint16),mx::bfloat16);
     auto biases=mx::view(A(packed.b.begin(),{count,4},mx::uint16),mx::bfloat16);
     auto rows=mx::dequantize(A(packed.w.begin(),{count,16},mx::uint32),scales,biases,32,4);
-    check("Metal PLE rows",native::ple_rows(w,packed),w.unpack(packed));
-    check("PLE BF16 rows",w.unpack(packed),mx::reshape(fp16(rows)*w.at(w.ple+"ngram_embedding.weight_scale"),{-1,2048}));
+    A tokens(ids.begin(),{int(ids.size())},mx::int32);
+    check("prompt draft embedding",native::token_streams<1>(w,tokens),w.embed(tokens));
+    check("prompt streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));
+    check("Metal PLE BF16 rows",native::ple_rows(w,packed),mx::reshape(fp16(rows)*w.at(w.ple+"ngram_embedding.weight_scale"),{-1,2048}));
     int prev=77,older=31;
     for(size_t t=0;t<ids.size();t++){
         auto row=w.read_rows({ids[t]},prev,older);
