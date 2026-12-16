@@ -246,6 +246,13 @@ int main(int argc,char** argv){
     auto local=studio_host();
     check_json_lifetime();
     check_safetensors();
+    for(auto shape:{mx::Shape{3,4,8},mx::Shape{4,8}}){
+        auto left=mx::reshape(mx::arange(shape.size()==3?96:32,mx::uint32),shape);
+        shape[shape.size()-2]=2;
+        auto right=mx::reshape(mx::arange(shape.size()==3?48:16,mx::uint32),shape);
+        mx::eval(left,right);
+        check("packed projections",Weights::pack_projections(left,right),mx::concatenate({left,right},-2));
+    }
     MemoryBudget small{1024,1000};
     if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
         throw runtime_error("Incorrect memory headroom");
@@ -584,6 +591,17 @@ int main(int argc,char** argv){
     }
     if(argc==3){
         Weights w(argv[2]);
+        for(auto& [key,format]:w.formats){
+            if(!key.ends_with("packed_hc")) continue;
+            auto prefix=key.substr(0,key.size()-9);
+            for(string suffix:{".weight",".scales",".biases"}){
+                auto& d=w.at(prefix+"input_mix_weight_down"+suffix);
+                auto& j=w.at(prefix+"block_inject_weight"+suffix);
+                auto& packed=w.at(key+suffix);
+                if(d.data<char>()!=packed.data<char>() || j.data<char>()!=packed.data<char>()+d.nbytes())
+                    throw runtime_error("HC projection view offset mismatch");
+            }
+        }
         check_ple(w);
         check_prompt_gemm();
         check_expert_projections(w);

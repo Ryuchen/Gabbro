@@ -2,9 +2,26 @@
 #include "metal.h"
 #include "safetensors.h"
 #include "expert_gather.h"
+#include <cstring>
 #include <future>
 
 struct Weights {
+    static A pack_projections(const A& left,const A& right){
+        auto shape=left.shape();
+        size_t groups=shape.size()==3?shape[0]:1;
+        shape[shape.size()-2]+=right.shape(-2);
+        size_t a=left.nbytes()/groups,b=right.nbytes()/groups;
+        MemoryBudget::current().check("Model load",left.nbytes()+right.nbytes());
+        auto storage=mx::allocator::malloc(left.nbytes()+right.nbytes());
+        auto dst=static_cast<char*>(storage.buffer().raw_ptr());
+        for(size_t i=0;i<groups;i++){
+            memcpy(dst,left.data<char>()+i*a,a);
+            memcpy(dst+a,right.data<char>()+i*b,b);
+            dst+=a+b;
+        }
+        return A(std::move(storage),shape,left.dtype());
+    }
+
     static string tensor_name(const string& key){
         for(string_view prefix:{"language_model.model.","model.language_model.","language_model.","model."}){
             if(key.starts_with(prefix) && string_view(key).substr(prefix.size()).starts_with("mtp."))
@@ -196,8 +213,7 @@ struct Weights {
             validate(mlp+"shared_expert.down_proj",512,2048,128,8,false);
             validate(mlp+"shared_expert_gate",2048,1,64,8,false);
             for(string suffix:{".weight",".scales",".biases"}){
-                auto packed=mx::concatenate({at(gate+suffix),at(up+suffix)},1);
-                mx::eval(packed);
+                auto packed=pack_projections(at(gate+suffix),at(up+suffix));
                 arrays.emplace(both+suffix,packed);
                 arrays.erase(gate+suffix);
                 arrays.erase(up+suffix);
@@ -261,11 +277,9 @@ struct Weights {
             for(string suffix:{".weight",".scales",".biases"}){
                 auto& d=arrays.at(down+suffix);
                 auto& j=arrays.at(inject+suffix);
-                auto packed=mx::concatenate({d,j},0);
-                mx::eval(packed);
-                int split=d.shape(0);
-                d=rows(packed,0,split);
-                j=rows(packed,split,packed.shape(0));
+                auto packed=pack_projections(d,j);
+                d.copy_shared_buffer(packed,d.strides(),d.flags(),d.size());
+                j.copy_shared_buffer(packed,j.strides(),j.flags(),j.size(),d.size());
                 arrays.emplace(both+suffix,packed);
             }
             formats.emplace(both,formats.at(down));
