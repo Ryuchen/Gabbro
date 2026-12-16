@@ -230,12 +230,15 @@ struct Session {
         k=Cache::extend(cache.keys,k,2,offset,reserve,pos);
         v=Cache::extend(cache.values,v,2,offset,reserve,pos);
         auto mask=selection(p+"indexer.",index,cache,offset,reserve,pos);
-        auto y=
-            mask && mask->dtype()==mx::uint32 ?
-                omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
-            planned?native::attention(q,k,v,mask,offset+query.shape(0),*pos):
+        int n=query.shape(0);
+        if(n<=4){
+            auto y=native::attention(q,k,v,mask,offset+n,pos?*pos:A(offset));
+            return native::attention_gate(query,y);
+        }
+        auto y=mask && mask->dtype()==mx::uint32 ?
+            omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
             mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask);
-        return native::attention_gate(query,planned?y:mx::contiguous(y));
+        return native::attention_gate(query,mx::contiguous(y));
     }
     A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);
