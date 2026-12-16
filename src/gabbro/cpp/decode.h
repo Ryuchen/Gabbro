@@ -86,18 +86,22 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     DraftHead head(prompt);
     PromptLookup lookup(prompt);
     auto start=Clock::now();
+    auto confirm=[&](int id){
+        if(options.adjusted()) options.counts[id]++;
+        return id;
+    };
     auto send_token=[&](int id){
         stats.captures=s.captures;stats.replays=s.replays;stats.fused=s.fused;
         stats.radix_rows=s.radix_rows;
         stats.hot_hits=s.hot_hits;stats.overlaps=s.overlaps;
-        if(options.adjusted()) options.counts[id]++;
+
         stats.generated++;
         if(stats.generated==1) stats.ttft=seconds(start);
         lookup.append(id);
         stats.stopped=id==248046 || id==248044 || !emit(id);
         return !stats.stopped && stats.generated<options.limit;
     };
-    int size=int(prompt.size()),depth=(options.temperature || options.adjusted() || options.constrain)?0:options.depth;
+    int size=int(prompt.size()),depth=options.constrain?0:options.depth;
     bool use_cost=options.cost_aware && options.adaptive && depth;
     s.shared_expert=use_cost && accelerator && ane::ane_fw_events_available();
     int current=-1;
@@ -108,7 +112,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         stats.cached=s.offset;
         if(size==s.offset){
             int n=hidden->shape(0);
-            current=options.sample(s.predict(rows(*hidden,n-1,n),weights.root));
+            current=confirm(options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
         if(depth){
@@ -130,7 +134,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         gbr::eval(*hidden);
         if(prefix && options.store_prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
         if(end==size){
-            current=options.sample(s.predict(rows(*hidden,n-1,n),weights.root));
+            current=confirm(options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
         if(depth){
@@ -197,31 +201,26 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             auto& projection=native::Head::get(weights);
             auto ids=projection.run(weights,target);
             if(!options.greedy()) scores=native::token_scores(*projection.logits);
-            if(input.size()==1 && !scores.empty())
-                next.push_back(options.sample(scores.data(),int(scores.size())));
             else next.assign(ids,ids+input.size());
         }else{
             auto logits=s.predict(target,weights.root);
-            if(input.size()==1) next.push_back(options.sample(logits));
-            else{
+            if(options.greedy()){
                 auto ids=native::top_tokens(logits);
                 gbr::eval(ids);
                 next.assign(ids.data<uint32_t>(),ids.data<uint32_t>()+input.size());
-                if(options.report) scores=native::token_scores(logits);
+            }else scores=native::token_scores(logits);
+        }
+        // A deterministic proposal has unit mass on one ID. A target draw
+        // conditioned on disagreement is exactly the rejection residual.
+        int width=int(scores.size()/input.size());
+        for(size_t j=0;j<input.size();j++){
+            if(width) next.push_back(confirm(options.sample(scores.data()+j*width,width)));
+            if(j+1<input.size() && next[j]!=input[j+1]){
+                next.resize(j+1);
+                break;
             }
         }
         if(input.size()>1){
-            for(size_t j=1;j<input.size();j++){
-                if(next[j-1]!=input[j]){
-                    next.resize(j);
-                    break;
-                }
-            }
-            if(options.report){
-                int width=int(scores.size()/input.size());
-                for(size_t j=0;j<next.size() && stats.generated+int(j)<options.limit;j++)
-                    options.report(scores.data()+j*width,width,next[j]);
-            }
             if(proposed){
                 stats.lookup_drafted+=proposed;
                 stats.lookup_accepted+=int(next.size())-1;

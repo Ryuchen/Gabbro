@@ -286,7 +286,7 @@ async function check(){
     assert.equal(confidence,probabilities.find(p=>p.value===choice).probability)
     assert.deepEqual(list.data.map(x=>x.id),[id])
     const payload={model:id,mtp_depth:0,prompt:"Paris is the capital of",temperature:0,max_tokens:5}
-    const infer=async()=>{const r=await fetch(url+"/v1/completions",{method:"POST",headers,body:JSON.stringify(payload)})
+    const infer=async(body=payload)=>{const r=await fetch(url+"/v1/completions",{method:"POST",headers,body:JSON.stringify(body)})
       const data=await r.json();assert(r.ok,JSON.stringify(data));return data}
     const first=await infer(),second=await infer()
     assert.equal(first.metrics.cached_tokens,0)
@@ -310,6 +310,16 @@ async function check(){
     await serve(["--api-key","fake-token","--no-cache"],port)
     assert.equal((await infer()).metrics.cached_tokens,0)
     assert.equal((await infer()).metrics.cached_tokens,0)
+    const sampling={...payload,temperature:0.7,top_k:16,top_p:0.9,min_p:0.03,seed:42,
+      repetition_penalty:1.1,presence_penalty:0.2,frequency_penalty:0.1,max_tokens:18,return_token_ids:true}
+    const sampled=await infer(sampling)
+    assert.equal(sampled.metrics.drafted,0)
+    for(const depth of [1,2,3]){
+      const verified=await infer({...sampling,mtp_depth:depth,adaptive_mtp:false})
+      assert(verified.metrics.drafted>0)
+      assert.deepEqual(verified.token_ids,sampled.token_ids)
+      assert.deepEqual(verified.choices,sampled.choices)
+    }
     console.log("PASS real Qwen4 inference, RAM, SSD restart and disabled cache")
     await stop()
     await serve(["--api-key","fake-token","--memory-guard-gb","0.1"],port)
