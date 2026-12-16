@@ -83,3 +83,7 @@ or count bound buffer sizes as hardware reads.
 `src/gabbro/profile-decode "$MODEL" --kv 4096 8192` 使用固定合成输入，首个输出计入 Prefill，后续 8191 次贪心生成计入 Decode。为固定工作量，遇到结束符仍继续生成，不能用于评判回答质量。阶段行依次给出 token 数、起止单调时钟纳秒、系统和 GPU DRAM 字节、进程归因能量 nJ、CPU 毫秒和读盘字节。
 
 `cache` 行按主模型 KV、QSA 和 GDN 统计张量字节、去重 Metal 分配字节、mincore 报告的驻留页与缓冲区交集。驻留页是采样时的映射状态，不等于进程独占物理页。按首次出现的类别归属共享分配。`process` 行给出物理占用、活跃池、空闲池和活跃池峰值，单位均为字节。审计在计时区间之外执行，不含前缀快照和草稿模型。
+
+### SoloSpec 理想草稿上限
+
+先运行 `src/gabbro/profile-decode "$MODEL" --kv 4096 8192 > .dev/cpp/serial.txt`，再用 `sed -n 's/^ids //p' .dev/cpp/serial.txt | .dev/cpp/profile-decode "$MODEL" --oracle 4096 8192 3`。深度 1、2、3 分别对应每轮最多验证 2、3、4 行。候选来自串行参考，目标模型独立执行每行并逐个比较 token ID，首次分叉即退出。这里假设提案零成本、全接受，只测当前验证器的上限。未运行 LoRA、双向草稿或 LiteTree，也不代表真实 SoloSpec 的速度。

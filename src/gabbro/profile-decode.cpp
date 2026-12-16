@@ -154,8 +154,12 @@ static void audit_cache(const Session& s){
         <<gbr::get_cache_memory()<<" "<<gbr::get_peak_memory()<<endl;
 }
 
-static int profile_cache(const Weights& w,int length,int steps,bool packed){
+static int profile_cache(const Weights& w,int length,int steps,bool packed,int depth=0){
     if(length<2 || steps<2 || steps>8192 || length>w.context-steps) return 2;
+    vector<int> reference(depth?steps:0);
+    for(auto& id:reference){
+        if(!(cin>>id) || id<0 || id>=248320) throw invalid_argument("Expected reference token IDs on stdin");
+    }
     Session s(w);
     s.prompt_length=length;
     s.packed_kv=packed;
@@ -189,9 +193,21 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed){
     audit_cache(s);
     gbr::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
     measure("decode",steps-1,[&]{
-        for(int i=1;i<steps;i++){
+        if(depth && ids[0]!=reference[0]) throw runtime_error("Oracle prefill mismatch");
+        for(int i=1;i<steps;){
             MemoryBudget::current().check("Decode");
-            ids[i]=native::Head::get(w).run(w,s.forward({ids[i-1]}))[0];
+            int width=min(depth+1,steps-i);
+            vector<int> input{ids[i-1]};
+            if(width>1) input.insert(input.end(),reference.begin()+i,reference.begin()+i+width-1);
+            int prev=s.prev,older=s.older;
+            auto tokens=native::Head::get(w).run(w,s.forward(input,width>1));
+            for(int j=0;j<width;j++){
+                ids[i+j]=tokens[j];
+                if(depth && ids[i+j]!=reference[i+j])
+                    throw runtime_error("Oracle divergence at token "+to_string(i+j+1));
+            }
+            if(width>1) s.settle(input,width,prev,older);
+            i+=width;
         }
     });
     audit_cache(s);
@@ -211,9 +227,15 @@ int main(int argc,char** argv){
         studio_host();
         return profile_cache(Weights(argv[1]),stoi(argv[3]),stoi(argv[4]),string_view(argv[2])=="--kv8");
     }
+    if(argc==6 && string_view(argv[2])=="--oracle"){
+        int depth=stoi(argv[5]);
+        if(depth<1 || depth>3) return 2;
+        studio_host();
+        return profile_cache(Weights(argv[1]),stoi(argv[3]),stoi(argv[4]),false,depth);
+    }
     bool reference=argc==5 && string_view(argv[4])=="--reference";
     if(argc!=4 && !reference){
-        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --kv|--kv8 PROMPT_LENGTH OUTPUTS | MODEL --projections\n";
+        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --kv|--kv8 PROMPT_LENGTH OUTPUTS | MODEL --oracle PROMPT_LENGTH OUTPUTS DEPTH | MODEL --projections\n";
         return 2;
     }
     int length=stoi(argv[2]),steps=stoi(argv[3]);
