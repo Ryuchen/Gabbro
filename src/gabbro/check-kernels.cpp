@@ -1,6 +1,188 @@
 #include "decode.h"
 #include "host.h"
 #include <random>
+#include <malloc/malloc.h>
+#include <CommonCrypto/CommonDigest.h>
+
+static int fingerprint(const char* model){
+    studio_host();
+    Weights w(model);
+    auto digest=[](const string& label,const A& value){
+        auto x=gbr::contiguous(value);
+        gbr::eval(x);
+        unsigned char hash[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256(x.data<unsigned char>(),x.nbytes(),hash);
+        printf("%s ",label.c_str());
+        for(auto byte:hash) printf("%02x",byte);
+        puts("");
+    };
+    vector<int> prompt(256);
+    iota(prompt.begin(),prompt.end(),1000);
+    {
+        Session s(w);
+        s.prompt_length=prompt.size();
+        digest("prefill",s.forward(prompt));
+        auto hidden=s.forward({310});
+        digest("decode",hidden);
+        Session draft(w);
+        Cache speculative,confirmed;
+        for(auto cache:{&speculative,&confirmed}){
+            gbr::eval(draft.draft({311},hidden,*cache,0));
+            gbr::eval(draft.draft({312},hidden,*cache,1));
+        }
+        gbr::eval(draft.draft({313},hidden,speculative,2));
+        gbr::eval(draft.draft({314},hidden,speculative,3));
+        for(int pos:{2,3}){
+            auto a=draft.draft({400+pos},hidden,speculative,pos);
+            auto b=draft.draft({400+pos},hidden,confirmed,pos);
+            gbr::eval(vector<A>{a,b});
+            if(memcmp(a.data<uint16_t>(),b.data<uint16_t>(),a.nbytes()))
+                throw runtime_error("Rejected draft changed the confirmed prefix");
+            digest("draft "+to_string(pos),a);
+        }
+        digest("logits",s.predict(s.forward({311}),w.root));
+        for(size_t i=0;i<std::size(s.layers);i++)
+            if(s.layers[i].state) digest("state "+to_string(i),*s.layers[i].state);
+    }
+    for(int depth:{0,3}){
+        Sampling options;
+        options.depth=depth;
+        options.limit=32;
+        options.adaptive=false;
+        generate(w,prompt,options,[](int token){printf("%d ",token);return true;});
+        puts("");
+    }
+    Vision vision(w);
+    for(auto [h,b]:vector<pair<int,int>>{{32,32},{64,96},{128,128},{224,256},{256,256},{320,480},{512,512},{1024,1024}}){
+        vector<uint8_t> v(h*b*4),u(v.size());
+        for(size_t i=0;i<v.size();i++){v[i]=(i*71+i/443)%256;u[i]=(i*23+i/7)%256;}
+        digest("vision "+to_string(h),vision.encode(v,h,b,h==b?v:u));
+    }
+    if(ane::ane_fw_events_available()){
+        DraftProjection projection(w,AneMode::on);
+        vector<float> data(2050*2048);
+        for(size_t i=0;i<data.size();i++) data[i]=sin(i*0.017)+cos(i*0.11);
+        auto x=rows(A(data.begin(),{2050,2048},gbr::float16),1,2050);
+        digest("ane",projection.project_shared(w,x,x));
+    }
+    return 0;
+}
+
+#ifdef GABBRO_NATIVE_CHECK
+static void check_activation_views(){
+    auto shape=gbr::Shape{1,512};
+    auto allocate=[&]{
+        A value(shape,gbr::float16,nullptr,vector<A>{});
+        native::Workspace::activation(gbr::default_stream(gbr::Device::gpu),value);
+        return value;
+    };
+    auto saved=[&]{
+        auto value=allocate();
+        value.data<_Float16>()[17]=7;
+        auto view=gbr::slice(value,{0,17},{1,18});
+        gbr::eval(view);
+        return view;
+    }();
+    auto second=allocate(),third=allocate();
+    second.data<_Float16>()[17]=8;
+    third.data<_Float16>()[17]=9;
+    if(saved.item<_Float16>()!=7 || second.data<_Float16>()[17]!=8)
+        throw runtime_error("Reused a live activation or slice");
+}
+
+static void check_failed_graph(){
+    struct Injected {};
+    struct Failure final:gbr::Primitive {
+        const char* name()const override{return "Failure";}
+        void eval_gpu(const vector<A>&,vector<A>&)override{throw Injected{};}
+    };
+    auto start=gbr::get_active_memory();
+    try{
+        A x({1.f,2.f});
+        gbr::eval(A({2},gbr::float16,make_shared<Failure>(),{gbr::astype(x,gbr::float16)}));
+        throw runtime_error("Failed graph returned normally");
+    }catch(const Injected&){
+        if(gbr::get_active_memory()!=start) throw runtime_error("Failed graph retained buffers");
+    }
+}
+int main(int argc,char** argv){
+    check_activation_views();
+    check_failed_graph();
+    return argc==2?fingerprint(argv[1]):2;
+}
+#else
+#include "sparse_gqa_attention.h"
+inline void configure_mlx(){
+    // MLX reads command buffer limits when it initializes the Metal device.
+    if(setenv("MLX_MAX_OPS_PER_BUFFER","64",0) || setenv("MLX_MAX_MB_PER_BUFFER","512",0))
+        throw std::runtime_error("Unable to configure MLX command buffers");
+}
+
+// MLX launch reference for the original oMLX HC kernels.
+namespace hc {
+inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject){
+    static auto down=mx::fast::metal_kernel("m1_hc_norm_down",
+        {"x","w","eps","down_w","down_s","down_b","inject_w","inject_s","inject_b"},
+        {"xn","parts"},norm_down,projection_math);
+    static auto up=mx::fast::metal_kernel("m1_hc_up_mix",
+        {"xn","parts","up_w","up_s","up_b"},{"mixed","inj"},up_mix,projection_math);
+    auto d=p+"input_mix_weight_down",u=p+"input_mix_weight_up",b=inject?p+"block_inject_weight":d;
+    auto [dg,db]=w.formats.at(d);
+    auto [ig,ib]=w.formats.at(b);
+    auto [ug,ub]=w.formats.at(u);
+    auto append=[&](vector<A>& args,const string& prefix){
+        for(auto suffix:{".weight",".scales",".biases"}) args.push_back(w.at(prefix+suffix));
+    };
+    int n=h.shape(0);
+    vector<A> args={h,w.at(p+"hc_norm.weight"),A(1e-6f)};
+    append(args,d);
+    append(args,b);
+    auto parts=down(args,{{n,8192},{n,4,260}},{mx::float16,mx::float32},
+        {256,4*(32+int(inject)),n},{256,1,1},
+        {{"T",mx::float16},{"BITS_D",db},{"BITS_I",ib},{"GS_D",dg},{"GS_I",ig},
+         {"K",8192},{"H",2048},{"R",256},{"HC",4},{"INJ",int(inject)},{"RPS",1}},nullopt,false,{});
+    append(parts,u);
+    auto result=up(parts,{{n,2048},{n,4,1}},{mx::float16,mx::float16},{320,256,n},{320,1,1},
+        {{"T",mx::float16},{"BITS_U",ub},{"GS_U",ug},{"K",8192},{"R",256},{"HC",4},
+         {"H",2048},{"INJ",int(inject)},{"NO",32},{"TGS",320}},nullopt,false,{});
+    return {result[0],result[1]};
+}
+}
+// Independent MLX launches for shared and unshared expert projections.
+namespace verify {
+struct Kernels {
+    mx::fast::CustomKernelFunction up,down;
+    explicit Kernels(bool pre){
+        string suffix=pre?"prevec":"vec";
+        up=mx::fast::metal_kernel("m1_gate_"+suffix,
+            {"x","w","scales","biases","rhs","sg_w","sg_s","sg_b","su_w","su_s","su_b",
+             "g_w","g_s","g_b"},{"y"},code(up_body,pre),header);
+        down=mx::fast::metal_kernel("m1_down_"+suffix,
+            {"x","w","scales","biases","sd_w","sd_s","sd_b","rhs","scores"},
+            {"y"},code(down_body,pre),header);
+    }
+};
+inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share){
+    static Kernels vec(false),prevec(true);
+    int m=x.shape(0);
+    auto& k=m==4?prevec:vec;
+    auto inputs=expert_inputs(weights,p,x);
+    vector<A> args(inputs.begin(),inputs.begin()+13);
+    args.insert(args.begin()+4,idx);
+    // M gate blocks, shared channels, then 8 routed experts per token.
+    int blocks=gate_blocks(m,share);
+    auto h=k.up(args,{{m,4609}},{mx::float16},{32,2*blocks,1},{32,2,1},
+        {{"T",mx::float16},{"K",2048},{"NI",512},{"NS",512},{"RPS",2},{"NSG",2},{"SHARE",int(share)},{"TOPK",8},{"M",m}},
+        nullopt,false,{}).at(0);
+    args={h};
+    args.insert(args.end(),inputs.begin()+13,inputs.end());
+    args.insert(args.end(),{idx,scores});
+    int rps=m==1?2:4;
+    return k.down(args,{{m,2048}},{mx::float16},{32,9*2048/rps*m,1},{32,9,1},
+        {{"T",mx::float16},{"K",512},{"KS",512},{"N",2048},{"TOPK",8},{"NPART",9},{"RPS",rps},{"M",m}},
+        nullopt,false,{}).at(0);
+}
+}
 static int errors=0;
 A rnd(mx::Shape shape,float scale=1.f){
     static mt19937 gen(49);
@@ -17,8 +199,364 @@ void check(string name,A a,A b){
     cout<<name<<" "<<mismatch<<"/"<<a.size()<<" max="<<mx::max(diff).item<float>()<<endl;
     if(mismatch) errors++;
 }
+inline A silu(const A& x) { return mx::sigmoid(x)*x; }
+
+static A reference_embedding(const Weights& w,const A& idx){
+    auto p=w.root+"embed_tokens";
+    auto take=[&](string k){return mx::take(w.at(p+k),idx,0);};
+    if(!w.formats.contains(p)) return take(".weight");
+    auto [gs,bits]=w.formats.at(p);
+    return mx::dequantize(take(".weight"),take(".scales"),take(".biases"),gs,bits);
+}
+
+static A reference_projection(const Weights& w,const string& name,const A& x,bool verify=false){
+    auto [group,bits]=w.formats.at(name);
+    auto project=[&](const A& input){
+        return mx::quantized_matmul(input,w.at(name+".weight"),w.at(name+".scales"),
+                                    w.at(name+".biases"),true,group,bits);
+    };
+    if(!verify) return project(x);
+    vector<A> out;
+    for(int i=0;i<x.shape(0);i++) out.push_back(project(rows(x,i,i+1)));
+    return mx::concatenate(out,0);
+}
+static void check_expert_projections(const Weights& w){
+    for(auto prefix:{w.root+"layers.0.",string("mtp.layers.0.")}){
+        for(int n:{1,5,15,16,127,128,129,513,1024}){
+            vector<uint32_t> routes(n*8);
+            for(int i=0;i<n*8;i++) routes[i]=i%3?uint32_t(i*37%256):255;
+            bool sorted=n>=16;
+            if(sorted) sort(routes.begin(),routes.end());
+            auto ids=A(routes.begin(),sorted?mx::Shape{n*8}:mx::Shape{n,8},mx::uint32);
+            for(int k:{2048,512}){
+                string name=prefix+"mlp.switch_mlp."+(k==2048?"gate_up":"down_proj");
+                auto& packed=w.at(name+".weight");
+                auto& scale=w.at(name+".scales");
+                auto& bias=w.at(name+".biases");
+                int bits=w.formats.at(name).second;
+                auto tokens=mx::arange(n*8,mx::uint32);
+                if(sorted) tokens=mx::remainder(tokens,A(uint32_t(n)));
+                else tokens=ids;
+                auto input=rnd({k==2048?n:n*8,k});
+                auto x=sorted?mx::expand_dims(k==2048?mx::take(input,tokens,0):input,1):
+                    mx::reshape(input,{n,k==2048?1:8,1,k});
+                auto expected=mx::gather_qmm(x,packed,scale,bias,nullopt,ids,true,64,bits,"affine",nullopt,sorted);
+                auto actual=n<128?native::expert_rows(input,ids,tokens,packed,scale,bias,bits):
+                    native::expert_matrix(input,tokens,route_blocks(ids),packed,scale,bias,bits);
+                if(actual.shape()!=expected.shape()) throw runtime_error("Expert projection layout mismatch");
+                check(name+" n="+to_string(n),actual,expected);
+            }
+        }
+    }
+}
+
+static void check_prompt_gemm(){
+    mt19937 gen(731);
+    for(auto [bits,group,k,n]:vector<array<int,4>>{
+            {4,64,2048,2048},{5,64,2048,2048},{6,64,4096,2048},{8,64,2048,4096},
+            {4,64,2048,640},{4,64,256,8192},{5,64,256,8192},{6,64,256,8192},{6,64,8192,4},{8,128,512,2048},{8,64,2048,1},
+            {2,32,2048,1024},{3,64,2048,1024},{3,128,512,256},{5,32,4096,512}}){
+        vector<uint32_t> codes(n*k*bits/32);
+        for(auto& code:codes) code=gen();
+        A packed(codes.begin(),{n,k*bits/32},mx::uint32);
+        auto scale=rnd({n,k/group},.025f),bias=rnd({n,k/group});
+        for(int m:{1,3,4,6,7,13,14,16,17,32,33,129}){
+            auto x=rnd({m,k});
+            auto expected=mx::quantized_matmul(x,packed,scale,bias,true,group,bits);
+            check("prompt GEMM "+to_string(bits)+"b m="+to_string(m),
+                native::prompt_gemm(x,packed,scale,bias,group,bits),expected);
+            if(bits==4 && k==2048 && n==2048){
+                auto view=rows(mx::concatenate({-x,x},0),m,2*m);
+                check("offset prompt GEMM "+to_string(m),native::prompt_gemm(view,packed,scale,bias,group,bits),expected);
+            }
+            if(m==3 || m==4 || (m==16 && bits==3)){
+                vector<A> single;
+                for(int i=0;i<m;i++) single.push_back(mx::quantized_matmul(
+                    rows(x,i,i+1),packed,scale,bias,true,group,bits));
+                check("verify projection "+to_string(bits)+"b m="+to_string(m),
+                      native::prompt_gemm(x,packed,scale,bias,group,bits,true),mx::concatenate(single,0));
+            }
+        }
+    }
+}
+static void check_ple(const Weights& w){
+    vector<int> ids{248319,813,493,1527,248044,328,9};
+    for(int i=0;i<512;i++) ids.push_back(i*479);
+    auto packed=w.read_rows(ids,77,31);
+    auto cached=w.read_rows(ids,77,31);
+    if(!cached.hits || packed.w!=cached.w || packed.s!=cached.s || packed.b!=cached.b)
+        throw runtime_error("PLE cache changed packed rows");
+    int count=int(packed.w.size()/16);
+    auto scales=mx::view(A(packed.s.begin(),{count,4},mx::uint16),mx::bfloat16);
+    auto biases=mx::view(A(packed.b.begin(),{count,4},mx::uint16),mx::bfloat16);
+    auto rows=mx::dequantize(A(packed.w.begin(),{count,16},mx::uint32),scales,biases,32,4);
+    A tokens(ids.begin(),{int(ids.size())},mx::int32);
+    check("prompt draft embedding",native::token_streams<1>(w,tokens),reference_embedding(w,tokens));
+    check("prompt streams",native::token_streams(w,tokens),mx::tile(reference_embedding(w,tokens),vector<int>{1,4}));
+    auto expected=mx::reshape(fp16(rows)*w.at(w.ple+"ngram_embedding.weight_scale"),{-1,2048});
+    check("Metal PLE rows",native::ple_rows(w,packed),expected);
+    check("cached PLE BF16 rows",native::ple_rows(w,cached),expected);
+    int prev=77,older=31;
+    for(size_t t=0;t<ids.size();t++){
+        auto row=w.read_rows({ids[t]},prev,older);
+        if(memcmp(row.w.data(),packed.w.data()+256*t,1024) ||
+           memcmp(row.s.data(),packed.s.data()+64*t,128) ||
+           memcmp(row.b.data(),packed.b.data()+64*t,128))
+            throw runtime_error("PLE row mismatch at token "+to_string(t));
+        older=ids[t]==248044?248044:prev;
+        prev=ids[t];
+    }
+}
+static void check_json_lifetime(){
+    // A reference count reaching zero does not prove that nested containers were freed.
+    auto parse=[]{
+        auto doc=own(json_tokener_parse(R"({"vocab":{"token":7},"merges":[["a","b"]]})"));
+    };
+    parse();
+    malloc_statistics_t before{},after{};
+    malloc_zone_statistics(nullptr,&before);
+    for(int i=0;i<1024;++i) parse();
+    malloc_zone_statistics(nullptr,&after);
+    if(after.blocks_in_use>before.blocks_in_use+128)
+        throw runtime_error("Nested JSON allocations retained after release. Check the linked json-c build.");
+    cout<<"PASS nested JSON allocation lifetime"<<endl;
+}
+static void check_safetensors(){
+    auto dir=(filesystem::temp_directory_path()/"gabbro-XXXXXX").string();
+    if(!mkdtemp(dir.data())) throw runtime_error("Cannot create tensor fixture directory");
+    auto path=dir+"/test.safetensors";
+    struct Cleanup {
+        string path,dir;
+        ~Cleanup(){unlink(path.c_str());rmdir(dir.c_str());}
+    } cleanup{path,dir};
+    auto data=mx::arange(24,mx::float32);
+    auto view=mx::transpose(mx::reshape(data,{4,6}));
+    mx::save_safetensors(path,{{"strided",mx::contiguous(view)},{"count",A(17)}},{{"label","a:b"}});
+    safetensors::Reader file(path);
+    auto loaded=file.load();
+    if(file.metadata.at("label")!="a:b" || loaded.at("count").item<int>()!=17 ||
+       loaded.at("strided").shape()!=view.shape()) throw runtime_error("Invalid imported tensor metadata");
+    check("MLX safetensors import",loaded.at("strided"),view);
+    filesystem::remove(path);
+    auto slice=rows(view,1,5);
+    safetensors::save(path,{{"strided",slice},{"count",A(17)}},{{"label","a:b"}});
+    auto [reference,metadata]=mx::load_safetensors(path);
+    if(metadata.at("label")!="a:b" || reference.at("count").item<int>()!=17 ||
+       reference.at("strided").shape()!=slice.shape()) throw runtime_error("Invalid exported tensor metadata");
+    check("MLX safetensors export",reference.at("strided"),slice);
+    auto bf16=mx::view(mx::arange(65536,mx::uint16),mx::bfloat16);
+    mx::save_safetensors(path,{{"bf16",bf16}},{});
+    safetensors::Reader weights(path);
+    auto converted=weights.read(weights.tensors.at(0),true);
+    check("BF16 storage bits",mx::view(converted,mx::uint16),mx::view(fp16(bf16),mx::uint16));
+    for(string header:{
+        R"({"x":{"dtype":"F16","shape":[2],"data_offsets":[0,2]}})",
+        R"({"x":{"dtype":"F16","shape":[1],"data_offsets":[-1,2]}})",
+        R"({"x":{"dtype":"F16","shape":[1],"data_offsets":[0,2]},"y":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}})",
+        R"({"x":{"dtype":"F16","shape":[2147483647,2147483647,4],"data_offsets":[0,2]}})",
+        R"({"x":null,"x":{"dtype":"F16","shape":[1],"data_offsets":[0,2]}})"}){
+        uint64_t len=header.size();
+        ofstream out(path,ios::binary);
+        out.write(reinterpret_cast<const char*>(&len),8).write(header.data(),len).write("ab",2);
+        out.close();
+        if(!out) throw runtime_error("Failed to create tensor fixture");
+        try{ safetensors::Reader invalid(path); }
+        catch(const runtime_error&){continue;}
+        throw runtime_error("Invalid safetensors accepted");
+    }
+}
 int main(int argc,char** argv){
+    // Pin the MLX reference before the first short prompt selects a different recurrence.
+    if(setenv("MLX_GATED_DELTA_CHUNK","16",1)) throw runtime_error("Unable to configure GDN reference");
+    configure_mlx();
+    if(argc==3 && string_view(argv[1])=="--fingerprint") return fingerprint(argv[2]);
     auto local=studio_host();
+    check_json_lifetime();
+    check_safetensors();
+    for(auto shape:{mx::Shape{3,4,8},mx::Shape{4,8}}){
+        auto left=mx::reshape(mx::arange(shape.size()==3?96:32,mx::uint32),shape);
+        shape[shape.size()-2]=2;
+        auto right=mx::reshape(mx::arange(shape.size()==3?48:16,mx::uint32),shape);
+        mx::eval(left,right);
+        check("packed projections",Weights::pack_projections(left,right),mx::concatenate({left,right},-2));
+    }
+    {
+        vector<float> data(4*248320,-10.f);
+        for(int i=0;i<4;i++){
+            data[i*248320+2047+i]=3.f;
+            data[i*248320+16384+i]=3.f;
+        }
+        auto logits=A(data.begin(),{4,248320},mx::float16);
+        check("tied top tokens",native::top_tokens(logits),mx::argmax(logits,1));
+        Sampling sampling;
+        auto last=rows(logits,3,4);
+        if(sampling.sample(last)!=2050) throw runtime_error("Wrong greedy token");
+        sampling.bias[19]=20;
+        if(sampling.sample(last)!=19) throw runtime_error("Wrong biased token");
+    }
+    {
+        constexpr int count=1025;
+        vector<float> data((count+1)*2048);
+        for(int i=1;i<=count;i++){
+            if(i%3==0) data[i*2048]=ldexp(1.f,i%31-15);
+            else if(i%3==1) for(int j=0;j<2048;j++) data[i*2048+j]=sin(i*0.3+j*0.1)*ldexp(1.f,i%30-15);
+        }
+        auto x=rows(A(data.begin(),{count+1,2048},mx::float16),1,count+1);
+        for(float limit:{1.e-6f,1.f,0x1.55fb92p+13f}){
+            auto norm=mx::sqrt(mx::sum(mx::square(fp32(x)),1,true));
+            auto exponent=mx::floor(mx::log2(A(limit)/mx::maximum(norm,A(1.e-8f))));
+            auto scale=mx::power(A(2.f),mx::clip(exponent,A(-24.f),A(15.f)));
+            check("ANE shared scale",native::ane_scale(x,limit),scale);
+        }
+    }
+    for(auto dtype:{mx::float16,mx::bfloat16,mx::float32}){
+        auto matrix=mx::astype(mx::reshape(mx::arange(51,mx::float32),{3,17})*A(.123f),dtype);
+        mx::eval(matrix);
+        for(bool peft:{false,true}){
+            auto original=peft?mx::transpose(matrix):matrix;
+            auto left=Weights::adapter_matrix(matrix,peft);
+            auto right=Weights::adapter_matrix(matrix,peft,1.317f);
+            if(left.shape()!=original.shape() || left.dtype()!=dtype ||
+               right.shape()!=original.shape() || right.dtype()!=mx::float32)
+                throw runtime_error("Wrong LoRA projection layout");
+            check("LoRA A",left,original);
+            check("LoRA B",right,original*A(1.317f));
+        }
+    }
+    {
+        mt19937 random(316);
+        uniform_real_distribution<float> value(-.1f,.1f);
+        auto matrix=[&](int m,int n,mx::Dtype dtype){
+            vector<float> data(m*n);
+            for(auto& x:data) x=value(random);
+            return A(data.begin(),{m,n},dtype);
+        };
+        for(int k:{256,512,1024,4096,8192}){
+            auto a=matrix(k,16,mx::float32),b=matrix(16,256,mx::float32);
+            for(int m:{1,4,257,513}){
+                auto x=matrix(m,k,mx::float16);
+                auto base=matrix(m,256,mx::float16);
+                check("LoRA width "+to_string(k),native::lora(x,a,b,base),base+fp16(mx::matmul(mx::matmul(x,a),b)));
+            }
+        }
+        for(auto dtype:{mx::float16,mx::bfloat16,mx::float32}){
+            for(int rank:{4,16,20,24,64,128}){
+                auto a=matrix(2048,rank,dtype),b=matrix(rank,512,mx::float32);
+                for(int m:{1,4,129,224,225}){
+                    auto x=rows(matrix(m+1,2048,mx::float16),1,m+1);
+                    auto base=matrix(m,512,mx::float16);
+                    auto expected=base+fp16(mx::matmul(mx::matmul(x,a),b));
+                    check("LoRA rank "+to_string(rank)+" rows "+to_string(m),native::lora(x,a,b,base),expected);
+                }
+            }
+        }
+        for(auto [m,k,rank,n]:vector<array<int,4>>{
+                {1,4304,1,32},{17,1152,1,256},{1,2048,7,1},{65,2048,128,32},
+                {33,4304,129,256},{2049,256,256,4}}){
+            auto x=matrix(m,k,mx::float16),a=matrix(k,rank,mx::float16);
+            auto b=matrix(rank,n,mx::float32),base=matrix(m,n,mx::float16);
+            check("LoRA extended "+to_string(rank)+" rows "+to_string(m),native::lora(x,a,b,base),
+                  base+fp16(mx::matmul(mx::matmul(x,a),b)));
+        }
+        for(auto [m,n,k]:vector<array<int,3>>{{3,1,2048},{4,256,2048},{17,5,513},{1,4,8192}}){
+            for(auto dtype:{mx::float16,mx::float32}){
+                auto x=matrix(m,k,mx::float16),w=matrix(n,k,dtype),wt=mx::transpose(w);
+                check("dense projection "+to_string(n),native::dense_projection(x,w),mx::matmul(x,wt));
+                auto batch=mx::broadcast_to(wt,{m,k,n});
+                check("dense verification "+to_string(n),native::dense_projection(x,w,true),
+                      mx::squeeze(mx::matmul(mx::expand_dims(x,1),batch),1));
+            }
+        }
+        A ids({4,2,0,4},mx::int32);
+        for(auto dtype:{mx::float16,mx::float32}){
+            auto dense=matrix(5,2048,dtype);
+            check("dense embedding",native::embedding_rows<4>(ids,dense),
+                  mx::tile(mx::take(dense,ids,0),vector<int>{1,4}));
+            for(int bits:{2,3,4,5,6,8}) for(int group:{32,64,128}){
+                vector<uint32_t> data(5*64*bits);
+                for(auto& code:data) code=random();
+                A weight(data.begin(),{5,64*bits},mx::uint32);
+                auto scale=matrix(5,2048/group,dtype),bias=matrix(5,2048/group,dtype);
+                auto ref=mx::take(mx::dequantize(weight,scale,bias,group,bits),ids,0);
+                check("embedding "+to_string(bits)+"b g="+to_string(group),
+                      native::embedding_rows<1>(ids,weight,group,bits,&scale,&bias),ref);
+            }
+        }
+    }
+    {
+        vector<float> data(2048);
+        for(int i=0;i<32;i++){
+            for(int j=0;j<2048;j++) data[j]=sin(j*.37*i)*i;
+            auto x=A(data.begin(),{1,2048},mx::float16);
+            auto h=fp32(x);
+            check("normalized embedding",native::normalized_embedding(x),
+                  mx::reshape(h*mx::rsqrt(mx::sum(mx::square(h))+A(1e-12f)),{2048}));
+            if(i<2 || i>26) continue;
+            vector<int> ids(i);
+            for(int j=0;j<i;j++) ids[j]=(j*59+11)%2048;
+            auto selected=mx::take(x,A(ids.begin(),{i},mx::int32),1);
+            check("label probabilities "+to_string(i),native::label_probabilities(x,ids),
+                  mx::reshape(mx::softmax(fp32(selected),1,true),{i}));
+        }
+    }
+    {
+        mt19937 rng(309);
+        auto random=[&](mx::Shape shape,mx::Dtype dtype=mx::float16){
+            size_t count=1;
+            for(int d:shape) count*=d;
+            vector<float> data(count);
+            for(auto& x:data) x=uniform_real_distribution<float>(-10,10)(rng);
+            return A(data.begin(),shape,dtype);
+        };
+        auto rot=[](A x,A angle){
+            auto halves=mx::split(fp32(x),2,-1);
+            auto cos=mx::cos(angle),sin=mx::sin(angle);
+            return fp16(mx::concatenate({halves[0]*cos-halves[1]*sin,halves[1]*cos+halves[0]*sin},-1));
+        };
+        int n=24;
+        auto qkv=random({n,3456}),angle=random({1,1,n,36},mx::float32);
+        auto a=mx::split(qkv,3,1);
+        for(auto& x:a) x=mx::swapaxes(mx::reshape(x,{1,n,16,72}),1,2);
+        auto b=native::visual_heads(qkv,angle);
+        check("vision query",b[0],rot(a[0],angle));
+        check("vision key",b[1],rot(a[1],angle));
+        check("vision value",b[2],a[2]);
+        auto x=random({n,1152}),bias=random({1152}),table=random({2304,1152});
+        auto corners=mx::reshape(mx::arange(n*4,mx::int32),{n,4}),coeff=random({n,4},mx::float32);
+        auto ref=x+bias+fp16(mx::sum(mx::take(table,corners,0)*mx::reshape(coeff,{n,4,1}),1));
+        check("vision positions",native::visual_positions(x,bias,table,corners,coeff),ref);
+        auto weight=random({1152});
+        check("vision bias",native::visual_bias(x,bias),x+bias);
+        check("vision residual",native::visual_bias(x,bias,&ref),ref+(x+bias));
+        check("vision norm",native::visual_norm(x,weight,bias),mx::fast::layer_norm(x,weight,bias,1e-6));
+        auto mlp=random({n,4304}),b1=random({4304}),f=fp32(mlp+b1);
+        check("vision activation",native::visual_activation(mlp,b1),
+              fp16(f*A(.5f)*(A(1.f)+mx::tanh(A(.79788456f)*f*(A(1.f)+A(.044715f)*f*f)))));
+        vector<float> domain(16*4608);
+        for(size_t i=0;i<65536;i++) if((i&0x7c00)!=0x7c00) domain[i]=bit_cast<_Float16>(uint16_t(i));
+        A merger(domain.begin(),{16,4608},mx::float16);
+        auto zero=mx::zeros({4608},mx::float16),arg=fp32(merger);
+        check("vision merger finite FP16",native::visual_merger(merger,zero),
+              fp16(arg*A(.5f)*(A(1.f)+mx::erf(arg*A(.70710678f)))));
+        for(int count:{4,8,12,24,32,36,64,76,96,256,600}){
+            auto input=[&]{return random({1,16,count,72})*halfval(.125f);};
+            auto q=input(),k=input(),v=input();
+            auto ref=mx::fast::scaled_dot_product_attention(q,k,v,1.f/sqrtf(72));
+            check("vision attention "+to_string(count),native::visual_attention(q,k,v),
+                  mx::reshape(mx::swapaxes(ref,1,2),{count,1152}));
+        }
+        auto text=mx::swapaxes(random({1,n,4,128}),1,2),angles=random({1,1,n,32},mx::float32);
+        auto parts=mx::split(text,2,-1);
+        check("multimodal rope",native::multimodal_rope(text,angles),mx::concatenate({rot(parts[0],angles),parts[1]},-1));
+    }
+    MemoryBudget small{1024,1000};
+    if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
+        throw runtime_error("Incorrect memory headroom");
+    small.check("Model load",23);
+    bool rejected=false;
+    try{ small.check("Model load",24); }
+    catch(const invalid_argument&){ rejected=true; }
+    if(!rejected) throw runtime_error("Accepted oversized allocation");
     for(auto field:{&StudioHost::gpu,&StudioHost::performance,&StudioHost::efficiency}){
         auto other=local;
         ++(other.*field);
@@ -41,30 +579,100 @@ int main(int argc,char** argv){
         cerr<<"Usage: check-kernels [--cold | --model PATH]\n";
         return 2;
     }
-    // Start with a prompt, as the server does. MLX 0.32.5 can produce
-    // different single-step rounding when a short update runs first.
-    auto warm=mx::fast::gated_delta_update(
-        rnd({1,53,16,128},.1),rnd({1,53,16,128},.1),rnd({1,53,32,128}),
-        mx::sigmoid(fp32(rnd({1,53,32}))),mx::sigmoid(rnd({1,53,32})),
-        mx::zeros({1,32,128,128},mx::float32));
-    if(!cold) mx::eval(warm);
-    bool fused=gdn_steps_compatible();
-    cout<<"GDN fused "<<fused<<endl;
-    if(!cold && !fused) return 1;
+    if(!cold){
+        auto q=rnd({1,53,16,128},.1),v=rnd({1,53,32,128});
+        auto out=gdn_update(q,q,v,mx::ones({53,32},mx::float32),
+                            mx::zeros({53,32},mx::float16),mx::zeros({1,32,128,128},mx::float32));
+        check("zero beta",out[0],mx::zeros_like(v));
+    }
+    // With unit q/k and zero initial state every lane receives the same
+    // update. This also checks the two value heads sharing each key head.
+    {
+        auto q=mx::ones({1,1,16,128},mx::float16);
+        auto v=rnd({1,1,32,128});
+        auto out=gdn_update(q,q,v,mx::ones({1,32},mx::float32),
+                            mx::full({1,32},halfval(.5f)),mx::zeros({1,32,128,128},mx::float32));
+        check("unit query",out[0],v*halfval(64));
+        check("unit key",out[1],mx::broadcast_to(mx::reshape(fp32(v)*A(.5f),{1,32,128,1}),out[1].shape()));
+    }
     for(int n:{2,3,4}){
         auto q=rnd({1,n,16,128},0.1),k=rnd({1,n,16,128},.1),v=rnd({1,n,32,128});
         auto decay=mx::sigmoid(fp32(rnd({n,32}))),beta=mx::sigmoid(rnd({n,32}));
         auto state=fp32(rnd({1,32,128,128}));
         vector<A> checkpoints;
-        auto out=(fused?gdn_steps:gdn_verify)(q,k,v,decay,beta,state,checkpoints);
+        auto out=gdn_update(q,k,v,decay,beta,state,&checkpoints);
         vector<A> expected;
         for(int i=0;i<n;i++){
             auto row=[&](A t){auto end=t.shape();auto start=end;fill(start.begin(),start.end(),0);start[1]=i;end[1]=i+1;return mx::contiguous(mx::slice(t,start,end));};
-            auto result=mx::fast::gated_delta_update(row(q),row(k),row(v),row(mx::expand_dims(decay,0)),row(mx::expand_dims(beta,0)),state);
+            auto result=gdn_update(row(q),row(k),row(v),row(mx::expand_dims(decay,0)),row(mx::expand_dims(beta,0)),state);
             state=result[1];expected.push_back(result[0]);
             check("state",state,i==n-1?out[1]:checkpoints.at(i));
         }
         check("y",mx::concatenate(expected,1),out[0]);
+    }
+    for(int n:{1,2,3,4}){
+        auto qkv=rnd({n,8192}),prev=rnd({3,8192}),conv=rnd({8192,4,1});
+        auto decay=mx::sigmoid(fp32(rnd({n,32}))),beta=mx::sigmoid(rnd({n,32}));
+        auto state=fp32(rnd({1,32,128,128})),z=rnd({n,4096}),weight=rnd({128});
+        auto actual=native::recurrent(qkv,prev,conv,decay,beta,state,z,weight);
+        auto parts=gdn_inputs(qkv,prev,conv);
+        vector<A> snapshots;
+        auto ref=gdn_update(parts[0],parts[1],parts[2],decay,beta,state,&snapshots);
+        snapshots.push_back(ref[1]);
+        auto sequence=mx::concatenate({prev,qkv},0);
+        for(int keep=1;keep<=n;keep++)
+            check("accepted GDN rows",native::accepted_history(prev,qkv,keep),rows(sequence,keep,keep+3));
+        check("planned convolution",actual[0],parts[3]);
+        check("planned states",actual[1],mx::concatenate(snapshots,0));
+        check("planned gate",actual[2],gdn_output(ref[0],z,weight));
+    }
+    for(int n:{1,2,3,4,5,16,129,2048}){
+        auto x=rnd({n,256},5.f);
+        for(auto logits:{x,mx::zeros_like(x),mx::round(x)}){
+            auto [idx,scores]=verify::route(logits);
+            auto probs=mx::softmax(logits,-1,true);
+            auto top=mx::slice(mx::argpartition(probs,248,1),{0,248},{n,256});
+            auto selected=mx::take_along_axis(probs,top,1);
+            check("expert IDs",idx,top);
+            check("expert weights",scores,selected/mx::sum(selected,1,true));
+        }
+    }
+    for(int count:{31,32,33,8192}){
+        vector<uint32_t> ids;
+        for(int expert:{0,1,128,255}) ids.insert(ids.end(),count+expert%3,expert);
+        auto blocks=route_blocks(A(ids.begin(),{int(ids.size())},mx::uint32));
+        mx::eval(blocks);
+        int size=blocks[1].item<int>();
+        if(size<1 || size>blocks[0].shape(0)) throw runtime_error("Invalid expert block count");
+        vector<uint32_t> restored(ids.size(),256);
+        for(int i=0;i<size;i++){
+            auto block=blocks[0].data<int>()+3*i;
+            int first=block[0],expert=block[1],rows=block[2];
+            if(first<0 || rows<1 || rows>32 || first>int(ids.size())-rows)
+                throw runtime_error("Invalid expert block range");
+            for(int j=first;j<first+rows;j++){
+                if(restored[j]!=256) throw runtime_error("Overlapping expert blocks");
+                restored[j]=expert;
+            }
+        }
+        if(restored!=ids) throw runtime_error("Incorrect expert block mapping");
+    }
+    for(int n:{1,15,16,128,2048}){
+        auto pair=rnd({n,1,1024},12.f);
+        auto parts=mx::split(pair,2,-1);
+        auto expected=silu(parts[0])*parts[1];
+        check("packed SwiGLU",native::expert_swiglu(pair),expected);
+        check("shared SwiGLU",native::expert_swiglu(parts[0],parts[1]),expected);
+    }
+    for(int n:{1,15,16,513}){
+        auto routed=rnd({n,2048}),shared=rnd({n,2048}),gate=rnd({n,1},12.f);
+        check("shared gate",native::mix_experts(routed,shared,gate),routed+mx::sigmoid(gate)*shared);
+    }
+    for(int n:{1,5,15}){
+        auto scores=mx::softmax(rnd({n,8}),1,true);
+        auto values=rnd({n,8,1,2048});
+        auto expected=mx::sum(mx::reshape(values,{n,8,2048})*mx::expand_dims(scores,2),1);
+        check("direct combine",combine_routes<false>(values,scores,{}),expected);
     }
     for(int n:{16,1024}){
         auto scores=mx::softmax(rnd({n,8}),1,true);
@@ -74,31 +682,84 @@ int main(int argc,char** argv){
         check("routing",idx,mx::take(layout[0],layout[2],0));
         check("sorted",layout[0],mx::sort(idx));
         auto routed=mx::reshape(mx::take(values,layout[2],0),{n,8,2048});
-        check("combine",combine_routes(values,layout[2],scores),mx::sum(routed*mx::expand_dims(scores,2),1));
+        check("combine",combine_routes<true>(values,scores,layout),mx::sum(routed*mx::expand_dims(scores,2),1));
     }
     for(float magnitude:{1.e-5f,.001f,.01f,.1f,1.f,10.f,100.f,50000.f}){
         for(int n:{1,3,4,64,512}){
             auto x=rnd({n,8192},magnitude),scale=fp32(rnd({4,2048}))+A(1.f);
             auto ref=mx::fast::rms_norm(mx::reshape(fp32(x),{n,4,2048}),nullopt,1e-6);
             check("grouped_norm",hc::grouped_norm(x,scale),fp16(ref*scale));
+            auto wide=fp32(x)*A(1.0003f);
+            auto full=mx::fast::rms_norm(mx::reshape(wide,{n,4,2048}),nullopt,1e-6);
+            check("grouped FP32",hc::grouped_norm(wide,scale),fp16(full*scale));
         }
     }
     for(int n:{1,4,256}){
         auto x=rnd({n,8192}),up=rnd({n,8192}),inject=rnd({n,4}),down=rnd({n,256});
         auto [mixed,gates]=hc::combine(x,up,inject);
+        check("final mix",hc::final_mix(x,up),mx::mean(mx::reshape(mx::sigmoid(up)*x,{n,4,2048}),1));
         check("mixed",mixed,mx::mean(mx::reshape(mx::sigmoid(up)*x,{n,4,2048}),1));
         check("scales",gates,mx::expand_dims(mx::sigmoid(inject*halfval(.25f))*halfval(2),2));
-        check("residual",hc::residual(x,mixed,gates),x+mx::reshape(mx::expand_dims(mixed,1)*gates,x.shape()));
+        if(n>3){
+            vector<A> parts{rows(mixed,0,1),rows(mixed,1,n-1),rows(mixed,n-1,n)};
+            check("chunk residual",native::chunk_residual(x,parts,gates),
+                  x+mx::reshape(mx::expand_dims(mixed,1)*gates,x.shape()));
+        }
+        check("residual",native::residual(x,mixed,gates),x+mx::reshape(mx::expand_dims(mixed,1)*gates,x.shape()));
         check("activate",hc::activate(down),silu(down*halfval(.25f)));
     }
-    for(int offset:{16384,64512}){
+    for(int n:{1,2,3,4,9,65,2048}){
+        auto log_a=rnd({32},3),a=rnd({n,32},10),bias=rnd({32}),b=rnd({n,32},12);
+        auto gates=native::activations(log_a,a,bias,b);
+        auto gate=mx::compile([](const vector<A>& x)->vector<A>{
+            return {mx::exp(-mx::exp(fp32(x[0]))*mx::logaddexp(x[1]+x[2],halfval(0)))};
+        },true);
+        check("decay",gates[0],gate({log_a,a,bias})[0]);
+        check("beta",gates[1],mx::sigmoid(b));
+    }
+    for(int n:{1,2,3,7,8,9,16,17,65,257,2048}){
+        auto q=rnd({1,n,16,128},.1f),k=rnd({1,n,16,128},.1f),v=rnd({1,n,32,128});
+        auto decay=mx::sigmoid(fp32(rnd({n,32},n==17?20.f:2.f))),beta=mx::sigmoid(rnd({n,32}));
+        auto state=fp32(rnd({1,32,128,128}));
+        auto ref=mx::fast::gated_delta_update(q,k,v,mx::expand_dims(decay,0),mx::expand_dims(beta,0),state);
+        auto actual=native::prompt_delta(q,k,v,decay,beta,state);
+        check("prompt GDN output "+to_string(n),actual[0],ref[0]);
+        check("prompt GDN state "+to_string(n),actual[1],ref[1]);
+    }
+    for(int count:{2052,2176,65539}){
+        auto x=rnd({count,128},12);
+        int blocks=count/4;
+        auto raw=mx::reshape(rows(x,0,blocks*4),{blocks,4,128});
+        check("QSA pooled keys",native::pool_keys(x),fp16(mx::mean(fp32(raw),1)));
+    }
+    for(int n:{1,2,3,4,5,8,17,129}) for(int blocks:{513,1024,4097,16384}){
+        auto q=rnd({1,4,n,128}),k=rnd({1,1,blocks,128});
+        auto product=mx::matmul(fp32(q),mx::swapaxes(fp32(k),2,3));
+        auto scores=mx::reshape(mx::sum(mx::maximum(product,A(0.f)),1),{n,blocks})/A(sqrtf(128));
+        check("QSA scores "+to_string(n)+"x"+to_string(blocks),native::score(q,k),scores);
+    }
+    for(int offset:{2037,2047,2048,4097}){
+        int n=24,len=offset+n,blocks=len/4;
+        auto raw=mx::abs(fp32(rnd({n,blocks})));
+        auto ends=mx::reshape(mx::arange(offset+1,len+1),{n,1});
+        auto complete=mx::floor_divide(ends,A(4));
+        auto scores=mx::where(mx::arange(blocks)<complete,raw,A(-INFINITY));
+        auto top=mx::slice(mx::argpartition(scores,blocks-512,1),{0,blocks-512},{n,blocks});
+        auto hits=mx::put_along_axis(mx::zeros({n,blocks+1},mx::bool_),top,A(true),1);
+        auto positions=mx::arange(len);
+        auto selected=mx::take(hits,mx::floor_divide(positions,A(4)),1);
+        auto ref=mx::logical_and(positions<ends,mx::logical_or(selected,positions>=complete*A(4)));
+        check("prompt mask",native::block_mask(native::top_blocks(raw,offset,false),offset),
+              mx::reshape(ref,{1,1,n,len}));
+    }
+    for(int offset:{2048,4095,8192,16384,64512}){
         int n=24,m=(offset+n)/4;
         auto score=mx::abs(fp32(rnd({n,m})));
         auto cutoff=mx::floor_divide(mx::reshape(mx::arange(offset+1,offset+n+1),{n,1}),A(4));
         for(auto raw:{score,mx::zeros_like(score)}){
             auto masked=mx::where(mx::arange(m)<cutoff,raw,A(-INFINITY));
             auto expected=mx::slice(mx::argpartition(masked,m-512,1),{0,m-512},{n,m});
-            auto selected=qsa_top_blocks(raw,offset);
+            auto selected=native::top_blocks(raw,offset,true);
             check("radix",selected,expected);
             check("radix-set",mx::sort(selected,1),mx::sort(expected,1));
         }
@@ -107,6 +768,16 @@ int main(int argc,char** argv){
         for(int n:{1,2,3,4}){
             int length=offset+n;
             auto top=mx::broadcast_to(mx::arange(512,mx::uint32),{n,512});
+            int blocks=length/4;
+            if(blocks>512){
+                auto scores=mx::abs(fp32(rnd({n,blocks})));
+                auto cutoff=mx::floor_divide(mx::reshape(mx::arange(offset+1,length+1),{n,1}),A(4));
+                for(auto raw:{scores,mx::zeros_like(scores)}){
+                    auto masked=mx::where(mx::arange(blocks)<cutoff,raw,A(-INFINITY));
+                    auto ids=mx::slice(mx::argpartition(masked,blocks-512,1),{0,blocks-512},{n,blocks});
+                    check("planned sparse mask",native::sparse_mask(raw,A(offset),length),native::block_mask(ids,offset));
+                }
+            }
             vector<uint8_t> expected(n*length);
             for(int i=0;i<n;i++){
                 int end=offset+i+1;
@@ -114,14 +785,91 @@ int main(int argc,char** argv){
                 fill(row,row+2048,1);
                 fill(row+end-end%4,row+end,1);
             }
-            check("decode_mask",qsa_decode_mask(top,offset),
+            check("decode_mask",native::block_mask(top,offset),
                   A(expected.begin(),{1,1,n,length},mx::uint8));
+        }
+    }
+    for(int width:{128,256}){
+        auto x=rnd({1,16,513,width},4),weight=fp32(rnd({width}));
+        check("attention rms "+to_string(width),native::rms(x,weight),fp16(mx::fast::rms_norm(x,weight,1e-6)));
+    }
+    for(int n:{1,2,3,4,17,513}){
+        auto query=rnd({n,8192},12),attended=rnd({1,16,n,256});
+        auto scale_q=fp32(rnd({256}));
+        auto unpacked=mx::transpose(mx::split(mx::reshape(query,{1,n,16,512}),2,3)[0],{0,2,1,3});
+        check("packed query rms",native::rms<16,8192,512>(query,scale_q),fp16(mx::fast::rms_norm(unpacked,scale_q,1e-6)));
+        auto gate=mx::split(mx::reshape(query,{n,16,512}),2,2)[1];
+        check("attention gate",native::attention_gate(query,attended),
+              mx::reshape(mx::swapaxes(attended,1,2),{n,4096})*mx::sigmoid(mx::reshape(gate,{n,4096})));
+    }
+    for(int n:{1,2,3,4}){
+        auto q=rnd({1,16,n,256}),k=rnd({1,2,n,256});
+        auto v=mx::swapaxes(rnd({1,n,2,256}),1,2);
+        check("initial sdpa "+to_string(n),native::attention(q,k,v,nullopt,n,A(0)),
+              mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
+    }
+    for(auto [n,len]:vector<pair<int,int>>{{5,5},{8,127},{9,128},{64,64},{129,258},{258,2051},{2047,2047}}){
+        auto q=rnd({1,16,n,256}),k=rnd({1,2,len,256});
+        auto projection=rnd({len,512});
+        auto v=mx::swapaxes(mx::reshape(projection,{1,len,2,256}),1,2);
+        check("projected prompt sdpa",native::prompt_attention(q,k,projection),
+              mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
+        check("prompt sdpa "+to_string(n)+"x"+to_string(len),native::prompt_attention(q,k,v),
+              mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
+    }
+    {
+        auto q=rnd({1,16,2048,256}),k=rnd({1,2,2048,256});
+        auto projection=rnd({2048,512});
+        auto v=mx::swapaxes(mx::reshape(projection,{1,2048,2,256}),1,2);
+        check("full prompt sdpa",native::full_prompt_attention(q,k,projection),
+              mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
+    }
+    for(auto [n,len]:vector<pair<int,int>>{{5,128},{6,129},{7,1023},{8,1024},{5,1280},{6,1281},{7,1920},{8,1921},{8,2051}}){
+        auto q=rnd({1,16,n,256},2.f);
+        auto k=mx::slice(rnd({1,2,len+1,256}),{0,0,0,0},{1,2,len,256});
+        auto v=mx::swapaxes(rnd({1,len,2,256}),1,2);
+        check("split sdpa "+to_string(n)+"x"+to_string(len),native::split_prompt_attention(q,k,v),
+              mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
+    }
+    for(auto [n,len]:vector<pair<int,int>>{{8,2052},{15,4096},{9,4097},{5,8193},{7,32769}}){
+        auto q=rnd({1,16,n,256},2.f),k=rnd({1,2,len,256},2.f),v=rnd({1,2,len,256});
+        auto scores=rnd({n,len/4});
+        auto selected=native::top_blocks(fp32(scores),len-n,false);
+        auto mask=native::block_mask(selected,len-n);
+        check("masked prompt sdpa "+to_string(len),native::prompt_attention(q,k,v,mask),
+              mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"",mask));
+    }
+    for(auto [n,offset]:vector<pair<int,int>>{{16,2048},{17,2051},{65,4099},{256,16384}}){
+        int len=n+offset;
+        auto q=rnd({1,16,n,256},2.f),k=rnd({1,2,len,256},2.f);
+        auto v=mx::swapaxes(rnd({1,len,2,256}),1,2);
+        auto blocks=native::top_blocks(fp32(rnd({n,len/4})),offset,true);
+        auto selected=mx::reshape(blocks,{1,1,n,512});
+        check("indexed sdpa "+to_string(len),native::indexed_attention(q,k,v,selected,offset),
+              omlx::attention::sparse_gqa_attention(q,k,v,selected,1.f/16,offset,72,64));
+    }
+    for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
+        auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
+        for(int n:{1,2,3,4}){
+            auto q=rnd({1,16,n,256});
+            optional<A> mask;
+            if(len>=2052) mask=native::block_mask(mx::broadcast_to(mx::arange(512,mx::uint32),{n,512}),len-n);
+            check("sdpa "+to_string(len)+" x"+to_string(n),native::attention(q,k,v,mask,len,A(len-n)),
+                  mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,mask?"":"causal",mask));
         }
     }
     for(int axis:{0,2}){
         auto shape=[&](int n){return axis?mx::Shape{1,2,n,256}:mx::Shape{n,128};};
         auto prefix=rnd(shape(2174));
         optional<A> cache=prefix;
+        auto chunk=mx::slice(prefix,mx::Shape(prefix.ndim(),0),shape(129));
+        auto appended=Cache::extend(cache,chunk,axis,2174,false);
+        check("prompt append",appended,mx::concatenate({prefix,chunk},axis));
+        auto partial=mx::slice(prefix,mx::Shape(prefix.ndim(),0),shape(2143));
+        auto updated=Cache::extend(cache,chunk,axis,2143,false);
+        check("prompt overwrite",updated,mx::concatenate({partial,chunk},axis));
+        check("prompt snapshot",appended,mx::concatenate({prefix,chunk},axis));
+        cache=prefix;
         auto draft=rnd(shape(4));
         auto initial=Cache::extend(cache,draft,axis,2174,true);
         mx::eval(initial);
@@ -139,11 +887,302 @@ int main(int argc,char** argv){
     }
     if(argc==3){
         Weights w(argv[2]);
+        for(auto& [key,format]:w.formats){
+            if(!key.ends_with("packed_hc")) continue;
+            auto prefix=key.substr(0,key.size()-9);
+            for(string suffix:{".weight",".scales",".biases"}){
+                auto& d=w.at(prefix+"input_mix_weight_down"+suffix);
+                auto& j=w.at(prefix+"block_inject_weight"+suffix);
+                auto& packed=w.at(key+suffix);
+                if(d.data<char>()!=packed.data<char>() || j.data<char>()!=packed.data<char>()+d.nbytes())
+                    throw runtime_error("HC projection view offset mismatch");
+            }
+        }
+        for(auto& [key,scale]:w.prepared)
+            check("prepared "+key,scale,fp32(w.at(key))+A(1.f));
+        auto check_ane_weights=[&](initializer_list<string> keys){
+            auto dense=native::ane_weights(w,keys);
+            size_t offset=0;
+            for(auto& key:keys){
+                auto [group,bits]=w.formats.at(key);
+                auto expected=mx::dequantize(w.at(key+".weight"),w.at(key+".scales"),w.at(key+".biases"),group,bits);
+                mx::eval(expected);
+                if(offset+expected.size()>dense.size() || expected.dtype()!=mx::float16 ||
+                   memcmp(dense.data()+offset,expected.data<char>(),expected.nbytes()))
+                    throw runtime_error("ANE weight mismatch: "+key);
+                offset+=expected.size();
+            }
+            if(offset!=dense.size()) throw runtime_error("Invalid ANE weight length");
+        };
+        check_ane_weights({DraftProjection::name});
+        check_ane_weights({"mtp.layers.0.mlp.shared_expert.gate_proj","mtp.layers.0.mlp.shared_expert.up_proj"});
+        if(ane::ane_fw_events_available()){
+            DraftProjection projection(w,AneMode::on);
+            vector<float> data(2050*2048);
+            for(size_t i=0;i<data.size();i++) data[i]=sin(i*0.017)+cos(i*0.11);
+            auto x=rows(A(data.begin(),{2050,2048},mx::float16),1,2050);
+            auto full=projection.project_shared(w,x,x);
+            mx::eval(full);
+            for(int i=0;i<2049;i+=512){
+                int end=min(i+512,2049);
+                auto part=rows(x,i,end);
+                auto single=projection.project_shared(w,part,part);
+                check("ANE shared tile "+to_string(i),rows(full,i,end),single);
+            }
+        }
+        auto check_vision_matrix=[&](string key,initializer_list<int> rows){
+            auto& wgt=w.at("vision_tower."+key+".weight");
+            for(int n:rows){
+                vector<float> data(size_t(n)*wgt.shape(1));
+                for(size_t i=0;i<data.size();i++) data[i]=sin(i*.139f);
+                A input(data.begin(),{n,wgt.shape(1)},mx::float16);
+                check("vision "+key+" "+to_string(n),w.linear("vision_tower."+key,input),
+                      mx::matmul(input,mx::transpose(wgt)));
+            }
+        };
+        check_vision_matrix("blocks.0.mlp.linear_fc2",{4,32,64,68,448,452});
+        check_vision_matrix("merger.linear_fc1",{1,97,112,113});
+        check_vision_matrix("merger.linear_fc2",{1,32,33,256,257});
+        check_ple(w);
+        check_prompt_gemm();
+        check_expert_projections(w);
+        for(int n:{1,2,3,4,5,9,10,129,2048}){
+            auto p=w.root+"layers.1.ple.";
+            auto h=rnd({n,8192}),emb=rnd({n,2048});
+            auto key=reference_projection(w,p+"key_proj",emb,n>1 && n<=4);
+            auto val=reference_projection(w,p+"value_proj",emb,n>1 && n<=4);
+            if(n<=4) check("PLE key",native::project(w,p+"key_proj",emb),key);
+            if(n<=4) check("PLE value",native::project(w,p+"value_proj",emb),val);
+            auto& qs=w.prepared.at(p+"norm_query.weight");
+            auto& ks=w.prepared.at(p+"norm_key.weight");
+            auto dot=mx::sum(hc::grouped_norm(h,qs)*hc::grouped_norm(key,ks),-1,true)/halfval(sqrtf(2048));
+            auto g=mx::sign(dot)*mx::sqrt(mx::maximum(mx::abs(dot),halfval(1e-6)));
+            auto gated=mx::reshape(mx::sigmoid(g)*mx::expand_dims(val,1),h.shape());
+            check("PLE gate",native::ple_gate(h,key,val,qs,ks),gated);
+            auto prefix=rnd({9,8192});
+            auto& norm=w.prepared.at(p+"norm_conv.weight");
+            auto& filter=w.at(p+"conv1d.weight");
+            auto out=native::ple_convolution(h,gated,norm,prefix,filter);
+            auto seq=mx::concatenate({prefix,mx::reshape(hc::grouped_norm(gated,norm),h.shape())},0);
+            auto y=mx::conv1d(mx::expand_dims(seq,0),filter,1,0,3,8192);
+            check("PLE history",out[1],n>4?rows(seq,n,n+9):seq);
+            check("PLE temporal",out[0],h+(gated+silu(mx::squeeze(y,0))));
+        }
+        for(int n:{1,2,3,4}){
+            int ids[]={248319,0,248044,813};
+            A tokens(ids,{n},mx::int32);
+            check("token streams",native::token_streams(w,tokens),mx::tile(reference_embedding(w,tokens),vector<int>{1,4}));
+        }
+        {
+            Vision media(w);
+            A ids({0,248053,248056,248056,248056,248056,248054,248053,248057,248057,248054,248319},mx::int32);
+            auto text=native::token_streams<1>(w,ids);
+            auto image=rows(text,5,9),video=rows(text,0,2);
+            check("visual token embeddings",text,reference_embedding(w,ids));
+            media.spans={{2,2,2,image},{8,1,2,video}};
+            auto full=mx::concatenate({rows(text,0,2),image,rows(text,6,8),video,rows(text,10,12)},0);
+            for(auto [lo,hi]:vector<pair<int,int>>{{0,12},{1,4},{3,5},{4,9},{9,12},{11,12}})
+                check("vision streams "+to_string(lo),media.streams(rows(text,lo,hi),lo),
+                      mx::tile(rows(full,lo,hi),vector<int>{1,4}));
+        }
+        for(int n:{5,8,9,32,33,96,97,160,161,2048,2049}){
+            auto x=rnd({n,2048});
+            auto& gate=w.at(w.root+"layers.0.mlp.gate.weight");
+            check("prompt router "+to_string(n),native::prompt_router(x,gate),mx::matmul(x,mx::transpose(gate)));
+        }
+        Session text(w);
+        for(int n:{1,2,3,4}){
+            string p="mtp.layers.0.mlp.";
+            auto x=rnd({n,2048});
+            auto logits=w.linear(p+"gate",x);
+            auto scores=native::prompt_router(x,w.at(p+"gate.weight"));
+            check("draft router "+to_string(n),scores,logits);
+            check("draft experts "+to_string(n),native::experts<4>(w,p,x,scores),text.moe(p,x));
+        }
+        for(int n:{1,2,3,4}){
+            int tokens[]={813,248319,0,594};
+            A ids(tokens,{n},mx::int32);
+            auto h=rnd({n,8192});
+            for(string p:{"mtp.layers.0.attn_hyper_connection.","mtp.layers.0.mlp_hyper_connection.","mtp.hyper_connection_mixer."}){
+                bool inject=p.starts_with("mtp.layers.");
+                if(!inject && n!=1) continue;
+                auto ref=text.mix(p,h,inject),actual=native::draft_mix(w,p,h,inject);
+                check("draft mix "+p,actual.first,ref.first);
+                if(inject) check("draft scale",actual.second,ref.second);
+            }
+            auto token=native::token_streams<1>(w,ids);
+            auto x=fp16(mx::fast::rms_norm(reference_embedding(w,ids),w.prepared.at("mtp.pre_fc_norm_embedding.weight"),1e-6));
+            check("draft token norm",native::draft_norm(token,w.prepared.at("mtp.pre_fc_norm_embedding.weight")),x);
+            auto wide=fp32(token)+A(.000031f);
+            auto weight=w.prepared.at("mtp.pre_fc_norm_embedding.weight");
+            check("draft FP32 token norm",native::draft_norm(wide,weight),fp16(mx::fast::rms_norm(wide,weight,1e-6)));
+            auto state=fp16(mx::fast::rms_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight"),1e-6));
+            check("draft hidden norm",native::draft_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight")),state);
+            auto reference=[&](string p,const A& a){
+                return mx::quantized_matmul(a,w.at(p+".weight"),w.at(p+".scales"),w.at(p+".biases"),true,64,4);
+            };
+            auto emb=reference("mtp.fc_embedding",x);
+            auto branch=reference("mtp.fc_hidden",mx::reshape(state,{n,4,2048}));
+            auto expected=mx::reshape(branch+mx::expand_dims(emb,1),h.shape());
+            check("draft input",native::draft_input(w,h,token,nullptr,false),expected);
+            if(n>1){
+                vector<A> previous;
+                for(int i=0;i<n-1;i++) previous.push_back(rows(h,i,i+1));
+                check("delayed draft input",native::draft_input(w,rows(h,n-1,n),token,nullptr,false,previous),expected);
+            }
+        }
+        {
+            auto h=rnd({33,8192});
+            vector<A> previous{rows(h,0,4),rows(h,4,7)};
+            for(int i=7;i<32;i++) previous.push_back(rows(h,i,i+1));
+            auto& norm=w.prepared.at("mtp.pre_fc_norm_hidden.weight");
+            check("draft resume after backoff",native::draft_norm(rows(h,32,33),norm,previous),
+                  fp16(mx::fast::rms_norm(h,norm,1e-6)));
+        }
+        for(int start:{31,2051}){
+            Cache ref;
+            ref.keys=rnd({1,2,start,256});
+            ref.values=rnd({1,2,start,256});
+            ref.index=rnd({start,128});
+            auto actual=ref;
+            string p="mtp.layers.0.self_attn.";
+            int pos=start;
+            for(int n:{1,2,3,4}){
+                auto x=rnd({n,2048});
+                auto expected=text.attend_range(p,x,ref,pos);
+                auto y=text.draft_attention(p,x,actual,pos);
+                pos+=n;
+                check("draft attention "+to_string(n),y,expected);
+                check("draft keys",mx::slice(*actual.keys,{0,0,0,0},{1,2,pos,256}),*ref.keys);
+                check("draft values",mx::slice(*actual.values,{0,0,0,0},{1,2,pos,256}),*ref.values);
+                check("draft index",rows(*actual.index,0,pos),*ref.index);
+            }
+        }
+        {
+            auto h=rnd({1,8192});
+            string p="mtp.hyper_connection_mixer.";
+            auto scale=mx::reshape(w.prepared.at(p+"hc_norm.weight"),{4,2048});
+            auto streams=fp16(mx::fast::rms_norm(mx::reshape(fp32(h),{1,4,2048}),nullopt,1e-6)*scale);
+            auto low=silu(reference_projection(w,p+"input_mix_weight_down",mx::reshape(streams,h.shape()))*halfval(.25f));
+            auto gates=mx::sigmoid(reference_projection(w,p+"input_mix_weight_up",low));
+            auto mixed=mx::mean(mx::reshape(gates,streams.shape())*streams,1);
+            check("draft final mixer",text.mix(p,h,false).first,mixed);
+            auto reference=reference_projection(w,w.head,mixed);
+            for(int prefix:{65536,81920,248320}){
+                vector<int> layout{prefix,prefix};
+                auto expected=rows(mx::transpose(reference),0,prefix);
+                if(prefix<248320){
+                    layout[1]+=8;
+                    for(int i=0;i<8;i++) layout.push_back(i<2?prefix+i:248319);
+                    A ids(layout.begin()+2,{8},mx::int32);
+                    expected=mx::concatenate({expected,mx::take(mx::transpose(reference),ids,0)},0);
+                }
+                A selection(layout.begin(),{int(layout.size())},mx::int32);
+                auto result=native::draft_head(w,native::draft_mix(w,"mtp.hyper_connection_mixer.",h,false).first,selection,layout[1]);
+                check("draft logits",result[0],mx::transpose(expected));
+                check("draft argmax",result[1],mx::argmax(expected,0));
+            }
+        }
+        for(int width:{128,256}){
+            auto x=rnd({1,4,513,width});
+            for(int stride:{1,4}){
+                int pos=stride==1?65535:0;
+                static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},native::rope_body);
+                auto freq=mx::reciprocal(mx::power(A(1e7f),mx::arange(32,mx::float32)/A(32.f)));
+                check("RoPE frequencies",native::rope_frequencies(),freq);
+                auto ref=run({x,freq,A(pos),A(x.shape(2))},{x.shape()},{x.dtype()},
+                             {int(x.size()),1,1},{256,1,1},{{"WIDTH",width},{"STRIDE",stride}},nullopt,false,{})[0];
+                check("rotate heads",text.rotate(x,pos,stride),ref);
+            }
+        }
+        Sampling options;
+        options.depth=0;
+        options.limit=3;
+        int emitted=0;
+        auto previous=mx::set_cache_limit(128ULL<<20);
+        try{
+            generate(w,{813,493,1527},options,[&](int){
+                if(++emitted==2) throw Cancelled{};
+                return true;
+            });
+        }catch(const Cancelled&){}
+        auto restored=mx::set_cache_limit(previous);
+        if(emitted!=2 || restored!=(128ULL<<20)) throw runtime_error("Decode cache limit after cancellation");
         vector<int> prompt(64);
         iota(prompt.begin(),prompt.end(),1000);
         Session seed(w);
-        mx::eval(seed.forward(prompt));
+        for(int width:{128,256}){
+            auto x=rnd({1,2,7,width});
+            auto rotated=seed.rotate(x,2048,4);
+            vector<A> separate;
+            for(int i=0;i<7;i++){
+                auto row=mx::slice(x,{0,0,i,0},{1,2,i+1,width});
+                separate.push_back(seed.rotate(row,2048+4*i));
+            }
+            check("RoPE block positions",rotated,mx::concatenate(separate,2));
+            check("RoPE passthrough",mx::slice(rotated,{0,0,0,64},{1,2,7,width}),
+                  mx::slice(x,{0,0,0,64},{1,2,7,width}));
+        }
+        auto streams=rnd({4,8192});
+        for(string name:{"layers.0.attn_hyper_connection.","layers.1.mlp_hyper_connection.","hyper_connection_mixer."}){
+            bool inject=name.starts_with("layers.");
+            auto batch=seed.mix(w.root+name,streams,inject);
+            check(name+" reference",batch.first,hc::decode(w,w.root+name,streams,inject).first);
+            for(int i=0;i<4;i++){
+                auto single=seed.mix(w.root+name,rows(streams,i,i+1),inject);
+                check(name+"mix",rows(batch.first,i,i+1),single.first);
+                if(inject) check(name+"inject",mx::slice(batch.second,{i,0,0},{i+1,4,1}),single.second);
+            }
+        }
+        for(int i=0;i<40;i++) for(string side:{"attn","mlp"}){
+            auto p=w.root+"layers."+to_string(i)+"."+side+"_hyper_connection.";
+            for(int n:{1,2,3,4}){
+                auto h=rows(streams,0,n);
+                auto [mixed,scale]=native::mix_layer(w,p,h);
+                auto [x,gate]=hc::decode(w,p,h,true);
+                auto label=p+to_string(n);
+                check(label+" mix",mixed,x);
+                check(label+" scale",scale,gate);
+                check(label+" residual",native::residual(h,mixed,scale),h+mx::reshape(mx::expand_dims(x,1)*gate,h.shape()));
+            }
+        }
+        for(int i=0;i<40;i++){
+            auto p=w.root+"layers."+to_string(i)+".mlp.gate";
+            for(int n:{1,2,3,4}){
+                auto x=rows(mx::reshape(streams,{16,2048}),0,n);
+                check("router logits "+to_string(i)+" x"+to_string(n),
+                      native::router(x,w.at(p+".weight")),w.linear(p,x,n>1));
+            }
+        }
+        for(int i=0;i<40;i++) if(i%4!=3){
+            for(string key:{"in_proj_qkv","in_proj_z","in_proj_a","in_proj_b","out_proj"}){
+                auto name=w.root+"layers."+to_string(i)+".linear_attn."+key;
+                int width=key=="out_proj"?4096:2048;
+                auto input=mx::reshape(streams,{int(streams.size()/width),width});
+                for(int n:{1,2,3,4}){
+                    auto x=rows(input,0,n);
+                    bool verify=n>1 && key!="in_proj_a" && key!="in_proj_b";
+                    check(name+" n="+to_string(n),native::project(w,name,x),reference_projection(w,name,x,verify));
+                }
+            }
+        }
+        {
+            Session fresh(w),explicit_zero(w);
+            fresh.prompt_length=explicit_zero.prompt_length=3;
+            explicit_zero.ple_state=mx::zeros({9,8192},mx::float16);
+            for(int i=0;i<40;i++) if(i%4!=3){
+                explicit_zero.layers[i].conv=mx::zeros({3,8192},mx::float16);
+                explicit_zero.layers[i].state=mx::zeros({1,32,128,128},mx::float32);
+            }
+            check("initial history",fresh.forward({813,493}),explicit_zero.forward({813,493}));
+            check("continued history",fresh.forward({1527}),explicit_zero.forward({1527}));
+        }
+        seed.prompt_length=int(prompt.size());
+        mx::eval(seed.forward({prompt.begin(),prompt.end()-1}));
+        mx::eval(seed.forward({prompt.back()}));
+        if(seed.captures) throw runtime_error("Prefill graph captured for decode");
         auto restore=[&](Session& s){
+            s.prompt_length=seed.prompt_length;
             s.offset=seed.offset;
             s.prev=seed.prev;
             s.older=seed.older;
@@ -153,19 +1192,99 @@ int main(int argc,char** argv){
         vector<int> ids{813,493,1527,328};
         Session single(w);
         restore(single);
-        vector<A> expected;
+        auto states=[](const Session& session){
+            vector<A> values;
+            for(const auto& layer:session.layers)
+                if(layer.state) values.push_back(*layer.state);
+            return mx::stack(values);
+        };
+        auto& projection=native::Head::get(w);
+        auto check_head=[&](Session& session,const A& hidden){
+            auto mixed=session.mix(w.root+"hyper_connection_mixer.",hidden,false).first;
+            auto logits=reference_projection(w,w.head,mixed,session.verifying);
+            if(hidden.shape(0)==1){
+                auto h=fp32(mixed);
+                check("Qwen4 embedding",native::normalized_embedding(mixed),
+                      mx::reshape(h*mx::rsqrt(mx::sum(mx::square(h))+A(1e-12f)),{2048}));
+                vector<int> labels{0,13,258,248319};
+                auto selected=mx::take(logits,A(labels.begin(),{4},mx::int32),1);
+                check("Qwen4 scores",native::label_probabilities(logits,labels),
+                      mx::reshape(mx::softmax(fp32(selected),1,true),{4}));
+            }
+            check("session logits",session.predict(hidden,w.root),logits);
+            check("standalone top tokens",native::top_tokens(session.predict(hidden,w.root)),mx::argmax(logits,1));
+            auto ids=mx::argmax(logits,1);
+            mx::eval(logits,ids);
+            auto actual=projection.run(w,hidden);
+            if(memcmp(logits.data<uint16_t>(),projection.logits->data<uint16_t>(),logits.nbytes()) ||
+               memcmp(ids.data<uint32_t>(),actual,ids.nbytes()))
+                throw runtime_error("Native target head mismatch for "+to_string(hidden.shape(0))+" rows");
+            auto scores=native::token_scores(*projection.logits);
+            auto expected=mx::contiguous(fp32(logits));
+            mx::eval(expected);
+            if(memcmp(expected.data<float>(),scores.data(),expected.nbytes()))
+                throw runtime_error("Native sampling scores differ");
+            return logits;
+        };
+        vector<A> expected,saved;
         for(int id:ids){
-            auto logits=single.predict(single.forward({id}),w.root);
-            mx::eval(logits);
+            auto logits=check_head(single,single.forward({id}));
             expected.push_back(logits);
+            saved.push_back(states(single));
         }
+        if(single.model_replays!=2) throw runtime_error("Expected two full decode replays");
         for(int n:{2,3,4}){
-            Session batch(w);
-            restore(batch);
-            auto hidden=batch.forward({ids.begin(),ids.begin()+n},true);
-            auto logits=batch.predict(hidden,w.root);
-            check("target_logits n="+to_string(n),logits,
-                  mx::concatenate(vector<A>(expected.begin(),expected.begin()+n),0));
+            vector<int> window(ids.begin(),ids.begin()+n);
+            for(int keep=1;keep<=n;keep++){
+                Session batch(w);
+                restore(batch);
+                auto hidden=batch.forward(window,true);
+                if(keep==1){
+                    auto logits=check_head(batch,hidden);
+                    check("target_logits n="+to_string(n),logits,
+                          mx::concatenate(vector<A>(expected.begin(),expected.begin()+n),0));
+                }
+                batch.settle(window,keep,seed.prev,seed.older);
+                check("GDN commit "+to_string(keep)+"/"+to_string(n),states(batch),saved[keep-1]);
+                if(keep<int(ids.size()))
+                    check("resume logits",batch.predict(batch.forward({ids[keep]}),w.root),expected[keep]);
+                if(keep==1){
+                    Session fresh(w);
+                    restore(fresh);
+                    mx::eval(fresh.forward({ids[0]}));
+                    mx::eval(fresh.forward({ids[1]}));
+                    reverse(window.begin(),window.end());
+                    auto replayed=batch.forward(window,true);
+                    auto captured=fresh.forward(window,true);
+                    check("rebound attention "+to_string(n),replayed,captured);
+                    batch.settle(window,1,ids[1],ids[0]);
+                    fresh.settle(window,1,ids[1],ids[0]);
+                    check("replayed rollback "+to_string(n),states(batch),states(fresh));
+                    int prev=batch.prev,older=batch.older;
+                    reverse(window.begin(),window.end());
+                    auto next=batch.forward(window,true);
+                    auto reference=fresh.forward(window,true);
+                    check("static window "+to_string(n),next,reference);
+                    if(batch.model_replays!=1 || fresh.model_replays!=0)
+                        throw runtime_error("Static verification did not replay against fresh capture");
+                    batch.settle(window,n-1,prev,older);
+                    fresh.settle(window,n-1,prev,older);
+                    check("static rollback "+to_string(n),states(batch),states(fresh));
+                    check("static PLE "+to_string(n),*batch.ple_state,*fresh.ple_state);
+                    check("static resume "+to_string(n),batch.forward({350}),fresh.forward({350}));
+                }
+            }
+        }
+        check("first decode",seed.predict(seed.forward({ids.front()}),w.root),expected.front());
+        for(int n:{1,2,3,4}){
+            auto x=rnd({n,2048},1.7);
+            auto name=w.root+"layers.0.mlp.";
+            auto prompt_logits=w.linear(name+"gate",x);
+            auto [prompt_routes,prompt_scores]=verify::route(prompt_logits);
+            Session prefill(w);
+            prefill.prompt_length=n;
+            check("short prompt experts "+to_string(n),prefill.moe(name,x),
+                  verify::window(w,name,x,prompt_routes,prompt_scores,false));
         }
         for(int n:{2,3,4}){
             auto x=rnd({n,2048},1.7);
@@ -182,6 +1301,10 @@ int main(int argc,char** argv){
             window.verifying=true;
             for(int i=0;i<40;i++){
                 string p=w.root+"layers."+to_string(i)+".mlp.";
+                auto logits=w.linear(p+"gate",x,true);
+                auto [routes,probs]=verify::route(logits);
+                check("planned experts "+to_string(n)+"/"+to_string(i),native::experts(w,p,x,logits),
+                      verify::window(w,p,x,routes,probs,true));
                 vector<A> serial;
                 for(int j=0;j<n;j++) serial.push_back(single.moe(p,rows(x,j,j+1)));
                 check("router n="+to_string(n)+" layer="+to_string(i),
@@ -194,3 +1317,4 @@ int main(int argc,char** argv){
     }
     return errors?1:0;
 }
+#endif

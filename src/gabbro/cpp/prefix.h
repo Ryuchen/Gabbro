@@ -1,5 +1,5 @@
 #pragma once
-#include "dense.h"
+#include "model.h"
 #include <list>
 #include <bit>
 #include <CommonCrypto/CommonDigest.h>
@@ -41,7 +41,7 @@ struct Prefix {
     void configure(const string& model,const string& adapter,size_t count,int mode){
         if(!server_options.disk)return;
         expected_layers=count;
-        string identity="v1:"+to_string(mode);
+        string identity="qwen4-mlx-prefill-v5:"+to_string(mode);
         for(auto& path:{model,adapter}){
             if(path.empty())continue;
             identity+=filesystem::canonical(path).string();
@@ -91,8 +91,8 @@ struct Prefix {
         try{
             if(filesystem::exists(file))return;
             unordered_map<string,A> arrays;
-            slots(s,[&](string key,optional<A>& v){if(v)arrays.emplace(key,mx::contiguous(*v));});
-            mx::save_safetensors(tmp,std::move(arrays),{{"key",file.filename().string()},{"layers",to_string(expected_layers)},
+            slots(s,[&](string key,optional<A>& v){if(v)arrays.emplace(key,*v);});
+            safetensors::save(tmp,arrays,{{"key",file.filename().string()},{"layers",to_string(expected_layers)},
                 {"older",to_string(s.older)},{"prev",to_string(s.prev)},{"offset",to_string(s.draft_offset)}});
             auto bytes=filesystem::file_size(tmp);
             if(bytes>server_options.disk){filesystem::remove(tmp);return;}
@@ -124,16 +124,16 @@ struct Prefix {
             auto file=location(ids,n,mtp);
             try{
                 if(!filesystem::is_regular_file(file)||filesystem::is_symlink(file)||filesystem::file_size(file)>server_options.disk)continue;
-                auto [arrays,meta]=mx::load_safetensors(file.string());
+                safetensors::Reader reader(file.string(),O_NOFOLLOW);
+                auto& meta=reader.metadata;
                 if(meta.at("key")!=file.filename().string()||meta.at("layers")!=to_string(expected_layers))continue;
                 Snapshot s;
                 s.layers.resize(expected_layers);s.speculative=mtp;s.tokens.assign(ids.begin(),ids.begin()+n);
                 s.prev=stoi(meta.at("prev"));s.older=stoi(meta.at("older"));s.draft_offset=stoi(meta.at("offset"));
                 if(s.draft_offset<0||size_t(s.draft_offset)>n)continue;
+                auto arrays=reader.load();
                 slots(s,[&](string key,optional<A>& v){if(arrays.contains(key))v=arrays.at(key);});
                 if(!s.hidden||any_of(s.layers.begin(),s.layers.end(),[](auto& c){return !(c.keys&&c.values)&&!(c.conv&&c.state);}))continue;
-                vector<A> values;for(auto& [key,v]:arrays)values.push_back(v);
-                mx::eval(values);
                 error_code ec;filesystem::last_write_time(file,filesystem::file_time_type::clock::now(),ec);
                 disk_hit=std::move(s);
                 return &*disk_hit;
@@ -203,14 +203,14 @@ struct Prefix {
     void store(Snapshot entry){
         if(!server_options.cache)return;
         size_t size=entry.bytes();
-        size_t budget=min<size_t>(2ULL<<30,mx::get_memory_limit()/16);
-        if(server_options.official)budget=server_options.hot;
+        size_t budget=MemoryBudget::current().prefix_limit();
         if(server_options.write_through||size>budget)persist(entry);
-        if(size>budget) return;
-        bytes+=size;
-        lru.push_front(std::move(entry));
+        if(size<=budget){
+            bytes+=size;
+            lru.push_front(std::move(entry));
+        }
         if(bytes<=budget && lru.size()<=server_options.blocks){
-            root[lru.front().speculative].insert(lru.front());
+            if(size<=budget) root[lru.front().speculative].insert(lru.front());
             return;
         }
         while(bytes>budget || lru.size()>server_options.blocks){

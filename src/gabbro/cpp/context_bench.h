@@ -69,14 +69,15 @@ struct ContextBench {
         auto& w=engine.weights;
         int cap=w.context;
         engine.prefix=Prefix{};
-        mx::clear_cache();
-        auto budget=mx::get_memory_limit();
-        if(!budget) throw runtime_error("MLX memory limit unavailable");
-        auto bytes=w.dense?4ULL*w.blocks*w.head_dim*w.kv_heads:4ULL*40*256*8;
-        auto free=budget-min(budget,mx::get_active_memory());
+        gbr::clear_cache();
+        auto memory=MemoryBudget::current();
+        auto budget=memory.limit;
+        if(!budget) throw runtime_error("Metal memory limit unavailable");
+        auto bytes=4ULL*40*256*8;
+        auto free=memory.remaining();
         int candidate=min(cap,r.target)/2048*2048;
         while(candidate>0 && candidate*bytes>free/2) candidate-=2048;
-        if(!candidate) throw runtime_error("Insufficient MLX memory for a guarded context probe");
+        if(!candidate) throw runtime_error("Insufficient Metal memory for a guarded context probe");
         vector<int> unit;
         engine.tokenizer.encode("The local context verification prompt includes data for attention and cache testing.\n",unit);
         if(unit.empty()) throw runtime_error("Empty context probe");
@@ -88,7 +89,7 @@ struct ContextBench {
         r.progress("verify",.1,"PP"+to_string(prompt.size()));
         options.poll=[&]{
             a.pump();
-            if(mx::get_active_memory()>=budget) throw runtime_error("Context verification reached the memory limit");
+            if(gbr::get_active_memory()>=budget) throw runtime_error("Context verification reached the memory limit");
             processed=min(int(prompt.size()),processed+options.chunk);
             r.progress("verify",.1+.85*processed/prompt.size(),"PP"+to_string(processed));
         };

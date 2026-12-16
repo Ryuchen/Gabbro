@@ -34,18 +34,11 @@
 #include <thread>
 #include <vector>
 
-#include "mlx/allocator.h"
-#include "mlx/backend/metal/device.h"
-#include "mlx/backend/metal/metal.h"
-#include "mlx/backend/metal/utils.h"
-#include "mlx/ops.h"
-#include "mlx/transforms.h"
-#include "mlx/utils.h"
 
 namespace omlx::quant_matmul {
 namespace {
 
-using namespace mlx::core;
+using namespace gbr;
 
 void load_ane_framework() {
   static const bool loaded = [] {
@@ -355,14 +348,6 @@ NSString *fp16_linear_mil(int input_dim, int output_dim, int sequence_length) {
           input_dim, output_dim, sequence_length];
 }
 
-std::vector<_Float16> fp16_rows(const float *weight, int output_dim,
-                                int input_dim) {
-  std::vector<_Float16> result(static_cast<size_t>(output_dim) * input_dim);
-  std::transform(weight, weight + result.size(), result.begin(),
-                 [](float value) { return static_cast<_Float16>(value); });
-  return result;
-}
-
 IOSurfaceRef make_surface(size_t byte_count) {
   const size_t allocation = std::max<size_t>(
       65536, (byte_count + 65535) & ~static_cast<size_t>(65535));
@@ -374,10 +359,6 @@ IOSurfaceRef make_surface(size_t byte_count) {
     (id)kIOSurfaceAllocSize : @(allocation),
     (id)kIOSurfacePixelFormat : @0,
   });
-}
-
-bool row_contiguous(const array &value) {
-  return value.flags().row_contiguous && value.strides(-1) == 1;
 }
 
 NSString *ane_fw_signal_option_key() {
@@ -416,9 +397,9 @@ struct AneAsyncState {
 
   AneAsyncState() {
     @autoreleasepool {
-      auto &mlx_device = metal::device(Device::gpu);
+      auto &gpu_device = metal::device(Device::gpu);
       id<MTLDevice> device = (__bridge id<MTLDevice>)(static_cast<void *>(
-          mlx_device.mtl_device()));
+          gpu_device.mtl_device()));
       ready_event = [device newSharedEvent];
       done_event = [device newSharedEvent];
       merge_done_event = [device newSharedEvent];
@@ -484,17 +465,16 @@ constexpr std::chrono::seconds kAneWaitTimeout{30};
 
 class AneLinearModel::Impl {
 public:
-  Impl(const float *weight, int output_dim, int input_dim, int sequence_length)
-      : input_dim_(input_dim), output_dim_(output_dim),
+  Impl(std::span<const _Float16> weight, int input_dim, int sequence_length)
+      : input_dim_(input_dim), output_dim_(int(weight.size() / input_dim)),
         sequence_length_(sequence_length) {
     @autoreleasepool {
       load_ane_framework();
       execution_options_ = [@{} copy];
-      auto dense = fp16_rows(weight, output_dim_, input_dim_);
-      weight_bytes_ = dense.size() * sizeof(dense.front());
+      weight_bytes_ = weight.size_bytes();
       NSData *mil = [fp16_linear_mil(input_dim_, output_dim_, sequence_length_)
           dataUsingEncoding:NSUTF8StringEncoding];
-      NSData *data_blob = make_blob(dense.data(), weight_bytes_);
+      NSData *data_blob = make_blob(weight.data(), weight_bytes_);
 
       NSDictionary *weights = @{
         @"@model_path/weights/weight_data.bin" :
@@ -535,9 +515,9 @@ public:
       fw_execution_options_ = ane_fw_execution_options(execution_options_);
       async_state_ = std::make_shared<AneAsyncState>();
 
-      auto &mlx_device = metal::device(Device::gpu);
+      auto &gpu_device = metal::device(Device::gpu);
       id<MTLDevice> device = (__bridge id<MTLDevice>)(static_cast<void *>(
-          mlx_device.mtl_device()));
+          gpu_device.mtl_device()));
       event_ = [device newSharedEvent];
       if (!event_) {
         throw std::runtime_error("Metal could not create the ANE event.");
@@ -1195,25 +1175,22 @@ bool ane_fw_events_available() {
 }
 
 std::shared_ptr<AneLinearModel>
-ane_compile_fp16_linear(const array &weight, int sequence_length) {
+ane_compile_fp16_linear(std::span<const _Float16> weight, int input_dim, int sequence_length) {
   if (!ane_available()) {
     throw std::runtime_error("Private ANE runtime is unavailable.");
   }
-  if (weight.dtype() != float32 || weight.ndim() != 2 ||
-      !row_contiguous(weight) || sequence_length <= 1) {
-    throw std::invalid_argument(
-        "ANE fp16 weight must be a contiguous rank-2 float32 MLX array.");
+  if (input_dim <= 0 || weight.empty() || weight.size() % input_dim ||
+      weight.size() / input_dim > INT_MAX || sequence_length <= 1) {
+    throw std::invalid_argument("Invalid ANE FP16 matrix dimensions");
   }
-  auto impl = std::make_unique<AneLinearModel::Impl>(
-      weight.data<float>(), static_cast<int>(weight.shape(0)),
-      static_cast<int>(weight.shape(1)), sequence_length);
+  auto impl = std::make_unique<AneLinearModel::Impl>(weight, input_dim, sequence_length);
   return std::shared_ptr<AneLinearModel>(new AneLinearModel(std::move(impl)));
 }
 
 class MtpTiles : public Primitive {
  public:
-  MtpTiles(Stream stream, std::shared_ptr<AneLinearModel> model)
-      : Primitive(stream), model_(std::move(model)) {}
+  MtpTiles(Stream stream, std::shared_ptr<AneLinearModel> model, int first)
+      : Primitive(stream), model_(std::move(model)), first_(first) {}
 
   void eval_cpu(const std::vector<array> &, std::vector<array> &) override {
     throw std::runtime_error("MTP tiles require Metal");
@@ -1232,11 +1209,16 @@ class MtpTiles : public Primitive {
       enc.end_encoding();
     };
     std::array<int, kAneAsyncSlots> slots;
-    for (size_t i = 0; i < inputs.size(); ++i) {
+    const int width = model_->sequence_length();
+    const int count = std::min<int>(kAneAsyncSlots, (inputs[0].shape(0) - first_) / width);
+    auto &out = outputs[0];
+    if (first_) out.copy_shared_buffer(inputs[1]);
+    else out.set_data(allocator::malloc(out.nbytes()));
+    for (int i = 0; i < count; ++i) {
       int slot = slots[i] = model_->next_async_slot();
       model_->wait_slot_ready_for_reuse(slot);
       enc.set_compute_pipeline_state(transpose);
-      enc.set_input_array(inputs[i], 0);
+      enc.set_input_array(inputs[0], 0, int64_t(first_ + i * width) * model_->input_dim() * sizeof(_Float16));
       enc.set_buffer(model_->input_buffer(slot), 1);
       dispatch(model_->sequence_length(), model_->input_dim());
       auto *cb = enc.get_command_buffer();
@@ -1246,14 +1228,12 @@ class MtpTiles : public Primitive {
       model_->attach_pack_error_guard(cb, event, value);
       model_->submit_fw_async(slot, event, value);
     }
-    for (size_t i = 0; i < outputs.size(); ++i) {
-      auto &out = outputs[i];
-      out.set_data(allocator::malloc(out.nbytes()));
+    for (int i = 0; i < count; ++i) {
       auto *cb = enc.get_command_buffer();
       model_->encode_wait_done(cb, slots[i]);
       enc.set_compute_pipeline_state(transpose);
       enc.set_buffer(model_->output_buffer(slots[i]), 0);
-      enc.set_output_array(out, 1);
+      enc.set_output_array(out, 1, int64_t(first_ + i * width) * model_->output_dim() * sizeof(_Float16));
       dispatch(model_->output_dim(), model_->sequence_length());
       model_->encode_signal_merge(cb, slots[i]);
     }
@@ -1261,44 +1241,41 @@ class MtpTiles : public Primitive {
         MTL::HandlerFunction([model = model_](MTL::CommandBuffer *) {}));
   }
 
-  DEFINE_NAME(MtpTiles)
+  const char* name() const override { return "MtpTiles"; }
   bool is_equivalent(const Primitive &other) const override {
-    return model_ == static_cast<const MtpTiles &>(other).model_;
+    auto &rhs = static_cast<const MtpTiles &>(other);
+    return model_ == rhs.model_ && first_ == rhs.first_;
   }
 
  private:
   std::shared_ptr<AneLinearModel> model_;
+  int first_;
 };
 
 array AneLinearModel::project_tiles(const array &x) {
   const int width = sequence_length();
   if (x.ndim() != 2 || x.dtype() != float16 || x.shape(1) != input_dim() ||
-      x.shape(0) == 0 || x.shape(0) % width) {
+      !x.flags().row_contiguous || x.shape(0) == 0 || x.shape(0) % width) {
     throw std::invalid_argument("Expected complete FP16 MTP tiles");
   }
-  std::vector<array> result;
-  for (int first = 0; first < x.shape(0);) {
-    std::vector<array> inputs;
-    while (first < x.shape(0) && inputs.size() < kAneAsyncSlots) {
-      inputs.push_back(contiguous(slice(x, {first, 0}, {first + width, input_dim()})));
-      first += width;
-    }
-    auto outputs = array::make_arrays(
-        std::vector<Shape>(inputs.size(), {width, output_dim()}),
-        std::vector<Dtype>(inputs.size(), float16),
-        std::make_shared<MtpTiles>(default_stream(Device::gpu), shared_from_this()), inputs);
-    // Submit before another group can wait on reuse of these same slots.
-    eval(outputs);
-    result.insert(result.end(), outputs.begin(), outputs.end());
+  std::optional<array> result;
+  auto stream = default_stream(Device::gpu);
+  for (int first = 0; first < x.shape(0); first += width * kAneAsyncSlots) {
+    std::vector<array> inputs{x};
+    if (result) inputs.push_back(*result);
+    result.emplace(Shape{x.shape(0), output_dim()}, float16,
+                   std::make_shared<MtpTiles>(stream, shared_from_this(), first), inputs);
+    // Complete a group before its IOSurface slots can be reused.
+    eval(*result);
   }
-  return concatenate(result, 0);
+  return *result;
 }
 
 class SharedExpertTile : public Primitive {
  public:
   SharedExpertTile(Stream stream, std::shared_ptr<AneLinearModel> model, int slot,
-                   bool launch)
-      : Primitive(stream), model_(std::move(model)), slot_(slot), launch_(launch) {}
+                   bool launch, int first)
+      : Primitive(stream), model_(std::move(model)), slot_(slot), launch_(launch), first_(first) {}
 
   void eval_cpu(const std::vector<array> &, std::vector<array> &) override {
     throw std::runtime_error("Shared expert requires Metal");
@@ -1310,8 +1287,9 @@ class SharedExpertTile : public Primitive {
     auto lib = device.get_library("gabbro_quant_matmul_kernels", binary_dir());
     auto kernel = device.get_kernel(launch_ ? "mtp_pack_scaled" : "mtp_unpack_scaled", lib);
     auto &y = ys[0];
-    y.set_data(allocator::malloc(y.nbytes()));
-    uint32_t rows = xs[0].shape(0);
+    if (!launch_ && first_) y.copy_shared_buffer(xs[2]);
+    else y.set_data(allocator::malloc(y.nbytes()));
+    uint32_t rows = launch_ ? y.shape(0) : xs[0].shape(0);
     uint32_t channels = launch_ ? model_->input_dim() : model_->output_dim();
     uint32_t width = model_->sequence_length();
     const uint32_t shape[4] = {rows, channels, width, 0};
@@ -1321,13 +1299,13 @@ class SharedExpertTile : public Primitive {
     else model_->encode_wait_done(cb, slot_);
     enc.set_compute_pipeline_state(kernel);
     if (launch_) {
-      enc.set_input_array(xs[0], 0);
+      enc.set_input_array(xs[0], 0, int64_t(first_) * channels * sizeof(_Float16));
       enc.set_buffer(model_->input_buffer(slot_), 1);
     } else {
       enc.set_buffer(model_->output_buffer(slot_), 0);
-      enc.set_output_array(y, 1);
+      enc.set_output_array(y, 1, int64_t(first_) * channels * sizeof(_Float16));
     }
-    enc.set_input_array(xs[1], 2);
+    enc.set_input_array(xs[1], 2, int64_t(first_) * sizeof(float));
     enc.set_bytes(shape, 4, 3);
     enc.dispatch_threads(launch_ ? MTL::Size(channels, width, 1)
                                  : MTL::Size(width, channels, 1),
@@ -1345,42 +1323,43 @@ class SharedExpertTile : public Primitive {
     cb->addCompletedHandler(MTL::HandlerFunction([model = model_](MTL::CommandBuffer *) {}));
   }
 
-  DEFINE_NAME(SharedExpertTile)
+  const char* name() const override { return "SharedExpertTile"; }
   bool is_equivalent(const Primitive &) const override { return false; }
 
  private:
   std::shared_ptr<AneLinearModel> model_;
   int slot_;
   bool launch_;
+  int first_;
 };
 
 array AneLinearModel::project_shared(const array &x, const array &scale,
                                      const array &routed) {
   const int width = sequence_length();
   if (x.ndim() != 2 || x.dtype() != float16 || x.shape(1) != input_dim() ||
+      !x.flags().row_contiguous || !scale.flags().row_contiguous ||
       x.shape(0) == 0 || scale.dtype() != float32 || scale.shape() != Shape{x.shape(0), 1} ||
       input_dim() % 16 || output_dim() % 16 || width % 16) {
     throw std::invalid_argument("Invalid scaled projection");
   }
-  std::vector<array> outputs;
+  std::optional<array> result;
   auto stream = default_stream(Device::gpu);
   for (int i = 0; i < x.shape(0); i += width) {
-    const int end = std::min(i + width, x.shape(0));
+    const int count = std::min(width, x.shape(0) - i);
     const int slot = next_async_slot();
-    auto factors = contiguous(slice(scale, {i, 0}, {end, 1}));
-    auto input = contiguous(slice(x, {i, 0}, {end, input_dim()}));
-    auto launch = array({end - i, 1}, mlx::core::uint8,
-        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, true),
-        {input, factors});
+    auto launch = array({count, 1}, gbr::uint8,
+        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, true, i),
+        {x, scale});
     async_eval({launch});
     if (i == 0) async_eval({routed});
-    outputs.emplace_back(Shape{end - i, output_dim()}, float16,
-        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, false),
-        std::vector<array>{launch, factors});
+    std::vector<array> inputs{launch, scale};
+    if (result) inputs.push_back(*result);
+    result.emplace(Shape{x.shape(0), output_dim()}, float16,
+        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, false, i), inputs);
     // Schedule reads before the next write to the same IOSurface.
-    if (outputs.size() % kAneAsyncSlots == 0) eval(outputs);
+    if ((i / width + 1) % kAneAsyncSlots == 0) eval(*result);
   }
-  return concatenate(outputs, 0);
+  return *result;
 }
 
 } // namespace omlx::quant_matmul

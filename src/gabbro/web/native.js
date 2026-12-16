@@ -158,7 +158,7 @@
             }
             const modeLabel = mode => Array.from(fields.ane.options).find(o => o.value === mode)?.text
             message.textContent = [label('预填充 / 生成（token/s）· 峰值 MLX 内存 · 进程能耗',
-                'Prefill / decode (tok/s) · peak MLX memory · process energy'),
+                'Prefill / decode (tok/s) · peak Metal memory · process energy'),
                 ...data.results.map(r => [modeLabel(r.mode), r.pp_tps.toFixed(1)+' / '+r.tg_tps.toFixed(1),
                     (r.peak_memory_bytes / 2**30).toFixed(1)+' GiB',
                     r.process_energy_nj == null ? '—' : (r.process_energy_nj / 1e9).toFixed(2)+' J',

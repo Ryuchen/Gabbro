@@ -10,29 +10,28 @@
 | --- | --- |
 | 机器 | Mac Studio `Mac13,1`，Apple M1 Max，8 个性能核和 2 个能效核，24 核 GPU，64 GiB 统一内存 |
 | 执行方式 | 单机，单进程保留一个活跃模型，串行生成。并发参数控制等待队列 |
-| 技术栈 | C++20、Objective-C++、MLX、Metal。Node.js 用于构建 WebUI 和运行测试，推理无需 Python |
-| 主力模型 | `Qwen4-35B-A3B-oQ3e-mtp`，用于验证 MoE、稀疏注意力、MTP 和 ANE |
-| 小模型 | `Qwen3-0.6B-4bit`，用于快速检查服务、接口和缓存 |
+| 技术栈 | C++20、Objective-C++、Metal。Node.js 用于构建 WebUI 和运行测试，推理无需 Python 或 MLX |
+| 唯一模型 | `Qwen4-35B-A3B-oQ3e-mtp`，用于验证 MoE、稀疏注意力、MTP 和 ANE |
 
 构建和启动都会[检查硬件](src/gabbro/cpp/host.h)。相同配置的机器可以通过，程序不读取序列号。检测不到 GPU 核数或任一规格不符时，程序会退出。仓库只维护这套配置。
 
-服务能发现模型目录，实际加载还取决于架构、分词器、量化布局和缓存格式。下文的 Qwen4 专用优化不能直接套用到其他模型。
+只支持 **Qwen4-35B-A3B**。当前 C++ 内核要求 MLX oQ3e-MTP 布局、7 个原始 safetensors 分片、40 层、256 个专家（每次激活 8 个）、128 个 PLE 分区和 6-bit 输出投影。目录还须包含 `config.json`、`tiktoken.model` 和 `tokenizer_config.json`。自动发现按配置和文件检查，重命名其他模型不会使其兼容。
 
 ## 快速开始
 
 ### 1. 编译
 
-准备 Xcode 的 C++ 和 Metal 编译器、Node.js 与 npm、原生 MLX SDK、json-c、PCRE2、OpenSSL 3 和 yaml-cpp 0.8。本机验证使用 MLX 0.32.5。SDK 根目录应包含 `include/` 和 `lib/`。首次构建 WebUI 时 npm 可能需要联网。
+准备 Xcode 的 C++ 和 Metal 编译器、Node.js 与 npm、Apple metal-cpp 头文件、CMake、PCRE2、OpenSSL 3 和 yaml-cpp 0.8。头文件目录应包含 `Metal/Metal.hpp` 和 `Foundation/Foundation.hpp`。首次构建时 npm 会准备 WebUI 依赖，[build-json-c](src/gabbro/build-json-c) 会下载并校验固定版本的 json-c，使用 CMake 在项目内编译。后续构建可复用缓存。
 
-在仓库根目录执行以下命令，把第一行的路径换成本地 SDK 目录。
+在仓库根目录执行以下命令，把第一行的路径换成metal-cpp 头文件目录。
 
 ```sh
-make build MLX_SDK=/path/to/mlx-sdk
+make build METAL_CPP=/path/to/metal-cpp
 ./gabbro --help
 ./gabbro serve --help
 ```
 
-[构建脚本](src/gabbro/build)将依赖副本、编译缓存、WebUI 和二进制放在 `.dev/cpp/`。已有 SDK 缓存时直接运行 `make build`。模型权重需另行准备。
+[构建脚本](src/gabbro/build)将依赖副本、编译缓存、WebUI 和二进制放在 `.dev/cpp/`。已有头文件缓存时直接运行 `make build`。模型权重需另行准备。
 
 ### 2. 启动本机服务
 
@@ -41,7 +40,7 @@ make build MLX_SDK=/path/to/mlx-sdk
   --model-dir /Volumes/T1000/models/mlx-community
 ```
 
-`--model-dir` 指向**包含多个模型子目录的父目录**。例如，上面的路径下可以有一个名为 `Qwen4-35B-A3B-oQ3e-mtp` 的文件夹，里面存放配置、分词器和权重分片。
+`--model-dir` 指向**包含 Qwen4 检查点的父目录**。例如，上面的路径下可以有一个名为 `Qwen4-35B-A3B-oQ3e-mtp` 的文件夹，里面存放配置、分词器和权重分片。
 
 打开 [管理页](http://127.0.0.1:8000/admin)，完成首次设置并确认模型列表。可在这里管理模型、查看资源和用量、聊天、运行吞吐与准确率测试。按 Ctrl-C 停止前台服务。
 
@@ -71,11 +70,16 @@ curl -fsS -N http://127.0.0.1:8000/v1/chat/completions \
 
 ## 一次请求如何执行
 
+服务、CLI 和性能剖析工具共用 Gabbro 的 [C++ 张量](kernels/include/gabbro/tensor.h)、[共享内存池](kernels/include/gabbro/storage.h)和 Metal 命令队列。Prefill、Decode、MTP、视觉编码和 LoRA 均走这套运行时。权重继续沿用 MLX 文件布局，遇到不支持的输入会报错。健康检查返回 `C++/Metal`。为兼容旧客户端，`mlx_peak_bytes` 等字段保留名称，当前记录原生张量池的计数。
+
 ### Prefill · 从提示词到第一个 token
 
 1. **检查前缀。** 对话开头与已有快照匹配时，恢复可复用的状态，只计算余下输入。内存缓存按容量回收，支持的场景还可把前缀检查点写入 SSD。
 2. **准备输入。** PLE 表按行从映射文件读取。CPU 提前取出将用到的行，让 SSD 读取与首层计算重叠。热点行留在统一内存中，减少重复访问。
-3. **分块计算。** 提示词按块送入 GPU。QSA 为长上下文筛选注意力位置，在起始位置达到 16,384 个 token 后对符合条件的长块使用基数选择。MoE 按专家聚合输入行，再把结果映射回原来的 token 顺序。
+3. **分块计算。** 提示词按块送入 GPU。QSA 为长上下文筛选注意力位置，完整键块超过 512 个时，用 Metal 基数选择保留得分最高的 512 个块，并单独保留当前未完成的块。MoE 按专家聚合输入行，再把结果映射回原来的 token 顺序。
+4. **交接递推状态。** 预填充使用原生 Metal GDN，每八行求解一次下三角系统，最后不足八行的部分单独处理。生成和 MTP 验证从相同布局的 FP32 状态继续执行自研 Metal 内核。生成阶段单独记录计算图，避免误用预填充路径。
+
+预填充的 GDN 分块由 Metal 内核固定，不受首次请求长度或 `MLX_GATED_DELTA_CHUNK` 影响。回归测试使用 MLX 参考实现逐元素比较 FP16 输出和 FP32 状态。前缀缓存沿用原有布局。
 
 ### Decode · 从草稿到已确认的输出
 
@@ -83,9 +87,15 @@ curl -fsS -N http://127.0.0.1:8000/v1/chat/completions \
 | --- | --- | --- |
 | 提议 | MTP 生成候选，也可从提示词中寻找重复片段。调度器根据耗时调整提议深度 | 草稿耗时、每轮候选数 |
 | 验证 | 目标模型对候选做完整词表验证。C++ 按窗口宽度回放计算图，减少重复构图 | 验证耗时、图回放次数 |
+| 超连接 | 无适配器时，目标模型在 1 至 4 行窗口内分两次调度完成归一化、量化投影和流混合 | 每层调度次数、临时缓冲区 |
+| 路由 | 在同一 SIMD 组内完成 256 个专家的 softmax、前 8 名选择和权重归一化。相同 FP16 概率按专家编号决定顺序 | 专家 ID、归一化权重 |
 | 计算专家 | 同一窗口内命中相同专家的输入可共用一次 3-bit Gate/Up 权重解包，各自累加。共享专家也能复用投影权重 | 重复读取和解包量 |
 | 接受与回滚 | GDN 在一次 Metal 调度中递推 2 至 4 步，保留每一步的 FP32 状态。只提交已接受的前缀，拒绝的部分可以回退 | 实际接受数、状态一致性 |
 | 追加长上下文 | 已处理 16,384 个 token 后，按 128 行扩展 K、V 和 QSA 索引存储。注意力只读取有效区间 | 扩容次数和内存峰值 |
+
+[生成循环](src/gabbro/cpp/decode.h)在预填充结束后将 Metal 缓冲区缓存上限设为 1,280 MiB 与当前剩余预算中的较小值。缓存按需占用内存，请求结束或取消时恢复原上限。[原生执行器](kernels/include/gabbro/commands.h)按依赖顺序编码，在算子边界检查已提交的计算数量。命令完成前，内存池不会复用仍被引用的张量缓冲区。
+
+[HC 融合内核](src/gabbro/cpp/hc_decode.h)的浮点运算顺序与旧路径不同，同一提示可能产生不同的续写。前缀缓存按版本隔离。验证 MTP 时，使用同一构建的逐 token 生成作为参考，逐值检查各验证窗口的完整 logits。
 
 ### CPU、GPU 和 ANE 如何分工
 
@@ -117,13 +127,14 @@ ANE 使用系统私有接口。加载时会对照 GPU 检查投影误差，系�
 
 ## 验证改动
 
+只检查脚本和多语言页面时运行 `make check-fast`，无需 SDK 和模型。准备好[Qwen4 测试权重](docs/TESTING.md)和独立对照用的 MLX 0.32.5 SDK 后，可一次运行完整回归。
+
 ```sh
-make check
-make check-kernels MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
+make check-all MLX_SDK=/path/to/mlx-sdk MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
 ```
 
-- **服务回归** 覆盖 CLI、鉴权、HTTP 与 HTTPS、管理页、内置基准语料和缓存。将小模型放在 `.dev/cpp/models/Qwen3-0.6B-4bit` 可执行真实推理检查。
-- **内核回归** 检查硬件匹配、GDN 输出和回滚状态。此次使用真实权重检查了 40 层的路由和量化矩阵计算，2、3、4 行窗口的目标 logits 均与参考路径一致。
+- **服务回归** `make check MODEL=/path/to/model` 覆盖 CLI、鉴权、HTTP 与 HTTPS、管理页、内置基准语料和缓存。使用同一个 `MODEL` 目录，另测不兼容架构的拒绝和过滤行为。
+- **内核回归** `make check-kernels MODEL=/path/to/model` 检查硬件匹配、GDN 输出和回滚状态。此次使用真实权重检查了 40 层的路由和量化矩阵计算，2、3、4 行窗口的目标 logits 均与参考路径一致。
 - **性能对照** 固定模型、输入 ID、分块、采样和 MTP 策略，分开报告冷启动、预热后和前缀命中结果。先对齐输出 ID，再比较速度、内存、磁盘读写与能耗。更多细节见[本机验证](docs/TESTING.md)。
 
 ## 源码导航
@@ -140,4 +151,4 @@ make check-kernels MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
 
 Gabbro 从 [oMLX](https://github.com/jundot/omlx) 的原生分支演进而来，现独立维护。部分接口、配置变量和缓存请求头保留兼容名称。Qwen4 的部分设计参考了 [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX)。历史版本的实验开关、功能范围和测速条件见[累计研究记录](README.zh.md)与[项目历史](HISTORY.md)，当前构建以 `develop` 为准。
 
-[Apache License 2.0](LICENSE) · [版权与归属](NOTICE) · [第三方组件](third_party)
+[维护指南](docs/CONTRIBUTING.md) · [Apache License 2.0](LICENSE) · [版权与归属](NOTICE) · [第三方组件](third_party)

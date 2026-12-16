@@ -47,7 +47,7 @@ struct AneTuning {
             int repeats=integer(body.get(),"repeats",2,1,5);
             if(length%64 || (backend!="qwen" && backend!="native_mtp"))
                 throw invalid_argument("Expected a Qwen MTP sequence length divisible by 64");
-            if(!models.current || models.active!=id || models.current->weights.dense || options.depth<1)
+            if(!models.current || models.active!=id || options.depth<1)
                 throw invalid_argument("Load a native Qwen4 MTP model and enable MTP before tuning");
             if(runs.size()>=16) runs.pop_front();
             auto& r=runs.emplace_back();
@@ -90,7 +90,7 @@ struct AneTuning {
             projection.prompt_only=mode==1;
             projection.usage={};
             vector<int> tokens;
-            mx::reset_peak_memory();
+            gbr::reset_peak_memory();
             Resources before;
             auto stats=generate(engine.weights,prompt,options,[&](int token){
                 tokens.push_back(token);a.current->generated++;return true;
@@ -103,7 +103,7 @@ struct AneTuning {
             auto& row=r.rows[mode];
             row.consistent &= reference==tokens;
             row.count++;row.ttft+=stats.ttft;row.total+=stats.total;row.tokens+=stats.generated;
-            row.peak=max(row.peak,mx::get_peak_memory());
+            row.peak=max(row.peak,gbr::get_peak_memory());
             if(before.available && after.available && after.r.ri_energy_nj>=before.r.ri_energy_nj)
                 row.energy+=after.r.ri_energy_nj-before.r.ri_energy_nj;
             else row.valid_energy=false;

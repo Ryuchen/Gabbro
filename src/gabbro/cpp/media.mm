@@ -1,5 +1,6 @@
 #import <AVFoundation/AVFoundation.h>
 #include "media.h"
+#include "staged_file.h"
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -11,13 +12,10 @@ using namespace std;
 void video_frames(const string& data,const FramePair& consume){
     @autoreleasepool {
         if(data.size()<12 || data.compare(4,4,"ftyp")) throw invalid_argument("Expected MP4 or MOV");
-        string path=string(getenv("TMPDIR"))+"/frames.XXXXXX.mp4";
-        int fd=mkstemps(path.data(),4);
-        if(fd<0) throw runtime_error("Video staging failed");
-        struct Cleanup {string path; ~Cleanup(){unlink(path.c_str());}} cleanup{path};
-        auto n=write(fd,data.data(),data.size());
-        close(fd);
-        if(n!=ssize_t(data.size())) throw runtime_error("Incomplete video file");
+        StagedFile file(StagedFile::media_path("frames.XXXXXX.mp4"),4);
+        file.write_contents(data);
+        file.finish();
+        const auto& path=file.name();
         NSURL* url=[NSURL fileURLWithPath:@(path.c_str())];
         AVURLAsset* asset=[AVURLAsset URLAssetWithURL:url options:@{
             AVURLAssetReferenceRestrictionsKey:@(AVAssetReferenceRestrictionForbidAll)

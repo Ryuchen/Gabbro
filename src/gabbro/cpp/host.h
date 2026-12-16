@@ -3,6 +3,7 @@
 #include <IOKit/IOKitLib.h>
 #include <sys/sysctl.h>
 #include <cstdint>
+#include <cstdlib>
 #include <stdexcept>
 #include <string>
 

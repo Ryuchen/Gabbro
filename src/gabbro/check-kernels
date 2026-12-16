@@ -4,9 +4,25 @@ cd "$(dirname "$0")/../.."
 dir=$PWD/.dev/cpp
 mkdir -p "$dir"/home "$dir"/tmp
 export HOME=$dir/home CFFIXED_USER_HOME=$dir/home TMPDIR=$dir/tmp CLANG_MODULE_CACHE_PATH=$dir/cache
-test -s "$dir/gemm.cpp" && test -s "$dir/attention.cpp" || { echo "Run make build first" >&2; exit 1; }
-/usr/bin/clang++ -O2 -std=c++20 -isystem "$dir/include" -Isrc/gabbro/cpp -Ikernels/include -isystem "$dir/include/metal_cpp" -D_METAL_ -DACCELERATE_NEW_LAPACK \
+if [ ! -s "$dir/lib/mlx.metallib" ]; then
+    sdk=${MLX_SDK:?Set MLX_SDK for the independent kernel reference tests}
+    cp -RL "$sdk/include/mlx" "$dir/include/"
+    cp -L "$sdk/lib/libmlx.dylib" "$sdk/lib/libjaccl.dylib" "$sdk/lib/mlx.metallib" "$dir/lib/"
+fi
+sh src/gabbro/build-quant reference
+/usr/bin/patch -s -o "$dir/attention.cpp" kernels/attention/csrc/sparse_gqa_attention.cpp < src/gabbro/cpp/attention.diff
+/usr/bin/clang++ -O2 -std=c++20 -isystem "$dir/json-c/include" -isystem "$dir/include" -Isrc/gabbro/reference -Isrc/gabbro/cpp -Ikernels/include -isystem "$dir/include/metal_cpp" -D_METAL_ -DACCELERATE_NEW_LAPACK \
     -arch arm64 -mcpu=apple-m1 -Ikernels/attention/csrc -Ikernels/quant_matmul/csrc \
-    "$dir/attention.cpp" "$dir/gemm.cpp" src/gabbro/check-kernels.cpp \
-    kernels/quant_matmul/csrc/ane/ane_hybrid.mm -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface -L"$dir/lib" -Wl,-rpath,@loader_path/lib -lmlx -ljson-c -o "$dir/check-kernels"
+    "$dir/attention.cpp" src/gabbro/check-kernels.cpp \
+    kernels/quant_matmul/csrc/ane/ane_hybrid.mm -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface -L"$dir/lib" -Wl,-rpath,@loader_path/lib -lmlx "$dir/json-c/lib/libjson-c.a" -o "$dir/check-kernels"
+if [ "${1:-}" = --model ]; then
+    /usr/bin/clang++ -O2 -std=c++20 -isystem "$dir/json-c/include" -isystem "$dir/include" -DGABBRO_NATIVE_CHECK -Isrc/gabbro/cpp -Ikernels/include -isystem "$dir/include/metal_cpp" -D_METAL_ -DACCELERATE_NEW_LAPACK \
+    -arch arm64 -mcpu=apple-m1 -Ikernels/attention/csrc -Ikernels/quant_matmul/csrc \
+    src/gabbro/cpp/metal_runtime.cpp src/gabbro/check-kernels.cpp \
+    kernels/quant_matmul/csrc/ane/ane_hybrid.mm -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface "$dir/json-c/lib/libjson-c.a" -o "$dir/check-runtime"
+    "$dir/check-runtime" "$2" > "$dir/native.fingerprint"
+    "$dir/check-kernels" --fingerprint "$2" > "$dir/reference.fingerprint"
+    diff -u "$dir/reference.fingerprint" "$dir/native.fingerprint"
+    echo "PASS native Metal runtime fingerprints"
+fi
 exec "$dir/check-kernels" "$@"

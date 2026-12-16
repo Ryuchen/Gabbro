@@ -21,26 +21,18 @@ struct Readout {
     A hidden(const vector<int>& ids){
         if(ids.empty() || ids.size()>16384) throw invalid_argument("Invalid input length");
         used+=int(ids.size());
-        if(engine.weights.dense){
-            DenseSession s(engine.weights);
-            optional<A> tail;
-            for(int i=0;i<int(ids.size());i+=1024)
-                tail=s.forward({ids.begin()+i,ids.begin()+min(i+1024,int(ids.size()))});
-            return *tail;
-        }
         Session session(engine.weights);
         optional<A> tail;
         for(int i=0;i<int(ids.size());i+=1024){
             int end=min(i+1024,int(ids.size()));
             auto h=session.forward({ids.begin()+i,ids.begin()+end});
             tail=rows(h,end-i-1,end-i);
-            mx::eval(*tail);
+            gbr::eval(*tail);
         }
         return session.mix(engine.weights.root+"hyper_connection_mixer.",*tail,false).first;
     }
     A representation(J input){
-        auto h=fp32(hidden(input_tokens(engine.tokenizer,input)));
-        return mx::reshape(h*mx::rsqrt(mx::sum(mx::square(h))+A(1e-12f)),{engine.weights.width});
+        return native::normalized_embedding(hidden(input_tokens(engine.tokenizer,input)));
     }
     void embeddings(Http& client,J req,const string& model){
         if(get(req,"encoding_format") && str(get(req,"encoding_format"))!="float")
@@ -55,8 +47,8 @@ struct Readout {
         for(size_t start=0;start<count;start+=server_options.embeddings){
             vector<A> batch;
             for(size_t i=start;i<min(count,start+server_options.embeddings);i++)
-                batch.push_back(mx::contiguous(representation(multiple?element(input,i):input)));
-            mx::eval(batch);
+                batch.push_back(representation(multiple?element(input,i):input));
+            gbr::eval(batch);
             for(size_t i=start;i<start+batch.size();i++){
                 auto& v=batch[i-start];
                 auto vec=own(json_object_new_array());
@@ -80,9 +72,8 @@ struct Readout {
             if(token.size()!=1) throw invalid_argument("Readout label must encode to one token");
             ids.push_back(token[0]);
         }
-        auto selected=mx::take(logits,A(ids.begin(),{int(ids.size())},mx::int32),1);
-        auto scores=mx::softmax(fp32(selected),1,true);
-        mx::eval(scores);
+        auto scores=native::label_probabilities(logits,ids);
+        gbr::eval(scores);
         return {scores.data<float>(),scores.data<float>()+ids.size()};
     }
     void decisions(Http& client,J req,const string& model,bool legacy){

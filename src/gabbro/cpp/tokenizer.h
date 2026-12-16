@@ -26,56 +26,9 @@ struct Tokenizer {
         return bytes;
     }
     int first_special=248044,end_id=248046,tool_begin=248058;
-    bool dense=false,qwen3=false;
-    void dense_bpe(const string& path,J cfg){
-        dense=true;
-        qwen3=str(get(cfg,"model_type"))=="qwen3";
-        auto size=num(cfg,"vocab_size");
-        if(size<151646 || size>1000000) throw invalid_argument("Invalid Qwen vocabulary");
-        tokens.resize(size);
-        auto data=own(json_object_from_file((path+"/tokenizer.json").c_str()));
-        auto model=get(data.get(),"model"),vocab=get(model,"vocab");
-        if(!json_object_is_type(vocab,json_type_object)) throw invalid_argument("Missing BPE vocabulary");
-        int bytes[512];
-        fill_n(bytes,512,-1);
-        int next=256;
-        for(int i=0;i<256;i++){
-            int code=(i>=33 && i<=126) || (i>=161 && i<=172) || i>=174?i:next++;
-            bytes[code]=i;
-        }
-        json_object_object_foreach(vocab,key,value){
-            string piece;
-            for(auto p=reinterpret_cast<const unsigned char*>(key);*p;p++){
-                int code=*p;
-                if(code>=128){
-                    if(code<194 || code>199 || (p[1]&192)!=128) throw invalid_argument("Invalid byte vocabulary");
-                    code=((code&31)<<6)|(p[1]&63);
-                    ++p;
-                }
-                if(bytes[code]<0) throw invalid_argument("Invalid BPE character");
-                piece+=char(bytes[code]);
-            }
-            int id=json_object_get_int(value);
-            tokens.at(id)=piece;
-            rank.emplace(piece,id);
-        }
-        first_special=int(rank.size());
-        auto added=get(data.get(),"added_tokens");
-        for(size_t i=0;i<length(added);i++){
-            auto token=element(added,i);
-            tokens.at(num(token,"id"))=str(get(token,"content"));
-        }
-        end_id=151645;tool_begin=151657;
-        if(first_special!=151643 || tokens[151644]!="<|im_start|>" || tokens[end_id]!="<|im_end|>")
-            throw invalid_argument("Unsupported Qwen BPE variant");
-    }
     explicit Tokenizer(const string& path){
-        auto config=own(json_object_from_file((path+"/config.json").c_str()));
-        J type=get(config.get(),"model_type");
-        if(type && (str(type)=="qwen3" || str(type)=="qwen2")) dense_bpe(path,config.get());
-        else load_qwen4(path);
-        const char* re=dense?
-            R"re((?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+)re":
+        load_qwen4(path);
+        const char* re=
             R"re((?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+)re";
         int err;
         size_t pos;
@@ -90,15 +43,15 @@ struct Tokenizer {
             tokens.at(id)=unbase64(encoded);
             rank.emplace(tokens[id],id);
         }
-        if(rank.size()!=248044) throw runtime_error("Unknown Qwen4 BPE vocabulary");
+        if(rank.size()!=248044) throw invalid_argument("Unknown Qwen4 BPE vocabulary");
         auto cfg=own(json_object_from_file((path+"/tokenizer_config.json").c_str()));
         J added=get(cfg.get(),"added_tokens_decoder");
-        if(!added) throw runtime_error("No special tokens");
+        if(!added) throw invalid_argument("No special tokens");
         json_object_object_foreach(added,key,info) {
             tokens.at(stoi(key))=str(get(info,"content"));
         }
         if(tokens[248045]!="<|im_start|>" || tokens[248069]!="</think>")
-            throw runtime_error("Wrong chat template");
+            throw invalid_argument("Wrong chat template");
     }
     void merge(const string& piece,vector<int>& out) const {
         if(auto it=rank.find(piece);it!=rank.end()){out.push_back(it->second);return;}
@@ -143,10 +96,10 @@ struct Tokenizer {
             throw invalid_argument("Expected nonempty messages");
         vector<int> out;
         auto role=[&](const string& r){
-            out.push_back(dense?151644:248045);
+            out.push_back(248045);
             encode(r+"\n",out);
         };
-        if(!dense){
+        {
             role("system");
             encode(thinking?"Reasoning effort is set to high.":"Reasoning effort is set to off.",out);
             out.push_back(end_id);
@@ -177,13 +130,13 @@ struct Tokenizer {
             string r=str(get(msg,"role"));
             if(r!="tool" && r!="user" && r!="system" && r!="assistant") throw invalid_argument("Unsupported role");
             role(r);
-            if(!dense && r=="assistant") out.insert(out.end(),{248068,248069});
+            if(r=="assistant") out.insert(out.end(),{248068,248069});
             J body=get(msg,"content");
             if(json_object_is_type(body,json_type_array)){
                 for(size_t j=0;j<json_object_array_length(body);j++){
                     J part=json_object_array_get_idx(body,j);
                     auto type=str(get(part,"type"));
-                    if(dense && type!="text") throw invalid_argument("Text-only model");
+
                     if(type=="video_url" && media){
                         J video=get(part,type);
                         string url=str(get(video,"url")?get(video,"url"):video);
@@ -231,15 +184,6 @@ struct Tokenizer {
         }
         if(!generation) return out;
         role("assistant");
-        if(dense){
-            if(qwen3 && !thinking){
-                out.push_back(151667);
-                encode("\n\n",out);
-                out.push_back(151668);
-                encode("\n\n",out);
-            }
-            return out;
-        }
         out.push_back(248068);
         if(!thinking) out.push_back(248069);
         return out;

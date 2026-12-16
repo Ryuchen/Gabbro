@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report Gabbro issues privately to the fork maintainer. Only send upstream issues to the upstream maintainers.
+Report Gabbro issues privately to the Gabbro maintainer. Only send upstream issues to the upstream maintainers.
 
 Include the affected version or commit, relevant configuration, a reproducible example, and the demonstrated impact. Clearly state the access an attacker needs and any required operator actions. Scanner output alone is not sufficient.
 
@@ -16,7 +16,7 @@ Gabbro is designed for personal use and deployments managed by a trusted adminis
 
 - Local users and processes are trusted. Isolation from hostile local accounts or an already compromised host is outside the threat model.
 - API and admin authentication bypasses, unauthorized file or data access, and unintended code execution are in scope, including in the admin UI.
-- Administrators, installed model code, configured tools, and paired cluster nodes are trusted. Enabling `trust_remote_code` intentionally permits code execution with the server process's privileges.
+- Administrators and configured tools are trusted. Review MCP configurations before loading them. Local stdio tools run with the privileges of the service account.
 - Gabbro does not provide isolation between mutually untrusted tenants.
 - Expected inference resource consumption and model-output quality issues are not, by themselves, security vulnerabilities. Other denial-of-service reports are assessed case by case.
 
@@ -24,7 +24,7 @@ These assumptions do not exclude vulnerabilities that let an attacker bypass aut
 
 ## Deployment
 
-Keep Gabbro updated. Configure an API key before exposing the server to a network, including through a reverse proxy or tunnel. Restrict access to intended clients and protect traffic over untrusted networks. Keep cluster communication on a trusted, access-controlled network.
+Keep Gabbro updated. Configure an API key before exposing the server to a network, including through a reverse proxy or tunnel. Restrict access to intended clients and protect traffic over untrusted networks.
 
 ## Disclosure and credit
 

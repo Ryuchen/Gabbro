@@ -13,4 +13,4 @@ if [ ! -x "$dir/gabbro" ]; then
 fi
 mkdir -p "$dir/home" "$dir/tmp" "$dir/cache"
 exec /usr/bin/env -i HOME="$dir/home" CFFIXED_USER_HOME="$dir/home" TMPDIR="$dir/tmp" \
-    XDG_CACHE_HOME="$dir/cache" PATH=/usr/bin:/bin "$dir/gabbro" --model "$model" --speech-model "$dir/models/ggml-tiny.bin" "$@"
+    XDG_CACHE_HOME="$dir/cache" PATH=/usr/bin:/bin "$dir/gabbro" --model "$model" "$@"

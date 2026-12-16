@@ -2,7 +2,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const nj = require('nunjucks')
 const source = path.resolve(__dirname, '../../../web')
-const dest = path.resolve(process.argv[2])
+const checkOnly = process.argv[2] === '--check'
+const dest = checkOnly ? null : path.resolve(process.argv[2])
 const version = fs.readFileSync(path.resolve(__dirname,'../cpp/version.h'),'utf8').match(/native_version\[\] = "([^"]+)"/)[1]
 const json = x => JSON.stringify(x).replaceAll('<','\\u003c')
 const locale = lang => JSON.parse(fs.readFileSync(path.join(source,'i18n',lang+'.json'),'utf8'))
@@ -28,9 +29,6 @@ class Templates extends nj.FileSystemLoader {
     getSource(name){
         const tpl=super.getSource(name)
         tpl.src=tpl.src.replace(/\{[%{][\s\S]*?(?:%\}|\}\})/g, pairs)
-        if(name.endsWith('_recommendations.html')){
-            tpl.src=tpl.src.replace("'oQ' + {{ item }}.level + 'e'", "{{ item }}.quant_label || ('oQ' + {{ item }}.level + 'e')")
-        }
         if(name==='dashboard.html'){
             tpl.src=tpl.src.replace(/(<script src=.*js\/dashboard\.js.*<\/script>)/,
                 '$1\n<script src="{{ static(\'js/native.js\') }}"></script>')
@@ -53,18 +51,21 @@ class Templates extends nj.FileSystemLoader {
         return tpl
     }
 }
-fs.mkdirSync(dest,{recursive:true})
-fs.cpSync(path.join(source,'static'),path.join(dest,'static'),{recursive:true})
-fs.copyFileSync(path.join(__dirname,'native.js'),path.join(dest,'static/js/native.js'))
-const evaluations=path.resolve(source,'../data/eval')
-const data=path.join(dest,'../eval-data')
-fs.mkdirSync(data,{recursive:true})
-for(const name of fs.readdirSync(path.join(evaluations,'data'))){
-    if(name.endsWith('.jsonl'))
-        fs.copyFileSync(path.join(evaluations,'data',name),path.join(data,name))
+if (!checkOnly) {
+    fs.mkdirSync(dest,{recursive:true})
+    fs.cpSync(path.join(source,'static'),path.join(dest,'static'),{recursive:true})
+    fs.copyFileSync(path.join(__dirname,'native.js'),path.join(dest,'static/js/native.js'))
+    const evaluations=path.resolve(source,'../data/eval')
+    const data=path.join(dest,'../eval-data')
+    fs.mkdirSync(data,{recursive:true})
+    for(const name of fs.readdirSync(path.join(evaluations,'data'))){
+        if(name.endsWith('.jsonl'))
+            fs.copyFileSync(path.join(evaluations,'data',name),path.join(data,name))
+    }
 }
 const english=locale('en')
 async function main(){
+let pages=0
 for(const file of fs.readdirSync(path.join(source,'i18n')).filter(f=>f.endsWith('.json'))){
     const lang=file.slice(0,-5), words={...english,...locale(lang)}
     const env=new nj.Environment(new Templates(path.join(source,'templates')),{autoescape:true})
@@ -79,8 +80,15 @@ for(const file of fs.readdirSync(path.join(source,'i18n')).filter(f=>f.endsWith(
             throw Error('Missing dashboard templates or native bindings')
         if(/\/(?:admin\/)?api\/(?:cluster|prefill-helper|transformers-runtime|update-check)\b|js\/cluster\.js/.test(html))
             throw Error('Retired service referenced by '+page+' in '+lang)
-        fs.writeFileSync(path.join(dest,page+'.'+lang+'.html'),html)
+        const name=page+'.'+lang+'.html'
+        if(checkOnly){
+            for(const [,attrs,script] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)){
+                if(script.trim() && !/json|module/.test(attrs)) new (require('node:vm').Script)(script,{filename:name})
+            }
+            pages++
+        }else fs.writeFileSync(path.join(dest,name),html)
     }
 }
+if(checkOnly) console.log('PASS rendered and checked '+pages+' localized pages in memory')
 }
 main()

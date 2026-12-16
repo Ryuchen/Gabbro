@@ -1170,7 +1170,7 @@
   "bench.results.single.tg_tps": "TG TPS",
   "bench.results.single.e2e_latency": "Latenza E2E",
   "bench.results.single.throughput": "Throughput",
-  "bench.results.single.peak_mem": "Picco MLX",
+  "bench.results.single.peak_mem": "Picco Metal",
   "bench.results.batch.section_label": "Batching continuo",
   "bench.results.batch.subtitle": "PP1024 / TG128",
   "bench.results.batch.batch_size": "Dimensione batch",

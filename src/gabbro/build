@@ -15,14 +15,15 @@ int main(){
 CPP
 "$dir/check-host"
 src/gabbro/build-web
-if [ ! -f "$dir/lib/mlx.metallib" ]; then
-    sdk=${1:?Provide the native MLX SDK directory containing include and lib}
-    cp -RL "$sdk/include/mlx" "$sdk/include/metal_cpp" "$dir/include/"
-    cp -L "$sdk/lib/libmlx.dylib" "$sdk/lib/libjaccl.dylib" "$sdk/lib/mlx.metallib" "$dir/lib/"
+if [ ! -f "$dir/include/metal_cpp/Metal/Metal.hpp" ]; then
+    headers=${METAL_CPP:?Set METAL_CPP to the metal-cpp headers directory}
+    test -f "$headers/Metal/Metal.hpp" || { echo "Set METAL_CPP to the metal-cpp headers directory" >&2; exit 1; }
+    cp -RL "$headers" "$dir/include/metal_cpp"
 fi
-if [ ! -f "$dir/lib/libjson-c.a" ]; then
-    cp -RL /opt/homebrew/include/json-c /opt/homebrew/include/pcre2.h "$dir/include/"
-    cp -L /opt/homebrew/lib/libjson-c.a /opt/homebrew/lib/libpcre2-8.a "$dir/lib/"
+src/gabbro/build-json-c
+if [ ! -f "$dir/lib/libpcre2-8.a" ]; then
+    cp -RL /opt/homebrew/include/pcre2.h "$dir/include/"
+    cp -L /opt/homebrew/lib/libpcre2-8.a "$dir/lib/"
 fi
 if [ ! -f "$dir/lib/libssl.a" ]; then
     ssl=${OPENSSL_ROOT:-/opt/homebrew/opt/openssl@3}
@@ -38,19 +39,13 @@ if [ ! -f "$dir/lib/libyaml-cpp.0.8.dylib" ]; then
     codesign -fs - "$dir/lib/libyaml-cpp.0.8.dylib"
 fi
 kernels=kernels
-attn=$kernels/attention/csrc
 quant=$kernels/quant_matmul/csrc
-set -- -isystem "$(/usr/bin/xcrun --show-sdk-path)/usr/include/libxml2" -std=c++20 -O3 -Wall -Wextra -isystem "$dir/include" -isystem "$dir/include/metal_cpp" \
-    -I"$kernels/include" -I"$attn" -I"$quant" -D_METAL_ -DACCELERATE_NEW_LAPACK
+set -- -isystem "$(/usr/bin/xcrun --show-sdk-path)/usr/include/libxml2" -std=c++20 -O3 -Wall -Wextra -isystem "$dir/json-c/include" -isystem "$dir/include" -isystem "$dir/include/metal_cpp" \
+    -I"$kernels/include" -I"$quant" -D_METAL_ -DACCELERATE_NEW_LAPACK
 sh src/gabbro/build-quant
 
-/usr/bin/patch -s -o "$dir/attention.cpp" "$attn/sparse_gqa_attention.cpp" < "$src/attention.diff"
-/usr/bin/patch -s -o "$dir/gemm.cpp" "$quant/gather_qmm.cpp" < "$src/gemm.diff"
-set -- "$@" -arch arm64 -mcpu=apple-m1 -Wno-unused-parameter "$dir/attention.cpp" "$dir/gemm.cpp"
-if [ -f "$dir/lib/libwhisper.a" ]; then
-    set -- "$@" -DNATIVE_SPEECH -lwhisper -lggml -lggml-cpu -lggml-base
-fi
+set -- "$@" -arch arm64 -mcpu=apple-m1 -Wno-unused-parameter
 /usr/bin/clang++ -std=c++20 -Wall -O3 -arch arm64 -mcpu=apple-m1 -fobjc-arc -c "$src/media.mm" -o "$dir/media.o"
-/usr/bin/clang++ "$@" "$dir/media.o" -framework AVFoundation -framework CoreMedia -framework AudioToolbox "$quant/ane/ane_hybrid.mm" -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface  "$src/main.cpp" -L"$dir/lib" -lmlx -lssl -lcrypto -lyaml-cpp.0.8 -lxml2 -lz -lsqlite3 -lcurl -lobjc -framework ImageIO -framework CoreGraphics -framework CoreFoundation -Wl,-rpath,@loader_path/lib \
-    "$dir/lib/libjson-c.a" "$dir/lib/libpcre2-8.a" -o "$dir/gabbro.new"
+/usr/bin/clang++ "$@" "$dir/media.o" -framework AVFoundation -framework CoreMedia -framework AudioToolbox "$quant/ane/ane_hybrid.mm" -Wl,-dead_strip -framework Accelerate -framework Foundation -framework Metal -framework IOKit -framework IOSurface  "$src/metal_runtime.cpp" "$src/main.cpp" -L"$dir/lib" -lssl -lcrypto -lyaml-cpp.0.8 -lxml2 -lz -lsqlite3 -lcurl -lobjc -framework ImageIO -framework CoreGraphics -framework CoreFoundation -Wl,-rpath,@loader_path/lib \
+    "$dir/json-c/lib/libjson-c.a" "$dir/lib/libpcre2-8.a" -o "$dir/gabbro.new"
 mv "$dir/gabbro.new" "$dir/gabbro"

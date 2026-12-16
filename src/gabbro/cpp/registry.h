@@ -3,42 +3,25 @@
 #include "decode.h"
 #include "tokenizer.h"
 #include <map>
+#include <libproc.h>
 
 struct Engine {
     Tokenizer tokenizer;
     Weights weights;
     Prefix prefix;
     unique_ptr<DraftProjection> projection;
-    Engine(const string& path,AneMode mode,const string& adapter=""):tokenizer(path),weights(path){
+    Engine(Tokenizer&& prepared,const string& path,AneMode mode,const string& adapter):
+        tokenizer(std::move(prepared)),weights(path){
         weights.apply_adapter(adapter);
-        prefix.configure(path,adapter,weights.dense?weights.blocks:40,int(mode));
-        if(!weights.dense && mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
+        prefix.configure(path,adapter,40,int(mode));
+        if(mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
+        MemoryBudget::current().check("Model load");
     }
     AneUsage usage() const {return projection?projection->usage:AneUsage{};}
 };
-struct Registry {
+struct ModelIndex {
     map<string,string> paths,adapters,available_adapters,aliases;
-    string primary,active;
-    map<string,string> registered;
-    string startup;
-    Clock::time_point last_used=Clock::now();
-    unique_ptr<Engine> current;
-    int64_t requests=0,generated=0;
-    AneMode mode;
-    explicit Registry(const string& primary_path,const map<string,string>& extra,AneMode mode,bool lazy):paths(extra),mode(mode){
-        primary=filesystem::path(primary_path).lexically_normal().filename().string();
-        if(primary.empty()) primary=filesystem::path(primary_path).parent_path().filename().string();
-        if(lazy && !filesystem::is_regular_file(primary_path+"/config.json")) primary.clear();
-        else if(!paths.emplace(primary,primary_path).second) throw invalid_argument("Duplicate model ID");
-        for(auto& [id,path]:paths){
-            if(id.empty() || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=string::npos ||
-               !filesystem::is_regular_file(path+"/config.json"))
-                throw invalid_argument("Invalid registered model "+id);
-        }
-        if(primary.empty() && !paths.empty()) primary=paths.begin()->first;
-        registered=paths;startup=primary;
-
-    }
+    string primary;
     void discover(const filesystem::path& directory){
         if(!filesystem::is_directory(directory)) return;
         for(auto& entry:filesystem::directory_iterator(directory)){
@@ -49,28 +32,62 @@ struct Registry {
                 available_adapters.emplace(id,entry.path().string());
                 continue;
             }
-            if(!filesystem::is_regular_file(entry.path()/"config.json")) continue;
-            auto config=own(json_object_from_file((entry.path()/"config.json").c_str()));
-            J type=get(config.get(),"model_type");
-            if(type && (str(type)=="qwen2" || str(type)=="qwen3" || str(type).starts_with("qwen4")))
-            {
+            if(Weights::available(entry.path())){
                 paths.emplace(id,entry.path().string());
                 if(primary.empty()) primary=id;
             }
         }
     }
+};
+
+struct Registry : ModelIndex {
+    string active;
+    map<string,string> registered;
+    string startup;
+    Clock::time_point last_used=Clock::now();
+    unique_ptr<Engine> current;
+    int64_t requests=0,generated=0;
+    AneMode mode;
+    explicit Registry(const string& primary_path,const map<string,string>& extra,AneMode mode,bool lazy):mode(mode){
+        paths=extra;
+        primary=filesystem::path(primary_path).lexically_normal().filename().string();
+        if(primary.empty()) primary=filesystem::path(primary_path).parent_path().filename().string();
+        if(lazy && !filesystem::is_regular_file(primary_path+"/config.json")) primary.clear();
+        else if(!paths.emplace(primary,primary_path).second) throw invalid_argument("Duplicate model ID");
+        for(auto& [id,path]:paths){
+            if(id.empty() || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.")!=string::npos ||
+               !filesystem::is_regular_file(path+"/config.json"))
+                throw invalid_argument("Invalid registered model "+id);
+            if(!Weights::available(path)) throw invalid_argument(Weights::requirement);
+        }
+        if(primary.empty() && !paths.empty()) primary=paths.begin()->first;
+        registered=paths;startup=primary;
+
+    }
+    void install(ModelIndex next){
+        if(current && (!next.paths.contains(active) || next.paths.at(active)!=paths.at(active))) unload();
+        static_cast<ModelIndex&>(*this)=std::move(next);
+    }
     void unload(){
+        if(!current) return;
         current.reset();
         active.clear();
-        mx::clear_cache();
+        gbr::clear_cache();
     }
     Engine& load(const string& id){
         auto it=paths.find(id);
         if(it==paths.end()) throw invalid_argument("Model not registered");
         if(active!=id){
+            Tokenizer prepared(it->second);
             unload();
-            current=make_unique<Engine>(it->second,mode,adapters[id]);
-            active=id;
+            try{
+                current=make_unique<Engine>(std::move(prepared),it->second,mode,adapters[id]);
+                active=id;
+            }catch(...){
+                current.reset();
+                gbr::clear_cache();
+                throw;
+            }
         }
         last_used=Clock::now();
         return *current;
@@ -96,7 +113,10 @@ struct Registry {
         auto path=client.path;
         if(client.method=="GET"){
             if(path=="/health" || path=="/api/status"){
-                client.respond(string("{\"status\":\"ok\",\"runtime\":\"C++/MLX\",\"version\":")+json_quote(native_version)+",\"ready\":"+
+                rusage_info_v6 usage{};
+                auto budget=MemoryBudget::current();
+                bool measured=proc_pid_rusage(getpid(),RUSAGE_INFO_V6,(rusage_info_t*)&usage)==0;
+                client.respond(string("{\"status\":\"ok\",\"runtime\":\"C++/Metal\",\"version\":")+json_quote(native_version)+",\"ready\":"+
                     (current?"true":"false")+",\"active_model\":"+json_quote(active)+
                     ",\"requests\":"+to_string(requests)+",\"generated_tokens\":"+to_string(generated)+
                     ",\"ane_enabled\":"+(current && current->projection?"true":"false")+
@@ -104,7 +124,13 @@ struct Registry {
                     ",\"ane_fw_tiles\":"+(current && current->projection && ane::ane_fw_events_available()?"true":"false")+
                     ",\"ane_relative_l2\":"+(current && current->projection?to_string(current->projection->relative_error):"null")+
                     ","+(current?current->usage():AneUsage{}).fields({})+
-                    ",\"mlx_bytes\":"+to_string(mx::get_active_memory())+
+                    ",\"ple_resident_bytes\":"+to_string(current?current->weights.hot.capacity()*sizeof(Weights::HotRow):0)+
+                    ",\"memory_budget_bytes\":"+to_string(budget.limit)+
+                    ",\"memory_headroom_bytes\":"+to_string(budget.remaining())+
+                    ",\"prefix_logical_bytes\":"+to_string(current?current->prefix.bytes:0)+
+                    ",\"mlx_bytes\":"+to_string(budget.active)+
+                    ",\"mlx_cache_bytes\":"+to_string(gbr::get_cache_memory())+
+                    ",\"footprint_bytes\":"+(measured?to_string(usage.ri_phys_footprint):"null")+
                     ",\"cached_tokens\":"+to_string(current?current->prefix.latest():0)+"}");
                 return true;
             }
@@ -130,7 +156,7 @@ struct Registry {
             if(prompt && !json_object_is_type(prompt,json_type_boolean)) throw invalid_argument("Invalid prompt_only");
             auto requested=!json_object_get_boolean(value)?AneMode::off:
                            json_object_get_boolean(prompt)?AneMode::prompt:AneMode::on;
-            if(current && !current->weights.dense && mode!=requested){
+            if(current && mode!=requested){
                 if(requested==AneMode::off) current->projection.reset();
                 else if(current->projection) current->projection->prompt_only=requested==AneMode::prompt;
                 else current->projection=make_unique<DraftProjection>(current->weights,requested);
@@ -147,7 +173,7 @@ struct Registry {
                 current->prefix.clear_hot();
                 fill(current->weights.hot.begin(),current->weights.hot.end(),Weights::HotRow{});
             }
-            mx::clear_cache();
+            gbr::clear_cache();
             client.respond("{\"cleared\":true}");return true;
         }
         if(!path.starts_with("/v1/models/")) return false;

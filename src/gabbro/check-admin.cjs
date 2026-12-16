@@ -7,8 +7,8 @@ const assert = require('node:assert/strict')
 const {randomBytes} = require('node:crypto')
 const {deflateSync} = require('node:zlib')
 const runtime = path.resolve(__dirname, '../../.dev/cpp')
-const model_id = 'Qwen3-0.6B-4bit'
-const model = path.resolve(process.argv[2] || path.join(runtime, 'models', model_id))
+const model = path.resolve(process.argv[2])
+const model_id = path.basename(model)
 const key = randomBytes(32).toString('hex')
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -46,7 +46,7 @@ async function run(temp) {
         return response.json()
     }
     try {
-        const deadline=Date.now()+30000
+        const deadline=Date.now()+120000
         while(!logs.includes('ready at '+base+'/v1')){
             if(child.exitCode!==null || Date.now()>deadline) throw Error('Startup failed '+logs)
             await wait(100)
@@ -69,6 +69,10 @@ async function run(temp) {
             assert.equal(page.status,200,route)
             const html=await page.text()
             assert.match(html,/Gabbro/)
+            if(route==='/admin/dashboard'){
+                assert.match(html,/mlx-community\/Qwen4-35B-A3B-oQ3e-mtp/)
+                assert.doesNotMatch(html,/inkling2_loop|setModelsTab\('quantizer'\)|dflashDraftModelCandidates/)
+            }
             assert.doesNotMatch(html,/gpu_power_limit|qwen35_ane_prefill|oq_a8_prefill|activation_fp16_enabled/)
             for(const [,attrs,script] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)){
                 if(script.trim() && !/json|module/.test(attrs)) new (require('node:vm').Script)(script,{filename:route})
@@ -78,14 +82,67 @@ async function run(temp) {
         for(const route of ['/api/cluster/node_id','/admin/api/cluster/deployments','/admin/api/update-check']){
             assert.equal((await fetch(base+route,{headers:{cookie}})).status,404,route)
         }
+        await request('hf/download',{repo_id:'mlx-community/Qwen3-0.6B-4bit'},'POST',400)
         console.log('PASS Gabbro dashboard, chat and removed routes')
+        async function filterAudio(bytes,status){
+            const form=new FormData()
+            form.set('model','native-filter')
+            form.set('file',new Blob([bytes],{type:'audio/wav'}),'sample.wav')
+            const response=await fetch(base+'/v1/audio/process',{
+                method:'POST',headers:{Authorization:'Bearer '+key},body:form,signal:AbortSignal.timeout(10000)
+            })
+            assert.equal(response.status,status)
+            const data=Buffer.from(await response.arrayBuffer())
+            if(status===200) assert.equal(data.toString('ascii',0,4),'RIFF')
+            assert.deepEqual(fs.readdirSync(path.join(temp,'tmp')).filter(p=>p.startsWith('audio.')),[])
+        }
+        const silence=Buffer.alloc(44+3200)
+        silence.write('RIFF',0)
+        silence.write('WAVEfmt ',8)
+        silence.write('data',36)
+        for(const [offset,value] of [[4,silence.length-8],[16,16],[24,16000],[28,32000],[40,3200]]) silence.writeUInt32LE(value,offset)
+        for(const [offset,value] of [[20,1],[22,1],[32,2],[34,16]]) silence.writeUInt16LE(value,offset)
+        await filterAudio(silence,200)
+        await filterAudio(Buffer.from('invalid audio'),400)
+        console.log('PASS audio staging cleanup after success and decode failure')
+        const defaults=await request('global-settings/defaults')
         const settings=await request('global-settings')
+        assert.equal(settings.chunk,defaults.chunk)
+        assert.equal(settings.system.total_memory_bytes,64*2**30)
+        const change={chunk:512,sampling_top_p:0.75,adaptive_mtp:false}
+        const updated=await request('global-settings',change)
+        assert.equal(updated.chunk,512)
+        assert.equal(updated.sampling.top_p,0.75)
+        assert.equal(updated.adaptive_mtp,false)
+        await request('global-settings',{chunk:256,sampling_top_p:2},'POST',400)
+        const afterFailure=await request('global-settings')
+        assert.equal(afterFailure.chunk,512)
+        assert.equal(afterFailure.sampling.top_p,0.75)
+        await request('global-settings',{chunk:settings.chunk,sampling_top_p:settings.sampling.top_p,adaptive_mtp:settings.adaptive_mtp})
         const dir=path.join(temp,'other-models')
         fs.mkdirSync(path.join(dir,'sample'),{recursive:true})
-        fs.writeFileSync(path.join(dir,'sample','config.json'),'{"model_type":"qwen3"}')
+        const sample=path.join(dir,'sample')
+        fs.copyFileSync(path.join(model,'config.json'),path.join(sample,'config.json'))
+        for(const file of fs.readdirSync(model).filter(x=>x.endsWith('.safetensors')||x==='tiktoken.model'||x==='tokenizer_config.json'))
+            fs.writeFileSync(path.join(sample,file),'invalid')
+        const modelSettings='models/'+model_id+'/settings'
+        await request(modelSettings,{model_alias:'sample'},'PUT')
+        const persisted=path.join(temp,'state',String(port),'settings.json')
+        const snapshot=fs.readFileSync(persisted,'utf8')
+        await request('global-settings',{model_dirs:[dir],chunk:256},'POST',400)
+        assert.equal(fs.readFileSync(persisted,'utf8'),snapshot)
+        const unchanged=await request('global-settings')
+        assert.deepEqual(unchanged.model.model_dirs,settings.model.model_dirs)
+        assert.equal(unchanged.chunk,settings.chunk)
+        assert.ok(!(await request('models')).models.some(m=>m.id==='sample'))
+        await request(modelSettings,{model_alias:''},'PUT')
+        console.log('PASS model alias collision leaves settings and live registry unchanged')
         await request('global-settings',{model_dirs:[dir]})
         assert.ok((await request('models')).models.some(m=>m.id==='sample'))
         await request('hf/models/sample',undefined,'DELETE',404)
+        await request('models/'+model_id+'/load',{})
+        await request('models/sample/load',{},'POST',400)
+        assert.equal((await request('/api/status')).active_model,model_id)
         await request('global-settings',{model_dirs:settings.model.model_dirs,idle_timeout_seconds:1})
         await request('models/'+model_id+'/load',{})
         const until=Date.now()+6000
@@ -93,15 +150,35 @@ async function run(temp) {
             if(Date.now()>until) throw Error('Idle unload timed out')
             await wait(200)
         }
+        const released=await request('/api/status')
+        assert.equal(released.mlx_bytes,0)
+        assert.equal(released.mlx_cache_bytes,0)
+        assert.equal(released.cached_tokens,0)
+        assert.ok(released.footprint_bytes>0)
         await request('global-settings',{idle_timeout_seconds:null})
         await request('models/'+model_id+'/load',{})
         console.log('PASS model directories, deletion guard and idle unload')
 
         const desktop=path.join(home,'Library/Application Support/Claude/claude_desktop_config.json')
         fs.mkdirSync(path.dirname(desktop),{recursive:true})
-        fs.writeFileSync(desktop,'{"theme":"dark","deploymentMode":"1p"}')
+        fs.writeFileSync(desktop,'{ "theme": "dark", "deploymentMode": "1p" }\n')
         await request('global-settings',{claude_code_desktop_enabled:true,sampling_top_p:2},'POST',400)
         assert.equal(JSON.parse(fs.readFileSync(desktop)).deploymentMode,'1p')
+        // Force the final rename to fail after the desktop profile has been staged.
+        const config=path.join(temp,'state',String(port),'settings.json')
+        const prior=fs.readFileSync(desktop,'utf8')
+        fs.renameSync(config,config+'.old')
+        fs.mkdirSync(config)
+        try {
+            await request('global-settings',{claude_code_desktop_enabled:true},'POST',500)
+            assert.equal(fs.readFileSync(desktop,'utf8'),prior)
+            assert.equal((await request('claude-desktop/status')).configured,false)
+            assert.equal((await request('global-settings')).claude_code?.desktop_enabled??false,false)
+            assert.deepEqual(fs.readdirSync(path.dirname(config)).filter(n=>n.startsWith('.gabbro-config-')),[])
+        } finally {
+            fs.rmdirSync(config)
+            fs.renameSync(config+'.old',config)
+        }
         for(const [op,expected] of [['configure',true],['restore',false]])
             assert.equal((await request('claude-desktop/'+op,{})).configured,expected)
         assert.deepEqual(JSON.parse(fs.readFileSync(desktop)),{theme:'dark',deploymentMode:'1p'})
@@ -115,7 +192,7 @@ async function run(temp) {
         assert.deepEqual((await request('upload/tasks')).tasks,[])
         console.log('PASS desktop rollback, recipe validation and credential checks')
 
-        await request('bench/ane-tune/start',{model_id},'POST',400)
+        await request('bench/ane-tune/start',{model_id,sequence_length:1025},'POST',400)
         const bench='bench/accuracy/'
         const cases='arc_challenge truthfulqa winogrande hellaswag mmlu cmmlu jmmlu kmmlu mmlu_pro safetybench bbq mathqa gsm8k'.split(' ')
         const benchmarks=Object.fromEntries(cases.map(name=>[name,1]))
@@ -169,8 +246,7 @@ async function run(temp) {
     }
 }
 async function main(){
-    assert.equal(path.basename(model),model_id)
-    assert.ok(fs.existsSync(path.join(model,'config.json')),'Provide a local Qwen3-0.6B-4bit directory')
+    assert.ok(fs.existsSync(path.join(model,'config.json')),'Provide a local Qwen4-35B-A3B-oQ3e-mtp directory')
     const temp=fs.mkdtempSync(path.join(runtime,'tmp/admin-'))
     try { await run(temp) } finally { fs.rmSync(temp,{recursive:true,force:true}) }
 }

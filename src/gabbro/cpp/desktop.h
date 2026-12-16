@@ -4,27 +4,21 @@
 struct Desktop {
     fs::path home;
     static constexpr auto id="00000000-0000-4000-8000-0000000000aa";
-    static Json read(const fs::path& path){
+    static Json read(const fs::path& path,string* original=nullptr){
         if(fs::is_symlink(path)) throw invalid_argument("Unexpected Desktop configuration symlink");
         if(!fs::exists(path)) return own(json_object_new_object());
-        if(!fs::is_regular_file(path) || fs::file_size(path)>4*1024*1024) throw invalid_argument("Invalid Desktop configuration");
-        auto data=own(json_object_from_file(path.c_str()));
+        if(!fs::is_regular_file(path)) throw invalid_argument("Invalid Desktop configuration");
+        auto size=fs::file_size(path);
+        if(size>4*1024*1024) throw invalid_argument("Invalid Desktop configuration");
+        ifstream input(path,ios::binary);
+        string bytes(size,0);
+        if(!input.read(bytes.data(),bytes.size())) throw runtime_error("Cannot read Desktop configuration");
+        auto data=own(json_tokener_parse(bytes.c_str()));
+        if(original) *original=std::move(bytes);
         if(!json_object_is_type(data.get(),json_type_object)) throw invalid_argument("Expected Desktop configuration object");
         return data;
     }
-    static void save(const fs::path& path,const string& content){
-        fs::create_directories(path.parent_path());
-        auto tmp=path.parent_path()/(".omlx-"+uid());
-        int fd=open(tmp.c_str(),O_WRONLY|O_CREAT|O_EXCL,0600);
-        if(fd<0) throw runtime_error("Cannot stage Desktop configuration");
-        bool ok=write(fd,content.data(),content.size())==ssize_t(content.size()) && fsync(fd)==0;
-        close(fd);
-        if(!ok || rename(tmp.c_str(),path.c_str())){
-            unlink(tmp.c_str());
-            throw runtime_error("Cannot publish Desktop configuration");
-        }
-    }
-    bool configure(bool apply,int port,const string& key){
+    bool configure(bool apply,int port,const string& key,const function<void()>& commit={}){
         auto dir=home/"Library/Application Support",library=dir/"Claude-3p/configLibrary";
         vector<fs::path> paths={dir/"Claude/claude_desktop_config.json",dir/"Claude-3p/claude_desktop_config.json",
             library/"_meta.json",library/(string(id)+".json")};
@@ -33,12 +27,14 @@ struct Desktop {
         for(auto& path:paths){
             for(auto parent=path.parent_path();parent!=home;parent=parent.parent_path())
                 if(parent.empty() || parent==parent.root_path() || fs::is_symlink(parent)) throw invalid_argument("Invalid Desktop directory");
-            docs.push_back(read(path));
-            original.push_back(fs::exists(path)?dump(docs.back().get()):"");
+            docs.push_back(read(path,&original.emplace_back()));
         }
         auto meta=docs[2].get(),profile=docs[3].get();
         auto prior=text_field(meta,"appliedId");
-        if(!apply && prior!=id && !get(profile,"_nativePriorMode")) return false;
+        if(!apply && prior!=id && !get(profile,"_nativePriorMode")){
+            if(commit) commit();
+            return false;
+        }
         auto list=own(json_object_new_array());
         if(auto entries=get(meta,"entries")){
             if(!json_object_is_type(entries,json_type_array)) throw invalid_argument("Invalid Desktop profiles");
@@ -75,15 +71,23 @@ struct Desktop {
             for(;written<paths.size();written++){
                 auto& path=paths[written];
                 auto backup=path.string()+".bak";
-                if(!original[written].empty() && !fs::exists(backup)) save(backup,original[written]);
-                save(path,dump(docs[written].get()));
+                if(!original[written].empty() && !fs::exists(backup)) publish_config(backup,original[written]);
+                publish_config(path,dump(docs[written].get()));
             }
+            if(commit) commit();
         }catch(...){
+            bool failed=false;
             while(written){
                 --written;
-                if(original[written].empty()) fs::remove(paths[written]);
-                else save(paths[written],original[written]);
+                try{
+                    if(original[written].empty()) fs::remove(paths[written]);
+                    else publish_config(paths[written],original[written]);
+                }catch(const exception& e){
+                    failed=true;
+                    cerr<<"Desktop rollback failed for "<<paths[written]<<": "<<e.what()<<endl;
+                }
             }
+            if(failed) throw runtime_error("Desktop configuration rollback incomplete");
             throw;
         }
         return true;

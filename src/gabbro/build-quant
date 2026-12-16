@@ -25,23 +25,19 @@ metal_tool() {
         xcrun -sdk macosx "$@"
     fi
 }
-set --
-for name in sparse_gqa_attention gather_qmm ane/ane_hybrid; do
-    case "$name" in
-        sparse_gqa_attention|gather_qmm) source=src/gabbro/metal/$name.metal ;;
-        *) source=$quant/$name.metal ;;
-    esac
-    object=$out/${name##*/}.air
-    metal_tool metal -Ikernels/attention/csrc -I"$quant" -Ikernels/include -I"$dir/include" \
-        -I"$dir/include/mlx/backend/metal/kernels/metal_3_1" -fno-fast-math \
-        -Wno-c++17-extensions -Wno-c++20-extensions -mmacosx-version-min=15.0 \
-        -c "$source" -o "$object"
-    if [ "$name" = sparse_gqa_attention ]; then
-        metal_tool metallib "$object" -o "$out/attention.metallib"
-        mv "$out/attention.metallib" "$dir/gabbro_attention_kernels.metallib"
-    else
-        set -- "$@" "$object"
-    fi
-done
-metal_tool metallib "$@" -o "$out/kernels.metallib"
-mv "$out/kernels.metallib" "$dir/gabbro_quant_matmul_kernels.metallib"
+if [ "${1:-}" = reference ]; then
+    set -- -I"$dir/include/mlx/backend/metal/kernels/metal_3_1"
+    source=src/gabbro/metal/sparse_gqa_attention.metal
+    target=gabbro_attention_kernels
+else
+    set --
+    source=$quant/ane/ane_hybrid.metal
+    target=gabbro_quant_matmul_kernels
+fi
+object=$out/$target.air
+metal_tool metal -Ikernels/attention/csrc -I"$quant" -Ikernels/include -I"$dir/include" \
+    "$@" -fno-fast-math \
+    -Wno-c++17-extensions -Wno-c++20-extensions -mmacosx-version-min=15.0 \
+    -c "$source" -o "$object"
+metal_tool metallib "$object" -o "$out/$target.metallib"
+mv "$out/$target.metallib" "$dir/$target.metallib"

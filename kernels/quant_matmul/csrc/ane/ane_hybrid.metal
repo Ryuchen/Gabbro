@@ -1,12 +1,12 @@
-#include "mlx/backend/metal/kernels/utils.h"
+#include <metal_stdlib>
+using namespace metal;
 
-template <typename T>
-[[kernel]] void qwen35_ane_pack_input_tiled(
-    const device T *x [[buffer(0)]], device float16_t *planar [[buffer(1)]],
+kernel void qwen35_ane_pack_input_tiled_float16_t(
+    const device half *x [[buffer(0)]], device half *planar [[buffer(1)]],
     constant int &M [[buffer(2)]], constant int &K [[buffer(3)]],
     uint2 tgid [[threadgroup_position_in_grid]],
     uint2 tid [[thread_position_in_threadgroup]]) {
-  threadgroup float16_t tile[32][33];
+  threadgroup half tile[32][33];
   const uint tile_k = tgid.x * 32u;
   const uint tile_m = tgid.y * 32u;
   const uint tx = tid.x;
@@ -15,7 +15,7 @@ template <typename T>
     const uint m = tile_m + ty + r;
     const uint k = tile_k + tx;
     if (m < static_cast<uint>(M) && k < static_cast<uint>(K)) {
-      tile[ty + r][tx] = static_cast<float16_t>(x[m * static_cast<uint>(K) + k]);
+      tile[ty + r][tx] = static_cast<half>(x[m * static_cast<uint>(K) + k]);
     }
   }
   threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -28,7 +28,6 @@ template <typename T>
   }
 }
 
-instantiate_kernel("qwen35_ane_pack_input_tiled_float16_t", qwen35_ane_pack_input_tiled, float16_t);
 
 kernel void mtp_pack_scaled(device const half *x,device half *plane,device const float *scale,
  constant uint4& shape,uint2 gid [[thread_position_in_grid]],uint2 tid [[thread_position_in_threadgroup]],uint2 group [[threadgroup_position_in_grid]]){

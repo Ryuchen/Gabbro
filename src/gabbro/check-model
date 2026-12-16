@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+dir=${1:-}
+if [ -z "$dir" ]; then
+    echo "Set MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp (the model directory, not its parent)." >&2
+    exit 1
+fi
+if [ ! -f "$dir/config.json" ] || [ ! -s "$dir/config.json" ]; then
+    echo "Missing or empty $dir/config.json. See docs/TESTING.md." >&2
+    exit 1
+fi
+for weights in "$dir/model.safetensors" "$dir"/model-*.safetensors; do
+    if [ -f "$weights" ] && [ -s "$weights" ]; then exit 0; fi
+done
+echo "No nonempty model weights in $dir. See docs/TESTING.md." >&2
+exit 1

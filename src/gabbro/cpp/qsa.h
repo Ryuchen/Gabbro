@@ -1,12 +1,16 @@
 #pragma once
-#include "base.h"
+#include "metal_plan.h"
 
 // FP32 QSA scores are nonnegative. Walk four bytes from high to low to
 // find the cutoff, then order just the selected 512 entries.
-inline A qsa_top_blocks(const A& score,int offset){
-    static auto run=mx::fast::metal_kernel("m1_qsa_radix",{"scores","start","stride"},{"selected"},R"metal(
+inline const string radix_body=R"metal(
         uint row=threadgroup_position_in_grid.y, lane=thread_index_in_threadgroup;
         uint valid=(uint(start)+row+1)/4;
+        if(valid<512){
+            selected[row*512+lane]=lane;
+            selected[row*512+lane+256]=lane+256;
+            return;
+        }
         auto base=scores+row*uint(stride);
         threadgroup atomic_uint histogram[256];
         threadgroup uint cutoff,needed;
@@ -58,27 +62,191 @@ inline A qsa_top_blocks(const A& score,int offset){
             threadgroup_barrier(mem_flags::mem_threadgroup);
             scanned=next;
         }
-    )metal");
-    int n=score.shape(0);
-    auto top=run({score,A(offset),A(score.shape(1))},{{n,512}},{mx::uint32},
-                 {256,n,1},{256,1,1},{},nullopt,false,{})[0];
-    auto order=mx::argsort(mx::take_along_axis(score,top,1),1);
-    return mx::take_along_axis(top,order,1);
-}
-
+    )metal";
 // Top entries are distinct complete blocks. The causal tail is disjoint.
-inline A qsa_decode_mask(const A& top,int offset){
-    static auto run=mx::fast::metal_kernel("m1_qsa_decode_mask",{"indices","start","stride"},{"mask"},R"metal(
+inline const string mask_body=R"metal(
         uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
         uint end=uint(start)+row+1;
         auto out=mask+row*uint(stride);
+        if(end<2048){
+            for(uint i=lane;i<uint(stride);i+=512) out[i]=i<end;
+            return;
+        }
         for(uint i=lane;i<uint(stride);i+=512) out[i]=false;
         threadgroup_barrier(mem_flags::mem_device);
         uint base=indices[row*512+lane]*4;
         for(uint i=0;i<4;i++) out[base+i]=true;
         if(lane<end%4) out[end-1-lane]=true;
-    )metal");
+    )metal";
+namespace native {
+inline Library& qsa_library(){
+    static Library lib(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void choose_blocks(device const float* scores,device const int& start,
+            device const uint& capacity,device uint* selected,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+            uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+            uint stride=capacity/4;
+        )msl"+radix_body+R"msl(
+        }
+        kernel void causal_mask(device const uint* indices,device const int& start,
+            device const uint& stride,device bool* mask,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+            uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+        )msl"+mask_body+R"msl(
+        }
+        kernel void order_blocks(device const float* score,device const uint& stride,
+            device const uint* selected,device uint* ordered,
+            uint lane [[thread_index_in_threadgroup]],uint row [[threadgroup_position_in_grid]]){
+            threadgroup uint2 items[512];
+
+            for(uint i=lane;i<512;i+=256){
+                uint id=selected[row*512+i];
+                items[i]=uint2(as_type<uint>(abs(score[row*stride+id])),id);
+            }
+            for(uint width=2;width<=512;width*=2){
+                for(uint gap=width/2;gap;gap/=2){
+                    threadgroup_barrier(mem_flags::mem_threadgroup);
+                    uint i=2*lane-(lane&(gap-1)),j=i+gap;
+                    uint2 a=items[i],b=items[j];
+                    bool greater=a.x>b.x || (a.x==b.x && a.y>b.y);
+                    if(greater!=bool(i&width)){
+                        items[i]=b;
+                        items[j]=a;
+                    }
+                }
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            for(uint i=lane;i<512;i+=256) ordered[row*512+i]=items[i].y;
+        }
+    )msl");
+    return lib;
+}
+
+inline A top_blocks(const A& score,int offset,bool ordered){
+    static auto choose=qsa_library().pipeline("choose_blocks"),sort=qsa_library().pipeline("order_blocks");
+    int n=score.shape(0);
+    auto pick=make_shared<Plan>(vector<Dispatch>{
+        {choose,{1,size_t(n),1},{256,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    A ids({n,512},gbr::uint32,pick,{score,A(offset),A(offset+n)});
+    if(!ordered) return ids;
+    auto order=make_shared<Plan>(vector<Dispatch>{
+        {sort,{size_t(n),1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A(ids.shape(),gbr::uint32,order,{score,A(score.shape(1)),ids});
+}
+
+inline A block_mask(const A& top,int offset){
+    static auto mask=qsa_library().pipeline("causal_mask");
     int n=top.shape(0);
-    return run({mx::contiguous(top),A(offset),A(offset+n)},{{1,1,n,offset+n}},{mx::bool_},
-               {512,n,1},{512,1,1},{},nullopt,false,{})[0];
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {mask,{1,size_t(n),1},{512,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A({1,1,n,offset+n},gbr::bool_,plan,{gbr::contiguous(top),A(offset),A(offset+n)});
+}
+
+inline A pool_keys(const A& rows){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void pool_keys(device const half* x,device half* keys,
+        uint block [[threadgroup_position_in_grid]],uint column [[thread_index_in_threadgroup]]){
+        float total=0;
+        for(uint i=0;i<4;i++) total+=float(x[(block*4+i)*128+column]);
+        keys[block*128+column]=half(total*0.25f);
+    })msl").pipeline("pool_keys");
+    int blocks=rows.shape(0)/4;
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t(blocks),1,1},{128,1,1},{in(0),out(0)}}
+    },initializer_list<size_t>{});
+    return A({blocks,128},gbr::float16,plan,{rows});
+}
+
+inline A prompt_score(const A& query,const A& keys){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    #include <metal_simdgroup_matrix>
+    using namespace metal;
+    kernel void prompt_score(device const half* q,device const half* keys,
+        device const int& blocks,device const int& rows,device float* scores,
+        uint3 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
+        uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
+        uint row=group.y*8+r,col=group.x*8+c;
+        float sum[2]={};
+        for(uint h=0;h<4;h++){
+            auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
+            for(uint k=0;k<128;k+=8){
+                simdgroup_float8x8 a,b;
+                for(uint i=0;i<2;i++){
+                    a.thread_elements()[i]=row<rows?float(q[(h*rows+row)*128+k+c+i]):0.f;
+                    b.thread_elements()[i]=col+i<blocks?float(keys[(col+i)*128+k+r]):0.f;
+                }
+                simdgroup_multiply_accumulate(acc,a,b,acc);
+            }
+            for(uint i=0;i<2;i++) sum[i]+=max(0.f,acc.thread_elements()[i]);
+        }
+        for(uint i=0;i<2;i++) if(row<rows && col+i<blocks)
+            scores[row*blocks+col+i]=sum[i]/sqrt(128.f);
+    })msl").pipeline("prompt_score");
+    int n=query.shape(2),blocks=keys.shape(2);
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t((blocks+7)/8),size_t((n+7)/8),1},{32,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+    },initializer_list<size_t>{});
+    return A({n,blocks},gbr::float32,plan,{query,keys,A(blocks),A(n)});
+}
+
+inline A score(const A& query,const A& keys){
+    if(query.shape(2)>4) return prompt_score(query,keys);
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    #include <metal_simdgroup_matrix>
+    using namespace metal;
+    kernel void index_score(device const half* q,device const half* keys,
+        device const int& blocks,device const int& rows,device float* scores,
+        uint3 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
+        threadgroup float dot[128];
+        uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
+        uint start=group.x*8;
+        for(uint base=0;base<4*rows;base+=8){
+            auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
+            for(uint k=0;k<128;k+=8){
+                simdgroup_float8x8 a,b;
+                for(uint i=0;i<2;i++){
+                    a.thread_elements()[i]=base+r<4*rows?float(q[(base+r)*128+k+c+i]):0.f;
+                    uint col=start+c+i;
+                    b.thread_elements()[i]=col<blocks?float(keys[col*128+k+r]):0.f;
+                }
+                simdgroup_multiply_accumulate(acc,a,b,acc);
+            }
+            simdgroup_store(acc,dot+base*8,8);
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        uint row=lane/8,col=start+lane%8;
+        if(row<rows && col<blocks){
+            float sum=0;
+            for(uint h=0;h<4;h++) sum+=max(0.f,dot[(h*rows+row)*8+lane%8]);
+            scores[row*blocks+col]=sum/sqrt(128.f);
+        }
+    })msl").pipeline("index_score");
+    int n=query.shape(2),blocks=keys.shape(2);
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t((blocks+7)/8),1,1},{32,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+    },initializer_list<size_t>{});
+    return A({n,blocks},gbr::float32,plan,{query,keys,A(blocks),A(n)});
+}
+
+inline A sparse_mask(const A& score,const A& offset,int capacity){
+    int n=score.shape(0);
+    static thread_local array<shared_ptr<Plan>,4> plans;
+    auto& plan=plans.at(n-1);
+    if(!plan){
+        auto& lib=qsa_library();
+        size_t rows=n;
+        plan=make_shared<Plan>(vector<Dispatch>{
+            {lib.pipeline("choose_blocks"),{1,rows,1},{256,1,1},{in(0),in(1),in(2),tmp(0)}},
+            {lib.pipeline("causal_mask"),{1,rows,1},{512,1,1},{tmp(0),in(1),in(2),out(0)}}
+        },initializer_list<size_t>{rows*512*sizeof(uint32_t)});
+    }
+    return A({1,1,n,capacity},gbr::bool_,plan,{score,offset,A(capacity)});
+}
 }

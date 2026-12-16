@@ -53,7 +53,6 @@
 5872dbca,omlx/admin/routes.py,8633,POST,/admin/api/hf/retry/{task_id},部分覆盖,本机下载和任务管理子集，更新检测按本地记录
 5872dbca,omlx/admin/routes.py,8650,DELETE,/admin/api/hf/task/{task_id},部分覆盖,本机下载和任务管理子集，更新检测按本地记录
 5872dbca,omlx/admin/routes.py,8677,GET,/admin/api/hf/recommended,部分覆盖,提供方元数据、有限排序及筛选，部分量化文件大小未知
-5872dbca,omlx/admin/routes.py,8720,GET,/admin/api/hf/recommendations,部分覆盖,M1 Max 上为六个 Qwen3 4-bit 版本估算容量和速度，未覆盖全部家族
 5872dbca,omlx/admin/routes.py,8749,GET,/admin/api/hf/search,部分覆盖,提供方元数据、有限排序及筛选，部分量化文件大小未知
 5872dbca,omlx/admin/routes.py,8810,GET,/admin/api/hf/model-info,部分覆盖,本机下载和任务管理子集，更新检测按本地记录
 5872dbca,omlx/admin/routes.py,8858,POST,/admin/api/hf/updates,部分覆盖,本机下载和任务管理子集，更新检测按本地记录
@@ -75,14 +74,14 @@
 5872dbca,omlx/admin/routes.py,9593,POST,/admin/api/bench/accuracy/results/reset,部分覆盖,13 个非代码题库，单请求，支持排队、进度、取消和逐题结果
 5872dbca,omlx/admin/routes.py,9604,POST,/admin/api/bench/accuracy/cancel,部分覆盖,13 个非代码题库，单请求，支持排队、进度、取消和逐题结果
 5872dbca,omlx/admin/routes.py,9615,GET,/admin/api/bench/accuracy/{bench_id}/stream,部分覆盖,13 个非代码题库，单请求，支持排队、进度、取消和逐题结果
-5872dbca,omlx/admin/routes.py,9679,POST,/admin/api/bench/ane-tune/start,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用，不含 Qwen3.5 或 K2 分层搜索
-5872dbca,omlx/admin/routes.py,9763,GET,/admin/api/bench/ane-tune/{tuning_id}/results,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用，不含 Qwen3.5 或 K2 分层搜索
-5872dbca,omlx/admin/routes.py,9776,POST,/admin/api/bench/ane-tune/{tuning_id}/cancel,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用，不含 Qwen3.5 或 K2 分层搜索
-5872dbca,omlx/admin/routes.py,9802,GET,/admin/api/bench/context/active,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token，稠密模型最多 16384
-5872dbca,omlx/admin/routes.py,9818,POST,/admin/api/bench/context/start,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token，稠密模型最多 16384
-5872dbca,omlx/admin/routes.py,9947,GET,/admin/api/bench/context/{bench_id}/stream,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token，稠密模型最多 16384
-5872dbca,omlx/admin/routes.py,10004,POST,/admin/api/bench/context/{bench_id}/cancel,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token，稠密模型最多 16384
-5872dbca,omlx/admin/routes.py,10030,GET,/admin/api/bench/context/{bench_id}/results,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token，稠密模型最多 16384
+5872dbca,omlx/admin/routes.py,9679,POST,/admin/api/bench/ane-tune/start,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用
+5872dbca,omlx/admin/routes.py,9763,GET,/admin/api/bench/ane-tune/{tuning_id}/results,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用
+5872dbca,omlx/admin/routes.py,9776,POST,/admin/api/bench/ane-tune/{tuning_id}/cancel,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用
+5872dbca,omlx/admin/routes.py,9802,GET,/admin/api/bench/context/active,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token
+5872dbca,omlx/admin/routes.py,9818,POST,/admin/api/bench/context/start,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token
+5872dbca,omlx/admin/routes.py,9947,GET,/admin/api/bench/context/{bench_id}/stream,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token
+5872dbca,omlx/admin/routes.py,10004,POST,/admin/api/bench/context/{bench_id}/cancel,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token
+5872dbca,omlx/admin/routes.py,10030,GET,/admin/api/bench/context/{bench_id}/results,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token
 5872dbca,omlx/admin/routes.py,10060,GET,/admin/api/bench/active,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
 5872dbca,omlx/admin/routes.py,10095,POST,/admin/api/bench/start,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
 5872dbca,omlx/admin/routes.py,10207,DELETE,/admin/api/bench/queue/{queue_id},部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
@@ -90,24 +89,15 @@
 5872dbca,omlx/admin/routes.py,10279,POST,/admin/api/bench/{bench_id}/cancel,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
 5872dbca,omlx/admin/routes.py,10309,GET,/admin/api/bench/{bench_id}/results,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
 5872dbca,omlx/admin/routes.py,10342,GET,/admin/api/device-info,部分覆盖,本机字段子集，近期日志限生成指标
-5872dbca,omlx/admin/routes.py,10465,GET,/admin/api/oq/models,部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
-5872dbca,omlx/admin/routes.py,10474,GET,/admin/api/oq/estimate,部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
-5872dbca,omlx/admin/routes.py,10504,POST,/admin/api/oq/start,部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
-5872dbca,omlx/admin/routes.py,10584,GET,/admin/api/oq/tasks,部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
-5872dbca,omlx/admin/routes.py,10592,POST,/admin/api/oq/cancel/{task_id},部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
-5872dbca,omlx/admin/routes.py,10603,DELETE,/admin/api/oq/task/{task_id},部分覆盖,仅 Qwen2/3 稠密 MLX affine，算法不同于官方 OQ
 5872dbca,omlx/admin/routes.py,10619,POST,/admin/api/upload/validate-token,部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
 5872dbca,omlx/admin/routes.py,10634,GET,/admin/api/upload/oq-models,部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
 5872dbca,omlx/admin/routes.py,10644,POST,/admin/api/upload/start,部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
 5872dbca,omlx/admin/routes.py,10667,GET,/admin/api/upload/tasks,部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
 5872dbca,omlx/admin/routes.py,10675,POST,/admin/api/upload/cancel/{task_id},部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
 5872dbca,omlx/admin/routes.py,10686,DELETE,/admin/api/upload/task/{task_id},部分覆盖,HF LFS basic 与提交任务，未支持 multipart，使用本机模拟服务验证
-5872dbca,omlx/api/audio_routes.py,515,POST,/v1/audio/transcriptions,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
-5872dbca,omlx/api/audio_routes.py,756,WEBSOCKET,/v1/audio/transcriptions/realtime,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
-5872dbca,omlx/api/audio_routes.py,1064,WEBSOCKET,/v1/realtime,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
-5872dbca,omlx/api/audio_routes.py,1512,GET,/v1/audio/voices,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
-5872dbca,omlx/api/audio_routes.py,1595,POST,/v1/audio/speech,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
-5872dbca,omlx/api/audio_routes.py,1735,POST,/v1/audio/process,部分覆盖,Whisper、系统语音和原生 DSP，实时会话采用手动提交
+5872dbca,omlx/api/audio_routes.py,1512,GET,/v1/audio/voices,部分覆盖,系统语音和原生 DSP
+5872dbca,omlx/api/audio_routes.py,1595,POST,/v1/audio/speech,部分覆盖,系统语音和原生 DSP
+5872dbca,omlx/api/audio_routes.py,1735,POST,/v1/audio/process,部分覆盖,系统语音和原生 DSP
 5872dbca,omlx/api/mcp_routes.py,47,GET,/v1/mcp/tools,部分覆盖,仅已登记的本机 HTTP 工具端
 5872dbca,omlx/api/mcp_routes.py,66,GET,/v1/mcp/servers,部分覆盖,仅已登记的本机 HTTP 工具端
 5872dbca,omlx/api/mcp_routes.py,86,POST,/v1/mcp/execute,部分覆盖,仅已登记的本机 HTTP 工具端

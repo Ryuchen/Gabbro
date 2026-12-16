@@ -1,6 +1,6 @@
 # Admin API
 
-The admin API under `/admin/api/` manages a running oMLX server: settings, models, downloads, quantization, benchmarks, and serving stats. The web UI and the macOS app use the same endpoints. It stays available when the server runs without the web UI (`omlx serve --headless`), so scripts and other clients can control the server the same way.
+Gabbro serves Qwen4-35B-A3B-oQ3e-mtp on the M1 Max. The endpoints below describe the upstream API for reference. See the [native route list](../src/gabbro/routes.csv) for local coverage.
 
 ## Authentication
 
@@ -74,22 +74,13 @@ Send `X-oMLX-Cache: off` on the same endpoints to skip both reading and writing 
 | Endpoint | Description |
 |---|---|
 | `GET /admin/api/hf/search?q=&model_format=`, `GET /admin/api/hf/recommended?model_format=` | Search Hugging Face, or list trending and popular repos; `model_format` is `mlx` (default), `gguf` or `all` |
-| `GET /admin/api/hf/model-info?repo_id=` | A model card, with per-file download hints: `required`, `preselected`, `group` (split GGUF), `mmproj` (paired projector) and `local` |
-| `GET /admin/api/hf/recommendations` | oQ builds that fit this Mac's memory guard and Metal limit, grouped as best match, bigger, more bits, faster, and builds that need a higher limit |
+| `GET /admin/api/hf/model-info?repo_id=` | Available checkpoint files and sizes |
 | `POST /admin/api/hf/download` | Start a download, `{"repo_id": "mlx-community/..."}`; `"files": [...]` fetches only those repo paths. One download runs per repo |
 | `GET /admin/api/hf/tasks` | Download progress |
 | `POST /admin/api/hf/cancel/{task_id}`, `POST .../retry/{task_id}`, `DELETE .../task/{task_id}` | Cancel, retry, or remove a task |
-| `GET /admin/api/hf/models`, `DELETE /admin/api/hf/models/{model_name}` | List or delete downloaded models; a GGUF lists and deletes per file |
+| `GET /admin/api/hf/models`, `DELETE /admin/api/hf/models/{model_name}` | List or delete downloaded checkpoints |
 | `/admin/api/ms/...` | The same for ModelScope |
 | `/admin/api/upload/...` | Upload oQ models to Hugging Face |
-
-### Quantization
-
-| Endpoint | Description |
-|---|---|
-| `GET /admin/api/oq/models`, `GET /admin/api/oq/estimate?model_path=&oq_level=` | Candidate models and size estimate |
-| `POST /admin/api/oq/start` | Start oQ, `{"model_path": "...", "oq_level": ...}`. See [oQ_Quantization.md](oQ_Quantization.md) |
-| `GET /admin/api/oq/tasks`, `POST .../cancel/{task_id}`, `DELETE .../task/{task_id}` | Progress, cancel, remove |
 
 ### Benchmarks
 
@@ -116,7 +107,7 @@ export AUTH="Authorization: Bearer $OMLX_API_KEY"
 curl -s -H "$AUTH" "$OMLX/admin/api/stats"
 
 # Load a model
-curl -s -X POST -H "$AUTH" "$OMLX/admin/api/models/Qwen3-8B-4bit/load"
+curl -s -X POST -H "$AUTH" "$OMLX/admin/api/models/Qwen4-35B-A3B-oQ3e-mtp/load"
 
 # Change a setting at runtime
 curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
@@ -124,6 +115,6 @@ curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
 
 # Download a model and watch progress
 curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
-  -d '{"repo_id": "mlx-community/Qwen3-8B-4bit"}' "$OMLX/admin/api/hf/download"
+  -d '{"repo_id": "mlx-community/Qwen4-35B-A3B-oQ3e-mtp"}' "$OMLX/admin/api/hf/download"
 curl -s -H "$AUTH" "$OMLX/admin/api/hf/tasks"
 ```

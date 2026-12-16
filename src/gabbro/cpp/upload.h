@@ -1,6 +1,19 @@
 #pragma once
 #include "maintenance.h"
-#include "realtime.h"
+
+inline string base64_bytes(const string& raw){
+    static constexpr char abc[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    string out;
+    unsigned bits=0,n=0;
+    for(unsigned char c:raw){
+        bits=(bits<<8)|c;
+        n+=8;
+        while(n>=6){n-=6;out+=abc[(bits>>n)&63];}
+    }
+    if(n) out+=abc[(bits<<(6-n))&63];
+    while(out.size()%4) out+='=';
+    return out;
+}
 
 struct Uploads {
     using File=unique_ptr<FILE,decltype(&fclose)>;
@@ -82,7 +95,7 @@ struct Uploads {
                 check();CC_SHA256_Update(&hash,block.data(),CC_LONG(n));used+=n;
             }
             if(ferror(file.get()) || used!=size) throw runtime_error("Weight changed during upload");
-            rewind(file.get());
+            if(fseek(file.get(),0,SEEK_SET)) throw runtime_error("Cannot rewind upload file");
             unsigned char digest[CC_SHA256_DIGEST_LENGTH];
             CC_SHA256_Final(digest,&hash);
             string oid;

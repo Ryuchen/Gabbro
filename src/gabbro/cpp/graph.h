@@ -1,19 +1,19 @@
 #pragma once
-#include "base.h"
+#include "metal_plan.h"
 namespace replay {
 using V = std::vector<A>;
 struct Node {
   std::vector<size_t> inputs;
-  std::vector<mx::Shape> shapes;
-  std::vector<mx::Dtype> types;
-  std::shared_ptr<mx::Primitive> primitive;
+  std::vector<gbr::Shape> shapes;
+  std::vector<gbr::Dtype> types;
+  std::shared_ptr<gbr::Primitive> primitive;
 };
 struct Graph {
   std::vector<Node> ops;
   V constants;
   std::vector<size_t> result;
-  std::vector<mx::Shape> shapes;
-  std::vector<mx::Dtype> types;
+  std::vector<gbr::Shape> shapes;
+  std::vector<gbr::Dtype> types;
   std::vector<bool> used;
   size_t count = 0;
   Graph(const V &args, const V &out) {
@@ -57,6 +57,73 @@ struct Graph {
       if (!used[i])
         throw std::invalid_argument("unconnected dynamic input " +
                                     std::to_string(i));
+    lower(out);
+  }
+  void lower(const V &outputs) {
+    using namespace native;
+    for (auto &op : ops)
+      if (!dynamic_cast<Plan *>(op.primitive.get())) return;
+    Node layer;
+    vector<Binding> slots;
+    for (size_t i = 0; i < shapes.size(); ++i) {
+      layer.inputs.push_back(i);
+      slots.push_back(in(i));
+    }
+    for (size_t i = 0; i < constants.size(); ++i)
+      layer.inputs.push_back(~i);
+
+    vector<Dispatch> steps;
+    vector<size_t> offsets;
+    size_t bytes = Workspace::capacity;
+    size_t independent = shapes.size();
+    for (auto &op : ops) {
+      auto &plan = static_cast<Plan &>(*op.primitive);
+      size_t base = slots.size();
+      // Unpooled nodes have disjoint output ranges. Delay the barrier until
+      // the first consumer or the next use of the shared scratch region.
+      if (plan.workspace) independent = base + op.shapes.size();
+      else {
+        for (auto id : op.inputs)
+          if (id >= independent && id < base) independent = base;
+        if (independent < base) steps.back().fence = false;
+      }
+      for (size_t i = 0; i < op.shapes.size(); ++i) {
+        auto it = find(result.begin(), result.end(), slots.size());
+        if (it != result.end()) {
+          slots.push_back(out(it - result.begin()));
+        } else {
+          bytes = (bytes + 255) & ~size_t(255);
+          slots.push_back(tmp(offsets.size()));
+          offsets.push_back(bytes);
+          size_t size = op.types[i].size();
+          for (int dim : op.shapes[i]) size *= dim;
+          bytes += size;
+        }
+      }
+      size_t scratch = offsets.size();
+      offsets.insert(offsets.end(), plan.offsets.begin(), plan.offsets.end());
+      for (auto step : plan.steps) {
+        for (auto &binding : step.bindings) {
+          if (binding.source == Binding::Input) {
+            size_t id = op.inputs.at(binding.index);
+            binding = id < count ? slots.at(id) : in(shapes.size() + ~id);
+          } else if (binding.source == Binding::Output) {
+            binding = slots.at(base + binding.index);
+          } else {
+            binding.index += scratch;
+          }
+        }
+        steps.push_back(std::move(step));
+      }
+    }
+    for (auto &value : outputs) {
+      layer.shapes.push_back(value.shape());
+      layer.types.push_back(value.dtype());
+    }
+    layer.primitive = make_shared<Plan>(std::move(steps),std::move(offsets),bytes);
+    count = shapes.size();
+    for (auto &id : result) id = count++;
+    ops = {std::move(layer)};
   }
   V run(const V &args) const {
     if (args.size() != shapes.size())

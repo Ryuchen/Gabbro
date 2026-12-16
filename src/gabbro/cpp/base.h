@@ -1,7 +1,12 @@
 #pragma once
 #include "cli/runtime.h"
 #include <json-c/json.h>
-#include <mlx/mlx.h>
+#include "gabbro/backend.h"
+#include <array>
+#include <optional>
+#include <sstream>
+#include <functional>
+#include <cmath>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -18,8 +23,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-namespace mx = mlx::core;
-using A = mx::array;
+using A = gbr::array;
 using namespace std;
 using Clock = chrono::steady_clock;
 using J = json_object*;
@@ -37,10 +41,9 @@ inline string str(J x) {
 inline double seconds(Clock::time_point t) {
     return chrono::duration<double>(Clock::now()-t).count();
 }
-inline A halfval(float x) { return A(x,mx::float16); }
-inline A fp16(const A& x) { return mx::astype(x,mx::float16); }
-inline A fp32(const A& x) { return mx::astype(x,mx::float32); }
-inline A silu(const A& x) { return mx::sigmoid(x)*x; }
+inline A halfval(float x) { return A(x,gbr::float16); }
+inline A fp16(const A& x) { return gbr::astype(x,gbr::float16); }
+inline A fp32(const A& x) { return gbr::astype(x,gbr::float32); }
 inline A rows(const A& x,int start,int end) {
-    return mx::slice(x,{start,0},{end,x.shape(1)});
+    return gbr::slice(x,{start,0},{end,x.shape(1)});
 }

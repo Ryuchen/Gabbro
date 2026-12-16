@@ -5,7 +5,7 @@ const {spawn,spawnSync,execFile}=require("node:child_process")
 const {promisify}=require("node:util"),run=promisify(execFile)
 const net=require("node:net"),http=require("node:http")
 const root=path.resolve(".dev/cpp"),bin=root+"/gabbro",tmp=fs.mkdtempSync(root+"/cli-check-")
-const home=tmp+"/home",base=tmp+"/config",mock=tmp+"/bin",models=root+"/models"
+const home=tmp+"/home",base=tmp+"/config",mock=tmp+"/bin",models=tmp+"/models"
 const env={HOME:home,CFFIXED_USER_HOME:home,OMLX_BASE_PATH:base,TMPDIR:tmp,PATH:mock+":/usr/bin:/bin",NO_PROXY:"*",LC_ALL:"C"}
 const mkdir=p=>fs.mkdirSync(p,{recursive:true})
 const write=(file,s)=>{mkdir(path.dirname(file));fs.writeFileSync(file,s,{mode:0o700})}
@@ -52,6 +52,20 @@ async function stop(){
   active=null
 }
 async function check(){
+  const fixtureDir=tmp+"/model with spaces"
+  const preflight=dir=>spawnSync(path.join(__dirname,"check-model"),[dir],{env,encoding:"utf8"})
+  const missing=preflight(fixtureDir)
+  assert.equal(missing.status,1)
+  assert.match(missing.stderr,/config\.json/)
+  write(fixtureDir+"/config.json","{}")
+  write(fixtureDir+"/model-00001-of-00001.safetensors","")
+  const empty=preflight(fixtureDir)
+  assert.equal(empty.status,1)
+  assert.match(empty.stderr,/No nonempty model weights/)
+  write(fixtureDir+"/model-00001-of-00001.safetensors","fixture")
+  assert.equal(preflight(fixtureDir).status,0)
+  console.log("PASS model preflight for missing config, empty weights and shard paths with spaces")
+
   const groups={
     "serve": [
       "--model-dir",
@@ -119,7 +133,21 @@ async function check(){
   assert.equal(invoke(["launch","claude_desktop"],1).includes("not enabled"),true)
   assert(!fs.existsSync(base+"/settings.json"))
   console.log("PASS CLI help for "+count+" options, parsing, invalid settings, excluded commands")
-  const localModel=models+"/Qwen3-0.6B-4bit"
+  const source=path.resolve(process.argv[2])
+  const id=path.basename(source)
+  const localModel=path.join(models,id)
+  mkdir(localModel)
+  for(const name of fs.readdirSync(source))fs.symlinkSync(path.join(source,name),path.join(localModel,name))
+  const config=json(source+"/config.json")
+  for(const [name,type] of [["legacy","qwen3"],["other","inkling2_loop"],["future","qwen4_future"],["wrong-size","qwen4_moe"]]){
+    const dir=path.join(models,name)
+    write(dir+"/config.json",JSON.stringify({...config,model_type:type,text_config:{...config.text_config,num_experts:name==="wrong-size"?64:256}}))
+    for(const file of fs.readdirSync(source).filter(x=>x.endsWith(".safetensors")||x==="tiktoken.model"||x==="tokenizer_config.json"))
+      fs.symlinkSync(path.join(source,file),path.join(dir,file))
+    const result=spawnSync(bin,["--model",dir,"--lazy"],{env,encoding:"utf8",timeout:10000})
+    assert.equal(result.status,1,result.stderr)
+    assert.match(result.stderr,/Expected Qwen4-35B-A3B-oQ3e-mtp/)
+  }
   const tools=invoke(["launch","list"]).split("\n").filter(x=>x.startsWith("  ")).map(x=>x.trim().split(" ")[0])
   assert.equal(tools.length,11)
   for(const tool of [...tools,"open"])write(mock+"/"+tool,'#!/bin/sh\nprintf "%s\\n" "$@"\nprintf "context=%s\\n" "$CLAUDE_CODE_MAX_CONTEXT_TOKENS"\n')
@@ -163,6 +191,21 @@ async function check(){
   const url="http://127.0.0.1:"+port
   const flags=["--host","127.0.0.1,::1","--model-dir",models+","+tmp+"/extra","--headless","--log-level","debug","--api-key","fake-token","--max-image-upload-size","10MB","--max-audio-upload-size","1MB","--max-image-side-length","0","--embedding-batch-size","2","--max-concurrent-requests","3","--sse-keepalive-mode","comment","--memory-guard-gb","20.5","--paged-ssd-cache-dir",tmp+"/ssd","--paged-ssd-cache-max-size","512MB","--initial-cache-blocks","8","--hot-cache-max-size","4MB","--hot-cache-write-through","--mcp-config",tmp+"/mcp.yml","--hf-endpoint","https://example.invalid","--ms-endpoint","https://example.invalid","--no-hf-cache","--no-proxy","localhost","--tls-port",String(tls),"--tls-cert",cert,"--tls-key",key]
   await serve(flags,port,{OMLX_PORT:"1234",OMLX_HTTP_PROXY:"http://example.invalid"})
+  const preconnect=net.createConnection({host:"127.0.0.1",port})
+  const expired=new Promise((resolve,reject)=>{
+    preconnect.once("error",reject)
+    preconnect.once("end",resolve)
+    preconnect.setTimeout(10000,()=>reject(Error("Idle preconnection was not reclaimed")))
+    preconnect.resume()
+  })
+  try{
+    await new Promise((ok,no)=>preconnect.once("connect",ok).once("error",no))
+    const health=await fetch(url+"/health",{signal:AbortSignal.timeout(3000)})
+    assert.equal((await health.json()).status,"healthy")
+    await expired
+    assert.equal((await (await fetch(url+"/health")).json()).status,"healthy")
+  }finally{preconnect.destroy()}
+  console.log("PASS idle preconnection expires without blocking other clients")
   const saved=json(base+"/settings.json")
   assert.equal(saved.server.port,port)
   assert.equal(saved.memory.memory_guard_tier,"custom")
@@ -189,15 +232,15 @@ async function check(){
   const reply=await (await fetch(url+"/v1/mcp/execute",{method:"POST",headers,body:JSON.stringify({tool_name:"mock__echo",arguments:{}})})).json()
   assert.equal(reply.content[0].text,"hello")
   console.log("PASS HTTP + HTTPS/IPv4/IPv6, auth, headless, configuration precedence")
-  if(fs.existsSync(localModel)){
+  {
     const updateChunk=chunk=>fetch(url+"/admin/api/global-settings",{
-      method:"POST",headers,body:JSON.stringify({chunk})
+      method:"POST",headers,body:JSON.stringify({chunk,mtp_depth:0})
     })
     for(const chunk of [2048,4096,8192]) assert.equal((await updateChunk(chunk)).status,200)
     assert.equal((await updateChunk(8193)).status,400)
     assert.equal((await updateChunk(1024)).status,200)
     const benchmark=async profile=>fetch(url+"/admin/api/bench/start",{
-      method:"POST",headers,body:JSON.stringify({model_id:"Qwen3-0.6B-4bit",context_profile:profile,
+      method:"POST",headers,body:JSON.stringify({model_id:id,context_profile:profile,
         prompt_lengths:[64,128],generation_length:4,batch_sizes:[],external:null})
     })
     for(const profile of ["missing","../code_python"]){
@@ -217,34 +260,73 @@ async function check(){
       assert.deepEqual(results.results.map(e=>e.pp),[64,128])
       for(const row of results.results){
         assert.equal(row.chunk,1024)
-        assert.deepEqual(row.depth_counts,[0,0,0,0])
+        assert.deepEqual(row.depth_counts,[3,0,0,0])
         assert.equal(row.drafted,0)
         assert.equal(row.accepted,0)
       }
     }
     console.log("PASS throughput benchmark with five bundled corpora, SSE and separate state")
-    const embeddings=await fetch(url+"/v1/embeddings",{method:"POST",headers,body:JSON.stringify({model:"Qwen3-0.6B-4bit",input:["a","b","c"]})})
+    const embeddings=await fetch(url+"/v1/embeddings",{method:"POST",headers,body:JSON.stringify({model:id,input:["a","b","c"]})})
     const encoded=await embeddings.json()
     assert.equal(encoded.data?.length,3,encoded.detail)
     assert.deepEqual(encoded.data.map(item=>item.index),[0,1,2])
-    assert(list.data.some(x=>x.id==="Qwen3-0.6B-4bit"))
-    const payload={model:"Qwen3-0.6B-4bit",prompt:"Paris is the capital of",temperature:0,max_tokens:5}
+    for(const {embedding} of encoded.data){
+      assert.equal(embedding.length,2048)
+      assert(Math.abs(Math.hypot(...embedding)-1)<1e-5)
+    }
+    const decision=await fetch(url+"/v1/decisions",{method:"POST",headers,body:JSON.stringify({
+      model:id,input:"Paris",questions:[{name:"Country",type:"choice",choices:[{value:"France"},{value:"Italy"}]}]
+    })})
+    const answer=await decision.json()
+    assert.equal(decision.status,200,answer.detail)
+    const {choice,probabilities,confidence}=answer.answers[0]
+    assert.deepEqual(probabilities.map(p=>p.value),["France","Italy"])
+    assert(Math.abs(probabilities[0].probability+probabilities[1].probability-1)<2e-6)
+    assert.equal(confidence,Math.max(...probabilities.map(p=>p.probability)))
+    assert.equal(confidence,probabilities.find(p=>p.value===choice).probability)
+    assert.deepEqual(list.data.map(x=>x.id),[id])
+    const payload={model:id,mtp_depth:0,prompt:"Paris is the capital of",temperature:0,max_tokens:5}
     const infer=async()=>{const r=await fetch(url+"/v1/completions",{method:"POST",headers,body:JSON.stringify(payload)})
       const data=await r.json();assert(r.ok,JSON.stringify(data));return data}
     const first=await infer(),second=await infer()
     assert.equal(first.metrics.cached_tokens,0)
     assert(second.metrics.cached_tokens>0)
     assert.deepEqual(second.choices,first.choices)
+    payload.mtp_depth=3
+    const drafted=await infer()
+    assert.equal(drafted.metrics.cached_tokens,0)
+    payload.mtp_depth=0
     await stop()
     await serve(["--api-key","fake-token"],port)
     const disk=await infer()
     assert.equal(disk.metrics.cached_tokens,first.usage.prompt_tokens)
     assert.deepEqual(disk.choices,first.choices)
+    payload.mtp_depth=3
+    const restored=await infer()
+    assert.equal(restored.metrics.cached_tokens,drafted.usage.prompt_tokens)
+    assert.deepEqual(restored.choices,drafted.choices)
+    payload.mtp_depth=0
     await stop()
     await serve(["--api-key","fake-token","--no-cache"],port)
     assert.equal((await infer()).metrics.cached_tokens,0)
     assert.equal((await infer()).metrics.cached_tokens,0)
-    console.log("PASS real Qwen3 inference, RAM, SSD restart and disabled cache")
-  }else console.log("SKIP inference: missing "+localModel)
+    console.log("PASS real Qwen4 inference, RAM, SSD restart and disabled cache")
+    await stop()
+    await serve(["--api-key","fake-token","--memory-guard-gb","0.1"],port)
+    const rejected=await fetch(url+"/v1/models/"+id+"/load",{method:"POST",headers,body:"{}"})
+    assert.equal(rejected.status,400)
+    assert.match(await rejected.text(),/Model load memory guard exceeded/)
+    const idle=await (await fetch(url+"/api/status",{headers})).json()
+    assert.equal(idle.ready,false)
+    assert.equal(idle.mlx_bytes,0)
+    assert.equal(idle.ple_resident_bytes,0)
+    assert.equal(idle.memory_budget_bytes,Math.floor(0.1*2**30))
+    assert.equal(idle.memory_headroom_bytes,idle.memory_budget_bytes)
+    assert.equal(idle.mlx_cache_bytes,0)
+    await stop()
+    await serve(["--api-key","fake-token","--memory-guard-gb","20.5"],port)
+    assert.deepEqual((await infer()).choices,first.choices)
+    console.log("PASS model load guard releases weights and permits recovery with a higher limit")
+  }
 }
 check().then(async()=>{await stop();fs.rmSync(tmp,{recursive:true});console.log("PASS")}).catch(async e=>{await stop();console.error(tmp,e);process.exitCode=1})

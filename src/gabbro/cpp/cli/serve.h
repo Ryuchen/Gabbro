@@ -34,10 +34,6 @@ inline Bytes ram(){
     if(sysctlbyname("hw.memsize",&bytes,&len,nullptr,0))throw runtime_error("Cannot detect system memory");
     return bytes;
 }
-inline Bytes working_set(){
-    auto& device=mx::device_info(mx::Device(mx::Device::gpu));
-    return device.contains("max_recommended_working_set_size")?std::get<size_t>(device.at("max_recommended_working_set_size")):mx::get_memory_limit();
-}
 inline size_t memory_ceiling(J memory){
     if(!flag(memory,"prefill_memory_guard",true))return 0;
     auto tier=value(memory,"memory_guard_tier","balanced");
@@ -149,10 +145,7 @@ inline void discover_hub(map<string,string>& extra){
         ifstream(entry.path()/"refs/main")>>revision;
         if(revision.empty()||revision.find_first_not_of("0123456789abcdefABCDEF")!=string::npos)continue;
         auto path=entry.path()/"snapshots"/revision;
-        if(!fs::is_regular_file(path/"config.json"))continue;
-        auto doc=own(json_object_from_file((path/"config.json").c_str()));
-        if(!value(doc.get(),"model_type").starts_with("qwen"))continue;
-        for(auto& file:fs::directory_iterator(path))if(file.path().extension()==".safetensors"){extra.emplace(id,path.string());break;}
+        if(Weights::available(path)) extra.emplace(id,path.string());
     }
 }
 struct Listeners {
@@ -254,7 +247,7 @@ struct Listeners {
             string selected;
             if(getline(ifstream(resources/"default-model"),selected)&&!trim(selected).empty()){
                 auto dir=expand(trim(selected));
-                if(fs::is_regular_file(dir/"config.json"))extra.emplace(dir.filename().string(),dir.string());
+                if(Weights::available(dir))extra.emplace(dir.filename().string(),dir.string());
             }
         }
         if(opt.dirs.empty())opt.dirs.push_back(expand(value(model,"model_dir",(opt.base/"models").string())).string());
@@ -294,7 +287,7 @@ struct Listeners {
             if(!file)throw runtime_error("Unable to open log file");
             if(opt.log!="error"&&opt.log!="warning")file<<"Gabbro "<<native_version<<" listening on port "<<port<<"\n";
         }
-        if(save){Desktop::save(path,pretty(saved.get())+"\n");cout<<"Saved CLI arguments to settings.json\n";}
+        if(save){publish_config(path,pretty(saved.get())+"\n");cout<<"Saved CLI arguments to settings.json\n";}
         cout<<"Base path: "<<opt.base.string()<<"\nModel directories: "<<join(opt.dirs)<<endl;
     }
 };
