@@ -98,26 +98,42 @@ inline vector<A> route_permutation(const A& flat){
     return A::make_arrays({{n},{n},{n}},vector<mx::Dtype>(3,mx::uint32),plan,{mx::contiguous(flat),A(n)});
 }
 
-inline A combine_routes(const A& out,const A& inverse,const A& scores){
-    static auto kernel=native::Library(R"metal(
+template<bool Sorted>
+inline A combine_routes(const A& out,const A& scores,const vector<A>& layout){
+    static auto kernel=native::Library(string("#define SORTED ")+(Sorted?"1":"0")+R"metal(
     #include <metal_stdlib>
     using namespace metal;
-    kernel void combine_routes(device const half* values,device const uint* inverse,
+    kernel void combine_routes(device const half* values,
+#if SORTED
+        device const uint* inverse,
+#endif
         device const half* scores,device half* result,uint3 thread_position_in_grid [[thread_position_in_grid]]){
         uint row=thread_position_in_grid.y;
         uint column=thread_position_in_grid.x*4;
         half4 acc=half4(0);
         for(uint i=0;i<8;i++){
             uint slot=row*8+i;
-            auto p=values+inverse[slot]*2048+column;
-            half4 weighted=half4(float4(p[0],p[1],p[2],p[3])*float(scores[slot]));
+#if SORTED
+            slot=inverse[slot];
+#endif
+            auto p=values+slot*2048+column;
+            half4 weighted=half4(float4(p[0],p[1],p[2],p[3])*float(scores[row*8+i]));
             acc=half4(float4(acc)+float4(weighted));
         }
         for(uint i=0;i<4;i++) result[row*2048+column+i]=acc[i];
     })metal").pipeline("combine_routes");
     int n=scores.shape(0);
+    vector<A> inputs={mx::contiguous(out)};
+    vector<native::Binding> bindings={native::in(0)};
+    if constexpr(Sorted){
+        inputs.push_back(layout[2]);
+        bindings.push_back(native::in(1));
+    }
+    bindings.push_back(native::in(inputs.size()));
+    inputs.push_back(mx::contiguous(scores));
+    bindings.push_back(native::out(0));
     auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
-        {kernel,{2,size_t(n),1},{256,1,1},{native::in(0),native::in(1),native::in(2),native::out(0)}}
+        {kernel,{2,size_t(n),1},{256,1,1},bindings}
     },initializer_list<size_t>{});
-    return A({n,2048},mx::float16,plan,{mx::contiguous(out),inverse,mx::contiguous(scores)});
+    return A({n,2048},mx::float16,plan,inputs);
 }

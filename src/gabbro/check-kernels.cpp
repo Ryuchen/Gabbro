@@ -308,6 +308,12 @@ int main(int argc,char** argv){
         check("packed SwiGLU",native::expert_swiglu(pair),expected);
         check("shared SwiGLU",native::expert_swiglu(parts[0],parts[1]),expected);
     }
+    for(int n:{1,5,15}){
+        auto scores=mx::softmax(rnd({n,8}),1,true);
+        auto values=rnd({n,8,1,2048});
+        auto expected=mx::sum(mx::reshape(values,{n,8,2048})*mx::expand_dims(scores,2),1);
+        check("direct combine",combine_routes<false>(values,scores,{}),expected);
+    }
     for(int n:{16,1024}){
         auto scores=mx::softmax(rnd({n,8}),1,true);
         auto idx=mx::astype(mx::abs(fp32(rnd({n*8},255.875))),mx::uint32);
@@ -316,7 +322,7 @@ int main(int argc,char** argv){
         check("routing",idx,mx::take(layout[0],layout[2],0));
         check("sorted",layout[0],mx::sort(idx));
         auto routed=mx::reshape(mx::take(values,layout[2],0),{n,8,2048});
-        check("combine",combine_routes(values,layout[2],scores),mx::sum(routed*mx::expand_dims(scores,2),1));
+        check("combine",combine_routes<true>(values,scores,layout),mx::sum(routed*mx::expand_dims(scores,2),1));
     }
     for(float magnitude:{1.e-5f,.001f,.01f,.1f,1.f,10.f,100.f,50000.f}){
         for(int n:{1,3,4,64,512}){

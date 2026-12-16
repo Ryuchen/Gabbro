@@ -377,8 +377,7 @@ struct Weights {
         };
         auto pair=project(p+"gate_up",x);
         auto out=project(p+"down_proj",native::expert_swiglu(pair));
-        if(ordered) return combine_routes(out,layout[2],scores);
-        return mx::sum(mx::reshape(out,{n,8,2048})*mx::expand_dims(scores,2),1);
+        return ordered?combine_routes<true>(out,scores,layout):combine_routes<false>(out,scores,layout);
     }
     A embed(const A& idx) const {
         auto p=root+"embed_tokens";
