@@ -38,7 +38,6 @@
 #include "mlx/backend/metal/device.h"
 #include "mlx/backend/metal/metal.h"
 #include "mlx/backend/metal/utils.h"
-#include "mlx/ops.h"
 #include "mlx/transforms.h"
 #include "mlx/utils.h"
 
@@ -1262,7 +1261,7 @@ class MtpTiles : public Primitive {
 array AneLinearModel::project_tiles(const array &x) {
   const int width = sequence_length();
   if (x.ndim() != 2 || x.dtype() != float16 || x.shape(1) != input_dim() ||
-      x.shape(0) == 0 || x.shape(0) % width) {
+      !x.flags().row_contiguous || x.shape(0) == 0 || x.shape(0) % width) {
     throw std::invalid_argument("Expected complete FP16 MTP tiles");
   }
   std::optional<array> result;
@@ -1281,8 +1280,8 @@ array AneLinearModel::project_tiles(const array &x) {
 class SharedExpertTile : public Primitive {
  public:
   SharedExpertTile(Stream stream, std::shared_ptr<AneLinearModel> model, int slot,
-                   bool launch)
-      : Primitive(stream), model_(std::move(model)), slot_(slot), launch_(launch) {}
+                   bool launch, int first)
+      : Primitive(stream), model_(std::move(model)), slot_(slot), launch_(launch), first_(first) {}
 
   void eval_cpu(const std::vector<array> &, std::vector<array> &) override {
     throw std::runtime_error("Shared expert requires Metal");
@@ -1294,8 +1293,9 @@ class SharedExpertTile : public Primitive {
     auto lib = device.get_library("gabbro_quant_matmul_kernels", binary_dir());
     auto kernel = device.get_kernel(launch_ ? "mtp_pack_scaled" : "mtp_unpack_scaled", lib);
     auto &y = ys[0];
-    y.set_data(allocator::malloc(y.nbytes()));
-    uint32_t rows = xs[0].shape(0);
+    if (!launch_ && first_) y.copy_shared_buffer(xs[2]);
+    else y.set_data(allocator::malloc(y.nbytes()));
+    uint32_t rows = launch_ ? y.shape(0) : xs[0].shape(0);
     uint32_t channels = launch_ ? model_->input_dim() : model_->output_dim();
     uint32_t width = model_->sequence_length();
     const uint32_t shape[4] = {rows, channels, width, 0};
@@ -1305,13 +1305,13 @@ class SharedExpertTile : public Primitive {
     else model_->encode_wait_done(cb, slot_);
     enc.set_compute_pipeline_state(kernel);
     if (launch_) {
-      enc.set_input_array(xs[0], 0);
+      enc.set_input_array(xs[0], 0, int64_t(first_) * channels * sizeof(_Float16));
       enc.set_buffer(model_->input_buffer(slot_), 1);
     } else {
       enc.set_buffer(model_->output_buffer(slot_), 0);
-      enc.set_output_array(y, 1);
+      enc.set_output_array(y, 1, int64_t(first_) * channels * sizeof(_Float16));
     }
-    enc.set_input_array(xs[1], 2);
+    enc.set_input_array(xs[1], 2, int64_t(first_) * sizeof(float));
     enc.set_bytes(shape, 4, 3);
     enc.dispatch_threads(launch_ ? MTL::Size(channels, width, 1)
                                  : MTL::Size(width, channels, 1),
@@ -1336,35 +1336,36 @@ class SharedExpertTile : public Primitive {
   std::shared_ptr<AneLinearModel> model_;
   int slot_;
   bool launch_;
+  int first_;
 };
 
 array AneLinearModel::project_shared(const array &x, const array &scale,
                                      const array &routed) {
   const int width = sequence_length();
   if (x.ndim() != 2 || x.dtype() != float16 || x.shape(1) != input_dim() ||
+      !x.flags().row_contiguous || !scale.flags().row_contiguous ||
       x.shape(0) == 0 || scale.dtype() != float32 || scale.shape() != Shape{x.shape(0), 1} ||
       input_dim() % 16 || output_dim() % 16 || width % 16) {
     throw std::invalid_argument("Invalid scaled projection");
   }
-  std::vector<array> outputs;
+  std::optional<array> result;
   auto stream = default_stream(Device::gpu);
   for (int i = 0; i < x.shape(0); i += width) {
-    const int end = std::min(i + width, x.shape(0));
+    const int count = std::min(width, x.shape(0) - i);
     const int slot = next_async_slot();
-    auto factors = contiguous(slice(scale, {i, 0}, {end, 1}));
-    auto input = contiguous(slice(x, {i, 0}, {end, input_dim()}));
-    auto launch = array({end - i, 1}, mlx::core::uint8,
-        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, true),
-        {input, factors});
+    auto launch = array({count, 1}, mlx::core::uint8,
+        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, true, i),
+        {x, scale});
     async_eval({launch});
     if (i == 0) async_eval({routed});
-    outputs.emplace_back(Shape{end - i, output_dim()}, float16,
-        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, false),
-        std::vector<array>{launch, factors});
+    std::vector<array> inputs{launch, scale};
+    if (result) inputs.push_back(*result);
+    result.emplace(Shape{x.shape(0), output_dim()}, float16,
+        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, false, i), inputs);
     // Schedule reads before the next write to the same IOSurface.
-    if (outputs.size() % kAneAsyncSlots == 0) eval(outputs);
+    if ((i / width + 1) % kAneAsyncSlots == 0) eval(*result);
   }
-  return concatenate(outputs, 0);
+  return *result;
 }
 
 } // namespace omlx::quant_matmul

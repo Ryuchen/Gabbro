@@ -649,6 +649,20 @@ int main(int argc,char** argv){
         };
         check_ane_weights({DraftProjection::name});
         check_ane_weights({"mtp.layers.0.mlp.shared_expert.gate_proj","mtp.layers.0.mlp.shared_expert.up_proj"});
+        if(ane::ane_fw_events_available()){
+            DraftProjection projection(w,AneMode::on);
+            vector<float> data(2050*2048);
+            for(size_t i=0;i<data.size();i++) data[i]=sin(i*0.017)+cos(i*0.11);
+            auto x=rows(A(data.begin(),{2050,2048},mx::float16),1,2050);
+            auto full=projection.project_shared(w,x,x);
+            mx::eval(full);
+            for(int i=0;i<2049;i+=512){
+                int end=min(i+512,2049);
+                auto part=rows(x,i,end);
+                auto single=projection.project_shared(w,part,part);
+                check("ANE shared tile "+to_string(i),rows(full,i,end),single);
+            }
+        }
         check_ple(w);
         check_prompt_gemm();
         check_expert_projections(w);
