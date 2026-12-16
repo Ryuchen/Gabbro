@@ -353,9 +353,8 @@ struct Weights {
         if(ordered) return combine_routes(out,layout[2],scores);
         return mx::sum(mx::reshape(out,{n,8,2048})*mx::expand_dims(scores,2),1);
     }
-    A embed(const vector<int>& ids) const {
+    A embed(const A& idx) const {
         auto p=root+"embed_tokens";
-        A idx(ids.begin(),{int(ids.size())},mx::int32);
         if(!formats.contains(p)) return mx::take(at(p+".weight"),idx,0);
         auto [gs,bits]=formats.at(p);
         auto take=[&](string k){return mx::take(at(p+k),idx,0);};

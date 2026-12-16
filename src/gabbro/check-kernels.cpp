@@ -382,6 +382,7 @@ int main(int argc,char** argv){
             expected.push_back(logits);
             saved.push_back(states(single));
         }
+        if(single.model_replays!=2) throw runtime_error("Expected two full decode replays");
         for(int n:{2,3,4}){
             vector<int> window(ids.begin(),ids.begin()+n);
             for(int keep=1;keep<=n;keep++){
@@ -409,7 +410,18 @@ int main(int argc,char** argv){
                     batch.settle(window,1,ids[1],ids[0]);
                     fresh.settle(window,1,ids[1],ids[0]);
                     check("replayed rollback "+to_string(n),states(batch),states(fresh));
+                    int prev=batch.prev,older=batch.older;
                     reverse(window.begin(),window.end());
+                    auto next=batch.forward(window,true);
+                    auto reference=fresh.forward(window,true);
+                    check("static window "+to_string(n),next,reference);
+                    if(batch.model_replays!=1 || fresh.model_replays!=0)
+                        throw runtime_error("Static verification did not replay against fresh capture");
+                    batch.settle(window,n-1,prev,older);
+                    fresh.settle(window,n-1,prev,older);
+                    check("static rollback "+to_string(n),states(batch),states(fresh));
+                    check("static PLE "+to_string(n),*batch.ple_state,*fresh.ple_state);
+                    check("static resume "+to_string(n),batch.forward({350}),fresh.forward({350}));
                 }
             }
         }

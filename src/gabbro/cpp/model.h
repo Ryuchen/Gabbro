@@ -115,9 +115,7 @@ struct Session {
         auto result=mx::conv1d(mx::expand_dims(seq,0),w.at(p+"conv1d.weight"),1,0,dilation,8192);
         return silu(mx::squeeze(result,0));
     }
-    A ple(const string& p,const A& h,Weights::Packed packed){
-        prev=packed.prev;older=packed.older;hot_hits+=packed.hits;
-        auto emb=w.unpack(packed);
+    A ple(const string& p,const A& h,const A& emb){
 
         auto keys=grouped(p+"norm_key",w.linear(p+"key_proj",emb,nullopt,verifying));
         auto q=grouped(p+"norm_query",h);
@@ -312,7 +310,7 @@ struct Session {
         return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first,nullopt,verifying);
     }
     A draft(const vector<int>& next,const A& hidden,Cache& cache,int start){
-        auto input=norm("mtp.pre_fc_norm_embedding",w.embed(next));
+        auto input=norm("mtp.pre_fc_norm_embedding",w.embed(A(next.begin(),{int(next.size())},mx::int32)));
         bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
         auto emb=offload?accelerator->run(input,accelerator->usage,start<prompt_length)
                             :w.linear(DraftProjection::name,input);
@@ -407,32 +405,93 @@ struct Session {
         finish();
         return h;
     }
+    struct ModelPlan {
+        int capacity=0,parts=0;
+        bool sparse=false;
+        unique_ptr<replay::Graph> program;
+        size_t window_count=0;
+    };
+    array<ModelPlan,4> plans;
+    int model_replays=0;
+
+    A prepare_ple(Weights::Packed packed){
+        prev=packed.prev;
+        older=packed.older;
+        hot_hits+=packed.hits;
+        return w.unpack(packed);
+    }
+
     A forward(const vector<int>& ids,bool verify=false){
-
         verifying=verify;
+        int n=int(ids.size()),end=offset+n;
         position.emplace(offset);
-
+        A tokens(ids.begin(),{n},mx::int32);
+        auto& plan=plans[decode_window(n)?n-1:0];
+        vector<A> inputs;
+        vector<optional<A>*> slots;
+        int capacity=layers[3].keys?layers[3].keys->shape(2):0;
+        bool record=decode_window(n) && !vision && w.adapters.empty() &&
+            capacity>=end && capacity%128==0 && graphs[0][n-1].body;
+        if(record){
+            slots.reserve(1+size(layers)*2+size(layers)/4);
+            slots.push_back(&ple_state);
+            for(auto& cache:layers){
+                if(cache.state) slots.insert(slots.end(),{&cache.conv,&cache.state});
+                else slots.insert(slots.end(),{&cache.keys,&cache.values,&cache.index});
+            }
+            inputs.reserve(3+slots.size());
+            inputs.insert(inputs.end(),{tokens,*position,prepare_ple(w.read_rows(ids,prev,older))});
+            for(auto slot:slots) inputs.push_back(slot->value());
+            int parts=native::partitions(end);
+            bool sparse=end/4>512;
+            if(plan.program && plan.capacity==capacity && plan.parts==parts && plan.sparse==sparse){
+                auto out=plan.program->run(inputs);
+                size_t next=1;
+                for(auto slot:slots) *slot=out.at(next++);
+                if(verifying){
+                    windows.assign(out.begin()+next,out.begin()+next+plan.window_count);
+                    next+=plan.window_count;
+                    while(next<out.size()){
+                        history.emplace_back(out.begin()+next,out.begin()+next+n-1);
+                        next+=n-1;
+                    }
+                }
+                offset=end;
+                model_replays++;
+                replays+=40;
+                fused+=40;
+                return out.front();
+            }
+            plan={capacity,parts,sparse,nullptr};
+        }
         future<Weights::Packed> pending;
-        if(ids.size()>=32){
+        if(n>=32){
             pending=async(launch::async,[this,&ids,p=prev,o=older]{return w.read_rows(ids,p,o);});
             overlaps++;
         }
-        auto embeddings=w.embed(ids);
-
+        auto embeddings=w.embed(tokens);
         if(vision) embeddings=vision->embed(embeddings,offset);
         auto h=mx::tile(embeddings,vector<int>{1,4});
         for(int i=0;i<40;i++){
             auto p=w.root+"layers."+to_string(i)+".";
             if(i==1){
                 if(pending.valid()) mx::async_eval({h});
-                h=ple(p+"ple.",h,pending.valid()?pending.get():w.read_rows(ids,prev,older));
+                auto emb=record?inputs[2]:prepare_ple(pending.valid()?pending.get():w.read_rows(ids,prev,older));
+                h=ple(p+"ple.",h,emb);
             }
-
             h=layer(p,i,h);
-            if(ids.size()<=4) fused++;
-            if(ids.size()>1 && i%4==3) mx::async_eval({h});
+            if(n<=4) fused++;
+            if(!record && n>1 && i%4==3) mx::async_eval({h});
         }
-        offset+=ids.size();
+        if(record){
+            vector<A> outputs{h};
+            for(auto slot:slots) outputs.push_back(slot->value());
+            outputs.insert(outputs.end(),windows.begin(),windows.end());
+            for(auto& checkpoints:history) outputs.insert(outputs.end(),checkpoints.begin(),checkpoints.end());
+            plan.window_count=windows.size();
+            plan.program=make_unique<replay::Graph>(inputs,outputs);
+        }
+        offset=end;
         return h;
     }
 };
