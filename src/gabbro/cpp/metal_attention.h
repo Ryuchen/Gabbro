@@ -179,7 +179,7 @@ inline A attention(const A& q,const A& k,const A& v,const optional<A>& mask,int 
     auto& plan=plans[parts];
     if(!plan) plan=make_shared<Attention>(parts);
     vector<A> x{mx::contiguous(q),k,v,start};
-    if(mask) x.push_back(mx::contiguous(*mask));
+    if(mask) x.push_back(*mask);
     return A(q.shape(),q.dtype(),plan,std::move(x));
 }
 }

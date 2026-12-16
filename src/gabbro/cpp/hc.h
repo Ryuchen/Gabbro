@@ -89,7 +89,7 @@ inline A grouped_norm(const A& x,const A& scale){
     auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
         {x.dtype()==mx::float16?group:wide,{1,size_t(4*n),1},{512,1,1},{native::in(0),native::in(1),native::out(0)}}
     },initializer_list<size_t>{});
-    return A({n,4,2048},mx::float16,plan,{mx::contiguous(x.dtype()==mx::float16?x:fp32(x)),scale});
+    return A({n,4,2048},mx::float16,plan,{x.dtype()==mx::float16?x:fp32(x),scale});
 }
 
 inline A activate(const A& down){

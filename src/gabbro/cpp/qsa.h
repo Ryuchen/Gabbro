@@ -247,6 +247,6 @@ inline A sparse_mask(const A& score,const A& offset,int capacity){
             {lib.pipeline("causal_mask"),{1,rows,1},{512,1,1},{tmp(0),in(1),in(2),out(0)}}
         },initializer_list<size_t>{rows*512*sizeof(uint32_t)});
     }
-    return A({1,1,n,capacity},mx::bool_,plan,{mx::contiguous(score),offset,A(capacity)});
+    return A({1,1,n,capacity},mx::bool_,plan,{score,offset,A(capacity)});
 }
 }

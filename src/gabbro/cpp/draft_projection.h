@@ -38,7 +38,7 @@ inline A draft_norm(const A& x,const A& weight){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t(x.shape(0)),1,1},{width==2048?512u:1024u,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A(x.shape(),mx::float16,plan,{mx::contiguous(x.dtype()==mx::float16?x:fp32(x)),weight,A(width)});
+    return A(x.shape(),mx::float16,plan,{x.dtype()==mx::float16?x:fp32(x),weight,A(width)});
 }
 
 inline A draft_input(const Weights& w,const A& hidden,const A& embedding,DraftProjection* accelerator,bool prompt){
