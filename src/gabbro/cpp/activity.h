@@ -196,6 +196,7 @@ struct Activity {
             ifstream file(task.path);
             options.limit=task.limit;
             auto& engine=models.load(model);
+            engine.prepare_draft(options);
             vector<int> tokens;
             string line;
             int maximum=*max_element(sizes.begin(),sizes.end());

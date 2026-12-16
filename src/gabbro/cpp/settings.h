@@ -161,6 +161,8 @@ struct NativeState {
         integer(settings,"ttl_seconds",0,1,31536000);
         integer(settings,"max_tokens",128,1,8192);
         integer(settings,"max_context_window",Weights::max_context,1,Weights::max_context);
+        integer(settings,"thinking_budget_tokens",-1,-1,8192);
+        flag(settings,"thinking_budget_enabled");
         integer(settings,"mtp_depth",3,0,3);
         integer(settings,"top_k",0,0,248320);
         real_option(settings,"temperature",0,0,2);
@@ -176,7 +178,7 @@ struct NativeState {
     static bool supported(const string& key){
         static const set<string> allowed={"max_tokens","temperature","top_p","top_k","min_p","repetition_penalty",
             "presence_penalty","frequency_penalty","enable_thinking","chat_template_kwargs","max_context_window",
-            "mtp_depth","adaptive_mtp","lora_adapter","is_default","model_alias","is_pinned","ttl_seconds"};
+            "thinking_budget_tokens","thinking_budget_enabled","mtp_depth","adaptive_mtp","lora_adapter","is_default","model_alias","is_pinned","ttl_seconds"};
         return allowed.contains(key);
     }
     static void merge(J dest,J src,bool profile){

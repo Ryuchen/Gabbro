@@ -13,11 +13,30 @@ struct GlobalSettings {
         optional<ModelIndex> index;
         bool key_changed;
     };
+    static void read_runtime(Sampling& value,J root){
+        if(auto v=get(root,"burst_decode_mode")) value.burst=str(v);
+        value.burst_seconds=Sampling::burst_limit(value.burst);
+        value.warm_interval=real_option(root,"gpu_keep_warm_interval",value.warm_interval,0,60);
+        if(value.warm_interval && value.warm_interval<.05) throw invalid_argument("Minimum GPU tick interval is 0.05s");
+        value.warm_window=integer(root,"gpu_keep_warm_idle_window",value.warm_window,0,3600);
+        value.thinking_default=integer(root,"thinking_budget_tokens",value.thinking_default,-1,8192);
+        value.dflash=flag(root,"dflash_enabled",value.dflash);
+        if(auto v=get(root,"mtp_strategy")) value.strategy=str(v);
+        if(value.strategy!="default" && value.strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
+    }
+    static void write_runtime(J root,const Sampling& value){
+        set_json(root,"burst_decode_mode",json_quote(value.burst));
+        set_json(root,"gpu_keep_warm_interval",to_string(value.warm_interval));
+        set_json(root,"gpu_keep_warm_idle_window",to_string(value.warm_window));
+        set_json(root,"thinking_budget_tokens",to_string(value.thinking_default));
+        set_json(root,"dflash_enabled",value.dflash?"true":"false");
+        set_json(root,"mtp_strategy",json_quote(value.strategy));
+    }
     static string initial(){
         Sampling values;
         return "{\"chunk\":"+to_string(values.chunk)+",\"mtp_depth\":"+to_string(values.depth)+
                        ",\"adaptive_mtp\":"+(values.adaptive?"true":"false")+
-                       R"(,"usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
+                       R"(,"burst_decode_mode":"off","gpu_keep_warm_interval":0,"gpu_keep_warm_idle_window":30,"thinking_budget_tokens":-1,"dflash_enabled":false,"mtp_strategy":"cost","usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
                        R"("server":{},"model":{},"memory":{},"scheduler":{"prefill_priority":"context"},"cache":{},"mcp":{},"huggingface":{},"network":{},"auth":{},"idle_timeout":{"idle_timeout_seconds":null},"logging":{},"ui":{"language":"zh"}})";
     }
     Changes update(J root,const Registry& models,const Depot& depot){
@@ -27,6 +46,8 @@ struct GlobalSettings {
         value.adaptive=flag(root,"adaptive_mtp",value.adaptive);
         auto next=copy_json(state.data.get());
         auto updated=get(next.get(),"global");
+        read_runtime(value,root);
+        write_runtime(updated,value);
         set_json(updated,"chunk",to_string(value.chunk));
         set_json(updated,"mtp_depth",to_string(value.depth));
         set_json(updated,"adaptive_mtp",value.adaptive?"true":"false");
@@ -152,6 +173,7 @@ struct GlobalSettings {
             set_json(sampling,k.c_str(),field?dump(field):v);
         }
         set_json(settings.get(),"success","true");
+        write_runtime(settings.get(),defaults);
         set_json(settings.get(),"chunk",to_string(defaults.chunk));
         set_json(settings.get(),"mtp_depth",to_string(defaults.depth));
         set_json(settings.get(),"adaptive_mtp",defaults.adaptive?"true":"false");

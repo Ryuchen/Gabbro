@@ -73,14 +73,14 @@ struct Head {
     shared_ptr<Plan> plans[4];
     optional<A> logits,ids;
     explicit Head(pair<int,int> bits){
-        Library lib(mix_program(bits.first,bits.second,0)+affine_source(2048,248320,6)+head_source);
+        Library lib(mix_program(bits.first,bits.second,0)+head_source);
         auto down=lib.pipeline("hc_down"),up=lib.pipeline("hc_up");
-        auto project=lib.pipeline("affine_rows"),top=lib.pipeline("top_token");
+        auto top=lib.pipeline("top_token");
         for(size_t n=1;n<=4;n++){
             plans[n-1]=make_shared<Plan>(vector<Dispatch>{
                 {down,{1,128,n},{256,1,1},{in(0),in(1),in(2),in(3),in(4),tmp(0),tmp(1)}},
                 {up,{1,256,n},{320,1,1},{tmp(0),tmp(1),in(5),in(6),in(7),tmp(2)}},
-                {project,{248320/8,n,1},{64,1,1},{tmp(2),in(8),in(9),in(10),out(0)}},
+                affine_dispatch(2048,248320,6,64,n,{tmp(2),in(8),in(9),in(10),out(0)}),
                 {top,{n,1,1},{1024,1,1},{out(0),out(1)}}
             },initializer_list<size_t>{n*8192*2,n*4*260*4,n*2048*2});
         }

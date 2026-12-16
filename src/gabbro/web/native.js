@@ -103,6 +103,18 @@
           <input required class="border rounded-lg px-3 py-2" type="number" min="0" max="3" name="mtp_depth"></label>
         <label class="flex items-center justify-between">${label('自适应 MTP','Adaptive MTP')}
           <input type="checkbox" name="adaptive_mtp"></label>
+        <label class="flex items-center justify-between">${label('自适应策略','Adaptive policy')}
+          <select name="mtp_strategy"><option value="cost">Cost</option><option value="default">Default</option></select></label>
+        <label class="flex items-center justify-between">${label('连续解码','Burst Decode')}
+          <select name="burst_decode_mode"><option>off</option><option>light</option><option>balanced</option><option>aggressive</option></select></label>
+        <label class="flex items-center justify-between">${label('GPU 保温间隔（秒，0 关闭）','GPU tick (s, 0 off)')}
+          <input required type="number" min="0" max="60" step="0.05" name="gpu_keep_warm_interval"></label>
+        <label class="flex items-center justify-between">${label('空闲保温时长（秒）','Idle window (s)')}
+          <input required type="number" min="0" max="3600" name="gpu_keep_warm_idle_window"></label>
+        <label class="flex items-center justify-between">${label('思考上限（-1 不限）','Thinking tokens (-1 unlimited)')}
+          <input required type="number" min="-1" max="8192" name="thinking_budget_tokens"></label>
+        <label class="flex items-center justify-between">${label('外部 DFlash2 草稿','DFlash2 draft')}
+          <input type="checkbox" name="dflash_enabled"></label>
         <label class="flex items-center justify-between">ANE · ${label('本次运行','Current session')}
           <select class="border rounded-lg px-3 py-2" name="ane">
             <option value="off">${label('关闭','Off')}</option>
@@ -187,6 +199,12 @@
         try {
             const mode = fields.ane.value
             await request('/admin/api/global-settings', {chunk:fields.chunk.valueAsNumber,
+                burst_decode_mode:fields.burst_decode_mode.value,
+                gpu_keep_warm_interval:fields.gpu_keep_warm_interval.valueAsNumber,
+                gpu_keep_warm_idle_window:fields.gpu_keep_warm_idle_window.valueAsNumber,
+                thinking_budget_tokens:fields.thinking_budget_tokens.valueAsNumber,
+                dflash_enabled:fields.dflash_enabled.checked,
+                mtp_strategy:fields.mtp_strategy.value,
                 mtp_depth:fields.mtp_depth.valueAsNumber, adaptive_mtp:fields.adaptive_mtp.checked})
             if (mode !== form.dataset.mode) {
                 await request('/api/ane', {enabled:mode !== 'off', prompt_only:mode === 'prompt'})
@@ -204,6 +222,12 @@
             const settings = await request('/admin/api/global-settings')
             const status = await request('/api/status')
             fields.chunk.value = settings.chunk
+            fields.burst_decode_mode.value = settings.burst_decode_mode
+            fields.gpu_keep_warm_interval.valueAsNumber = settings.gpu_keep_warm_interval
+            fields.gpu_keep_warm_idle_window.valueAsNumber = settings.gpu_keep_warm_idle_window
+            fields.thinking_budget_tokens.valueAsNumber = settings.thinking_budget_tokens
+            fields.dflash_enabled.checked = settings.dflash_enabled
+            fields.mtp_strategy.value = settings.mtp_strategy
             fields.mtp_depth.value = settings.mtp_depth
             fields.adaptive_mtp.checked = settings.adaptive_mtp
             fields.ane.value = form.dataset.mode = status.ane_mode

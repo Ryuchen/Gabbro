@@ -1,3 +1,4 @@
+#include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach_time.h>
 #include "decode.h"
 #include "host.h"
@@ -16,10 +17,119 @@ static rusage_info_v6 usage(){
     return info;
 }
 
+// IOReport exposes the AMC counters without public C declarations in the macOS SDK.
+extern "C" {
+CFDictionaryRef IOReportCopyChannelsInGroup(CFStringRef,CFStringRef,uint64_t,uint64_t,uint64_t);
+CFTypeRef IOReportCreateSubscription(CFAllocatorRef,CFDictionaryRef,CFDictionaryRef*,uint64_t,CFTypeRef);
+CFDictionaryRef IOReportCreateSamples(CFTypeRef,CFDictionaryRef,CFTypeRef);
+CFStringRef IOReportChannelGetChannelName(CFDictionaryRef);
+CFStringRef IOReportChannelGetUnitLabel(CFDictionaryRef);
+int64_t IOReportSimpleGetIntegerValue(CFDictionaryRef,int);
+}
+
+struct DramCounters {
+    using Handle=unique_ptr<const void,decltype(&CFRelease)>;
+    Handle channels{IOReportCopyChannelsInGroup(CFSTR("AMC Stats"),CFSTR("Perf Counters"),0,0,0),CFRelease};
+    Handle subscription{nullptr,CFRelease};
+    Handle selected{nullptr,CFRelease};
+
+    DramCounters(){
+        if(!channels) throw runtime_error("AMC counters unavailable");
+        CFDictionaryRef active=nullptr;
+        subscription.reset(IOReportCreateSubscription(nullptr,static_cast<CFDictionaryRef>(channels.get()),&active,0,nullptr));
+        selected.reset(active);
+        if(!subscription || !selected) throw runtime_error("Cannot subscribe to AMC counters");
+    }
+
+    array<int64_t,4> sample() const {
+        Handle data{IOReportCreateSamples(subscription.get(),static_cast<CFDictionaryRef>(selected.get()),nullptr),CFRelease};
+        if(!data) throw runtime_error("Cannot sample AMC counters");
+        auto list=static_cast<CFArrayRef>(CFDictionaryGetValue(static_cast<CFDictionaryRef>(data.get()),CFSTR("IOReportChannels")));
+        if(!list) throw runtime_error("Missing AMC channels");
+        const CFStringRef keys[]={CFSTR("DCS RD"),CFSTR("DCS WR"),CFSTR("GFX DCS RD"),CFSTR("GFX DCS WR")};
+        array<int64_t,4> values{};
+        unsigned found=0;
+        for(CFIndex i=0;i<CFArrayGetCount(list);i++){
+            auto channel=static_cast<CFDictionaryRef>(CFArrayGetValueAtIndex(list,i));
+            auto name=IOReportChannelGetChannelName(channel);
+            for(unsigned k=0;k<values.size();k++){
+                if(!name || !CFEqual(name,keys[k])) continue;
+                auto unit=IOReportChannelGetUnitLabel(channel);
+                if(!unit || !CFEqual(unit,CFSTR("B"))) throw runtime_error("Expected DCS byte counters");
+                values[k]=IOReportSimpleGetIntegerValue(channel,0);
+                found|=1u<<k;
+            }
+        }
+        if(found!=15) throw runtime_error("Incomplete DCS counters");
+        return values;
+    }
+};
+
+static void profile_projections(const Weights& w){
+    DramCounters counters;
+    const auto now=[](){return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);};
+    for(string suffix:{"lm_head","self_attn.q_proj","self_attn.o_proj",
+                       "linear_attn.in_proj_qkv","linear_attn.out_proj"}){
+        vector<string> names;
+        if(suffix=="lm_head") names.push_back(w.head);
+        else for(int i=0;i<40;i++){
+            string key=w.root+"layers."+to_string(i)+"."+suffix;
+            if(w.formats.contains(key)) names.push_back(key);
+        }
+        if(names.empty()) throw runtime_error("Missing projection "+suffix);
+        const auto& first=names.front();
+        int width=w.at(first+".scales").shape(1)*w.formats.at(first).first;
+        for(int n=1;n<=4;n++){
+            vector<float> values(n*width);
+            for(size_t i=0;i<values.size();i++) values[i]=float(int(i%113)-56)/64;
+            A x(values.begin(),{n,width},gbr::float16);
+            auto sweep=[&](){
+                vector<A> results;
+                for(auto& key:names) results.push_back(native::project(w,key,x));
+                gbr::eval(results);
+                return results;
+            };
+            auto actual=sweep();
+            for(int i=0;i<n;i++){
+                auto input=rows(x,i,i+1);
+                for(size_t j=0;j<names.size();j++){
+                    auto single=native::project(w,names[j],input);
+                    gbr::eval(single);
+                    if(memcmp(single.data<uint16_t>(),actual[j].data<uint16_t>()+i*single.size(),single.nbytes()))
+                        throw runtime_error("Projection differs from single-row decode at "+names[j]);
+                }
+            }
+            auto initial=counters.sample();
+            auto before=usage();
+            auto start=now();
+            unsigned count=0;
+            do{
+                sweep();
+                count++;
+            }while(now()-start<1000000000ULL);
+            auto end=now();
+            auto after=usage();
+            auto final=counters.sample();
+            cout<<"projection\t"<<suffix<<'\t'<<n<<'\t'<<names.size()<<'\t'<<count<<'\t'<<start<<'\t'<<end
+                <<'\t'<<after.ri_diskio_bytesread-before.ri_diskio_bytesread;
+            for(size_t i=0;i<initial.size();i++){
+                if(final[i]<initial[i]) throw runtime_error("DCS counter reset");
+                cout<<'\t'<<final[i]-initial[i];
+            }
+            cout<<endl;
+        }
+    }
+}
+
 int main(int argc,char** argv){
+    if(argc==3 && string_view(argv[2])=="--projections"){
+        studio_host();
+        profile_projections(Weights(argv[1]));
+        return 0;
+    }
     bool reference=argc==5 && string_view(argv[4])=="--reference";
     if(argc!=4 && !reference){
-        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference]\n";
+        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --projections\n";
         return 2;
     }
     int length=stoi(argv[2]),steps=stoi(argv[3]);

@@ -8,6 +8,7 @@
 struct Engine {
     Tokenizer tokenizer;
     Weights weights;
+    unique_ptr<FlashWeights> flash;
     Prefix prefix;
     unique_ptr<DraftProjection> projection;
     Engine(Tokenizer&& prepared,const string& path,AneMode mode,const string& adapter):
@@ -16,6 +17,16 @@ struct Engine {
         prefix.configure(path,adapter,40,int(mode));
         if(mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
         MemoryBudget::current().check("Model load");
+    }
+    void prepare_draft(Sampling& options){
+        options.cost_aware=options.strategy=="cost";
+        if(!options.dflash){
+            flash.reset();
+            return;
+        }
+        if(!options.depth) throw invalid_argument("DFlash2 needs a positive verification depth");
+        if(!flash) flash=make_unique<FlashWeights>(options.flash_path);
+        options.flash_weights=flash.get();
     }
     AneUsage usage() const {return projection?projection->usage:AneUsage{};}
 };
