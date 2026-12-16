@@ -148,8 +148,8 @@ struct Session {
         auto& bias=w.at(p+"dt_bias");
         if(!cache.state) cache.state=mx::zeros({1,32,128,128},mx::float32);
         auto z=project("in_proj_z",x,verifying);
+        auto gates=native::activations(log_a,a,bias,b);
         if(decode_window(x.shape(0))){
-            auto gates=native::activations(log_a,a,bias,b);
             auto result=native::recurrent(qkv,previous,w.at(p+"conv1d.weight"),gates[0],gates[1],
                                           *cache.state,z,w.at(p+"norm.weight"));
             cache.conv=result[0];
@@ -157,13 +157,8 @@ struct Session {
             cache.state=result[1];
             return project("out_proj",result[2],verifying);
         }
-        // Keep the FP16 softplus rounding of the compiled reference gate.
-        static auto gate=mx::compile([](const vector<A>& args)->vector<A>{
-            auto softplus=mx::logaddexp(args[1]+args[2],halfval(0));
-            return {mx::exp(-mx::exp(fp32(args[0]))*softplus)};
-        },true);
-        auto decay=gate({log_a,a,bias})[0];
-        auto beta=mx::sigmoid(b);
+        auto& decay=gates[0];
+        auto& beta=gates[1];
         auto parts=gdn_inputs(qkv,previous,w.at(p+"conv1d.weight"));
         auto q=parts[0],k=parts[1],v=parts[2];
         cache.conv=parts[3];

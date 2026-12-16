@@ -41,11 +41,22 @@ inline const string gdn_conv_body=R"metal(
         }
     )metal";
 inline vector<A> gdn_inputs(const A& qkv,const A& previous,const A& conv){
-    static auto run=mx::fast::metal_kernel("m1_prework_r8",
-        {"qkv","previous","conv","length"},{"q","k","v","history"},gdn_conv_body);
+    using namespace native;
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void prepare_prompt(device const half* qkv,device const half* previous,device const half* conv,
+        device const int& length,device half* q,device half* k,device half* v,device half* history,
+        uint3 thread_position_in_grid [[thread_position_in_grid]],
+        uint3 thread_position_in_threadgroup [[thread_position_in_threadgroup]]){
+        if(thread_position_in_grid.y>=uint(length)) return;
+    )msl"+gdn_conv_body+"}").pipeline("prepare_prompt");
     int n=qkv.shape(0);
-    return run({qkv,previous,conv,A(n)},{{1,n,16,128},{1,n,16,128},{1,n,32,128},{3,8192}},
-               vector<mx::Dtype>(4,mx::float16),{32,n,64},{32,min(n,8),1},{},nullopt,false,{});
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{1,size_t((n+7)/8),64},{32,8,1},{in(0),in(1),in(2),in(3),out(0),out(1),out(2),out(3)}}
+    },initializer_list<size_t>{});
+    return A::make_arrays({{1,n,16,128},{1,n,16,128},{1,n,32,128},{3,8192}},
+        vector<mx::Dtype>(4,mx::float16),plan,{mx::contiguous(qkv),mx::contiguous(previous),conv,A(n)});
 }
 
 inline const string gdn_gate_body=R"metal(
@@ -66,9 +77,18 @@ inline const string gdn_gate_body=R"metal(
         }
     )metal";
 inline A gdn_output(const A& y,const A& z,const A& weight){
-    static auto run=mx::fast::metal_kernel("m1_gate_h16",{"y","z","weight"},{"out"},gdn_gate_body);
-    return run({y,z,weight},{z.shape()},{mx::float16},{32,32,z.shape(0)},
-               {32,16,1},{},nullopt,false,{})[0];
+    using namespace native;
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void gate_prompt(device const half* y,device const half* z,device const half* weight,
+        device half* out,uint3 thread_position_in_grid [[thread_position_in_grid]],
+        uint3 thread_position_in_threadgroup [[thread_position_in_threadgroup]]){
+    )msl"+gdn_gate_body+"}").pipeline("gate_prompt");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{1,2,size_t(z.shape(0))},{32,16,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A(z.shape(),mx::float16,plan,{mx::contiguous(y),mx::contiguous(z),weight});
 }
 
 // Keep four consecutive key components per SIMD lane. Changing the reduction
@@ -100,11 +120,23 @@ inline const string gdn_update_body=R"metal(
     )metal";
 inline vector<A> gdn_update(const A& q,const A& k,const A& v,const A& decay,const A& beta,
                             const A& state,vector<A>* checkpoints=nullptr){
-    static auto run=mx::fast::metal_kernel("m1_gdn_update",
-        {"q","k","v","decay","beta","initial","n"},{"y","states"},gdn_update_body);
+    using namespace native;
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void update_rows(device const half* q,device const half* k,device const half* v,
+        device const float* decay,device const half* beta,device const float* initial,
+        device const int& n,device const int& SAVE,device half* y,device float* states,
+        uint3 thread_position_in_grid [[thread_position_in_grid]],
+        uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+    )msl"+gdn_update_body+"}").pipeline("update_rows");
     int n=q.shape(1);
-    auto result=run({q,k,v,decay,beta,state,A(n)},{v.shape(),{checkpoints?n:1,32,128,128}},
-        {v.dtype(),state.dtype()},{32,128,32},{32,4,1},{{"SAVE",int(checkpoints!=nullptr)}},nullopt,false,{});
+    static auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{1,32,32},{32,4,1},{in(0),in(1),in(2),in(3),in(4),in(5),in(6),in(7),out(0),out(1)}}
+    },initializer_list<size_t>{});
+    auto result=A::make_arrays({v.shape(),{checkpoints?n:1,32,128,128}},{v.dtype(),state.dtype()},plan,
+        {mx::contiguous(q),mx::contiguous(k),mx::contiguous(v),mx::contiguous(decay),mx::contiguous(beta),
+         mx::contiguous(state),A(n),A(int(checkpoints!=nullptr))});
     if(checkpoints){
         auto states=mx::split(result[1],n,0);
         checkpoints->assign(states.begin(),states.end()-1);
@@ -117,14 +149,16 @@ namespace native {
 inline vector<A> activations(const A& log_a,const A& a,const A& bias,const A& b){
     static thread_local array<shared_ptr<Plan>,4> plans;
     int n=a.shape(0);
-    auto& plan=plans.at(n-1);
+    shared_ptr<Plan> prompt;
+    auto& plan=n<=4?plans.at(n-1):prompt;
     if(!plan){
         static auto gate=Library(R"msl(
         #include <metal_stdlib>
         using namespace metal;
         kernel void gdn_activation(device const half* log_a,device const half* a,
             device const half* bias,device const half* b,device float* decay,
-            device half* beta,uint i [[thread_position_in_grid]]){
+            device half* beta,uint3 pos [[thread_position_in_grid]]){
+            uint i=pos.y*32+pos.x;
             uint head=i%32;
             half x=a[i]+bias[head];
             float e=exp(-abs(x)),sum=1.f+e;
@@ -135,7 +169,7 @@ inline vector<A> activations(const A& log_a,const A& a,const A& bias,const A& b)
             beta[i]=b[i]<0?t:1-t;
         })msl").pipeline("gdn_activation");
         plan=make_shared<Plan>(vector<Dispatch>{
-            {gate,{1,1,1},{size_t(32*n),1,1},{in(0),in(1),in(2),in(3),out(0),out(1)}}
+            {gate,{1,size_t(n),1},{32,1,1},{in(0),in(1),in(2),in(3),out(0),out(1)}}
         },initializer_list<size_t>{});
     }
     return A::make_arrays({a.shape(),b.shape()},{mx::float32,mx::float16},plan,{log_a,a,bias,b});

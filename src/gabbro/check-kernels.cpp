@@ -229,7 +229,7 @@ int main(int argc,char** argv){
         check("residual",native::residual(x,mixed,gates),x+mx::reshape(mx::expand_dims(mixed,1)*gates,x.shape()));
         check("activate",hc::activate(down),silu(down*halfval(.25f)));
     }
-    for(int n:{1,2,3,4}){
+    for(int n:{1,2,3,4,9,65,2048}){
         auto log_a=rnd({32},3),a=rnd({n,32},10),bias=rnd({32}),b=rnd({n,32},12);
         auto gates=native::activations(log_a,a,bias,b);
         auto gate=mx::compile([](const vector<A>& x)->vector<A>{
