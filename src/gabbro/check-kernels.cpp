@@ -602,6 +602,8 @@ int main(int argc,char** argv){
                     throw runtime_error("HC projection view offset mismatch");
             }
         }
+        for(auto& [key,scale]:w.prepared)
+            check("prepared "+key,scale,fp32(w.at(key))+A(1.f));
         check_ple(w);
         check_prompt_gemm();
         check_expert_projections(w);

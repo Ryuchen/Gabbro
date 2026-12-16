@@ -285,17 +285,20 @@ struct Weights {
             formats.emplace(both,formats.at(down));
         }
         // Keep constant FP32 operations outside the per-token replay graph.
-        vector<A> values;
         for(auto& [key,v]:arrays){
             bool norm=key.ends_with(".weight") && key.find("norm")!=string::npos &&
                       !key.starts_with("vision_tower.") && v.size()<=8192 &&
                       (v.dtype()==mx::float16 || v.dtype()==mx::float32);
             if(!norm) continue;
-            auto value=fp32(v)+A(1.f);
-            prepared.emplace(key,value);
-            values.push_back(value);
+            auto storage=mx::allocator::malloc(v.size()*sizeof(float));
+            auto dst=static_cast<float*>(storage.buffer().raw_ptr());
+            auto shift=[&](auto src){
+                for(size_t i=0;i<v.size();i++) dst[i]=float(src[i])+1.f;
+            };
+            if(v.dtype()==mx::float16) shift(v.data<__fp16>());
+            else shift(v.data<float>());
+            prepared.emplace(key,A(std::move(storage),v.shape(),mx::float32));
         }
-        mx::eval(values);
         auto read64=[&](string key,int n){
             auto& a=at(ple+key);
             if(a.dtype()!=mx::int64 || a.size()!=size_t(n)) throw runtime_error("Invalid PLE metadata");
