@@ -340,7 +340,7 @@ struct Session {
             bool packed=!vision && format!=w.formats.end() && format->second==pair{64,8};
             if(packed){
                 for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
-                if(planned && !offload) return native::draft_input(w,hidden,ids);
+                if(!offload && w.adapters.empty()) return native::draft_input(w,hidden,ids);
             }
             auto input=norm("mtp.pre_fc_norm_embedding",packed?native::token_streams<1>(w,ids):w.embed(ids));
             auto emb=offload?accelerator->run(input,accelerator->usage,start<prompt_length)

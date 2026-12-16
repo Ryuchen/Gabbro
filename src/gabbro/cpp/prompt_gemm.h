@@ -153,13 +153,13 @@ inline int prompt_parts(int m,int n,int k,int group){
     return parts;
 }
 
-inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits){
+inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits,bool verifying=false){
     int k=x.shape(-1),m=x.size()/k,n=weights.shape(0);
     if(x.dtype()!=mx::float16 || k%group || weights.shape()!=mx::Shape{n,k*bits/32} ||
        weights.dtype()!=mx::uint32 || scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
        scales.shape()!=mx::Shape{n,k/group} || biases.shape()!=scales.shape())
         throw invalid_argument("Unexpected prompt projection layout");
-    if(m>=3 && m<=16 && k>=2048 && n>=2048 && group==64 && !(n%8))
+    if(!verifying && m>=3 && m<=16 && k>=2048 && n>=2048 && group==64 && !(n%8))
         return prompt_matrix(x,weights,scales,biases,bits);
     if(m<(k==256 || k==8192?7:14))
         return affine_rows(mx::contiguous(x),weights,scales,biases,group,bits);

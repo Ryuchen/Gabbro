@@ -38,11 +38,18 @@ static void check_prompt_gemm(){
         for(auto& code:codes) code=gen();
         A packed(codes.begin(),{n,k*bits/32},mx::uint32);
         auto scale=rnd({n,k/group},.025f),bias=rnd({n,k/group});
-        for(int m:{1,3,6,7,13,14,16,17,32,33,129}){
+        for(int m:{1,3,4,6,7,13,14,16,17,32,33,129}){
             auto x=rnd({m,k});
             auto expected=mx::quantized_matmul(x,packed,scale,bias,true,group,bits);
             check("prompt GEMM "+to_string(bits)+"b m="+to_string(m),
                 native::prompt_gemm(x,packed,scale,bias,group,bits),expected);
+            if(m==3 || m==4){
+                vector<A> single;
+                for(int i=0;i<m;i++) single.push_back(mx::quantized_matmul(
+                    rows(x,i,i+1),packed,scale,bias,true,group,bits));
+                check("verify projection "+to_string(bits)+"b m="+to_string(m),
+                      native::prompt_gemm(x,packed,scale,bias,group,bits,true),mx::concatenate(single,0));
+            }
         }
     }
 }

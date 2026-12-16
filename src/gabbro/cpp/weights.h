@@ -348,14 +348,14 @@ struct Weights {
         auto& s=at(p+".scales");
         auto& b=at(p+".biases");
         if(experts) return mx::gather_qmm(x,w,s,b,nullopt,experts,true,gs,bits);
+        if((!verifying || x.shape(0)<=4) && (p.starts_with(root) || p.starts_with("mtp.") || p==head) &&
+           (gs==64 || gs==128) && (bits==4 || bits==5 || bits==6 || bits==8))
+            return native::prompt_gemm(x,w,s,b,gs,bits,verifying);
         // MLX 0.32.5 changes reduction order on wide 3-4 row projections.
         if(verifying && x.shape(0)>=3){
             auto y=mx::quantized_matmul(mx::expand_dims(x,1),batch(w),batch(s),batch(b),true,gs,bits);
             return mx::squeeze(y,1);
         }
-        if((p.starts_with(root) || p.starts_with("mtp.") || p==head) &&
-           (gs==64 || gs==128) && (bits==4 || bits==5 || bits==6 || bits==8))
-            return native::prompt_gemm(x,w,s,b,gs,bits);
         return mx::quantized_matmul(x,w,s,b,true,gs,bits);
     }
     A routed(const string& p,const A& x,const A& idx,const A& scores) const {
