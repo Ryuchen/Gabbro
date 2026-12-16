@@ -19,6 +19,35 @@ struct AneUsage {
 };
 
 namespace native {
+inline A ane_scale(const A& x,float limit){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void ane_scale(device const half* x,device const float& limit,device float* scales,
+                          uint row [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]]){
+        threadgroup float partial[16];
+        float sum=0;
+        for(uint i=0;i<4;i++){
+            float v=x[row*2048+4*t+i];
+            sum+=v*v;
+        }
+        sum=simd_sum(sum);
+        if(t%32==0) partial[t/32]=sum;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if(t<32){
+            float total=simd_sum(t<16?partial[t]:0.f);
+            if(!t){
+                float ratio=limit/max(precise::sqrt(total),1.e-8f);
+                scales[row]=exp2(clamp(floor(precise::log2(ratio)),-24.f,15.f));
+            }
+        }
+    })msl").pipeline("ane_scale");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t(x.shape(0)),1,1},{512,1,1},{in(0),in(1),out(0)}}
+    },initializer_list<size_t>{});
+    return A({x.shape(0),1},mx::float32,plan,{x,A(limit)});
+}
+
 inline vector<_Float16> ane_weights(const Weights& w,initializer_list<string> keys){
     vector<_Float16> dense;
     for(auto& key:keys){
@@ -73,9 +102,7 @@ struct DraftProjection {
             scale_limit=32752.f/sqrtf(float(maximum));
             expert=ane::ane_compile_fp16_linear(weight,2048,512);
         }
-        auto norm=mx::sqrt(mx::sum(mx::square(fp32(x)),1,true));
-        auto exponent=mx::floor(mx::log2(A(scale_limit)/mx::maximum(norm,A(1.e-8f))));
-        auto scale=mx::power(A(2.f),mx::clip(exponent,A(-24.f),A(15.f)));
+        auto scale=native::ane_scale(x,scale_limit);
         usage.expert_rows+=x.shape(0);
         return expert->project_shared(x,scale,routed);
     }

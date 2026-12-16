@@ -267,6 +267,21 @@ int main(int argc,char** argv){
         sampling.bias[19]=20;
         if(sampling.sample(last)!=19) throw runtime_error("Wrong biased token");
     }
+    {
+        constexpr int count=1025;
+        vector<float> data((count+1)*2048);
+        for(int i=1;i<=count;i++){
+            if(i%3==0) data[i*2048]=ldexp(1.f,i%31-15);
+            else if(i%3==1) for(int j=0;j<2048;j++) data[i*2048+j]=sin(i*0.3+j*0.1)*ldexp(1.f,i%30-15);
+        }
+        auto x=rows(A(data.begin(),{count+1,2048},mx::float16),1,count+1);
+        for(float limit:{1.e-6f,1.f,0x1.55fb92p+13f}){
+            auto norm=mx::sqrt(mx::sum(mx::square(fp32(x)),1,true));
+            auto exponent=mx::floor(mx::log2(A(limit)/mx::maximum(norm,A(1.e-8f))));
+            auto scale=mx::power(A(2.f),mx::clip(exponent,A(-24.f),A(15.f)));
+            check("ANE shared scale",native::ane_scale(x,limit),scale);
+        }
+    }
     MemoryBudget small{1024,1000};
     if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
         throw runtime_error("Incorrect memory headroom");
