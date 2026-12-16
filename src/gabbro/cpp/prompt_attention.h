@@ -98,7 +98,7 @@ inline A full_prompt_attention(const A& q,const A& k,const A& v){
     return A(q.shape(),mx::float16,plan,{mx::contiguous(q),mx::contiguous(k),mx::contiguous(v)});
 }
 
-inline A prompt_attention(const A& q,const A& k,const A& v){
+inline A prompt_attention(const A& q,const A& k,const A& v,const optional<A>& mask=nullopt){
     static auto lib=Library(R"msl(
     #include <metal_stdlib>
     #include <metal_simdgroup_matrix>
@@ -106,7 +106,7 @@ inline A prompt_attention(const A& q,const A& k,const A& v){
     struct Dims {uint rows,length;};
     template<bool scores>
     inline void product(device const half* x,device const half* weights,device half* y,
-                        constant Dims& d,uint3 tile,uint lane){
+                        constant Dims& d,uint3 tile,uint lane,device const bool* mask=nullptr){
         uint row=tile.y*16+(lane&16)/4+((lane>>1)&3);
         uint col=tile.x*16+((lane>>1)&4)+2*(lane&1);
         uint width=scores?256:d.length,columns=scores?d.length:256;
@@ -145,14 +145,25 @@ inline A prompt_attention(const A& q,const A& k,const A& v){
             if(r>=d.rows) continue;
             for(uint j=0;j<2;j++){
                 uint z=col+j,end=d.length-d.rows+r;
-                if(z<columns) y[r*columns+z]=scores && z>end?-INFINITY:half(i?c.thread_elements()[j]:a.thread_elements()[j]);
-                if(z+8<columns) y[r*columns+z+8]=scores && z+8>end?-INFINITY:half(i?e.thread_elements()[j]:b.thread_elements()[j]);
+                if(z<columns){
+                    bool hidden=scores && (mask?!mask[r*columns+z]:z>end);
+                    y[r*columns+z]=hidden?-INFINITY:half(i?c.thread_elements()[j]:a.thread_elements()[j]);
+                }
+                if(z+8<columns){
+                    bool hidden=scores && (mask?!mask[r*columns+z+8]:z+8>end);
+                    y[r*columns+z+8]=hidden?-INFINITY:half(i?e.thread_elements()[j]:b.thread_elements()[j]);
+                }
             }
         }
     }
     kernel void prompt_qk(device const half* q,device const half* k,constant Dims& d,device half* y,
                           uint3 tile [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
         product<true>(q,k,y,d,tile,lane);
+    }
+    kernel void masked_qk(device const half* q,device const half* k,constant Dims& d,
+                          device const bool* mask,device half* y,uint3 tile [[threadgroup_position_in_grid]],
+                          uint lane [[thread_index_in_simdgroup]]){
+        product<true>(q,k,y,d,tile,lane,mask);
     }
     kernel void prompt_pv(device const half* prob,device const half* v,constant Dims& d,device half* y,
                           uint3 tile [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
@@ -184,22 +195,58 @@ inline A prompt_attention(const A& q,const A& k,const A& v){
         threadgroup_barrier(mem_flags::mem_threadgroup);
         float scale=1.f/simd_sum(lane<count?scratch[lane]:0.f);
         for(uint j=0;j<4;j++) if(tid*4+j<d.length) prob[base+j]=half(values[j]*scale);
+    }
+    kernel void long_prob(device const half* scores,constant Dims& d,device half* prob,
+        uint row [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]],
+        uint lane [[thread_index_in_simdgroup]],uint warp [[simdgroup_index_in_threadgroup]]){
+        scores+=row*d.length;
+        prob+=row*d.length;
+        threadgroup float2 sums[32];
+        float peak=-FLT_MAX,mass=0;
+        for(uint i=4*tid;i<d.length;i+=4096){
+            float next=peak;
+            float values[4];
+            for(uint j=0;j<4;j++){
+                values[j]=i+j<d.length?float(scores[i+j]):-INFINITY;
+                next=max(next,values[j]);
+            }
+            mass*=fast::exp(peak-next);
+            for(uint j=0;j<4;j++) mass+=fast::exp(values[j]-next);
+            peak=next;
+        }
+        float top=simd_max(peak);
+        float sum=simd_sum(mass*fast::exp(peak-top));
+        if(!lane) sums[warp]=float2(top,sum);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float2 partial=sums[lane];
+        peak=simd_max(partial.x);
+        float scale=1.f/simd_sum(partial.y*fast::exp(partial.x-peak));
+        for(uint i=4*tid;i<d.length;i+=4096)
+            for(uint j=0;j<4 && i+j<d.length;j++) prob[i+j]=half(fast::exp(float(scores[i+j])-peak)*scale);
     })msl");
     static auto qk=lib.pipeline("prompt_qk"),pv=lib.pipeline("prompt_pv"),prob=lib.pipeline("prompt_prob");
+    static auto masked=lib.pipeline("masked_qk"),loop=lib.pipeline("long_prob");
     int n=q.shape(2),len=k.shape(2);
     int layout[]={n,len};
     A dims(layout,{2},mx::int32);
-    auto mul=[&](auto kernel,const A& a,const A& b,int width){
+    auto mul=[&](auto kernel,const A& a,const A& b,int width,const optional<A>& selection){
+        vector<A> inputs{mx::contiguous(a),mx::contiguous(b),dims};
+        vector<Binding> bindings{in(0),in(1),in(2)};
+        if(selection){
+            inputs.push_back(mx::contiguous(*selection));
+            bindings.push_back(in(3));
+        }
+        bindings.push_back(out(0));
         auto plan=make_shared<Plan>(vector<Dispatch>{
-            {kernel,{size_t(width+15)/16,size_t(n+15)/16,16},{32,1,1},{in(0),in(1),in(2),out(0)}}
+            {kernel,{size_t(width+15)/16,size_t(n+15)/16,16},{32,1,1},bindings}
         },initializer_list<size_t>{});
-        return A({1,16,n,width},mx::float16,plan,{mx::contiguous(a),mx::contiguous(b),dims});
+        return A({1,16,n,width},mx::float16,plan,inputs);
     };
-    auto scores=mul(qk,q,k,len);
+    auto scores=mul(mask?masked:qk,q,k,len,mask);
     auto norm=make_shared<Plan>(vector<Dispatch>{
-        {prob,{size_t(n)*16,1,1},{size_t(len+127)/128*32,1,1},{in(0),in(1),out(0)}}
+        {len>4096?loop:prob,{size_t(n)*16,1,1},{size_t(min(4096,len)+127)/128*32,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
     A p(scores.shape(),mx::float16,norm,{scores,dims});
-    return mul(pv,p,v,256);
+    return mul(pv,p,v,256,nullopt);
 }
 }

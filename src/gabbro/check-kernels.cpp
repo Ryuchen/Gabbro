@@ -462,6 +462,14 @@ int main(int argc,char** argv){
         check("split sdpa "+to_string(n)+"x"+to_string(len),native::split_prompt_attention(q,k,v),
               mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
     }
+    for(auto [n,len]:vector<pair<int,int>>{{8,2052},{15,4096},{9,4097},{5,8193},{7,32769}}){
+        auto q=rnd({1,16,n,256},2.f),k=rnd({1,2,len,256},2.f),v=rnd({1,2,len,256});
+        auto scores=rnd({n,len/4});
+        auto selected=native::top_blocks(fp32(scores),len-n,false);
+        auto mask=native::block_mask(selected,len-n);
+        check("masked prompt sdpa "+to_string(len),native::prompt_attention(q,k,v,mask),
+              mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"",mask));
+    }
     for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
         auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
         for(int n:{1,2,3,4}){

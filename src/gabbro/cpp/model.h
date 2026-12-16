@@ -239,15 +239,13 @@ struct Session {
         }
         if(n==2048 && offset==0)
             return native::attention_gate(query,native::full_prompt_attention(q,k,v));
-        if(!mask){
-            auto y=n<=8 && k.shape(2)>=128?native::split_prompt_attention(q,k,v):
-                native::prompt_attention(q,k,v);
-            return native::attention_gate(query,y);
+        if(mask && mask->dtype()==mx::uint32){
+            auto y=omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64);
+            return native::attention_gate(query,mx::contiguous(y));
         }
-        auto y=mask->dtype()==mx::uint32 ?
-            omlx::attention::sparse_gqa_attention(q,k,v,*mask,1.f/16,offset,72,64):
-            mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"",mask);
-        return native::attention_gate(query,mx::contiguous(y));
+        auto y=!mask && n<=8 && k.shape(2)>=128?native::split_prompt_attention(q,k,v):
+            native::prompt_attention(q,k,v,mask);
+        return native::attention_gate(query,y);
     }
     A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);
