@@ -116,7 +116,7 @@ inline pair<A,A> combine(const A& x,const A& up,const A& inject){
         {mix,{8,size_t(n),1},{256,1,1},{native::in(0),native::in(1),native::in(2),native::out(0),native::out(1)}}
     },initializer_list<size_t>{});
     auto result=A::make_arrays({{n,2048},{n,4,1}},{mx::float16,mx::float16},plan,
-                               {mx::contiguous(x),mx::contiguous(up),mx::contiguous(inject)});
+                               {mx::contiguous(x),mx::contiguous(up),inject});
     return {result[0],result[1]};
 }
 
@@ -140,7 +140,7 @@ inline A chunk_residual(const A& h,const vector<A>& parts,const A& scale){
             scale+=start*4;
             out+=start*8192;
     )msl"+hc::residual_body+"}").pipeline("hc_chunk");
-    vector<A> inputs{mx::contiguous(h),mx::contiguous(scale)};
+    vector<A> inputs{mx::contiguous(h),scale};
     vector<Dispatch> steps;
     int start=0;
     for(const auto& part:parts){

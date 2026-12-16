@@ -78,7 +78,7 @@ struct Session {
             if(x.shape(0)<=4 && w.formats.contains(p+"packed_hc") &&
                !w.adapters.contains(down) && !w.adapters.contains(gate)){
                 auto proj=mx::split(w.linear(p+"packed_hc",x),mx::Shape{w.at(down+".weight").shape(0)},1);
-                return {proj[0],proj[1]};
+                return {proj[0],mx::contiguous(proj[1])};
             }
             return {w.linear(down,x),w.linear(gate,x)};
         };
@@ -87,7 +87,7 @@ struct Session {
         return hc::combine(x,up,scales);
     }
     static A write(const A& h,const A& branch,const A& scale){
-        return native::residual(mx::contiguous(h),mx::contiguous(branch),mx::contiguous(scale));
+        return native::residual(mx::contiguous(h),mx::contiguous(branch),scale);
     }
     A ple(const string& p,const A& h,const A& emb){
 
@@ -161,7 +161,7 @@ struct Session {
         auto keys=native::rms(native::pool_keys(planned?raw:mx::contiguous(raw)),w.prepared.at(p+"k_layernorm.weight"));
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
         keys=mx::reshape(keys,{1,1,keys.shape(0),128});
-        keys=rotate(keys,0,4);
+        keys=vision?vision->rotate(keys,0,4):native::rope(keys,native::rope_frequencies(),A(0),4);
         auto score=native::score(q,keys);
         if(planned) return native::sparse_mask(score,*pos,raw.shape(0));
         radix_rows+=n;

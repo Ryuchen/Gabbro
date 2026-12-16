@@ -129,7 +129,7 @@ inline A combine_routes(const A& out,const A& scores,const vector<A>& layout){
         bindings.push_back(native::in(1));
     }
     bindings.push_back(native::in(inputs.size()));
-    inputs.push_back(mx::contiguous(scores));
+    inputs.push_back(scores);
     bindings.push_back(native::out(0));
     auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
         {kernel,{2,size_t(n),1},{256,1,1},bindings}
