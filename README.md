@@ -10,7 +10,7 @@
 | --- | --- |
 | 机器 | Mac Studio `Mac13,1`，Apple M1 Max，8 个性能核和 2 个能效核，24 核 GPU，64 GiB 统一内存 |
 | 执行方式 | 单机，单进程保留一个活跃模型，串行生成。并发参数控制等待队列 |
-| 技术栈 | C++20、Objective-C++、MLX、Metal。Node.js 用于构建 WebUI 和运行测试，推理无需 Python |
+| 技术栈 | C++20、Objective-C++、Metal。Node.js 用于构建 WebUI 和运行测试，推理无需 Python 或 MLX |
 | 唯一模型 | `Qwen4-35B-A3B-oQ3e-mtp`，用于验证 MoE、稀疏注意力、MTP 和 ANE |
 
 构建和启动都会[检查硬件](src/gabbro/cpp/host.h)。相同配置的机器可以通过，程序不读取序列号。检测不到 GPU 核数或任一规格不符时，程序会退出。仓库只维护这套配置。
@@ -21,17 +21,17 @@
 
 ### 1. 编译
 
-准备 Xcode 的 C++ 和 Metal 编译器、Node.js 与 npm、原生 MLX SDK、CMake、PCRE2、OpenSSL 3 和 yaml-cpp 0.8。本机验证使用 MLX 0.32.5。SDK 根目录应包含 `include/` 和 `lib/`。首次构建时 npm 会准备 WebUI 依赖，[build-json-c](src/gabbro/build-json-c) 会下载并校验固定版本的 json-c，使用 CMake 在项目内编译。后续构建可复用缓存。
+准备 Xcode 的 C++ 和 Metal 编译器、Node.js 与 npm、Apple metal-cpp 头文件、CMake、PCRE2、OpenSSL 3 和 yaml-cpp 0.8。头文件目录应包含 `Metal/Metal.hpp` 和 `Foundation/Foundation.hpp`。首次构建时 npm 会准备 WebUI 依赖，[build-json-c](src/gabbro/build-json-c) 会下载并校验固定版本的 json-c，使用 CMake 在项目内编译。后续构建可复用缓存。
 
-在仓库根目录执行以下命令，把第一行的路径换成本地 SDK 目录。
+在仓库根目录执行以下命令，把第一行的路径换成metal-cpp 头文件目录。
 
 ```sh
-make build MLX_SDK=/path/to/mlx-sdk
+make build METAL_CPP=/path/to/metal-cpp
 ./gabbro --help
 ./gabbro serve --help
 ```
 
-[构建脚本](src/gabbro/build)将依赖副本、编译缓存、WebUI 和二进制放在 `.dev/cpp/`。已有 SDK 缓存时直接运行 `make build`。模型权重需另行准备。
+[构建脚本](src/gabbro/build)将依赖副本、编译缓存、WebUI 和二进制放在 `.dev/cpp/`。已有头文件缓存时直接运行 `make build`。模型权重需另行准备。
 
 ### 2. 启动本机服务
 
@@ -70,6 +70,8 @@ curl -fsS -N http://127.0.0.1:8000/v1/chat/completions \
 
 ## 一次请求如何执行
 
+服务、CLI 和性能剖析工具共用 Gabbro 的 [C++ 张量](kernels/include/gabbro/tensor.h)、[共享内存池](kernels/include/gabbro/storage.h)和 Metal 命令队列。Prefill、Decode、MTP、视觉编码和 LoRA 均走这套运行时。权重继续沿用 MLX 文件布局，遇到不支持的输入会报错。健康检查返回 `C++/Metal`。为兼容旧客户端，`mlx_peak_bytes` 等字段保留名称，当前记录原生张量池的计数。
+
 ### Prefill · 从提示词到第一个 token
 
 1. **检查前缀。** 对话开头与已有快照匹配时，恢复可复用的状态，只计算余下输入。内存缓存按容量回收，支持的场景还可把前缀检查点写入 SSD。
@@ -91,7 +93,7 @@ curl -fsS -N http://127.0.0.1:8000/v1/chat/completions \
 | 接受与回滚 | GDN 在一次 Metal 调度中递推 2 至 4 步，保留每一步的 FP32 状态。只提交已接受的前缀，拒绝的部分可以回退 | 实际接受数、状态一致性 |
 | 追加长上下文 | 已处理 16,384 个 token 后，按 128 行扩展 K、V 和 QSA 索引存储。注意力只读取有效区间 | 扩容次数和内存峰值 |
 
-[生成循环](src/gabbro/cpp/decode.h)在预填充结束后将 MLX 缓冲区缓存上限设为 1,280 MiB 与当前剩余预算中的较小值。缓存按需占用内存，请求结束或取消时恢复原上限。进程默认使用 `MLX_MAX_OPS_PER_BUFFER=64` 和 `MLX_MAX_MB_PER_BUFFER=512`，启动前已设置的值优先。
+[生成循环](src/gabbro/cpp/decode.h)在预填充结束后将 Metal 缓冲区缓存上限设为 1,280 MiB 与当前剩余预算中的较小值。缓存按需占用内存，请求结束或取消时恢复原上限。[原生执行器](kernels/include/gabbro/commands.h)按依赖顺序编码，在算子边界检查已提交的计算数量。命令完成前，内存池不会复用仍被引用的张量缓冲区。
 
 [HC 融合内核](src/gabbro/cpp/hc_decode.h)的浮点运算顺序与旧路径不同，同一提示可能产生不同的续写。前缀缓存按版本隔离。验证 MTP 时，使用同一构建的逐 token 生成作为参考，逐值检查各验证窗口的完整 logits。
 
@@ -125,10 +127,10 @@ ANE 使用系统私有接口。加载时会对照 GPU 检查投影误差，系�
 
 ## 验证改动
 
-只检查脚本和多语言页面时运行 `make check-fast`，无需 SDK 和模型。准备好[Qwen4 测试权重](docs/TESTING.md)后，可一次运行完整回归。
+只检查脚本和多语言页面时运行 `make check-fast`，无需 SDK 和模型。准备好[Qwen4 测试权重](docs/TESTING.md)和独立对照用的 MLX 0.32.5 SDK 后，可一次运行完整回归。
 
 ```sh
-make check-all MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
+make check-all MLX_SDK=/path/to/mlx-sdk MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
 ```
 
 - **服务回归** `make check MODEL=/path/to/model` 覆盖 CLI、鉴权、HTTP 与 HTTPS、管理页、内置基准语料和缓存。使用同一个 `MODEL` 目录，另测不兼容架构的拒绝和过滤行为。

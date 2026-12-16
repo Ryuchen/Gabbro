@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | `make check-fast` | Node.js、npm 和 shell | 构建和启动脚本语法、JavaScript 语法、每种语言的登录页、管理页和聊天页。页面只在内存中渲染，不替换本机 WebUI |
 | `make check MODEL=目录` | [本机构建环境](../README.md#快速开始)和 Qwen4 | 服务构建、CLI、临时服务、管理接口、真实推理、前缀缓存和重启 |
-| `make check-kernels MODEL=目录` | 本机构建环境和 Qwen4 | 硬件匹配、取消后恢复缓存上限、HC 单行与多行输出、GDN 预填充交接、部分接受及回滚后的下一步输出、同分专家路由、量化矩阵计算和目标 logits |
+| `make check-kernels MODEL=目录` | 本机构建环境、MLX 0.32.5 SDK 和 Qwen4 | 硬件匹配、取消后恢复缓存上限、HC 单行与多行输出、GDN 预填充交接、部分接受及回滚后的下一步输出、同分专家路由、量化矩阵计算和目标 logits |
 | `make check-all MODEL=目录` | 以上全部 | 先检查Qwen4 模型目录，串行执行上述三项，共用一次服务构建 |
 
 ## 准备权重
@@ -14,10 +14,12 @@
 - 将 `MODEL` 指向 Qwen4-35B-A3B-oQ3e-mtp 的实际目录。该目录应直接包含 `config.json` 和权重分片。
 - 预检查只确认配置和至少一个权重文件存在且非空。缺失分片、格式错误或模型不兼容仍需实际加载才能发现。
 
-首次构建可以把 SDK 路径和模型路径一起传入。已有 SDK 缓存时省略 `MLX_SDK`。
+首次构建需指定 metal-cpp 头文件目录。只有独立的内核对照程序链接 MLX 0.32.5，SDK 应包含 `include/mlx` 和 `lib`。已有项目内缓存时可省略对应路径。服务和 `make check` 无需 MLX。
+
+内核测试分别运行原生程序和对照程序，比较预填充、解码、logits、各层 GDN 状态及八种视觉输入的 SHA-256，并逐个比较两种 MTP 深度下的 token。支持 ANE 共享事件时还会检查跨槽位的共享专家输出。
 
 ```sh
-make check-all MLX_SDK=/path/to/mlx-sdk MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
+make check-all METAL_CPP=/path/to/metal-cpp MLX_SDK=/path/to/mlx-sdk MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
 ```
 
 ## 如何解读结果
