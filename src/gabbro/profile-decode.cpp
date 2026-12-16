@@ -154,9 +154,9 @@ static void audit_cache(const Session& s){
         <<gbr::get_cache_memory()<<" "<<gbr::get_peak_memory()<<endl;
 }
 
-static int profile_cache(const Weights& w,int length,int steps,bool packed,int depth=0){
+static int profile_cache(const Weights& w,int length,int steps,bool packed,int depth=0,bool replay=false){
     if(length<2 || steps<2 || steps>8192 || length>w.context-steps) return 2;
-    vector<int> reference(depth?steps:0);
+    vector<int> reference(depth || replay?steps:0);
     for(auto& id:reference){
         if(!(cin>>id) || id<0 || id>=248320) throw invalid_argument("Expected reference token IDs on stdin");
     }
@@ -197,7 +197,7 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
         for(int i=1;i<steps;){
             MemoryBudget::current().check("Decode");
             int width=min(depth+1,steps-i);
-            vector<int> input{ids[i-1]};
+            vector<int> input{replay?reference[i-1]:ids[i-1]};
             if(width>1) input.insert(input.end(),reference.begin()+i,reference.begin()+i+width-1);
             int prev=s.prev,older=s.older;
             auto tokens=native::Head::get(w).run(w,s.forward(input,width>1));
@@ -211,6 +211,7 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
         }
     });
     audit_cache(s);
+    if(replay) cout<<"matches "<<inner_product(ids.begin(),ids.end(),reference.begin(),0,plus<int>{},equal_to<int>{})<<endl;
     cout<<"ids";
     for(auto id:ids) cout<<" "<<id;
     cout<<endl;
@@ -227,6 +228,10 @@ int main(int argc,char** argv){
         studio_host();
         return profile_cache(Weights(argv[1]),stoi(argv[3]),stoi(argv[4]),string_view(argv[2])=="--kv8");
     }
+    if(argc==5 && string_view(argv[2])=="--kv8-replay"){
+        studio_host();
+        return profile_cache(Weights(argv[1]),stoi(argv[3]),stoi(argv[4]),true,0,true);
+    }
     if(argc==6 && string_view(argv[2])=="--oracle"){
         int depth=stoi(argv[5]);
         if(depth<1 || depth>3) return 2;
@@ -235,7 +240,7 @@ int main(int argc,char** argv){
     }
     bool reference=argc==5 && string_view(argv[4])=="--reference";
     if(argc!=4 && !reference){
-        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --kv|--kv8 PROMPT_LENGTH OUTPUTS | MODEL --oracle PROMPT_LENGTH OUTPUTS DEPTH | MODEL --projections\n";
+        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --kv|--kv8|--kv8-replay PROMPT_LENGTH OUTPUTS | MODEL --oracle PROMPT_LENGTH OUTPUTS DEPTH | MODEL --projections\n";
         return 2;
     }
     int length=stoi(argv[2]),steps=stoi(argv[3]);
