@@ -26,9 +26,9 @@ metal_tool() {
     fi
 }
 set --
-for name in sparse_gqa_attention gather_qmm ane/ane_hybrid; do
+for name in sparse_gqa_attention ane/ane_hybrid; do
     case "$name" in
-        sparse_gqa_attention|gather_qmm) source=src/gabbro/metal/$name.metal ;;
+        sparse_gqa_attention) source=src/gabbro/metal/$name.metal ;;
         *) source=$quant/$name.metal ;;
     esac
     object=$out/${name##*/}.air
