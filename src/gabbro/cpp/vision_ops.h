@@ -1,0 +1,71 @@
+#pragma once
+#include "metal_plan.h"
+
+namespace native {
+inline const Library& vision_library(){
+    static const Library lib(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    #pragma clang fp contract(off)
+    kernel void visual_positions(device const half* x,device const half* bias,device const half* table,
+        device const int4* corners,device const float4* coeff,device half* y,uint i [[thread_position_in_grid]]){
+        uint row=i/1152,j=i%1152;
+        float value=0;
+        for(uint k=0;k<4;k++) value+=float(table[corners[row][k]*1152+j])*coeff[row][k];
+        y[i]=(x[i]+bias[j])+half(value);
+    }
+    kernel void visual_heads(device const half* qkv,device const float* angle,device half* q,device half* k,
+        device half* v,uint2 pos [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]],
+        uint2 size [[threadgroups_per_grid]]){
+        uint i=pos.x*3456+pos.y*72+t;
+        uint j=(pos.y*size.x+pos.x)*72+t;
+        float a=angle[pos.x*36+t],c=precise::cos(a),s=precise::sin(a);
+        float l=qkv[i],r=qkv[i+36];
+        q[j]=half(l*c-r*s);q[j+36]=half(r*c+l*s);
+        l=qkv[i+1152];r=qkv[i+1152+36];
+        k[j]=half(l*c-r*s);k[j+36]=half(r*c+l*s);
+        v[j]=qkv[i+2304];v[j+36]=qkv[i+2304+36];
+    }
+    kernel void multimodal_rope(device const half* x,device const float* angle,device half* y,
+        uint2 pos [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]],
+        uint2 size [[threadgroups_per_grid]],uint2 width [[threads_per_threadgroup]]){
+        uint i=(pos.y*size.x+pos.x)*width.x+t;
+        if(t>=64){y[i]=x[i];return;}
+        if(t>=32)return;
+        float a=angle[pos.x*32+t],c=precise::cos(a),s=precise::sin(a),l=x[i],r=x[i+32];
+        y[i]=half(l*c-r*s);y[i+32]=half(r*c+l*s);
+    }
+    )msl");
+    return lib;
+}
+
+inline A visual_positions(const A& x,const A& bias,const A& table,const A& corners,const A& coeff){
+    if(x.shape(1)!=1152 || bias.size()!=1152 || table.shape()!=mx::Shape{2304,1152} ||
+       x.dtype()!=mx::float16 || bias.dtype()!=mx::float16 || table.dtype()!=mx::float16)
+        throw invalid_argument("Unexpected visual position layout");
+    static auto kernel=vision_library().pipeline("visual_positions");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{x.size()/128,1,1},{128,1,1},{in(0),in(1),in(2),in(3),in(4),out(0)}}
+    },initializer_list<size_t>{});
+    return A(x.shape(),mx::float16,plan,{x,bias,table,corners,coeff});
+}
+
+inline vector<A> visual_heads(const A& qkv,const A& angle){
+    int n=qkv.shape(0);
+    if(qkv.shape()!=mx::Shape{n,3456} || qkv.dtype()!=mx::float16)
+        throw invalid_argument("Unexpected vision QKV layout");
+    static auto kernel=vision_library().pipeline("visual_heads");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t(n),16,1},{36,1,1},{in(0),in(1),out(0),out(1),out(2)}}
+    },initializer_list<size_t>{});
+    return A::make_arrays(vector<mx::Shape>(3,{1,16,n,72}),vector<mx::Dtype>(3,mx::float16),plan,{qkv,angle});
+}
+
+inline A multimodal_rope(const A& x,const A& angle){
+    static auto kernel=vision_library().pipeline("multimodal_rope");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t(x.shape(2)),size_t(x.shape(1)),1},{size_t(x.shape(3)),1,1},{in(0),in(1),out(0)}}
+    },initializer_list<size_t>{});
+    return A(x.shape(),mx::float16,plan,{mx::contiguous(x),angle});
+}
+}

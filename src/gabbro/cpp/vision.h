@@ -1,15 +1,10 @@
 #pragma once
 #include "weights.h"
+#include "vision_ops.h"
 #include "media.h"
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
 #include <array>
-
-inline A rotary(const A& x,const A& angle){
-    auto halves=mx::split(fp32(x),2,-1);
-    auto cos=mx::cos(angle),sin=mx::sin(angle);
-    return fp16(mx::concatenate({halves[0]*cos-halves[1]*sin,halves[1]*cos+halves[0]*sin},-1));
-}
 
 struct Vision {
     const Weights& weights;
@@ -47,16 +42,14 @@ struct Vision {
             for(int j=0;j<36;j++) angles[i*36+j]=(j<18?y:x)*powf(10000.f,-float(j%18)/18);
         }
         auto patch=mx::reshape(param("patch_embed.proj.weight"),{1152,1536});
-        auto state=mx::matmul(fp16(A(pixels.begin(),{n,1536},mx::float32)),mx::transpose(patch));
-        auto pos=mx::take(param("pos_embed.weight"),A(corners.begin(),{n,4},mx::int32),0);
-        state=state+param("patch_embed.proj.bias")+fp16(mx::sum(pos*A(coeff.begin(),{n,4,1},mx::float32),1));
+        auto state=mx::matmul(A(pixels.begin(),{n,1536},mx::float16),mx::transpose(patch));
+        state=native::visual_positions(state,param("patch_embed.proj.bias"),param("pos_embed.weight"),
+            A(corners.begin(),{n,4},mx::int32),A(coeff.begin(),{n,4},mx::float32));
         A angle(angles.begin(),{1,1,n,36},mx::float32);
         for(int i=0;i<27;i++){
             auto p="blocks."+to_string(i)+".";
-            auto qkv=mx::split(dense(p+"attn.qkv",norm(p+"norm1",state)),3,-1);
-            for(auto& a:qkv) a=mx::swapaxes(mx::reshape(a,{1,n,16,72}),1,2);
-            auto out=mx::fast::scaled_dot_product_attention(rotary(qkv[0],angle),
-                       rotary(qkv[1],angle),qkv[2],1.f/sqrtf(72));
+            auto qkv=native::visual_heads(dense(p+"attn.qkv",norm(p+"norm1",state)),angle);
+            auto out=mx::fast::scaled_dot_product_attention(qkv[0],qkv[1],qkv[2],1.f/sqrtf(72));
             state=state+dense(p+"attn.proj",mx::reshape(mx::swapaxes(out,1,2),{n,1152}));
             auto a=fp32(dense(p+"mlp.linear_fc1",norm(p+"norm2",state)));
             auto gelu=a*A(.5f)*(A(1.f)+mx::tanh(A(.79788456f)*a*(A(1.f)+A(.044715f)*a*a)));
@@ -143,8 +136,6 @@ struct Vision {
                 angle[i*32+j]=coord*powf(1e7f,-float(j)/32);
             }
         }
-        auto parts=mx::split(x,mx::Shape{64},-1);
-        auto rotated=rotary(parts[0],A(angle.begin(),{1,1,n,32},mx::float32));
-        return mx::concatenate({rotated,parts[1]},-1);
+        return native::multimodal_rope(x,A(angle.begin(),{n,32},mx::float32));
     }
 };

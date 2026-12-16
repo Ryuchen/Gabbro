@@ -340,6 +340,36 @@ int main(int argc,char** argv){
                   mx::reshape(mx::softmax(fp32(selected),1,true),{i}));
         }
     }
+    {
+        mt19937 rng(309);
+        auto random=[&](mx::Shape shape,mx::Dtype dtype=mx::float16){
+            size_t count=1;
+            for(int d:shape) count*=d;
+            vector<float> data(count);
+            for(auto& x:data) x=uniform_real_distribution<float>(-10,10)(rng);
+            return A(data.begin(),shape,dtype);
+        };
+        auto rot=[](A x,A angle){
+            auto halves=mx::split(fp32(x),2,-1);
+            auto cos=mx::cos(angle),sin=mx::sin(angle);
+            return fp16(mx::concatenate({halves[0]*cos-halves[1]*sin,halves[1]*cos+halves[0]*sin},-1));
+        };
+        int n=24;
+        auto qkv=random({n,3456}),angle=random({1,1,n,36},mx::float32);
+        auto a=mx::split(qkv,3,1);
+        for(auto& x:a) x=mx::swapaxes(mx::reshape(x,{1,n,16,72}),1,2);
+        auto b=native::visual_heads(qkv,angle);
+        check("vision query",b[0],rot(a[0],angle));
+        check("vision key",b[1],rot(a[1],angle));
+        check("vision value",b[2],a[2]);
+        auto x=random({n,1152}),bias=random({1152}),table=random({2304,1152});
+        auto corners=mx::reshape(mx::arange(n*4,mx::int32),{n,4}),coeff=random({n,4},mx::float32);
+        auto ref=x+bias+fp16(mx::sum(mx::take(table,corners,0)*mx::reshape(coeff,{n,4,1}),1));
+        check("vision positions",native::visual_positions(x,bias,table,corners,coeff),ref);
+        auto text=mx::swapaxes(random({1,n,4,128}),1,2),angles=random({1,1,n,32},mx::float32);
+        auto parts=mx::split(text,2,-1);
+        check("multimodal rope",native::multimodal_rope(text,angles),mx::concatenate({rot(parts[0],angles),parts[1]},-1));
+    }
     MemoryBudget small{1024,1000};
     if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
         throw runtime_error("Incorrect memory headroom");
