@@ -69,6 +69,27 @@ static int fingerprint(const char* model){
 }
 
 #ifdef GABBRO_NATIVE_CHECK
+static void check_activation_views(){
+    auto shape=gbr::Shape{1,512};
+    auto allocate=[&]{
+        A value(shape,gbr::float16,nullptr,vector<A>{});
+        native::Workspace::activation(gbr::default_stream(gbr::Device::gpu),value);
+        return value;
+    };
+    auto saved=[&]{
+        auto value=allocate();
+        value.data<_Float16>()[17]=7;
+        auto view=gbr::slice(value,{0,17},{1,18});
+        gbr::eval(view);
+        return view;
+    }();
+    auto second=allocate(),third=allocate();
+    second.data<_Float16>()[17]=8;
+    third.data<_Float16>()[17]=9;
+    if(saved.item<_Float16>()!=7 || second.data<_Float16>()[17]!=8)
+        throw runtime_error("Reused a live activation or slice");
+}
+
 static void check_failed_graph(){
     struct Injected {};
     struct Failure final:gbr::Primitive {
@@ -85,6 +106,7 @@ static void check_failed_graph(){
     }
 }
 int main(int argc,char** argv){
+    check_activation_views();
     check_failed_graph();
     return argc==2?fingerprint(argv[1]):2;
 }

@@ -50,6 +50,7 @@ struct Layout {
     size_t count=1,offset=0;
     Flags flags;
     allocator::Buffer storage;
+    std::shared_ptr<const Layout> activation;
     Layout(Shape dims,Dtype dtype):shape(std::move(dims)),strides(shape.size()),type(dtype){
         for(size_t i=shape.size();i--;){
             if(shape[i]<0 || (shape[i] && count>SIZE_MAX/size_t(shape[i])/type.size()))
@@ -128,8 +129,17 @@ public:
         slot().flags=flags;
         slot().offset=src.offset()+start*itemsize();
         slot().storage=src.buffer();
+        slot().activation=src.slot().activation;
     }
     void copy_shared_buffer(const Tensor& src){copy_shared_buffer(src,src.strides(),src.flags(),src.size());}
+    friend bool borrow_activation(Tensor& dst,const Tensor& source){
+        // Views keep the slot alive. Command buffers pin only the allocation,
+        // so later dispatches on the same serial queue may reuse a dead slot.
+        if(source.node.use_count()!=1) return false;
+        dst.copy_shared_buffer(source);
+        dst.slot().activation={source.node,&source.slot()};
+        return true;
+    }
     bool is_donatable()const{return node.use_count()==1 && buffer().allocation.use_count()==1;}
     uintptr_t id()const{return reinterpret_cast<uintptr_t>(&slot());}
     bool has_primitive()const{return bool(node->op);}

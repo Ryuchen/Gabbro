@@ -46,8 +46,6 @@ struct Workspace {
     static constexpr size_t capacity=4*(8192*2+4*260*4+2048*2);
     NS::SharedPtr<MTL::Buffer> buffer;
     static void activation(gbr::Stream stream,A& dst){
-        // Two alternating slots cover a chain of layers. An outstanding view,
-        // snapshot or encoder reference keeps its slot unavailable for reuse.
         if(dst.dtype()==gbr::float16 && dst.ndim()==2 && dst.shape(0)<=4 &&
            (dst.shape(1)==8192 || dst.shape(1)==4096 || dst.shape(1)==2048 ||
             dst.shape(1)==512 || dst.shape(1)==640)){
@@ -57,10 +55,7 @@ struct Workspace {
                     slot.emplace(dst.shape(),dst.dtype(),nullptr,vector<A>{});
                     slot->set_data(gbr::allocator::malloc(dst.nbytes()));
                 }
-                if(slot->is_donatable()){
-                    dst.copy_shared_buffer(*slot);
-                    return;
-                }
+                if(borrow_activation(dst,*slot)) return;
             }
         }
         dst.set_data(gbr::allocator::malloc(dst.nbytes()));

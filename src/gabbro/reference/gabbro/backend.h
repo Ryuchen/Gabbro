@@ -12,3 +12,8 @@ inline size_t recommended_memory(){
         std::get<size_t>(info.at("max_recommended_working_set_size")):mx::get_memory_limit();
 }
 inline void eval_decode(const std::vector<gbr::array>& values){gbr::eval(values);}
+inline bool borrow_activation(gbr::array& dst,const gbr::array& source){
+    if(!source.is_donatable()) return false;
+    dst.copy_shared_buffer(source);
+    return true;
+}
