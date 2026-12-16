@@ -249,6 +249,14 @@ int main(int argc,char** argv){
     if(argc==3){
         Weights w(argv[2]);
         check_ple(w);
+        Session text(w);
+        for(int width:{128,256}){
+            auto x=rnd({1,4,513,width});
+            for(int stride:{1,4}){
+                int pos=stride==1?65535:0;
+                check("rotate heads",text.rotate(x,pos,true,stride),text.rotate(x,pos,false,stride));
+            }
+        }
         Sampling options;
         options.depth=0;
         options.limit=3;
@@ -267,11 +275,11 @@ int main(int argc,char** argv){
         Session seed(w);
         for(int width:{128,256}){
             auto x=rnd({1,2,7,width});
-            auto rotated=seed.rotate(x,2048,4);
+            auto rotated=seed.rotate(x,2048,false,4);
             vector<A> separate;
             for(int i=0;i<7;i++){
                 auto row=mx::slice(x,{0,0,i,0},{1,2,i+1,width});
-                separate.push_back(seed.rotate(row,2048+4*i));
+                separate.push_back(seed.rotate(row,2048+4*i,false));
             }
             check("RoPE block positions",rotated,mx::concatenate(separate,2));
             check("RoPE passthrough",mx::slice(rotated,{0,0,0,64},{1,2,7,width}),

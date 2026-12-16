@@ -170,18 +170,12 @@ struct Session {
     A heads(const A& x,int count,int width) const {
         return mx::transpose(mx::reshape(x,{1,-1,count,width}),{0,2,1,3});
     }
-    A rotate(const A& x,int offset,int stride=1) const {
+    A rotate(const A& x,int offset,bool planned,int stride=1) const {
         if(vision) return vision->rotate(x,offset,stride);
-        static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},R"metal(
-            uint i=thread_position_in_grid.x,j=i%WIDTH;
-            if(j>=64){y[i]=x[i];return;}
-            if(j>=32)return;
-            float a=float(offset+STRIDE*((i/WIDTH)%n))*freq[j],c=metal::cos(a),s=metal::sin(a);
-            float l=x[i],r=x[i+32];
-            y[i]=half(l*c-r*s);y[i+32]=half(r*c+l*s);
-        )metal");
+        static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},native::rope_body);
         // Round the positive power before taking its reciprocal, as in MRoPE.
         static const A freq=mx::reciprocal(mx::power(A(1e7f),mx::arange(32,mx::float32)/A(32.f)));
+        if(planned) return native::rope(x,freq,offset,stride);
         return run({x,freq,A(offset),A(x.shape(2))},{x.shape()},{x.dtype()},
                    {int(x.size()),1,1},{256,1,1},{{"WIDTH",x.shape(3)},{"STRIDE",stride}},nullopt,false,{})[0];
     }
@@ -193,12 +187,12 @@ struct Session {
         auto proj=mx::split(qk,mx::Shape{512},1);
         auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve);
         if(blocks<=512) return nullopt;
-        auto q=rotate(attention_norm(p+"q_layernorm",heads(proj[0],4,128),planned),offset);
+        auto q=rotate(attention_norm(p+"q_layernorm",heads(proj[0],4,128),planned),offset,planned);
         auto pool=mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1);
         auto keys=attention_norm(p+"k_layernorm",fp16(pool),planned);
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
         keys=mx::reshape(keys,{1,1,blocks,128});
-        keys=rotate(keys,0,4);
+        keys=rotate(keys,0,planned,4);
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));
         score=mx::reshape(mx::sum(mx::maximum(score,A(0.f)),1),{n,blocks})/A(sqrtf(128));
         if(planned) return native::sparse_mask(score,offset);
@@ -246,8 +240,8 @@ struct Session {
     A attend_projected(const string& p,const A& query,const A& key,const A& value,
                        const A& index,Cache& cache,int offset,bool planned){
         auto parts=mx::split(mx::reshape(query,{-1,16,512}),2,2);
-        auto q=rotate(attention_norm(p+"q_norm",heads(parts[0],16,256),planned),offset);
-        auto k=rotate(attention_norm(p+"k_norm",heads(key,2,256),planned),offset);
+        auto q=rotate(attention_norm(p+"q_norm",heads(parts[0],16,256),planned),offset,planned);
+        auto k=rotate(attention_norm(p+"k_norm",heads(key,2,256),planned),offset,planned);
         auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
         k=Cache::extend(cache.keys,k,2,offset,reserve);

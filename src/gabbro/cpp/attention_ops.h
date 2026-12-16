@@ -28,4 +28,29 @@ inline A rms(const A& x,const A& weight){
     },initializer_list<size_t>{});
     return A(x.shape(),mx::float16,plan,{mx::contiguous(x),weight});
 }
+
+inline const string rope_body=R"metal(
+            uint i=thread_position_in_grid.x,j=i%WIDTH;
+            if(j>=64){y[i]=x[i];return;}
+            if(j>=32)return;
+            float a=float(offset+STRIDE*((i/WIDTH)%n))*freq[j],c=metal::cos(a),s=metal::sin(a);
+            float l=x[i],r=x[i+32];
+            y[i]=half(l*c-r*s);y[i+32]=half(r*c+l*s);
+        )metal";
+inline A rope(const A& x,const A& freq,int offset,int stride){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void rotate_heads(device const half* x,device const float* freq,device const int& offset,
+        device const int& STRIDE,device half* y,uint3 thread_position_in_grid [[thread_position_in_grid]],
+        uint3 size [[threads_per_threadgroup]],uint3 groups [[threadgroups_per_grid]]){
+        uint WIDTH=size.x,n=groups.x;
+        thread_position_in_grid.x+=thread_position_in_grid.y*n*WIDTH;
+    )msl"+rope_body+"}").pipeline("rotate_heads");
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t(x.shape(2)),size_t(x.shape(1)),1},{size_t(x.shape(3)),1,1},
+         {in(0),in(1),in(2),in(3),out(0)}}
+    },initializer_list<size_t>{});
+    return A(x.shape(),mx::float16,plan,{x,freq,A(offset),A(stride)});
+}
 }
