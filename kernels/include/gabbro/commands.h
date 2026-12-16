@@ -40,6 +40,8 @@ inline Pipelines& device(Device){
 }
 
 class Encoder {
+    // Activation slots and scratch are reused in dispatch order on one queue.
+    static constexpr auto dispatchType=MTL::DispatchTypeSerial;
     struct Batch {
         NS::SharedPtr<MTL::CommandBuffer> commands;
         std::vector<allocator::Buffer> buffers;
@@ -100,7 +102,7 @@ public:
         if(dispatches>=target) submit(false);
     }
     void set_compute_pipeline_state(MTL::ComputePipelineState* kernel){
-        if(!encoder) encoder=NS::RetainPtr(get_command_buffer()->computeCommandEncoder());
+        if(!encoder) encoder=NS::RetainPtr(get_command_buffer()->computeCommandEncoder(dispatchType));
         encoder->setComputePipelineState(kernel);
     }
     void set_buffer(MTL::Buffer* buffer,size_t slot,size_t offset=0){
@@ -121,7 +123,10 @@ public:
         encoder->dispatchThreads(grid,threads);
         dispatches++;
     }
-    void barrier(){encoder->memoryBarrier(MTL::BarrierScopeBuffers);}
+    void barrier(){
+        if constexpr(dispatchType==MTL::DispatchTypeConcurrent)
+            encoder->memoryBarrier(MTL::BarrierScopeBuffers);
+    }
 };
 inline Encoder& get_command_encoder(Stream){
     static thread_local Encoder encoder;
