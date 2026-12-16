@@ -63,6 +63,7 @@ async function run(temp) {
         assert.equal(accepted.status,302)
         assert.equal(accepted.headers.get('location'),'/admin/chat')
         const cookie=accepted.headers.get('set-cookie').split(';')[0]
+        assert.equal(cookie.split('=')[0],'gabbro_session')
         assert.equal((await fetch(base+'/admin/api/models',{headers:{cookie}})).status,200)
         for(const route of ['/admin/dashboard','/admin/chat']){
             const page=await fetch(base+route,{headers:{cookie},redirect:'manual'})
@@ -188,7 +189,7 @@ async function run(temp) {
             assert.equal((await request('claude-desktop/'+op,{})).configured,expected)
         assert.deepEqual(JSON.parse(fs.readFileSync(desktop)),{theme:'dark',deploymentMode:'1p'})
         const recipe='models/'+model_id+'/settings/recipe'
-        const encode=data=>'omlx-recipe:1:'+deflateSync(JSON.stringify(data)).toString('base64url')
+        const encode=data=>'gabbro-recipe:1:'+deflateSync(JSON.stringify(data)).toString('base64url')
         const applied=await request(recipe,{recipe:encode({temperature:0.2,mocked:true})})
         assert.equal(applied.settings.temperature,0.2)
         assert.equal(applied.skipped[0].feature,'mocked')
@@ -222,9 +223,9 @@ async function run(temp) {
         const repeat=await request('/v1/chat/completions',prompt)
         const usage2=repeat.usage
         assert.equal(usage2.prompt_tokens_details.cached_tokens,repeat.metrics.cached_tokens)
-        const bypass=await request('/v1/chat/completions',prompt,'POST',200,{'X-oMLX-Cache':'OFF','X-oMLX-Cache-Store':'on'})
+        const bypass=await request('/v1/chat/completions',prompt,'POST',200,{'X-Gabbro-Cache':'OFF','X-Gabbro-Cache-Store':'on'})
         assert.equal(bypass.metrics.cached_tokens,0)
-        const readOnly={'X-oMLX-Cache-Store':'off'}
+        const readOnly={'X-Gabbro-Cache-Store':'off'}
         assert.equal((await request('/v1/chat/completions',prompt,'POST',200,readOnly)).metrics.cached_tokens,usage2.prompt_tokens)
         const other={...prompt,messages:[{role:'user',content:'No cache entry'}]}
         await request('/v1/chat/completions',other,'POST',200,readOnly)

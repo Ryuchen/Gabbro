@@ -1201,7 +1201,7 @@
     // Apply theme immediately before render to prevent flash (match applyTheme / Alpine default)
     // Literal key on purpose: THEME_STORAGE_KEY is declared in the later app script block
     (function () {
-        const stored = localStorage.getItem('omlx-chat-theme');
+        const stored = localStorage.getItem('gabbro-chat-theme');
         let theme = stored || 'auto';
         if (theme === 'auto') {
             theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -1240,9 +1240,9 @@
             <div class="flex items-center justify-between">
                 <div class="flex items-center gap-2">
                     <a href="/admin/dashboard" title="{{ t('chat.go_to_admin') }}" aria-label="{{ t('chat.go_to_admin') }}">
-                        <img x-show="activeTheme === 'light'" src="/admin/static/navbar-logo-light.svg" alt="Gabbro"
+                        <img x-show="activeTheme === 'light'" src="{{ static('navbar-logo-light.svg') }}" alt="Gabbro"
                             class="w-[30px] h-[30px]">
-                        <img x-show="activeTheme === 'dark'" src="/admin/static/navbar-logo-dark.svg" alt="Gabbro"
+                        <img x-show="activeTheme === 'dark'" src="{{ static('navbar-logo-dark.svg') }}" alt="Gabbro"
                             class="w-[30px] h-[30px]" x-cloak>
                     </a>
                     <div class="flex flex-col gap-0">
@@ -1416,9 +1416,9 @@
             <div x-show="messages.length === 0" class="h-full flex items-center justify-center" x-cloak>
                 <div class="text-center max-w-lg px-4">
                     <div class="flex items-center justify-center gap-3 mb-4">
-                        <img x-show="activeTheme === 'light'" src="/admin/static/navbar-logo-light.svg" alt="Gabbro"
+                        <img x-show="activeTheme === 'light'" src="{{ static('navbar-logo-light.svg') }}" alt="Gabbro"
                             class="w-[60px] h-[60px]">
-                        <img x-show="activeTheme === 'dark'" src="/admin/static/navbar-logo-dark.svg" alt="Gabbro"
+                        <img x-show="activeTheme === 'dark'" src="{{ static('navbar-logo-dark.svg') }}" alt="Gabbro"
                             class="w-[60px] h-[60px]" x-cloak>
                         <h1 class="text-2xl font-bold">{{ t('chat.welcome_heading') }}</h1>
                     </div>
@@ -2811,12 +2811,12 @@
 
     const CHAT_UNTITLED_I18N_KEY = 'chat.untitled_title';
     const MAX_CHAT_HISTORY_SIZE = 100;
-    const CHAT_HISTORY_STORAGE_KEY = 'omlx_chat_history';
-    const API_KEY_STORAGE_KEY = 'omlx_chat_api_key';
-    const THEME_STORAGE_KEY = 'omlx-chat-theme';
-    const ALLOW_SVG_STORAGE_KEY = 'omlx-chat-allow-svg';
-    const SYSTEM_PROMPT_STORAGE_KEY = 'omlx_chat_system_prompt';
-    const PROMPT_PROFILES_STORAGE_KEY = 'omlx_chat_prompt_profiles';
+    const CHAT_HISTORY_STORAGE_KEY = 'gabbro_chat_history';
+    const API_KEY_STORAGE_KEY = 'gabbro_chat_api_key';
+    const THEME_STORAGE_KEY = 'gabbro-chat-theme';
+    const ALLOW_SVG_STORAGE_KEY = 'gabbro-chat-allow-svg';
+    const SYSTEM_PROMPT_STORAGE_KEY = 'gabbro_chat_system_prompt';
+    const PROMPT_PROFILES_STORAGE_KEY = 'gabbro_chat_prompt_profiles';
     const CUSTOM_PROFILE_OPTION = '__custom__';
 
     // Opener of the right drawer. A DOM node, so kept out of reactive Alpine state.
@@ -2858,7 +2858,7 @@
                     webSearchEnabled: false,
                 };
                 try {
-                    const saved = JSON.parse(localStorage.getItem('omlx-chat-settings') || '{}');
+                    const saved = JSON.parse(localStorage.getItem('gabbro-chat-settings') || '{}');
                     const parsedMaxToolRounds = Number.parseInt(saved.maxToolRounds, 10);
                     return {
                         ...d,
@@ -5052,7 +5052,7 @@
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = 'omlx-chats.json';
+            a.download = 'gabbro-chats.json';
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -6346,7 +6346,7 @@
         // Inline AudioWorklet module: batches 128-sample render quanta into
         // ~2048-sample chunks before posting to the main thread.
         return `
-            class OmlxPcmCapture extends AudioWorkletProcessor {
+            class GabbroPcmCapture extends AudioWorkletProcessor {
                 constructor() { super(); this._buf = []; this._len = 0; }
                 process(inputs) {
                     const ch = inputs[0] && inputs[0][0];
@@ -6364,7 +6364,7 @@
                     return true;
                 }
             }
-            registerProcessor('omlx-pcm-capture', OmlxPcmCapture);
+            registerProcessor('gabbro-pcm-capture', GabbroPcmCapture);
         `;
     },
 
@@ -6550,7 +6550,7 @@
             } finally {
                 URL.revokeObjectURL(blobUrl);
             }
-            const worklet = new AudioWorkletNode(audioContext, 'omlx-pcm-capture');
+            const worklet = new AudioWorkletNode(audioContext, 'gabbro-pcm-capture');
             worklet.port.onmessage = (e) => handleChunk(e.data);
             source.connect(worklet);
             session.workletNode = worklet;
@@ -7952,7 +7952,7 @@
         this.chatSettings.maxToolRounds = this.normalizeMaxToolRounds(
             this.chatSettings.maxToolRounds
         );
-        localStorage.setItem('omlx-chat-settings', JSON.stringify(this.chatSettings));
+        localStorage.setItem('gabbro-chat-settings', JSON.stringify(this.chatSettings));
     },
 
     // ===== Keyboard shortcuts =====

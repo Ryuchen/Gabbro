@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}{{ t('app.title') }}{% endblock %}</title>
-    <link rel="icon" type="image/svg+xml" href="/admin/static/favicon.svg">
+    <link rel="icon" type="image/svg+xml" href="{{ static('favicon.svg') }}">
 
     <!-- Inter Font (self-hosted, Latin) -->
     <link rel="stylesheet" href="/admin/static/fonts/inter/inter.css">
@@ -40,7 +40,7 @@
     <script>
         // Apply theme immediately to prevent flash of wrong theme
         (function() {
-            var stored = localStorage.getItem('omlx-chat-theme');
+            var stored = localStorage.getItem('gabbro-chat-theme');
             var theme = stored || 'auto';
             if (theme === 'auto') {
                 theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -54,7 +54,7 @@
         // setting on first paint. The dashboard settings page and theme menu
         // update it in Alpine (setEnhancedReadability).
         (function() {
-            if (localStorage.getItem('omlx-enhanced-readability') === 'on') {
+            if (localStorage.getItem('gabbro-enhanced-readability') === 'on') {
                 document.documentElement.setAttribute('data-enhanced-readability', '');
             }
         })();

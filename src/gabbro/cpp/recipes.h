@@ -8,8 +8,8 @@ struct Recipes {
         auto start=value.find_first_not_of(" \n\r\t");
         if(start==string::npos) throw invalid_argument("Empty recipe");
         value=value.substr(start,value.find_last_not_of(" \n\r\t")-start+1);
-        string prefix="omlx-recipe:1:";
-        if(!value.starts_with(prefix)) throw invalid_argument("Expected omlx-recipe:1:");
+        string_view prefix=value.starts_with("omlx-recipe:1:")?"omlx-recipe:1:":"gabbro-recipe:1:";
+        if(!value.starts_with(prefix)) throw invalid_argument("Expected gabbro-recipe:1:");
         value.erase(0,prefix.size());
         if(value.empty() || value.size()>8192 || value.size()%4==1 ||
            value.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=string::npos)

@@ -126,10 +126,10 @@ inline void apply_env(J root){
         "ms-endpoint","http-proxy","https-proxy","no-proxy","ca-bundle"}){
         string key=name;
         for(auto& c:key)c=c=='-'?'_':toupper((unsigned char)c);
-        auto x=env("OMLX_"+key);
+        auto x=env("GABBRO_"+key);
         if(!x.empty()){
             try{apply(root,name=="hf-cache-enabled"?"hf-cache":name,x);}
-            catch(const Usage&){cerr<<"Ignoring invalid OMLX_"<<key<<"\n";}
+            catch(const Usage&){cerr<<"Ignoring invalid GABBRO_"<<key<<"\n";}
         }
     }
 }
@@ -187,7 +187,7 @@ struct Listeners {
         for(auto& host:hosts)if(!loopback(host))opt.external=true;
         opt.public_inference=flag(auth,"allow_unauthenticated_inference",false);
         if(opt.external&&(trim(links.key).empty()||flag(auth,"skip_api_key_verification"))){
-            if(a.has("host")||!env("OMLX_HOST").empty())throw invalid_argument("An API key is required when binding to a non-loopback host. Enable API key verification.");
+            if(a.has("host")||!env("GABBRO_HOST").empty())throw invalid_argument("An API key is required when binding to a non-loopback host. Enable API key verification.");
             hosts={"127.0.0.1"};opt.external=false;
             put(section(saved.get(),"server"),"host",hosts.front());save=true;
             cerr<<"Saved host restricted to loopback because network access requires authentication\n";
@@ -195,7 +195,7 @@ struct Listeners {
         opt.log=value(server,"log_level","info");
         if(!regex_match(opt.log,regex("trace|debug|info|warning|error")))throw invalid_argument("Invalid log level");
         opt.file_logging=flag(get(root,"logging"),"save_to_disk",true);
-        opt.headless=a.has("headless")||env("OMLX_HEADLESS")=="1";
+        opt.headless=a.has("headless")||env("GABBRO_HEADLESS")=="1";
         opt.keepalive=value(server,"sse_keepalive_mode","chunk");
         if(!regex_match(opt.keepalive,regex("chunk|comment|off")))throw invalid_argument("Invalid SSE keepalive mode");
         opt.audio=size_bytes(value(server,"max_audio_upload_size","100MB"));

@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#eceee9"><title>Gabbro</title><path d="M3 15 24 3l21 12-10 6-11-6-11 6zm0 4 10 6v10l11 6v5L3 34zm14 7 7-4 7 4-7 4zM28 33l17-10v11L28 44z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Gabbro</title>
+  <path fill="#daf5ed" d="M32 2 58 17 44 23 32 16 18 24 18 40 32 48 46 40 46 38 30 38 37 28 58 28 58 47 32 62 6 47 6 17Z"/>
+  <path fill="#9abcbf" d="M6 17 18 24V40L6 47Z"/>
+  <path fill="#8eaaa9" d="M6 47 18 40 32 48V62Z"/>
+  <path fill="#9abcbf" d="M32 2 58 17 44 23 32 16Z"/>
+  <path fill="#38b19d" d="M32 48 46 40V38L58 28V47L32 62Z"/>
+  <path fill="#55d8bb" d="M37 28H58L46 38H30Z"/>
+</svg>

@@ -51,11 +51,12 @@ struct NativeState {
         return it!=sessions.end() && it->second>time(nullptr);
     }
     static string session_id(const Http& c){
+        constexpr string_view prefix="gabbro_session=";
         istringstream input(c.cookie);
         string part;
         while(getline(input,part,';')){
             auto start=part.find_first_not_of(' ');
-            if(start!=string::npos && part.compare(start,13,"omlx_session=")==0) return part.substr(start+13);
+            if(start!=string::npos && string_view(part).substr(start).starts_with(prefix)) return part.substr(start+prefix.size());
         }
         return "";
     }
@@ -69,7 +70,7 @@ struct NativeState {
         erase_if(sessions,[](auto& entry){return entry.second<=time(nullptr);});
         if(sessions.size()>=256) sessions.erase(sessions.begin());
         sessions[id]=time(nullptr)+(lifetime?lifetime:43200);
-        c.set_cookie="Set-Cookie: omlx_session="+id+"; Path=/; HttpOnly; SameSite=Strict"+
+        c.set_cookie="Set-Cookie: gabbro_session="+id+"; Path=/; HttpOnly; SameSite=Strict"+
             (lifetime?"; Max-Age="+to_string(lifetime):"")+"\r\n";
     }
     deque<Clock::time_point> failed_redirects;
@@ -111,7 +112,7 @@ struct NativeState {
         }
         if(c.path=="/admin/api/logout" && c.method=="POST"){
             sessions.erase(session_id(c));
-            c.set_cookie="Set-Cookie: omlx_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0\r\n";
+            c.set_cookie="Set-Cookie: gabbro_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0\r\n";
             c.respond("{\"success\":true}");return true;
         }
         if(!is_admin(c)){

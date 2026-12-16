@@ -81,9 +81,9 @@ function usageHistory() {
             const locale = usageLocale();
             // statsNumberScale lives in the parent dashboard() scope.
             if (this.statsNumberScale === 'exact') {
-                return window.omlxCount.exact(value, locale);
+                return window.gabbroCount.exact(value, locale);
             }
-            const compact = window.omlxCount?.eastAsian?.(value, locale);
+            const compact = window.gabbroCount?.eastAsian?.(value, locale);
             if (compact != null) return compact;
             return new Intl.NumberFormat(locale, {notation: 'compact', maximumFractionDigits: 1}).format(value || 0);
         },

@@ -180,6 +180,6 @@
         occurrenceWindow: occurrenceWindow,
         visibleRange: visibleRange,
     };
-    global.OmlxLogs = api;
+    global.GabbroLogs = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -9,8 +9,8 @@
     const DASHBOARD_MODELS_TABS = new Set(['manager', 'downloader', 'uploader']);
     const DASHBOARD_BENCH_TABS = new Set(['throughput', 'accuracy', 'context']);
     const DASHBOARD_DOWNLOADER_SOURCES = new Set(['hf', 'ms', 'recommended']);
-    const THEME_STORAGE_KEY = 'omlx-chat-theme';
-    const ENHANCED_READABILITY_KEY = 'omlx-enhanced-readability';
+    const THEME_STORAGE_KEY = 'gabbro-chat-theme';
+    const ENHANCED_READABILITY_KEY = 'gabbro-enhanced-readability';
 
     // Default sort for the settings and manager model tables. Also the target
     // state for the "reset sort" action.
@@ -53,8 +53,8 @@
             systemThemeListener: null,
             enhancedReadability: localStorage.getItem(ENHANCED_READABILITY_KEY) === 'on',
             // Script tests load this file without custom_theme.js, hence the fallbacks.
-            customThemeGroups: window.OmlxCustomTheme?.GROUPS ?? [],
-            customThemeStored: window.OmlxCustomTheme?.sanitize(window._customTheme) ?? { light: {}, dark: {} },
+            customThemeGroups: window.GabbroCustomTheme?.GROUPS ?? [],
+            customThemeStored: window.GabbroCustomTheme?.sanitize(window._customTheme) ?? { light: {}, dark: {} },
             customThemeDefaults: { light: {}, dark: {} },
             customThemeDraft: { light: {}, dark: {} },
             customThemeSaving: false,
@@ -161,12 +161,12 @@
             loadingModels: false,
             reloading: false,
             // Sort state persists across refreshes/restarts via localStorage.
-            sortBy: localStorage.getItem('omlx_models_sort_by') || MODELS_SORT_DEFAULT.by,
-            sortOrder: localStorage.getItem('omlx_models_sort_order') || MODELS_SORT_DEFAULT.order,
+            sortBy: localStorage.getItem('gabbro_models_sort_by') || MODELS_SORT_DEFAULT.by,
+            sortOrder: localStorage.getItem('gabbro_models_sort_order') || MODELS_SORT_DEFAULT.order,
             modelSearch: '',
             // Manager tab (Browse Models > Local) sort + search state.
-            managerSortBy: localStorage.getItem('omlx_manager_sort_by') || MANAGER_SORT_DEFAULT.by,
-            managerSortOrder: localStorage.getItem('omlx_manager_sort_order') || MANAGER_SORT_DEFAULT.order,
+            managerSortBy: localStorage.getItem('gabbro_manager_sort_by') || MANAGER_SORT_DEFAULT.by,
+            managerSortOrder: localStorage.getItem('gabbro_manager_sort_order') || MANAGER_SORT_DEFAULT.order,
             managerSearch: '',
 
             showApiKey: false,
@@ -301,7 +301,7 @@
             },
 
             statsScope: 'session',
-            statsNumberScale: window.omlxCount?.scale?.() || 'compact',
+            statsNumberScale: window.gabbroCount?.scale?.() || 'compact',
             // Dashboard block layout (see dashboard_layout.js)
             dashLayout: null,
             dashDraft: null,
@@ -481,9 +481,9 @@
             benchPromptLengths: { 1024: true, 4096: true, 8192: false, 16384: false, 32768: false, 65536: false, 131072: false, 200000: false },
             // Shared external endpoint settings (persisted in localStorage,
             // used by both the throughput and accuracy bench tabs)
-            externalBaseUrl: localStorage.getItem('omlx_bench_external_base_url') || '',
-            externalApiKey: localStorage.getItem('omlx_bench_external_api_key') || '',
-            externalModel: localStorage.getItem('omlx_bench_external_model') || '',
+            externalBaseUrl: localStorage.getItem('gabbro_bench_external_base_url') || '',
+            externalApiKey: localStorage.getItem('gabbro_bench_external_api_key') || '',
+            externalModel: localStorage.getItem('gabbro_bench_external_model') || '',
             // { base_url, model } snapshot of the current run when external
             // (no API key — used for the text export header)
             benchRunExternal: null,
@@ -601,7 +601,7 @@
             // Accuracy-only max_tokens floor; persisted like the shared
             // endpoint settings because it is a simple number the user sets
             // once per endpoint (thinking models need a larger budget).
-            accExternalMaxTokens: localStorage.getItem('omlx_acc_external_max_tokens') || '',
+            accExternalMaxTokens: localStorage.getItem('gabbro_acc_external_max_tokens') || '',
             // Local runs: session-only, since a larger limit makes runs much longer.
             accMaxTokens: '',
             accRunning: false,
@@ -621,7 +621,7 @@
                 // Apply theme
                 this.applyTheme();
                 this.applyTabStateFromUrl();
-                localStorage.removeItem('omlx-hf-upload-token');
+                localStorage.removeItem('gabbro-hf-upload-token');
 
                 await Promise.all([
                     this.loadGlobalSettings(),
@@ -1317,7 +1317,7 @@
                 const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
                 const rand = Array.from(crypto.getRandomValues(new Uint8Array(16)))
                     .map(b => chars[b % chars.length]).join('');
-                this.newSubKeyValue = 'omlx-' + rand;
+                this.newSubKeyValue = 'gabbro-' + rand;
                 this.showNewSubKey = true;
             },
 
@@ -1747,7 +1747,7 @@
 
             async loadPresets() {
                 // Use localStorage cache if present, otherwise fall back to the bundled file.
-                const cached = localStorage.getItem('omlx_preset_cache');
+                const cached = localStorage.getItem('gabbro_preset_cache');
                 if (cached) {
                     try {
                         const parsed = JSON.parse(cached);
@@ -1774,7 +1774,7 @@
                     if (r.ok) {
                         const data = await r.json();
                         this.presets = data.presets || [];
-                        localStorage.setItem('omlx_preset_cache', JSON.stringify(data));
+                        localStorage.setItem('gabbro_preset_cache', JSON.stringify(data));
                     } else if (r.status === 401) {
                         window.location.href = '/admin';
                     }
@@ -2071,7 +2071,7 @@
 
             setScope(scope) {
                 this.profileScope = scope;
-                try { localStorage.setItem('omlx_profile_scope', scope); } catch (e) {}
+                try { localStorage.setItem('gabbro_profile_scope', scope); } catch (e) {}
             },
 
             isValidProfileName(name) {
@@ -2379,7 +2379,7 @@
                 this.templateDeleteConfirm = null;
                 this.activeProfileName = model.settings?.active_profile_name || null;
                 try {
-                    const saved = localStorage.getItem('omlx_profile_scope');
+                    const saved = localStorage.getItem('gabbro_profile_scope');
                     if (saved === 'preset' || saved === 'global' || saved === 'model') {
                         this.profileScope = saved;
                     }
@@ -2723,7 +2723,7 @@
                 if (item.tg_tps != null) parts.push(`TG ${Number(item.tg_tps).toFixed(1)} tok/s`);
                 if (item.memory_gb != null) parts.push(`${item.memory_gb} GB`);
                 if (item.quantization) parts.push(item.quantization);
-                if (item.omlx_version) parts.push(`Gabbro ${item.omlx_version}`);
+                if (item.omlx_version) parts.push(`oMLX ${item.omlx_version}`);
                 if (item.created_at) parts.push(String(item.created_at).slice(0, 10));
                 return parts.join(' · ');
             },
@@ -3435,8 +3435,8 @@
             },
 
             _launchCmd(tool) {
-                const raw = this.stats.cli_prefix || 'omlx';
-                const cli = raw === 'omlx' ? raw : this.shellQuote(raw);
+                const raw = this.stats.cli_prefix || 'gabbro';
+                const cli = raw === 'gabbro' ? raw : this.shellQuote(raw);
                 return `${cli} launch ${tool}`;
             },
 
@@ -3722,7 +3722,7 @@
             },
 
             formatNumber(num) {
-                const compact = window.omlxCount?.eastAsian?.(num);
+                const compact = window.gabbroCount?.eastAsian?.(num);
                 if (compact != null) return compact;
                 if (num >= 1000000000) return (num / 1000000000).toFixed(1) + 'B';
                 if (num >= 10000000) return (num / 1000000).toFixed(1) + 'M';
@@ -3731,12 +3731,12 @@
 
             setStatsNumberScale(value) {
                 this.statsNumberScale = value;
-                window.omlxCount?.setScale?.(value);
+                window.gabbroCount?.setScale?.(value);
             },
 
             formatServingCount(value) {
                 if (this.statsNumberScale === 'exact') {
-                    return window.omlxCount.exact(value);
+                    return window.gabbroCount.exact(value);
                 }
                 return this.formatNumber(value);
             },
@@ -3786,7 +3786,7 @@
             },
 
             formatTokenCount(n) {
-                const compact = window.omlxCount?.eastAsian?.(n);
+                const compact = window.gabbroCount?.eastAsian?.(n);
                 if (compact != null) return compact;
                 if (n >= 1000000) return (n / 1000000).toFixed(1) + 'M';
                 if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
@@ -3968,9 +3968,9 @@
 
             // Shared external endpoint settings (both bench tabs)
             saveExternalEndpoint() {
-                localStorage.setItem('omlx_bench_external_base_url', this.externalBaseUrl.trim());
-                localStorage.setItem('omlx_bench_external_api_key', this.externalApiKey);
-                localStorage.setItem('omlx_bench_external_model', this.externalModel.trim());
+                localStorage.setItem('gabbro_bench_external_base_url', this.externalBaseUrl.trim());
+                localStorage.setItem('gabbro_bench_external_api_key', this.externalApiKey);
+                localStorage.setItem('gabbro_bench_external_model', this.externalModel.trim());
             },
 
             externalConfigValid() {
@@ -4016,7 +4016,7 @@
             },
 
             saveAccExternalMaxTokens() {
-                localStorage.setItem('omlx_acc_external_max_tokens', this.accExternalMaxTokens.trim());
+                localStorage.setItem('gabbro_acc_external_max_tokens', this.accExternalMaxTokens.trim());
             },
 
             // Optional accuracy-only floor for per-question max_tokens.
@@ -4596,7 +4596,7 @@
                     window.t('bench.results.text_export.title')
                         .replace('{tagline}', window.t('app.tagline'))
                 );
-                lines.push('https://github.com/jundot/omlx');
+                lines.push('https://github.com/Ryuchen/Gabbro');
                 if (this.benchRunExternal) {
                     lines.push(
                         window.t('bench.results.text_export.benchmark_model_endpoint')
@@ -5521,7 +5521,7 @@
             },
 
             get logWindow() {
-                return window.OmlxLogs.visibleRange(
+                return window.GabbroLogs.visibleRange(
                     this.logRows.length, this.logScrollTop, this.logViewportHeight,
                     this.logRowHeight, LOG_OVERSCAN
                 );
@@ -5538,13 +5538,13 @@
             },
 
             get logOccurrences() {
-                return window.OmlxLogs.occurrenceWindow(
+                return window.GabbroLogs.occurrenceWindow(
                     this.logSelectedRow ? this.logSelectedRow.occurrences : []
                 );
             },
 
             logLevelTone(level) {
-                const rank = window.OmlxLogs.levelRank(level);
+                const rank = window.GabbroLogs.levelRank(level);
                 if (rank >= 5) return 'log-level--critical';
                 if (rank === 4) return 'log-level--error';
                 if (rank === 3) return 'log-level--warning';
@@ -5555,7 +5555,7 @@
 
             logMemoryChips(row) {
                 if (!row || !row.memory) return [];
-                return window.OmlxLogs.memoryGuardChips(row.memory, {
+                return window.GabbroLogs.memoryGuardChips(row.memory, {
                     usage: window.t('logs.memory.usage'),
                     watermark: window.t('logs.memory.watermark'),
                     ceiling: window.t('logs.memory.ceiling'),
@@ -5577,15 +5577,15 @@
             },
 
             ingestLogText(text, totalLines) {
-                if (!window.OmlxLogs) return;
+                if (!window.GabbroLogs) return;
                 const anchor = this.logAnchor();
-                this._logRecords = window.OmlxLogs.parseLogText(text, totalLines);
+                this._logRecords = window.GabbroLogs.parseLogText(text, totalLines);
                 this.rebuildLogRows();
                 this.restoreLogAnchor(anchor);
             },
 
             rebuildLogRows() {
-                this.logRows = window.OmlxLogs.aggregateLogRows(this._logRecords, this.logMinLevel, this.logRows);
+                this.logRows = window.GabbroLogs.aggregateLogRows(this._logRecords, this.logMinLevel, this.logRows);
                 if (this.logSelectedKey && !this.logRows.some(row => row.key === this.logSelectedKey)) {
                     this.logSelectedKey = '';
                 }
@@ -5769,7 +5769,7 @@
             // Memory guard tier → live hard ceiling (GB) for the selected tier.
             // Mirrors ProcessMemoryEnforcer._get_hard_limit_bytes:
             //   static_ceiling  = total - tier.static_reserve
-            //   dynamic_ceiling = omlx_phys + free + inactive + active * ratio
+            //   dynamic_ceiling = gabbro_phys + free + inactive + active * ratio
             //   final = min(static, dynamic, metal_cap)
             // The static / dynamic inputs come from the global-settings
             // response and reflect the moment that response was fetched.
@@ -5783,7 +5783,7 @@
             get memoryGuardShowWiredLimitWarning() {
                 const sys = this.globalSettings.system || {};
                 const kernelBytes = sys.iogpu_wired_limit_bytes || 0;
-                const requestedBytes = sys.omlx_wired_limit_request_bytes || 0;
+                const requestedBytes = sys.gabbro_wired_limit_request_bytes || 0;
                 if (kernelBytes <= 0 || requestedBytes <= 0) return false;
                 return kernelBytes < requestedBytes;
             },
@@ -5804,7 +5804,7 @@
             // The sysctl command rendered in the dark bold <code> chip.
             get memoryGuardWiredLimitCommand() {
                 if (!this.memoryGuardShowWiredLimitWarning) return '';
-                const requested = this.globalSettings.system.omlx_wired_limit_request_bytes;
+                const requested = this.globalSettings.system.gabbro_wired_limit_request_bytes;
                 const requestedMB = Math.ceil(requested / (1024 ** 2));
                 return `sudo sysctl iogpu.wired_limit_mb=${requestedMB}`;
             },
@@ -6056,15 +6056,15 @@
                     this.sortBy = column;
                     this.sortOrder = 'asc';
                 }
-                this.persistSort('omlx_models_sort_by', this.sortBy, 'omlx_models_sort_order', this.sortOrder);
+                this.persistSort('gabbro_models_sort_by', this.sortBy, 'gabbro_models_sort_order', this.sortOrder);
             },
 
             resetSort() {
                 this.sortBy = MODELS_SORT_DEFAULT.by;
                 this.sortOrder = MODELS_SORT_DEFAULT.order;
                 try {
-                    localStorage.removeItem('omlx_models_sort_by');
-                    localStorage.removeItem('omlx_models_sort_order');
+                    localStorage.removeItem('gabbro_models_sort_by');
+                    localStorage.removeItem('gabbro_models_sort_order');
                 } catch (e) { /* storage disabled */ }
             },
 
@@ -6160,15 +6160,15 @@
                     this.managerSortBy = column;
                     this.managerSortOrder = 'asc';
                 }
-                this.persistSort('omlx_manager_sort_by', this.managerSortBy, 'omlx_manager_sort_order', this.managerSortOrder);
+                this.persistSort('gabbro_manager_sort_by', this.managerSortBy, 'gabbro_manager_sort_order', this.managerSortOrder);
             },
 
             resetManagerSort() {
                 this.managerSortBy = MANAGER_SORT_DEFAULT.by;
                 this.managerSortOrder = MANAGER_SORT_DEFAULT.order;
                 try {
-                    localStorage.removeItem('omlx_manager_sort_by');
-                    localStorage.removeItem('omlx_manager_sort_order');
+                    localStorage.removeItem('gabbro_manager_sort_by');
+                    localStorage.removeItem('gabbro_manager_sort_order');
                 } catch (e) { /* storage disabled */ }
             },
 
@@ -6213,14 +6213,14 @@
             initCustomThemeEditor() {
                 if (this._customThemeReady) return;
                 this._customThemeReady = true;
-                this.customThemeDefaults = window.OmlxCustomTheme.defaults();
+                this.customThemeDefaults = window.GabbroCustomTheme.defaults();
                 this.fillCustomThemeDraft();
             },
 
             fillCustomThemeDraft(theme = this.customThemeStored) {
                 const draft = { light: {}, dark: {} };
                 for (const mode of ['light', 'dark']) {
-                    for (const token of window.OmlxCustomTheme.TOKENS) {
+                    for (const token of window.GabbroCustomTheme.TOKENS) {
                         draft[mode][token] = theme[mode]?.[token]
                             || this.customThemeDefaults[mode][token] || '';
                     }
@@ -6233,11 +6233,11 @@
             },
 
             themeTokenValid(mode, token) {
-                return window.OmlxCustomTheme.normalizeHex(this.customThemeDraft[mode]?.[token]) !== null;
+                return window.GabbroCustomTheme.normalizeHex(this.customThemeDraft[mode]?.[token]) !== null;
             },
 
             themeTokenColor(mode, token) {
-                return window.OmlxCustomTheme.normalizeHex(this.customThemeDraft[mode]?.[token])
+                return window.GabbroCustomTheme.normalizeHex(this.customThemeDraft[mode]?.[token])
                     || this.customThemeDefaults[mode][token] || '#000000';
             },
 
@@ -6248,7 +6248,7 @@
             customThemeOverrides() {
                 const overrides = { light: {}, dark: {} };
                 for (const mode of ['light', 'dark']) {
-                    for (const token of window.OmlxCustomTheme.TOKENS) {
+                    for (const token of window.GabbroCustomTheme.TOKENS) {
                         const color = this.themeTokenColor(mode, token);
                         if (color !== this.customThemeDefaults[mode][token]) overrides[mode][token] = color;
                     }
@@ -6262,7 +6262,7 @@
 
             get customThemeInputsValid() {
                 return ['light', 'dark'].every(mode =>
-                    window.OmlxCustomTheme.TOKENS.every(token => this.themeTokenValid(mode, token)))
+                    window.GabbroCustomTheme.TOKENS.every(token => this.themeTokenValid(mode, token)))
                     && this.themeContrastFailures.length === 0;
             },
 
@@ -6288,7 +6288,7 @@
 
             // Tokens plus badge parts as opaque hex; read by the preview and the contrast checks.
             themeDrawColors(mode) {
-                const api = window.OmlxCustomTheme;
+                const api = window.GabbroCustomTheme;
                 const stock = this.customThemeDefaults[mode];
                 const colors = Object.fromEntries(api.TOKENS.map(token => [token, this.themeTokenColor(mode, token)]));
                 const page = colors['bg-primary'];
@@ -6303,7 +6303,7 @@
 
             // The only contrast check: the server stores any #rrggbb it gets.
             themeContrastChecks(mode) {
-                return window.OmlxCustomTheme.contrastChecks(this.themeDrawColors(mode));
+                return window.GabbroCustomTheme.contrastChecks(this.themeDrawColors(mode));
             },
 
             // The lowest failing pair per foreground, in both modes, with the token to fix.
@@ -6314,14 +6314,14 @@
                         if (!check.ok && !(lowest[check.foreground]?.ratio <= check.ratio)) lowest[check.foreground] = check;
                     }
                     // A status badge's text is derived; its status color is the field to change.
-                    const field = token => window.OmlxCustomTheme.STATUS.find(status => token === `${status}-text`) || token;
+                    const field = token => window.GabbroCustomTheme.STATUS.find(status => token === `${status}-text`) || token;
                     return Object.values(lowest).map(check => ({ ...check, mode, token: field(check.foreground) }));
                 });
             },
 
             themeContrastLabel(token) {
                 const status = token.match(/^(\w+)-(soft|text)$/);
-                if (status && window.OmlxCustomTheme.STATUS.includes(status[1])) {
+                if (status && window.GabbroCustomTheme.STATUS.includes(status[1])) {
                     return window.t(`settings.theme.contrast.badge_${status[2]}`)
                         .replace('{status}', window.t(`settings.theme.token.${status[1]}`));
                 }
@@ -6348,7 +6348,7 @@
                     this.customThemeDraft[mode][token] = this.customThemeDefaults[mode][token];
                     return;
                 }
-                const hex = window.OmlxCustomTheme.normalizeHex(text);
+                const hex = window.GabbroCustomTheme.normalizeHex(text);
                 if (hex) this.customThemeDraft[mode][token] = hex;
             },
 
@@ -6358,12 +6358,12 @@
 
             // Redrawn by x-effect whenever a color it reads changes, and on resize.
             drawThemePreview(canvas, mode) {
-                const preview = window.OmlxThemePreview;
+                const preview = window.GabbroThemePreview;
                 if (!canvas._resize) {
                     canvas._resize = new ResizeObserver(() => this.drawThemePreview(canvas, mode));
                     canvas._resize.observe(canvas);
                 }
-                const status = Object.fromEntries(window.OmlxCustomTheme.STATUS.map(name => [name, window.t(`settings.theme.token.${name}`)]));
+                const status = Object.fromEntries(window.GabbroCustomTheme.STATUS.map(name => [name, window.t(`settings.theme.token.${name}`)]));
                 canvas._regions = preview.drawPreview(canvas, this.themeDrawColors(mode), {
                     mode,
                     sans: getComputedStyle(document.body).fontFamily,
@@ -6386,8 +6386,8 @@
             },
 
             themePreviewRegion(canvas, event) {
-                const scale = window.OmlxThemePreview.CARD_W / canvas.clientWidth;
-                return window.OmlxThemePreview.regionAt(canvas._regions || [], event.offsetX * scale, event.offsetY * scale);
+                const scale = window.GabbroThemePreview.CARD_W / canvas.clientWidth;
+                return window.GabbroThemePreview.regionAt(canvas._regions || [], event.offsetX * scale, event.offsetY * scale);
             },
 
             hoverThemePreview(canvas, mode, event) {
@@ -6407,7 +6407,7 @@
             },
 
             async saveCustomTheme(overrides) {
-                const api = window.OmlxCustomTheme;
+                const api = window.GabbroCustomTheme;
                 const theme = api.sanitize(overrides);
                 this.customThemeSaving = true;
                 this.customThemeError = '';
@@ -6448,7 +6448,7 @@
 
             // Fills the dark fields only; Apply still runs the contrast check.
             generateDarkCustomTheme() {
-                const api = window.OmlxCustomTheme;
+                const api = window.GabbroCustomTheme;
                 const light = Object.fromEntries(api.TOKENS.map(token => [token, this.themeTokenColor('light', token)]));
                 this.customThemeDraft.dark = api.darkFromLight(light);
             },
@@ -6457,7 +6457,7 @@
             async copyCustomThemeJson() {
                 const theme = { light: {}, dark: {} };
                 for (const mode of ['light', 'dark']) {
-                    for (const token of window.OmlxCustomTheme.TOKENS) {
+                    for (const token of window.GabbroCustomTheme.TOKENS) {
                         theme[mode][token] = this.themeTokenColor(mode, token);
                     }
                 }
@@ -6486,8 +6486,8 @@
                 const file = event.target.files?.[0];
                 event.target.value = '';
                 if (!file) return;
-                const preview = window.OmlxThemePreview;
-                const api = window.OmlxCustomTheme;
+                const preview = window.GabbroThemePreview;
+                const api = window.GabbroCustomTheme;
                 this.themeImageError = '';
                 let theme = null;
                 try {
@@ -6513,9 +6513,9 @@
                             document.fonts.load(`${weight} 11px Inter`).catch(() => {})));
                     }
                     if (document.fonts?.ready) await document.fonts.ready;
-                    const blob = await window.OmlxThemePreview.png({
+                    const blob = await window.GabbroThemePreview.png({
                         theme: { light: this.themeDrawColors('light'), dark: this.themeDrawColors('dark') },
-                        groups: window.OmlxCustomTheme.GROUPS,
+                        groups: window.GabbroCustomTheme.GROUPS,
                         version,
                     });
                     const link = document.createElement('a');
@@ -6523,7 +6523,7 @@
                     const pad = value => String(value).padStart(2, '0');
                     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}${pad(now.getHours())}${pad(now.getMinutes())}`;
                     link.href = URL.createObjectURL(blob);
-                    link.download = `omlx-theme-${stamp}.png`;
+                    link.download = `gabbro-theme-${stamp}.png`;
                     document.body.appendChild(link);
                     link.click();
                     link.remove();
@@ -6538,7 +6538,7 @@
 
             // Overwrites only the tokens in the JSON; Apply still runs the contrast check.
             importCustomThemeJson() {
-                const api = window.OmlxCustomTheme;
+                const api = window.GabbroCustomTheme;
                 let clean;
                 try {
                     clean = api.sanitize(JSON.parse(this.customThemeJson));
@@ -7201,7 +7201,7 @@
             },
 
             formatDownloads(count) {
-                const compact = window.omlxCount?.eastAsian?.(count);
+                const compact = window.gabbroCount?.eastAsian?.(count);
                 if (compact != null) return compact;
                 if (count >= 1000000) return (count / 1000000).toFixed(1) + 'M';
                 if (count >= 1000) return (count / 1000).toFixed(1) + 'K';

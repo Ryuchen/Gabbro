@@ -24,7 +24,7 @@ These rules apply to the lines you add or change. Older code in this repository 
 - Do not fix a bug by turning a feature off, skipping it for one model, or adding a switch that disables it.
 - Do not fix a bug by tuning a constant, such as a chunk size, a retry count, a timeout or a buffer size, unless you have confirmed that the constant is the cause.
 - Do not add a setting, a fallback, a retry or a cooldown as extra defense around a fix. Do not add a guard for a state that cannot occur.
-- Do not add an `OMLX_*` environment variable that switches behavior. If the user needs a toggle, make it a setting with an entry in the settings UI.
+- Do not add an `GABBRO_*` environment variable that switches behavior. If the user needs a toggle, make it a setting with an entry in the settings UI.
 - Do not rewrite a hot path for a small gain.
 - Do not remove an existing recovery or fallback branch before you read the commit that added it.
 - Do not mix unrelated cleanup into the change.

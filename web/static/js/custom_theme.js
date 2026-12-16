@@ -5,7 +5,7 @@
  * floor; the server only checks that each value is #rrggbb.
  */
 (function () {
-    const STYLE_ID = 'omlx-custom-theme';
+    const STYLE_ID = 'gabbro-custom-theme';
     const MODES = ['light', 'dark'];
     const GROUPS = [
         { id: 'surfaces', tokens: ['bg-primary', 'bg-secondary', 'bg-tertiary'] },
@@ -351,7 +351,7 @@
         normalizeHex, contrast, contrastChecks, flatten, badgeColors, sanitize, isEmpty, apply, defaults, css,
         oklch, darkFromLight,
     };
-    if (typeof window !== 'undefined') window.OmlxCustomTheme = api;
+    if (typeof window !== 'undefined') window.GabbroCustomTheme = api;
     if (typeof module !== 'undefined') module.exports = api;
 
     if (typeof document !== 'undefined') apply(window._customTheme);

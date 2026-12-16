@@ -2,7 +2,7 @@
 #include "weights.h"
 #include "ane/ane_hybrid.h"
 
-namespace ane = omlx::quant_matmul;
+namespace ane = gabbro::quant_matmul;
 
 enum class AneMode {off,prompt,on};
 

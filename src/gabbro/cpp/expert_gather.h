@@ -8,7 +8,7 @@ using namespace metal;
 
 // MLX 0.32.3 Sigmoid, evaluated in T as the compiled swiglu does.
 template <typename U>
-inline U omlx_mlx_sigmoid(U x) {
+inline U gabbro_mlx_sigmoid(U x) {
   auto y = 1 / (1 + metal::precise::exp(metal::abs(x)));
   return (x < 0) ? y : 1 - y;
 }
@@ -19,7 +19,7 @@ inline A expert_swiglu(const A& gate,const optional<A>& up=nullopt){
     inline half4 activate(half4 g,half4 u){
         half4 result;
         for(uint i=0;i<4;i++){
-            half t=g[i]*omlx_mlx_sigmoid(g[i]);
+            half t=g[i]*gabbro_mlx_sigmoid(g[i]);
             result[i]=t*u[i];
         }
         return result;
@@ -54,7 +54,7 @@ inline A mix_experts(const A& routed,const A& shared,const A& gate){
     kernel void mix_experts(device const half4* routed,device const half4* shared,
                             device const half* gate,device half4* result,
                             uint i [[thread_position_in_grid]]){
-        half scale=omlx_mlx_sigmoid(gate[i/512]);
+        half scale=gabbro_mlx_sigmoid(gate[i/512]);
         half4 weighted=scale*shared[i];
         result[i]=routed[i]+weighted;
     })msl").pipeline("mix_experts");

@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/icon-rounded-dark.svg">
+  <img src="docs/images/icon-rounded-light.svg" width="72" height="72" alt="Gabbro">
+</picture>
+
 # Gabbro · 辉长岩
 
 **给一台 Mac Studio 写的本地大模型推理服务。** Gabbro 关注单个请求的两个指标。提交长提示词后多久看到第一个 token？之后每秒能读到多少个 token？它把模型加载、分词、推理、缓存和 HTTP 服务放在同一个原生进程里，提供浏览器管理页和兼容 OpenAI 常用调用方式的接口。
@@ -18,6 +23,8 @@
 只支持 **Qwen4-35B-A3B**。当前 C++ 内核要求 MLX oQ3e-MTP 布局、7 个原始 safetensors 分片、40 层、256 个专家（每次激活 8 个）、128 个 PLE 分区和 6-bit 输出投影。目录还须包含 `config.json`、`tiktoken.model` 和 `tokenizer_config.json`。自动发现按配置和文件检查，重命名其他模型不会使其兼容。
 
 ## 快速开始
+
+从 v0.9.1 升级时，请将启动脚本中的环境变量前缀改为 `GABBRO_`，客户端缓存控制头改为 `X-Gabbro-Cache` 和 `X-Gabbro-Cache-Store`。第三方客户端的服务商标识改为 `gabbro`。WebUI 使用独立的会话和浏览器存储，升级前请先导出需要保留的聊天记录，升级后重新登录。
 
 ### 1. 编译
 
@@ -149,6 +156,6 @@ make check-all MLX_SDK=/path/to/mlx-sdk MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
 
 ## 项目沿革与许可
 
-Gabbro 从 [oMLX](https://github.com/jundot/omlx) 的原生分支演进而来，现独立维护。部分接口、配置变量和缓存请求头保留兼容名称。Qwen4 的部分设计参考了 [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX)。历史版本的实验开关、功能范围和测速条件见[累计研究记录](README.zh.md)与[项目历史](HISTORY.md)，当前构建以 `develop` 为准。
+Gabbro 从 [oMLX](https://github.com/jundot/omlx) 的原生分支演进而来，现独立维护。Qwen4 的部分设计参考了 [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX)。历史版本的实验开关、功能范围和测速条件见[累计研究记录](README.zh.md)与[项目历史](HISTORY.md)，当前构建以 `develop` 为准。
 
 [维护指南](docs/CONTRIBUTING.md) · [Apache License 2.0](LICENSE) · [版权与归属](NOTICE) · [第三方组件](third_party)
