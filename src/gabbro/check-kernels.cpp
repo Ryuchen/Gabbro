@@ -498,6 +498,14 @@ int main(int argc,char** argv){
         auto shape=[&](int n){return axis?mx::Shape{1,2,n,256}:mx::Shape{n,128};};
         auto prefix=rnd(shape(2174));
         optional<A> cache=prefix;
+        auto chunk=mx::slice(prefix,mx::Shape(prefix.ndim(),0),shape(129));
+        auto appended=Cache::extend(cache,chunk,axis,2174,false);
+        check("prompt append",appended,mx::concatenate({prefix,chunk},axis));
+        auto partial=mx::slice(prefix,mx::Shape(prefix.ndim(),0),shape(2143));
+        auto updated=Cache::extend(cache,chunk,axis,2143,false);
+        check("prompt overwrite",updated,mx::concatenate({partial,chunk},axis));
+        check("prompt snapshot",appended,mx::concatenate({prefix,chunk},axis));
+        cache=prefix;
         auto draft=rnd(shape(4));
         auto initial=Cache::extend(cache,draft,axis,2174,true);
         mx::eval(initial);

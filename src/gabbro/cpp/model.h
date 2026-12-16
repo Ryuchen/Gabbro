@@ -20,31 +20,17 @@
 
 struct Cache {
     optional<A> conv, state, keys, values, index;
-    static A append(optional<A>& slot,const A& x,int axis){
-        slot=slot?mx::concatenate({*slot,x},axis):x;
-        return *slot;
-    }
     static A extend(optional<A>& slot,const A& x,int axis,int offset,bool reserve,const optional<A>& position=nullopt){
-        if(!slot) return append(slot,x,axis);
-        if(reserve && x.shape(axis)<=4){
-            auto shape=slot->shape(),end=x.shape();
-            end[axis]+=offset;
-            shape[axis]=max(shape[axis],((end[axis]+127)/128)*128);
-            slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(),{*slot,x,position?*position:A(offset)});
-            if(position) return *slot;
-            return mx::slice(*slot,mx::Shape(end.size(),0),end);
+        if(!slot){
+            slot=x;
+            return *slot;
         }
-        if(!reserve && slot->shape(axis)==offset) return append(slot,x,axis);
-        auto end=x.shape();
+        auto shape=slot->shape(),end=x.shape();
         end[axis]+=offset;
-        if(slot->shape(axis)<end[axis]){
-            auto extra=x.shape();
-            extra[axis]=((end[axis]+127)/128)*128-slot->shape(axis);
-            slot=mx::concatenate({*slot,mx::zeros(extra,x.dtype())},axis);
-        }
-        mx::Shape start(end.size(),0);
-        start[axis]=offset;
-        slot=mx::slice_update(*slot,x,start,end);
+        if(!reserve && shape[axis]==offset) shape[axis]=end[axis];
+        else shape[axis]=max(shape[axis],((end[axis]+127)/128)*128);
+        slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(),{*slot,x,position?*position:A(offset)});
+        if(position || shape==end) return *slot;
         return mx::slice(*slot,mx::Shape(end.size(),0),end);
     }
 };
