@@ -6,6 +6,7 @@
 #include "hc.h"
 #include "metal_projection.h"
 #include "draft_projection.h"
+#include "draft_hc.h"
 #include "qsa.h"
 #include "metal_attention.h"
 #include "attention_ops.h"
@@ -352,14 +353,18 @@ struct Session {
             return mx::reshape(mx::expand_dims(emb,1)+w.linear("mtp.fc_hidden",streams),{-1,8192});
         }();
         string p="mtp.layers.0.";
-        auto [x,scale]=mix(p+"attn_hyper_connection.",h);
+        auto mixer=[&](const string& name,const A& input){
+            return planned?native::draft_mix(w,name,input,true):mix(name,input);
+        };
+        auto [x,scale]=mixer(p+"attn_hyper_connection.",h);
         int target=offset;
         offset=start;
         auto branch=planned?draft_attention(p+"self_attn.",x,cache,start):attention(p+"self_attn.",x,cache);
         offset=target;
-        h=write(h,branch,scale);
-        auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
-        return write(h,moe(p+"mlp.",in,shared_expert && offload),gate);
+        h=planned?native::residual(h,branch,scale):write(h,branch,scale);
+        auto [in,gate]=mixer(p+"mlp_hyper_connection.",h);
+        auto out=moe(p+"mlp.",in,shared_expert && offload);
+        return planned?native::residual(h,out,gate):write(h,out,gate);
     }
     // Attention positions, page lengths and QSA masks must be rebound between
     // the two static programs. Capturing them would replay the first offset.

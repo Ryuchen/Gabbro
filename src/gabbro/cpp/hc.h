@@ -41,17 +41,12 @@ inline A grouped_norm(const A& x,const A& scale){
                {{"N",threads},{"STEP",step}},nullopt,false,{})[0];
 }
 
-inline A activate(const A& down){
-    static auto run=mx::fast::metal_kernel("m1_hc_activate",{"down"},{"activated"},R"msl(
+inline const string activate_body=R"msl(
         uint i=thread_position_in_grid.x;
         half x=down[i]*half(.25f);
         activated[i]=x*hc_gate(x);
-    )msl",math);
-    return run({down},{down.shape()},{mx::float16},{int(down.size()),1,1},{256,1,1},{},nullopt,false,{})[0];
-}
-
-inline pair<A,A> combine(const A& x,const A& up,const A& inject){
-    static auto run=mx::fast::metal_kernel("m1_hc_combine",{"x","up","injection"},{"mixed","scale"},R"msl(
+    )msl";
+inline const string combine_body=R"msl(
         uint col=thread_position_in_grid.x,row=thread_position_in_grid.y;
         half sum=0;
         for(uint s=0;s<4;s++){
@@ -64,7 +59,14 @@ inline pair<A,A> combine(const A& x,const A& up,const A& inject){
             uint i=row*4+col;
             scale[i]=half(2)*hc_gate(injection[i]*half(.25f));
         }
-    )msl",math);
+    )msl";
+inline A activate(const A& down){
+    static auto run=mx::fast::metal_kernel("m1_hc_activate",{"down"},{"activated"},activate_body,math);
+    return run({down},{down.shape()},{mx::float16},{int(down.size()),1,1},{256,1,1},{},nullopt,false,{})[0];
+}
+
+inline pair<A,A> combine(const A& x,const A& up,const A& inject){
+    static auto run=mx::fast::metal_kernel("m1_hc_combine",{"x","up","injection"},{"mixed","scale"},combine_body,math);
     int n=x.shape(0);
     auto result=run({x,up,inject},{{n,2048},{n,4,1}},{mx::float16,mx::float16},
                     {2048,n,1},{256,1,1},{},nullopt,false,{});

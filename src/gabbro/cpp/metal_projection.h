@@ -13,8 +13,9 @@ kernel void affine_rows(device const half* x,device const uchar* weights,
 #endif
                      uint3 group [[threadgroup_position_in_grid]],
                      uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
-    constexpr int width=2*hc_pack_factor<BITS>();
+    constexpr int width=(INPUTS==256?1:2)*hc_pack_factor<BITS>();
     uint base=group.x*8+simd*4;
+    if(base>=OUTPUTS) return;
     float acc[4]={};
     for(uint k=lane*width;k<INPUTS;k+=32*width){
         float v[width];
@@ -42,7 +43,7 @@ inline A project(const Weights& w,const string& name,const A& x){
     auto& scales=w.at(name+".scales");
     auto& biases=w.at(name+".biases");
     int n=x.shape(0),inputs=x.shape(1),outputs=packed.shape(0);
-    if(group!=64 || (bits!=4 && bits!=5 && bits!=6 && bits!=8) || inputs%512 || outputs%8 ||
+    if(group!=64 || (bits!=4 && bits!=5 && bits!=6 && bits!=8) || (inputs%512 && !(inputs==256 && bits==4)) || outputs%4 ||
        x.dtype()!=mx::float16 || !x.flags().row_contiguous ||
        packed.dtype()!=mx::uint32 || packed.shape()!=mx::Shape{outputs,inputs*bits/32} ||
        scales.dtype()!=mx::float16 || biases.dtype()!=mx::float16 ||
@@ -55,7 +56,7 @@ inline A project(const Weights& w,const string& name,const A& x){
         auto kernel=lib.pipeline("affine_rows");
         for(size_t rows=1;rows<=4;rows++){
             plans[rows-1]=make_shared<Plan>(vector<Dispatch>{
-                {kernel,{size_t(outputs/8),rows,1},{64,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+                {kernel,{size_t((outputs+7)/8),rows,1},{64,1,1},{in(0),in(1),in(2),in(3),out(0)}}
             },initializer_list<size_t>{});
         }
     }

@@ -303,6 +303,13 @@ int main(int argc,char** argv){
             int tokens[]={813,248319,0,594};
             A ids(tokens,{n},mx::int32);
             auto h=rnd({n,8192});
+            for(string p:{"mtp.layers.0.attn_hyper_connection.","mtp.layers.0.mlp_hyper_connection.","mtp.hyper_connection_mixer."}){
+                bool inject=p.starts_with("mtp.layers.");
+                if(!inject && n!=1) continue;
+                auto ref=text.mix(p,h,inject),actual=native::draft_mix(w,p,h,inject);
+                check("draft mix "+p,actual.first,ref.first);
+                if(inject) check("draft scale",actual.second,ref.second);
+            }
             auto x=text.norm("mtp.pre_fc_norm_embedding",w.embed(ids));
             auto state=text.norm("mtp.pre_fc_norm_hidden",h);
             check("draft hidden norm",native::draft_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight")),state);
@@ -342,7 +349,7 @@ int main(int argc,char** argv){
                     expected=mx::concatenate({expected,mx::take(mx::transpose(reference),ids,0)},0);
                 }
                 A selection(layout.begin(),{int(layout.size())},mx::int32);
-                auto result=native::draft_head(w,text.mix("mtp.hyper_connection_mixer.",h,false).first,selection,layout[1]);
+                auto result=native::draft_head(w,native::draft_mix(w,"mtp.hyper_connection_mixer.",h,false).first,selection,layout[1]);
                 check("draft logits",result[0],mx::transpose(expected));
                 check("draft argmax",result[1],mx::argmax(expected,0));
             }

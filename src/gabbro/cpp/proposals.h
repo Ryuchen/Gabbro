@@ -31,7 +31,8 @@ struct DraftHead {
             selection.emplace(layout.begin(),mx::Shape{int(layout.size())},mx::int32);
             refresh=recent.size()+32;
         }
-        auto x=session.mix("mtp.hyper_connection_mixer.",hidden,false).first;
+        auto x=session.w.adapters.empty()?native::draft_mix(session.w,"mtp.hyper_connection_mixer.",hidden,false).first:
+            session.mix("mtp.hyper_connection_mixer.",hidden,false).first;
         auto result=native::draft_head(session.w,x,*selection,n+int(extra.size()));
         int id=result[1].item<uint32_t>();
         return id<n?id:extra.at(id-n);
