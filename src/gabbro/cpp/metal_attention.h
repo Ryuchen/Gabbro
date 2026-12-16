@@ -146,18 +146,16 @@ struct Attention final:mx::Primitive {
         };
         if(blocks){
             bind(scan.get());
-            int count=16*n*blocks;
-            A partial({count,256},mx::float16,nullptr,{}),stats({count,2},mx::float32,nullptr,{});
-            partial.set_data(mx::allocator::malloc(partial.nbytes()));
-            stats.set_data(mx::allocator::malloc(stats.nbytes()));
-            e.set_output_array(partial,5);
-            e.set_output_array(stats,6);
+            size_t count=16*n*blocks;
+            size_t stats=count*256*sizeof(uint16_t);
+            auto scratch=Workspace::acquire(stream(),scan->device(),stats+count*2*sizeof(float));
+            e.set_buffer(scratch.get(),5,0);
+            e.set_buffer(scratch.get(),6,stats);
             e.dispatch_threadgroups({2,1,size_t(blocks)},{32,8,size_t(n)});
+            e.barrier();
             bind(finish.get());
-            e.set_input_array(partial,5);
-            e.set_input_array(stats,6);
-            e.add_temporary(partial);
-            e.add_temporary(stats);
+            e.set_buffer(scratch.get(),5,0);
+            e.set_buffer(scratch.get(),6,stats);
         }else{
             bind(finish.get());
             e.set_input_array(x[0],5);
@@ -165,6 +163,7 @@ struct Attention final:mx::Primitive {
         }
         e.set_output_array(y[0],7);
         e.dispatch_threadgroups({16,size_t(n),1},{1024,1,1});
+        if(blocks) e.barrier();
     }
 };
 inline A attention(const A& q,const A& k,const A& v,const optional<A>& mask){

@@ -47,6 +47,26 @@ struct Dispatch {
 struct Workspace {
     static constexpr size_t capacity=4*(8192*2+4*260*4+2048*2);
     NS::SharedPtr<MTL::Buffer> buffer;
+    static void activation(mx::Stream stream,A& dst){
+        // Two alternating slots cover a chain of layers. An outstanding view,
+        // snapshot or encoder reference keeps its slot unavailable for reuse.
+        if(dst.dtype()==mx::float16 && dst.ndim()==2 && dst.shape(0)<=4 &&
+           (dst.shape(1)==8192 || dst.shape(1)==4096 || dst.shape(1)==2048 ||
+            dst.shape(1)==512 || dst.shape(1)==640)){
+            static thread_local map<array<int,3>,array<optional<A>,2>> pool;
+            for(auto& slot:pool[{stream.index,dst.shape(0),dst.shape(1)}]){
+                if(!slot){
+                    slot.emplace(dst.shape(),dst.dtype(),nullptr,vector<A>{});
+                    slot->set_data(mx::allocator::malloc(dst.nbytes()));
+                }
+                if(slot->is_donatable()){
+                    dst.copy_shared_buffer(*slot);
+                    return;
+                }
+            }
+        }
+        dst.set_data(mx::allocator::malloc(dst.nbytes()));
+    }
     static auto acquire(mx::Stream stream,MTL::Device* device,size_t size=capacity){
         static thread_local map<pair<mx::Stream,size_t>,Workspace> pools;
         auto& pool=pools[{stream,size}];
@@ -83,7 +103,7 @@ struct Plan final:mx::Primitive {
     }
     void eval_gpu(const vector<A>& inputs,vector<A>& outputs) override {
         auto& encoder=mx::metal::get_command_encoder(stream());
-        for(auto& a:outputs) a.set_data(mx::allocator::malloc(a.nbytes()));
+        for(auto& a:outputs) Workspace::activation(stream(),a);
         for(const auto& step:steps){
             encoder.set_compute_pipeline_state(step.kernel.get());
             int slot=0;
