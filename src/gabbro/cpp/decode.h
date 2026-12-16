@@ -21,10 +21,9 @@ struct Sampling {
     mt19937 rng{random_device{}()};
     bool greedy() const {return !temperature && !adjusted() && !constrain && !report;}
     int sample(const A& logits){
-        if(greedy()) return mx::argmax(logits).item<int>();
-        auto x=mx::contiguous(mx::reshape(fp32(logits),{-1}));
-        mx::eval(x);
-        return sample(x.data<float>(),int(x.size()));
+        if(greedy()) return native::top_tokens(logits).item<uint32_t>();
+        auto x=native::token_scores(logits);
+        return sample(x.data(),int(x.size()));
     }
     int sample(const float* ptr,int width){
         vector<float> adjusted_scores;
@@ -197,7 +196,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         if(weights.adapters.empty()){
             auto& projection=native::Head::get(weights);
             auto ids=projection.run(weights,target);
-            if(!options.greedy()) scores=projection.scores(int(input.size()));
+            if(!options.greedy()) scores=native::token_scores(*projection.logits);
             if(input.size()==1 && !scores.empty())
                 next.push_back(options.sample(scores.data(),int(scores.size())));
             else next.assign(ids,ids+input.size());
@@ -205,14 +204,10 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             auto logits=s.predict(target,weights.root);
             if(input.size()==1) next.push_back(options.sample(logits));
             else{
-                auto ids=mx::argmax(logits,1);
+                auto ids=native::top_tokens(logits);
                 mx::eval(ids);
                 next.assign(ids.data<uint32_t>(),ids.data<uint32_t>()+input.size());
-                if(options.report){
-                    auto values=mx::contiguous(fp32(logits));
-                    mx::eval(values);
-                    scores.assign(values.data<float>(),values.data<float>()+values.size());
-                }
+                if(options.report) scores=native::token_scores(logits);
             }
         }
         if(input.size()>1){

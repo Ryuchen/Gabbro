@@ -17,7 +17,7 @@ struct DraftHead {
         credit=accepted<tried?max(-4,credit-3):min(12,credit+accepted);
     }
     int predict(const Session& session,const A& hidden){
-        if(credit<=-3 && !session.w.adapters.empty()) return mx::argmax(session.predict(hidden,"mtp.")).item<int>();
+        if(credit<=-3 && !session.w.adapters.empty()) return native::top_tokens(session.predict(hidden,"mtp.")).item<uint32_t>();
         int n=credit<=-3?248320:(credit>=6?65536:81920);
         if(prefix!=n || recent.size()>=refresh){
             prefix=n;

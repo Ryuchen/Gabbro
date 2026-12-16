@@ -253,6 +253,20 @@ int main(int argc,char** argv){
         mx::eval(left,right);
         check("packed projections",Weights::pack_projections(left,right),mx::concatenate({left,right},-2));
     }
+    {
+        vector<float> data(4*248320,-10.f);
+        for(int i=0;i<4;i++){
+            data[i*248320+2047+i]=3.f;
+            data[i*248320+16384+i]=3.f;
+        }
+        auto logits=A(data.begin(),{4,248320},mx::float16);
+        check("tied top tokens",native::top_tokens(logits),mx::argmax(logits,1));
+        Sampling sampling;
+        auto last=rows(logits,3,4);
+        if(sampling.sample(last)!=2050) throw runtime_error("Wrong greedy token");
+        sampling.bias[19]=20;
+        if(sampling.sample(last)!=19) throw runtime_error("Wrong biased token");
+    }
     MemoryBudget small{1024,1000};
     if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
         throw runtime_error("Incorrect memory headroom");
@@ -838,13 +852,14 @@ int main(int argc,char** argv){
             auto mixed=session.mix(w.root+"hyper_connection_mixer.",hidden,false).first;
             auto logits=reference_projection(w,w.head,mixed,session.verifying);
             check("session logits",session.predict(hidden,w.root),logits);
+            check("standalone top tokens",native::top_tokens(session.predict(hidden,w.root)),mx::argmax(logits,1));
             auto ids=mx::argmax(logits,1);
             mx::eval(logits,ids);
             auto actual=projection.run(w,hidden);
             if(memcmp(logits.data<uint16_t>(),projection.logits->data<uint16_t>(),logits.nbytes()) ||
                memcmp(ids.data<uint32_t>(),actual,ids.nbytes()))
                 throw runtime_error("Native target head mismatch for "+to_string(hidden.shape(0))+" rows");
-            auto scores=projection.scores(hidden.shape(0));
+            auto scores=native::token_scores(*projection.logits);
             auto expected=mx::contiguous(fp32(logits));
             mx::eval(expected);
             if(memcmp(expected.data<float>(),scores.data(),expected.nbytes()))

@@ -34,6 +34,26 @@ kernel void top_token(device const half* logits,device uint* ids,
 }
 )msl";
 
+inline A top_tokens(const A& logits){
+    int n=logits.shape(0);
+    if(n<1 || n>4 || logits.shape()!=mx::Shape{n,248320} ||
+       logits.dtype()!=mx::float16 || !logits.flags().row_contiguous)
+        throw invalid_argument("Unexpected logits layout");
+    static auto top=Library("#include <metal_stdlib>\nusing namespace metal;\n"+head_source).pipeline("top_token");
+    static thread_local shared_ptr<Plan> plans[4];
+    auto& plan=plans[n-1];
+    if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
+        {top,{size_t(n),1,1},{1024,1,1},{in(0),out(0)}}
+    },initializer_list<size_t>{});
+    return A({n},mx::uint32,plan,{logits});
+}
+
+inline vector<float> token_scores(const A& logits){
+    mx::eval(logits);
+    auto values=logits.data<__fp16>();
+    return vector<float>(values,values+logits.size());
+}
+
 // selection holds prefix length, total length and optional out-of-prefix IDs.
 // Rank by shortlist position so ties match the original concatenated argmax.
 inline vector<A> draft_head(const Weights& w,const A& x,const A& selection,int count){
@@ -75,10 +95,6 @@ struct Head {
             layout=bits;
         }
         return *current;
-    }
-    vector<float> scores(int rows) const {
-        auto values=reinterpret_cast<const __fp16*>(logits->data<uint16_t>());
-        return vector<float>(values,values+rows*248320);
     }
     const uint32_t* run(const Weights& w,const A& x){
         const auto& prefix=w.head;
