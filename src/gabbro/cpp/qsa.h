@@ -86,6 +86,23 @@ inline A qsa_decode_mask(const A& top,int offset){
 }
 
 namespace native {
+inline A pool_keys(const A& rows){
+    static auto kernel=Library(R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void pool_keys(device const half* x,device half* keys,
+        uint block [[threadgroup_position_in_grid]],uint column [[thread_index_in_threadgroup]]){
+        float total=0;
+        for(uint i=0;i<4;i++) total+=float(x[(block*4+i)*128+column]);
+        keys[block*128+column]=half(total*0.25f);
+    })msl").pipeline("pool_keys");
+    int blocks=rows.shape(0)/4;
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{size_t(blocks),1,1},{128,1,1},{in(0),out(0)}}
+    },initializer_list<size_t>{});
+    return A({blocks,128},mx::float16,plan,{rows});
+}
+
 inline A score(const A& query,const A& keys){
     static auto kernel=Library(R"msl(
     #include <metal_stdlib>

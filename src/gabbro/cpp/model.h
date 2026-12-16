@@ -202,12 +202,12 @@ struct Session {
         auto proj=mx::split(qk,mx::Shape{512},1);
         auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve,planned?position:nullopt);
         if(blocks<=512) return nullopt;
-        if(planned) blocks=raw.shape(0)/4;
         auto q=rotate(attention_norm(p+"q_layernorm",heads(proj[0],4,128),planned),offset,planned);
-        auto pool=mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1);
-        auto keys=attention_norm(p+"k_layernorm",fp16(pool),planned);
+        auto pool=planned?native::pool_keys(raw):
+            fp16(mx::mean(fp32(mx::reshape(rows(raw,0,blocks*4),{blocks,4,128})),1));
+        auto keys=attention_norm(p+"k_layernorm",pool,planned);
         // Block positions are 0, 4, 8, ... in the uncompressed sequence.
-        keys=mx::reshape(keys,{1,1,blocks,128});
+        keys=mx::reshape(keys,{1,1,keys.shape(0),128});
         keys=rotate(keys,0,planned,4);
         if(planned) return native::sparse_mask(native::score(q,keys),*position,raw.shape(0));
         auto score=mx::matmul(fp32(q),mx::swapaxes(fp32(keys),2,3));

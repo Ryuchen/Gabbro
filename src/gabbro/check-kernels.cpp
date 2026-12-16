@@ -177,6 +177,12 @@ int main(int argc,char** argv){
         check("decay",gates[0],gate({log_a,a,bias})[0]);
         check("beta",gates[1],mx::sigmoid(b));
     }
+    for(int count:{2052,2176,65539}){
+        auto x=rnd({count,128},12);
+        int blocks=count/4;
+        auto raw=mx::reshape(rows(x,0,blocks*4),{blocks,4,128});
+        check("QSA pooled keys",native::pool_keys(x),fp16(mx::mean(fp32(raw),1)));
+    }
     for(int n:{1,2,3,4}) for(int blocks:{513,1024,4097,16384}){
         auto q=rnd({1,4,n,128}),k=rnd({1,1,blocks,128});
         auto product=mx::matmul(fp32(q),mx::swapaxes(fp32(k),2,3));
