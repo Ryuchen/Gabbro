@@ -299,6 +299,17 @@ int main(int argc,char** argv){
             check("token streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));
         }
         Session text(w);
+        for(int n:{1,2,3,4}){
+            int tokens[]={813,248319,0,594};
+            A ids(tokens,{n},mx::int32);
+            auto h=rnd({n,8192});
+            auto x=text.norm("mtp.pre_fc_norm_embedding",w.embed(ids));
+            auto state=text.norm("mtp.pre_fc_norm_hidden",h);
+            check("draft hidden norm",native::draft_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight")),state);
+            auto emb=w.linear("mtp.fc_embedding",x);
+            auto branch=w.linear("mtp.fc_hidden",mx::reshape(state,{n,4,2048}));
+            check("draft input",native::draft_input(w,h,ids),mx::reshape(branch+mx::expand_dims(emb,1),h.shape()));
+        }
         for(int start:{31,2051}){
             Cache ref;
             ref.keys=rnd({1,2,start,256});

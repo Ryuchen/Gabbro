@@ -3,8 +3,10 @@
 #include "metal_plan.h"
 
 namespace native {
+template<int Streams=4>
 inline A token_streams(const Weights& w,const A& ids){
-    static auto kernel=Library(R"msl(
+    static_assert(Streams==4 || Streams==1);
+    static auto kernel=Library("#define STREAMS "+to_string(Streams)+"\n"+R"msl(
     #include <metal_stdlib>
     using namespace metal;
     kernel void token_streams(device const int* ids,device const uchar* packed,
@@ -12,7 +14,7 @@ inline A token_streams(const Weights& w,const A& ids){
         uint2 pos [[thread_position_in_grid]]){
         uint i=uint(ids[pos.y])*2048+pos.x;
         half value=scales[i/64]*packed[i]+biases[i/64];
-        for(uint stream=0;stream<4;stream++) streams[(4*pos.y+stream)*2048+pos.x]=value;
+        for(uint stream=0;stream<STREAMS;stream++) streams[(STREAMS*pos.y+stream)*2048+pos.x]=value;
     })msl").pipeline("token_streams");
     static thread_local array<shared_ptr<Plan>,4> plans;
     int n=ids.shape(0);
@@ -28,7 +30,7 @@ inline A token_streams(const Weights& w,const A& ids){
        scale.shape()!=mx::Shape{248320,32} || bias.shape()!=scale.shape() ||
        scale.dtype()!=mx::float16 || bias.dtype()!=mx::float16)
         throw invalid_argument("Unexpected token embedding layout");
-    return A({n,8192},mx::float16,plan,{ids,packed,scale,bias});
+    return A({n,2048*Streams},mx::float16,plan,{ids,packed,scale,bias});
 }
 inline A ple_rows(const Weights& w,const Weights::Packed& packed){
     static auto kernel=Library(R"msl(

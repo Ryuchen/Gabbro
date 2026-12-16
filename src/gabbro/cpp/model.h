@@ -337,17 +337,24 @@ struct Session {
         return native::draft_project(w,p+"o_proj",gated);
     }
     A draft(const vector<int>& next,const A& hidden,Cache& cache,int start){
-        auto input=norm("mtp.pre_fc_norm_embedding",w.embed(A(next.begin(),{int(next.size())},mx::int32)));
         bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
-        auto emb=offload?accelerator->run(input,accelerator->usage,start<prompt_length)
+        bool planned=!vision && w.adapters.empty() && next.size()<=4 && start+int(next.size())>=prompt_length;
+        A ids(next.begin(),{int(next.size())},mx::int32);
+        auto h=[&]{
+            if(planned && !offload && w.formats.at(w.root+"embed_tokens")==pair{64,8}){
+                for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
+                return native::draft_input(w,hidden,ids);
+            }
+            auto input=norm("mtp.pre_fc_norm_embedding",w.embed(ids));
+            auto emb=offload?accelerator->run(input,accelerator->usage,start<prompt_length)
                             :w.linear(DraftProjection::name,input);
-        auto streams=mx::reshape(norm("mtp.pre_fc_norm_hidden",hidden),{-1,4,2048});
-        auto h=mx::reshape(mx::expand_dims(emb,1)+w.linear("mtp.fc_hidden",streams),{-1,8192});
+            auto streams=mx::reshape(norm("mtp.pre_fc_norm_hidden",hidden),{-1,4,2048});
+            return mx::reshape(mx::expand_dims(emb,1)+w.linear("mtp.fc_hidden",streams),{-1,8192});
+        }();
         string p="mtp.layers.0.";
         auto [x,scale]=mix(p+"attn_hyper_connection.",h);
         int target=offset;
         offset=start;
-        bool planned=!vision && w.adapters.empty() && next.size()<=4 && start+int(next.size())>=prompt_length;
         auto branch=planned?draft_attention(p+"self_attn.",x,cache,start):attention(p+"self_attn.",x,cache);
         offset=target;
         h=write(h,branch,scale);
