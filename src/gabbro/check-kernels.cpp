@@ -2,6 +2,36 @@
 #include "host.h"
 #include <random>
 #include <malloc/malloc.h>
+// MLX launch reference for the original oMLX HC kernels.
+namespace hc {
+inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject){
+    static auto down=mx::fast::metal_kernel("m1_hc_norm_down",
+        {"x","w","eps","down_w","down_s","down_b","inject_w","inject_s","inject_b"},
+        {"xn","parts"},norm_down,projection_math);
+    static auto up=mx::fast::metal_kernel("m1_hc_up_mix",
+        {"xn","parts","up_w","up_s","up_b"},{"mixed","inj"},up_mix,projection_math);
+    auto d=p+"input_mix_weight_down",u=p+"input_mix_weight_up",b=inject?p+"block_inject_weight":d;
+    auto [dg,db]=w.formats.at(d);
+    auto [ig,ib]=w.formats.at(b);
+    auto [ug,ub]=w.formats.at(u);
+    auto append=[&](vector<A>& args,const string& prefix){
+        for(auto suffix:{".weight",".scales",".biases"}) args.push_back(w.at(prefix+suffix));
+    };
+    int n=h.shape(0);
+    vector<A> args={h,w.at(p+"hc_norm.weight"),A(1e-6f)};
+    append(args,d);
+    append(args,b);
+    auto parts=down(args,{{n,8192},{n,4,260}},{mx::float16,mx::float32},
+        {256,4*(32+int(inject)),n},{256,1,1},
+        {{"T",mx::float16},{"BITS_D",db},{"BITS_I",ib},{"GS_D",dg},{"GS_I",ig},
+         {"K",8192},{"H",2048},{"R",256},{"HC",4},{"INJ",int(inject)},{"RPS",1}},nullopt,false,{});
+    append(parts,u);
+    auto result=up(parts,{{n,2048},{n,4,1}},{mx::float16,mx::float16},{320,256,n},{320,1,1},
+        {{"T",mx::float16},{"BITS_U",ub},{"GS_U",ug},{"K",8192},{"R",256},{"HC",4},
+         {"H",2048},{"INJ",int(inject)},{"NO",32},{"TGS",320}},nullopt,false,{});
+    return {result[0],result[1]};
+}
+}
 static int errors=0;
 A rnd(mx::Shape shape,float scale=1.f){
     static mt19937 gen(49);
@@ -495,6 +525,7 @@ int main(int argc,char** argv){
         for(string name:{"layers.0.attn_hyper_connection.","layers.1.mlp_hyper_connection.","hyper_connection_mixer."}){
             bool inject=name.starts_with("layers.");
             auto batch=seed.mix(w.root+name,streams,inject);
+            check(name+" reference",batch.first,hc::decode(w,w.root+name,streams,inject).first);
             for(int i=0;i<4;i++){
                 auto single=seed.mix(w.root+name,rows(streams,i,i+1),inject);
                 check(name+"mix",rows(batch.first,i,i+1),single.first);

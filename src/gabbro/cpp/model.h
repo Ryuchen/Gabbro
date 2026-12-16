@@ -83,8 +83,7 @@ struct Session {
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
         if(h.shape(0)<=4 && w.adapters.empty() && p.starts_with(w.root)){
-            if(inject && decode_window(h.shape(0))) return native::mix_layer(w,p,h);
-            return hc::decode(w,p,h,inject);
+            return native::mix_layer(w,p,decode_window(h.shape(0))?h:mx::contiguous(h),inject);
         }
         auto streams=grouped(p+"hc_norm",h);
         auto x=mx::reshape(streams,{-1,8192});

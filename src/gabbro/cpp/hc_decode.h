@@ -216,33 +216,6 @@ inline const string up_mix=R"msl(
     if (inj_thread) inj[(size_t)r * HC + int(t)] = injv;
 )msl";
 
-inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject){
-    static auto down=mx::fast::metal_kernel("m1_hc_norm_down",
-        {"x","w","eps","down_w","down_s","down_b","inject_w","inject_s","inject_b"},
-        {"xn","parts"},norm_down,projection_math);
-    static auto up=mx::fast::metal_kernel("m1_hc_up_mix",
-        {"xn","parts","up_w","up_s","up_b"},{"mixed","inj"},up_mix,projection_math);
-    auto d=p+"input_mix_weight_down",u=p+"input_mix_weight_up",b=inject?p+"block_inject_weight":d;
-    auto [dg,db]=w.formats.at(d);
-    auto [ig,ib]=w.formats.at(b);
-    auto [ug,ub]=w.formats.at(u);
-    auto append=[&](vector<A>& args,const string& prefix){
-        for(auto suffix:{".weight",".scales",".biases"}) args.push_back(w.at(prefix+suffix));
-    };
-    int n=h.shape(0);
-    vector<A> args={h,w.at(p+"hc_norm.weight"),A(1e-6f)};
-    append(args,d);
-    append(args,b);
-    auto parts=down(args,{{n,8192},{n,4,260}},{mx::float16,mx::float32},
-        {256,4*(32+int(inject)),n},{256,1,1},
-        {{"T",mx::float16},{"BITS_D",db},{"BITS_I",ib},{"GS_D",dg},{"GS_I",ig},
-         {"K",8192},{"H",2048},{"R",256},{"HC",4},{"INJ",int(inject)},{"RPS",1}},nullopt,false,{});
-    append(parts,u);
-    auto result=up(parts,{{n,2048},{n,4,1}},{mx::float16,mx::float16},{320,256,n},{320,1,1},
-        {{"T",mx::float16},{"BITS_U",ub},{"GS_U",ug},{"K",8192},{"R",256},{"HC",4},
-         {"H",2048},{"INJ",int(inject)},{"NO",32},{"TGS",320}},nullopt,false,{});
-    return {result[0],result[1]};
-}
 }
 
 namespace native {
@@ -287,25 +260,38 @@ inline string mix_program(int down,int up,int inject){
         "\n#define BITS_I "+to_string(inject?inject:down)+"\n#define INJ "+to_string(int(inject!=0))+"\n"+mix_source;
 }
 
-inline pair<A,A> mix_layer(const Weights& w,const string& prefix,const A& h){
+inline pair<A,A> mix_layer(const Weights& w,const string& prefix,const A& h,bool inject=true){
     auto d=prefix+"input_mix_weight_down",u=prefix+"input_mix_weight_up",b=prefix+"block_inject_weight";
     int n=h.shape(0);
-    int db=w.formats.at(d).second,ub=w.formats.at(u).second,ib=w.formats.at(b).second;
+    int db=w.formats.at(d).second,ub=w.formats.at(u).second,ib=inject?w.formats.at(b).second:0;
     static thread_local map<array<int,3>,array<shared_ptr<Plan>,4>> layouts;
     auto& plans=layouts[{db,ub,ib}];
     if(!plans[0]){
         Library lib(mix_program(db,ub,ib));
         auto down=lib.pipeline("hc_down"),up=lib.pipeline("hc_up");
         for(size_t rows=1;rows<=4;rows++){
+            vector<Binding> first{in(0),in(1),in(2),in(3),in(4),tmp(0),tmp(1)};
+            vector<Binding> second{tmp(0),tmp(1),in(5),in(6),in(7),out(0)};
+            if(inject){
+                first.insert(first.end(),{in(8),in(9),in(10)});
+                second.push_back(out(1));
+            }
             plans[rows-1]=make_shared<Plan>(vector<Dispatch>{
-                {down,{1,132,rows},{256,1,1},{in(0),in(1),in(2),in(3),in(4),tmp(0),tmp(1),in(8),in(9),in(10)}},
-                {up,{1,256,rows},{320,1,1},{tmp(0),tmp(1),in(5),in(6),in(7),out(0),out(1)}}
+                {down,{1,inject?132u:128u,rows},{256,1,1},std::move(first)},
+                {up,{1,256,rows},{320,1,1},std::move(second)}
             },initializer_list<size_t>{rows*8192*2,rows*4*260*4});
         }
     }
     vector<A> inputs{h,w.at(prefix+"hc_norm.weight")};
-    for(auto& key:{d,u,b}) for(auto suffix:{".weight",".scales",".biases"}) inputs.push_back(w.at(key+suffix));
-    auto result=A::make_arrays({{n,2048},{n,4,1}},{mx::float16,mx::float16},plans.at(n-1),inputs);
+    auto append=[&](const string& key){
+        for(auto suffix:{".weight",".scales",".biases"}) inputs.push_back(w.at(key+suffix));
+    };
+    append(d);
+    append(u);
+    auto& plan=plans.at(n-1);
+    if(!inject) return {A({n,2048},mx::float16,plan,inputs),halfval(0)};
+    append(b);
+    auto result=A::make_arrays({{n,2048},{n,4,1}},{mx::float16,mx::float16},plan,inputs);
     return {result[0],result[1]};
 }
 }
