@@ -635,6 +635,7 @@ int main(int argc,char** argv){
                 int pos=stride==1?65535:0;
                 static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},native::rope_body);
                 auto freq=mx::reciprocal(mx::power(A(1e7f),mx::arange(32,mx::float32)/A(32.f)));
+                check("RoPE frequencies",native::rope_frequencies(),freq);
                 auto ref=run({x,freq,A(pos),A(x.shape(2))},{x.shape()},{x.dtype()},
                              {int(x.size()),1,1},{256,1,1},{{"WIDTH",width},{"STRIDE",stride}},nullopt,false,{})[0];
                 check("rotate heads",text.rotate(x,pos,stride),ref);

@@ -42,6 +42,21 @@ inline A rms(const A& x,const A& weight){
     return A(shape,mx::float16,plan,{mx::contiguous(x),weight});
 }
 
+// Qwen4 uses FP32 reciprocal(pow(1e7, j/32)). CPU powf rounds six entries differently.
+inline const A& rope_frequencies(){
+    static const A freq({
+        0x1p+0f,0x1.356658p-1f,0x1.75f036p-2f,0x1.c3f06ap-3f,
+        0x1.111aeep-3f,0x1.4a12aep-4f,0x1.8eec7ep-5f,0x1.e222eep-6f,
+        0x1.235a72p-6f,0x1.6020a4p-7f,0x1.a99428p-8f,0x1.012cfap-8f,
+        0x1.36d21ap-9f,0x1.77a7dap-10f,0x1.c603c4p-11f,0x1.125c04p-11f,
+        0x1.4b96cp-12f,0x1.90c182p-13f,0x1.e459c8p-14f,0x1.24b0fcp-14f,
+        0x1.61bea2p-15f,0x1.ab8882p-16f,0x1.025b56p-16f,0x1.383f88p-17f,
+        0x1.796182p-18f,0x1.c8198cp-19f,0x1.139e94p-19f,0x1.4d1c98p-20f,
+        0x1.9298aep-21f,0x1.e69336p-22f,0x1.26091cp-22f,0x1.635e88p-23f
+    },{32},mx::float32);
+    return freq;
+}
+
 inline const string rope_body=R"metal(
             uint i=thread_position_in_grid.x,j=i%WIDTH;
             if(j>=64){y[i]=x[i];return;}

@@ -162,9 +162,7 @@ struct Session {
     }
     A rotate(const A& x,int offset,int stride=1,const optional<A>& pos=nullopt) const {
         if(vision) return vision->rotate(x,offset,stride);
-        // Round the positive power before taking its reciprocal, as in MRoPE.
-        static const A freq=mx::reciprocal(mx::power(A(1e7f),mx::arange(32,mx::float32)/A(32.f)));
-        return native::rope(pos?x:mx::contiguous(x),freq,pos?*pos:A(offset),stride);
+        return native::rope(pos?x:mx::contiguous(x),native::rope_frequencies(),pos?*pos:A(offset),stride);
     }
     optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,bool reserve,const optional<A>& pos){
         bool planned=pos.has_value();
