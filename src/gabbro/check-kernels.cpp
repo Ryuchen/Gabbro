@@ -271,6 +271,9 @@ int main(int argc,char** argv){
         vector<A> snapshots;
         auto ref=gdn_update(parts[0],parts[1],parts[2],decay,beta,state,&snapshots);
         snapshots.push_back(ref[1]);
+        auto sequence=mx::concatenate({prev,qkv},0);
+        for(int keep=1;keep<=n;keep++)
+            check("accepted GDN rows",native::accepted_history(prev,qkv,keep),rows(sequence,keep,keep+3));
         check("planned convolution",actual[0],parts[3]);
         check("planned states",actual[1],mx::concatenate(snapshots,0));
         check("planned gate",actual[2],gdn_output(ref[0],z,weight));

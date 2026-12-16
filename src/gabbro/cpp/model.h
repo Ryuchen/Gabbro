@@ -116,7 +116,7 @@ struct Session {
         static const A empty_conv(vector<mx::float16_t>(3*8192).begin(),{3,8192},mx::float16);
         static const A empty_state(vector<float>(32*128*128).begin(),{1,32,128,128},mx::float32);
         auto previous=cache.conv?*cache.conv:empty_conv;
-        if(verifying && !decode_window(x.shape(0))) windows.push_back(mx::concatenate({previous,qkv},0));
+        if(verifying && !decode_window(x.shape(0))) windows.insert(windows.end(),{previous,qkv});
         auto a=project("in_proj_a",x,false),b=project("in_proj_b",x,false);
         auto& log_a=w.at(p+"A_log");
         auto& bias=w.at(p+"dt_bias");
@@ -247,12 +247,13 @@ struct Session {
             size_t window=0,layer=0;
             for(int i=0;i<40;i++){
                 auto& c=layers[i];
-                if(i==1) ple_state=mx::contiguous(rows(windows.at(window++),keep,keep+9));
+                if(i==1) ple_state=rows(windows.at(window++),keep,keep+9);
                 if(i%4==3){
                     // KV and QSA use the accepted offset. The next write replaces rejected rows.
                     continue;
                 }else{
-                    c.conv=mx::contiguous(rows(windows.at(window++),keep,keep+3));
+                    c.conv=native::accepted_history(windows.at(window),windows.at(window+1),keep);
+                    window+=2;
                     c.state=history.at(layer++).at(keep-1);
                 }
             }
@@ -309,7 +310,7 @@ struct Session {
         vector<A> checkpoints;
         auto finish=[&]{
             if(checkpoints.empty()) return;
-            windows.push_back(mx::concatenate(checkpoints,0));
+            windows.insert(windows.end(),checkpoints.begin(),checkpoints.end());
             auto states=mx::split(*cache.state,h.shape(0),0);
             history.emplace_back(states.begin(),states.end()-1);
             cache.state=states.back();

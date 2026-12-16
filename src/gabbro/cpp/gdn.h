@@ -175,6 +175,22 @@ inline vector<A> activations(const A& log_a,const A& a,const A& bias,const A& b)
     return A::make_arrays({a.shape(),b.shape()},{mx::float32,mx::float16},plan,{log_a,a,bias,b});
 }
 
+inline A accepted_history(const A& previous,const A& qkv,int keep){
+    if(keep>=3) return rows(qkv,keep-3,keep);
+    static auto kernel=Library(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void accepted_history(device const half4* previous,device const half4* qkv,
+            device const uint& keep,device half4* history,uint i [[thread_position_in_grid]]){
+            uint src=i+keep*2048;
+            history[i]=src<6144?previous[src]:qkv[src-6144];
+        })msl").pipeline("accepted_history");
+    static auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{24,1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
+    },initializer_list<size_t>{});
+    return A({3,8192},mx::float16,plan,{previous,qkv,A(keep)});
+}
+
 inline vector<A> recurrent(const A& qkv,const A& previous,const A& conv,const A& decay,
                            const A& beta,const A& initial,const A& z,const A& weight){
     int n=qkv.shape(0);
