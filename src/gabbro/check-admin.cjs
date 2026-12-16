@@ -109,6 +109,9 @@ async function run(temp) {
         const defaults=await request('global-settings/defaults')
         const settings=await request('global-settings')
         assert.equal(settings.chunk,defaults.chunk)
+        assert.equal(settings.scheduler.max_concurrent_requests,1)
+        assert.equal(settings.sampling.max_context_window,262144)
+        await request('global-settings',{sampling_max_context_window:262145},'POST',400)
         assert.equal(settings.system.total_memory_bytes,64*2**30)
         const native={mtp_strategy:'default',burst_decode_mode:'balanced',gpu_keep_warm_interval:0.5,
           gpu_keep_warm_idle_window:5,thinking_budget_tokens:128}

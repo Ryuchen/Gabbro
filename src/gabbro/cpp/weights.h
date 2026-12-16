@@ -85,7 +85,7 @@ struct Weights {
         for(int i=1;i<=7;i++) if(!filesystem::is_regular_file(dir/shard(i))) return false;
         return true;
     }
-    static constexpr int max_context=65536;
+    static constexpr int max_context=262144;
     static int context_limit(J config){
         auto text=get(config,"text_config");
         int native=num(text?text:config,"max_position_embeddings");

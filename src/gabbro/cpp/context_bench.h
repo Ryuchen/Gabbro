@@ -73,7 +73,8 @@ struct ContextBench {
         auto memory=MemoryBudget::current();
         auto budget=memory.limit;
         if(!budget) throw runtime_error("Metal memory limit unavailable");
-        auto bytes=4ULL*40*256*8;
+        // Ten attention layers and an optional draft, with one index per four rows.
+        auto bytes=(10ULL+(options.depth>0))*(2*2*256+128/4)*sizeof(uint16_t);
         auto free=memory.remaining();
         int candidate=min(cap,r.target)/2048*2048;
         while(candidate>0 && candidate*bytes>free/2) candidate-=2048;
