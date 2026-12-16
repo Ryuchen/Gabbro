@@ -918,6 +918,21 @@ int main(int argc,char** argv){
             i+=n;
         }
     }
+    for(auto [offset,n]:vector<pair<int,int>>{{2048,4},{8256,3},{65536,2},{262141,1}}){
+        int length=offset+n,capacity=(length+127)/128*128;
+        auto q=rnd({1,16,n,256}),k=rnd({1,2,capacity,256}),v=rnd({1,2,capacity,256});
+        auto scores=mx::abs(fp32(rnd({n,capacity/4})));
+        for(auto raw:{scores,mx::zeros_like(scores)}){
+            auto dense=native::sparse_mask(raw,A(offset),capacity);
+            auto index=native::partition_index(raw,A(offset),capacity,native::partitions(length));
+            auto compare=[&](const A& keys,const A& values){
+                check("indexed decode "+to_string(length),native::attention(q,keys,values,index,length,A(offset)),
+                      native::attention(q,keys,values,dense,length,A(offset)));
+            };
+            compare(k,v);
+            compare(native::pack_kv(k),native::pack_kv(v));
+        }
+    }
     for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
         auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
         for(int n:{1,2,3,4}){

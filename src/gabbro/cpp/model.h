@@ -168,7 +168,7 @@ struct Session {
         keys=gbr::reshape(keys,{1,1,keys.shape(0),128});
         if(vision) keys=rotate(keys,0,4,A(0));
         auto score=native::score(q,keys);
-        if(planned) return native::sparse_mask(score,*pos,capacity);
+        if(n<=4) return native::partition_index(score,planned?*pos:A(offset),capacity,native::partitions(len));
         radix_rows+=n;
         if(offset>=2048 && n>=16){
             return gbr::reshape(native::top_blocks(score,offset,true),{1,1,n,512});

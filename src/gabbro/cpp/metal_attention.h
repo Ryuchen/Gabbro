@@ -57,6 +57,16 @@ struct Accumulator {
     float peak=-FLT_MAX;
     float mass=0;
     float values[8]={};
+    void visit(thread const float* q,device const half* k,device const half* v,
+               constant Layout& d,uint t,uint lane){
+        float dot=0;
+        for(uint i=0;i<8;i++) dot+=q[i]*float(kv_read(k+t*d.ks,lane*8+i));
+        float score=simd_sum(dot),next=max(peak,score);
+        float a=fast::exp(peak-next),b=fast::exp(score-next);
+        peak=next;
+        mass=mass*a+b;
+        for(uint i=0;i<8;i++) values[i]=values[i]*a+b*float(kv_read(v+t*d.vs,lane*8+i));
+    }
     void scan(device const half* query,device const half* k,device const half* v,
               device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride,uint start){
         uint head=row/d.rows,token=row%d.rows;
@@ -65,15 +75,19 @@ struct Accumulator {
         k+=(head/8)*d.kh;
         v+=(head/8)*d.vh;
         uint end=start+token+1;
-        for(uint t=part;t<end;t+=stride){
-            if(d.masked && !mask[token*d.length+t]) continue;
-            float dot=0;
-            for(uint i=0;i<8;i++) dot+=q[i]*float(kv_read(k+t*d.ks,lane*8+i));
-            float score=simd_sum(dot),next=max(peak,score);
-            float a=fast::exp(peak-next),b=fast::exp(score-next);
-            peak=next;
-            mass=mass*a+b;
-            for(uint i=0;i<8;i++) values[i]=values[i]*a+b*float(kv_read(v+t*d.vs,lane*8+i));
+        if(d.masked==2){
+            uint words=(d.length+32*stride-1)/(32*stride);
+            auto bits=reinterpret_cast<device const uint*>(mask)+(token*(stride/4)+part/4)*words;
+            // Keep the original per-partition time order, including a partial tail.
+            for(uint w=0;w<words;w++){
+                for(uint active=bits[w];active;active&=active-1){
+                    uint t=part+stride*(32*w+ctz(active));
+                    if(t<end) visit(q,k,v,d,t,lane);
+                }
+            }
+        }else{
+            for(uint t=part;t<end;t+=stride)
+                if(!d.masked || mask[token*d.length+t]) visit(q,k,v,d,t,lane);
         }
     }
 };
@@ -142,7 +156,7 @@ struct Attention final:gbr::Primitive {
         static auto scan=lib.pipeline("gqa_blocks"),finish=lib.pipeline("gqa_finish");
         auto& e=gbr::metal::get_command_encoder(stream());
         int n=x[0].shape(2);
-        array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==5),
+        array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==5?(x[4].dtype()==gbr::uint32?2:1):0),
             uint32_t(x[1].strides(1)),uint32_t(x[1].strides(2)),uint32_t(x[2].strides(1)),uint32_t(x[2].strides(2))};
         y[0].set_data(gbr::allocator::malloc(y[0].nbytes()));
         auto bind=[&](auto kernel){
