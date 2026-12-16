@@ -1,5 +1,6 @@
 #pragma once
 #include "affine_rows.h"
+#include <bit>
 
 namespace native {
 // A 32x32 output tile reuses both operands across four SIMD groups.
@@ -50,11 +51,17 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     uint firstK=tile.z*d.span+col;
     device const half* xp=x+a*stride+firstK;
     device const uchar* src=packed+((b*stride+firstK)/8)*BITS;
-    for(uint start=0;start<d.span;start+=32){
+    uint span=d.span;
+    #if BITS==16
+    if(tile.z+1==d.parts) span=d.k-tile.z*d.span;
+    #endif
+    for(uint start=0;start<span;start+=32){
         #if BITS==16
-        half4 w0=*(device const half4*)src;
-        half4 w1=*(device const half4*)(src+8);
+        bool valid=start+col<span;
+        half4 w0=valid?*(device const half4*)src:half4(0);
+        half4 w1=valid?*(device const half4*)(src+8):half4(0);
         #else
+        constexpr bool valid=true;
         uint group=(b*stride+firstK+start)/GROUP;
         float scale=scales[group],bias=biases[group];
         #if BITS==3
@@ -86,8 +93,8 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
         threadgroup_barrier(mem_flags::mem_threadgroup);
         *(threadgroup half4*)(rhs+row*40+col)=w0;
         *(threadgroup half4*)(rhs+row*40+col+4)=w1;
-        *(threadgroup half4*)(lhs+row*40+col)=*(device const half4*)xp;
-        *(threadgroup half4*)(lhs+row*40+col+4)=*(device const half4*)(xp+4);
+        *(threadgroup half4*)(lhs+row*40+col)=valid?*(device const half4*)xp:half4(0);
+        *(threadgroup half4*)(lhs+row*40+col+4)=valid?*(device const half4*)(xp+4):half4(0);
         xp+=32;
         src+=4*BITS;
         threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -198,7 +205,7 @@ inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
         pipe=lib.pipeline("prompt_gemm");
         if(!sum) sum=lib.pipeline("prompt_sum");
     }
-    int layout[]={m,n,k,k/parts,parts};
+    int layout[]={m,n,k,bits==16?k/parts/16*16:k/parts,parts};
     A dims(layout,{5},mx::int32);
     auto shape=x.shape();
     shape.back()=n;
@@ -217,6 +224,38 @@ inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
         {sum,{(size_t(m)*n+255)/256,1,1},{256,1,1},{in(0),in(1),out(0)}}
     },initializer_list<size_t>{});
     return A(shape,mx::float16,reduce,{partials,dims});
+}
+
+inline A dense_projection(const A& x,const A& weight){
+    int m=x.shape(0),n=weight.shape(0),k=x.shape(1);
+    if(m==1){
+        static auto kernel=Library(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void dense_vector(device const half* x,device const half* w,device const int& k,
+            device half* out,uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
+            uint simd [[simdgroup_index_in_threadgroup]]){
+            uint row=group*16+simd*4;
+            float acc[4]={};
+            for(uint i=4*lane;i<k;i+=128){
+                for(uint j=0;j<4;j++){
+                    float a=x[i+j];
+                    for(uint r=0;r<4;r++) acc[r]+=a*float(w[(row+r)*k+i+j]);
+                }
+            }
+            for(uint r=0;r<4;r++){
+                for(uint step=16;step;step/=2) acc[r]+=simd_shuffle_down(acc[r],step);
+                if(!lane) out[row+r]=half(acc[r]);
+            }
+        })msl").pipeline("dense_vector");
+        auto plan=make_shared<Plan>(vector<Dispatch>{
+            {kernel,{size_t(n/16),1,1},{128,1,1},{in(0),in(1),in(2),out(0)}}
+        },initializer_list<size_t>{});
+        return A({1,n},mx::float16,plan,{x,weight,A(k)});
+    }
+    int tiles=((m+31)/32)*((n+31)/32);
+    int parts=(k<max(m,n) || ((m+15)/16)*((n+15)/16)>2048)?1:clamp(int(bit_ceil(unsigned(k/16/tiles))),2,32);
+    return tiled_gemm(x,weight,parts,16,0);
 }
 
 inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits,bool verifying=false){

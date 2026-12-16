@@ -751,6 +751,19 @@ int main(int argc,char** argv){
                 check("ANE shared tile "+to_string(i),rows(full,i,end),single);
             }
         }
+        auto check_vision_matrix=[&](string key,initializer_list<int> rows){
+            auto& wgt=w.at("vision_tower."+key+".weight");
+            for(int n:rows){
+                vector<float> data(size_t(n)*wgt.shape(1));
+                for(size_t i=0;i<data.size();i++) data[i]=sin(i*.139f);
+                A input(data.begin(),{n,wgt.shape(1)},mx::float16);
+                check("vision "+key+" "+to_string(n),w.linear("vision_tower."+key,input),
+                      mx::matmul(input,mx::transpose(wgt)));
+            }
+        };
+        check_vision_matrix("blocks.0.mlp.linear_fc2",{4,32,64,68,448,452});
+        check_vision_matrix("merger.linear_fc1",{1,97,112,113});
+        check_vision_matrix("merger.linear_fc2",{1,32,33,256,257});
         check_ple(w);
         check_prompt_gemm();
         check_expert_projections(w);

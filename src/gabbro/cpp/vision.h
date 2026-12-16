@@ -42,7 +42,8 @@ struct Vision {
             for(int j=0;j<36;j++) angles[i*36+j]=(j<18?y:x)*powf(10000.f,-float(j%18)/18);
         }
         auto patch=mx::reshape(param("patch_embed.proj.weight"),{1152,1536});
-        auto state=mx::matmul(A(pixels.begin(),{n,1536},mx::float16),mx::transpose(patch));
+        if(patch.dtype()!=mx::float16) throw invalid_argument("Unexpected patch projection type");
+        auto state=native::dense_projection(A(pixels.begin(),{n,1536},mx::float16),patch);
         state=native::visual_positions(state,param("patch_embed.proj.bias"),param("pos_embed.weight"),
             A(corners.begin(),{n,4},mx::int32),A(coeff.begin(),{n,4},mx::float32));
         A angle(angles.begin(),{1,1,n,36},mx::float32);
