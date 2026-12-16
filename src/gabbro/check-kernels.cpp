@@ -498,12 +498,17 @@ int main(int argc,char** argv){
             A tokens(ids,{n},mx::int32);
             check("token streams",native::token_streams(w,tokens),mx::tile(w.embed(tokens),vector<int>{1,4}));
         }
+        for(int n:{5,8,9,32,33,96,97,160,161,2048,2049}){
+            auto x=rnd({n,2048});
+            auto& gate=w.at(w.root+"layers.0.mlp.gate.weight");
+            check("prompt router "+to_string(n),native::prompt_router(x,gate),mx::matmul(x,mx::transpose(gate)));
+        }
         Session text(w);
         for(int n:{1,2,3,4}){
             string p="mtp.layers.0.mlp.";
             auto x=rnd({n,2048});
             auto logits=w.linear(p+"gate",x);
-            auto scores=native::draft_router(x,w.at(p+"gate.weight"));
+            auto scores=native::prompt_router(x,w.at(p+"gate.weight"));
             check("draft router "+to_string(n),scores,logits);
             check("draft experts "+to_string(n),native::experts<4>(w,p,x,scores),text.moe(p,x));
         }

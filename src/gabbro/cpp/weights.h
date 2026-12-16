@@ -222,6 +222,9 @@ struct Weights {
                    w.shape()!=weights || s.shape()!=scales || b.shape()!=scales)
                     throw runtime_error("Unexpected projection layout "+name);
             };
+            auto& router=at(mlp+"gate.weight");
+            if(router.shape()!=mx::Shape{256,2048} || router.dtype()!=mx::float16)
+                throw runtime_error("Unexpected router layout "+mlp);
             auto p=mlp+"switch_mlp.";
             auto gate=p+"gate_proj",up=p+"up_proj",both=p+"gate_up";
             int bits=i==40?4:3;
@@ -283,11 +286,9 @@ struct Weights {
         draft_affine(attn+"k_proj",2048,512,4);
         draft_affine(attn+"v_proj",2048,512,4);
         draft_affine(attn+"indexer.index_qk_proj",2048,640,4);
-        auto& gate=at("mtp.layers.0.mlp.gate.weight");
-        if(gate.shape()!=mx::Shape{256,2048} || gate.dtype()!=mx::float16 ||
-           at("mtp.pre_fc_norm_embedding.weight").size()!=2048 ||
+        if(at("mtp.pre_fc_norm_embedding.weight").size()!=2048 ||
            at("mtp.pre_fc_norm_hidden.weight").size()!=8192)
-            throw runtime_error("Unexpected draft router or normalization layout");
+            throw runtime_error("Unexpected draft normalization layout");
         // A shared affine layout allows one projection without requantizing.
         // Keep the original views for independently adapted LoRA branches.
         for(int i=0;i<40;i++) for(string side:{"attn","mlp"}){

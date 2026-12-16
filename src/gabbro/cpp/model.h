@@ -240,7 +240,8 @@ struct Session {
     A moe(const string& p,const A& x,bool offload=false) const {
         int n=x.shape(0);
         bool planned=decode_window(n) && w.adapters.empty() && p.starts_with(w.root);
-        auto logits=planned?native::router(x,w.at(p+"gate.weight")):w.linear(p+"gate",x,verifying);
+        auto logits=!w.adapters.empty()?w.linear(p+"gate",x,verifying):
+            planned?native::router(x,w.at(p+"gate.weight")):native::prompt_router(x,w.at(p+"gate.weight"));
         bool target=n<=4 && p.starts_with(w.root);
         if(target) return native::experts(w,p,planned?x:mx::contiguous(x),logits);
         auto [idx,scores]=verify::route(logits);
@@ -316,7 +317,7 @@ struct Session {
         h=planned?native::residual(h,branch,scale):write(h,branch,scale);
         auto [in,gate]=mixer(p+"mlp_hyper_connection.",h);
         auto out=planned && !(shared_expert && offload)?
-            native::experts<4>(w,p+"mlp.",in,native::draft_router(in,w.at(p+"mlp.gate.weight"))):
+            native::experts<4>(w,p+"mlp.",in,native::prompt_router(in,w.at(p+"mlp.gate.weight"))):
             moe(p+"mlp.",in,shared_expert && offload);
         return planned?native::residual(h,out,gate):write(h,out,gate);
     }

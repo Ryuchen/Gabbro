@@ -317,26 +317,32 @@ inline A router(const A& x,const A& weight){
 }
 
 
-// M1 Max multirow routing folds 16 contiguous K partitions in FP32.
+// M1 Max multirow routing folds contiguous K partitions in FP32.
 // The single-row GEMV uses a different reduction tree.
-inline A draft_router(const A& x,const A& weight){
-    if(x.shape(0)==1) return router(x,weight);
+inline A prompt_router(const A& x,const A& weight){
+    int n=x.shape(0);
+    if(n==1) return router(x,weight);
+    // MLX 0.32.5 changes the FP32 reduction tree at these row counts for 2048 x 256.
+    int parts=n<=32?16:n<=96?8:n<=160?4:n<=2048?2:1;
     static auto kernel=Library(R"msl(
     #include <metal_stdlib>
     #include <metal_simdgroup_matrix>
     using namespace metal;
-    kernel void draft_router(device const half* x,device const half* w,device const uint& n,
-        device half* y,uint tile [[threadgroup_position_in_grid]],
+    kernel void prompt_router(device const half* x,device const half* w,device const uint& n,
+        device half* y,uint3 tile [[threadgroup_position_in_grid]],
+        uint parts [[simdgroups_per_threadgroup]],
         uint lane [[thread_index_in_simdgroup]],uint p [[simdgroup_index_in_threadgroup]]){
         uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
+        r+=tile.y*8;
+        uint span=2048/parts;
         threadgroup float2 partials[512];
         {
             auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
-            for(uint k=p*128;k<(p+1)*128;k+=8){
+            for(uint k=p*span;k<(p+1)*span;k+=8){
                 simdgroup_float8x8 a,b;
                 for(uint j=0;j<2;j++){
                     a.thread_elements()[j]=r<n?float(x[r*2048+k+c+j]):0.f;
-                    b.thread_elements()[j]=float(w[(tile*8+c+j)*2048+k+r]);
+                    b.thread_elements()[j]=float(w[(tile.x*8+c+j)*2048+k+(r%8)]);
                 }
                 simdgroup_multiply_accumulate(acc,a,b,acc);
             }
@@ -345,14 +351,14 @@ inline A draft_router(const A& x,const A& weight){
         threadgroup_barrier(mem_flags::mem_threadgroup);
         if(!p && r<n){
             float2 sum=0;
-            for(uint i=0;i<16;i++) sum+=partials[i*32+lane];
-            for(uint j=0;j<2;j++) y[r*256+tile*8+c+j]=half(sum[j]);
+            for(uint i=0;i<parts;i++) sum+=partials[i*32+lane];
+            for(uint j=0;j<2;j++) y[r*256+tile.x*8+c+j]=half(sum[j]);
         }
-    })msl").pipeline("draft_router");
+    })msl").pipeline("prompt_router");
     auto plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{32,1,1},{512,1,1},{in(0),in(1),in(2),out(0)}}
+        {kernel,{32,size_t(n+7)/8,1},{size_t(parts)*32,1,1},{in(0),in(1),in(2),out(0)}}
     },initializer_list<size_t>{});
-    return A({x.shape(0),256},mx::float16,plan,{x,weight,A(x.shape(0))});
+    return A({n,256},mx::float16,plan,{mx::contiguous(x),weight,A(n)});
 }
 
 template<int Bits=3>
