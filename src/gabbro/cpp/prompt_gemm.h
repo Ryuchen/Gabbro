@@ -1,5 +1,5 @@
 #pragma once
-#include "metal_plan.h"
+#include "affine_rows.h"
 
 namespace native {
 // A 32x32 output tile reuses both operands across four SIMD groups.
@@ -161,6 +161,8 @@ inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases
         throw invalid_argument("Unexpected prompt projection layout");
     if(m>=3 && m<=16 && k>=2048 && n>=2048 && group==64 && !(n%8))
         return prompt_matrix(x,weights,scales,biases,bits);
+    if(m<(k==256 || k==8192?7:14))
+        return affine_rows(mx::contiguous(x),weights,scales,biases,group,bits);
     int parts=prompt_parts(m,n,k,group);
     static thread_local map<array<int,3>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
     auto& pipe=pipelines[{group,bits,int(parts>1)}];

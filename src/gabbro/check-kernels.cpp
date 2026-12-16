@@ -18,17 +18,27 @@ void check(string name,A a,A b){
     cout<<name<<" "<<mismatch<<"/"<<a.size()<<" max="<<mx::max(diff).item<float>()<<endl;
     if(mismatch) errors++;
 }
+static A reference_projection(const Weights& w,const string& name,const A& x,bool verify=false){
+    auto [group,bits]=w.formats.at(name);
+    auto project=[&](const A& input){
+        return mx::quantized_matmul(input,w.at(name+".weight"),w.at(name+".scales"),
+                                    w.at(name+".biases"),true,group,bits);
+    };
+    if(!verify) return project(x);
+    vector<A> out;
+    for(int i=0;i<x.shape(0);i++) out.push_back(project(rows(x,i,i+1)));
+    return mx::concatenate(out,0);
+}
 static void check_prompt_gemm(){
     mt19937 gen(731);
     for(auto [bits,group,k,n]:vector<array<int,4>>{
             {4,64,2048,2048},{5,64,2048,2048},{6,64,4096,2048},{8,64,2048,4096},
-            {4,64,2048,640},{5,64,256,8192},{6,64,8192,4},{8,128,512,2048},{8,64,2048,1}}){
+            {4,64,2048,640},{4,64,256,8192},{5,64,256,8192},{6,64,256,8192},{6,64,8192,4},{8,128,512,2048},{8,64,2048,1}}){
         vector<uint32_t> codes(n*k*bits/32);
         for(auto& code:codes) code=gen();
         A packed(codes.begin(),{n,k*bits/32},mx::uint32);
         auto scale=rnd({n,k/group},.025f),bias=rnd({n,k/group});
-        for(int m:{3,16,17,32,33,129}){
-            if(m<=16 && (n<2048 || k<2048)) continue;
+        for(int m:{1,3,6,7,13,14,16,17,32,33,129}){
             auto x=rnd({m,k});
             auto expected=mx::quantized_matmul(x,packed,scale,bias,true,group,bits);
             check("prompt GEMM "+to_string(bits)+"b m="+to_string(m),
@@ -297,8 +307,8 @@ int main(int argc,char** argv){
         for(int n:{1,2,3,4,5,9,10,129,2048}){
             auto p=w.root+"layers.1.ple.";
             auto h=rnd({n,8192}),emb=rnd({n,2048});
-            auto key=w.linear(p+"key_proj",emb,nullopt,n>1 && n<=4);
-            auto val=w.linear(p+"value_proj",emb,nullopt,n>1 && n<=4);
+            auto key=reference_projection(w,p+"key_proj",emb,n>1 && n<=4);
+            auto val=reference_projection(w,p+"value_proj",emb,n>1 && n<=4);
             if(n<=4) check("PLE key",native::project(w,p+"key_proj",emb),key);
             if(n<=4) check("PLE value",native::project(w,p+"value_proj",emb),val);
             auto& qs=w.prepared.at(p+"norm_query.weight");
@@ -372,7 +382,7 @@ int main(int argc,char** argv){
         }
         {
             auto h=rnd({1,8192});
-            auto reference=text.predict(h,"mtp.");
+            auto reference=reference_projection(w,w.head,text.mix("mtp.hyper_connection_mixer.",h,false).first);
             for(int prefix:{65536,81920,248320}){
                 vector<int> layout{prefix,prefix};
                 auto expected=rows(mx::transpose(reference),0,prefix);
@@ -461,7 +471,7 @@ int main(int argc,char** argv){
                 for(int n:{1,2,3,4}){
                     auto x=rows(input,0,n);
                     bool verify=n>1 && key!="in_proj_a" && key!="in_proj_b";
-                    check(name+" n="+to_string(n),native::project(w,name,x),w.linear(name,x,nullopt,verify));
+                    check(name+" n="+to_string(n),native::project(w,name,x),reference_projection(w,name,x,verify));
                 }
             }
         }
@@ -488,7 +498,9 @@ int main(int argc,char** argv){
         };
         auto& projection=native::Head::get(w);
         auto check_head=[&](Session& session,const A& hidden){
-            auto logits=session.predict(hidden,w.root);
+            auto mixed=session.mix(w.root+"hyper_connection_mixer.",hidden,false).first;
+            auto logits=reference_projection(w,w.head,mixed,session.verifying);
+            check("session logits",session.predict(hidden,w.root),logits);
             auto ids=mx::argmax(logits,1);
             mx::eval(logits,ids);
             auto actual=projection.run(w,hidden);

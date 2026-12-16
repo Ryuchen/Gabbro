@@ -353,9 +353,7 @@ struct Weights {
             auto y=mx::quantized_matmul(mx::expand_dims(x,1),batch(w),batch(s),batch(b),true,gs,bits);
             return mx::squeeze(y,1);
         }
-        int k=x.shape(-1),m=x.size()/k,n=w.shape(0);
-        bool matrix=(k>=2048 && n>=2048 && m>=3) || m>=(k==256 || k==8192?7:14);
-        if(matrix && (p.starts_with(root) || p.starts_with("mtp.")) &&
+        if((p.starts_with(root) || p.starts_with("mtp.") || p==head) &&
            (gs==64 || gs==128) && (bits==4 || bits==5 || bits==6 || bits==8))
             return native::prompt_gemm(x,w,s,b,gs,bits);
         return mx::quantized_matmul(x,w,s,b,true,gs,bits);

@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+// Projection arithmetic adapted from oMLX 0.8.6rc2 hc_fused.py and hc_projection.py.
+#pragma once
+#include "metal_plan.h"
+
+namespace hc {
+inline const string projection_math=R"msl(
+using namespace metal;
+
+template <int bits>
+inline constexpr short hc_pack_factor() {
+    return bits == 5 ? 8 : (bits == 6 ? 4 : 32 / bits);
+}
+
+template <int bits>
+inline constexpr short hc_bytes_per_pack() {
+    constexpr int power_of_2_bits = (bits & (bits - 1)) == 0;
+    return power_of_2_bits ? 4 : (bits == 5 ? 5 : 3);
+}
+
+template <typename T, int N, int bits>
+inline float hc_load_vector(const device T* x, thread float* xt) {
+    float sum = 0.0f;
+    if (bits == 4) {
+        for (int i = 0; i < N; i += 4) {
+            sum += float(x[i]) + float(x[i + 1]) + float(x[i + 2]) + float(x[i + 3]);
+            xt[i] = x[i];
+            xt[i + 1] = x[i + 1] / 16.0f;
+            xt[i + 2] = x[i + 2] / 256.0f;
+            xt[i + 3] = x[i + 3] / 4096.0f;
+        }
+    } else if (bits == 5) {
+        for (int i = 0; i < N; i += 8) {
+            sum += float(x[i]) + float(x[i + 1]) + float(x[i + 2]) + float(x[i + 3])
+                + float(x[i + 4]) + float(x[i + 5]) + float(x[i + 6]) + float(x[i + 7]);
+            xt[i] = x[i];
+            xt[i + 1] = x[i + 1] / 32.0f;
+            xt[i + 2] = x[i + 2] / 4.0f;
+            xt[i + 3] = x[i + 3] / 128.0f;
+            xt[i + 4] = x[i + 4] / 16.0f;
+            xt[i + 5] = x[i + 5] / 2.0f;
+            xt[i + 6] = x[i + 6] / 64.0f;
+            xt[i + 7] = x[i + 7] / 8.0f;
+        }
+    } else if (bits == 6) {
+        for (int i = 0; i < N; i += 4) {
+            sum += float(x[i]) + float(x[i + 1]) + float(x[i + 2]) + float(x[i + 3]);
+            xt[i] = x[i];
+            xt[i + 1] = x[i + 1] / 64.0f;
+            xt[i + 2] = x[i + 2] / 16.0f;
+            xt[i + 3] = x[i + 3] / 4.0f;
+        }
+    } else if (bits == 8) {
+        for (int i = 0; i < N; ++i) {
+            sum += x[i];
+            xt[i] = x[i];
+        }
+    }
+    return sum;
+}
+
+template <int N, int bits>
+inline float hc_qdot(
+    const device uint8_t* w,
+    const thread float* xt,
+    float scale,
+    float bias,
+    float sum) {
+    float accum = 0.0f;
+    if (bits == 4) {
+        const device uint16_t* ws = (const device uint16_t*)w;
+        for (int i = 0; i < N / 4; ++i) {
+            accum +=
+                (xt[4 * i] * (ws[i] & 0x000f)
+                 + xt[4 * i + 1] * (ws[i] & 0x00f0)
+                 + xt[4 * i + 2] * (ws[i] & 0x0f00)
+                 + xt[4 * i + 3] * (ws[i] & 0xf000));
+        }
+    } else if (bits == 5) {
+        for (int i = 0; i < N / 8; ++i) {
+            xt += 8 * i;
+            w += 5 * i;
+            accum += (w[0] & 0x1f) * xt[0];
+            accum += (w[0] & 0xe0) * xt[1];
+            accum += (w[1] & 0x3) * (xt[1] * 256.0f);
+            accum += (w[1] & 0x7c) * xt[2];
+            accum += (w[1] & 0x80) * xt[3];
+            accum += (w[2] & 0xf) * (xt[3] * 256.0f);
+            accum += (w[2] & 0xf0) * xt[4];
+            accum += (w[3] & 0x1) * (xt[4] * 256.0f);
+            accum += (w[3] & 0x3e) * xt[5];
+            accum += (w[3] & 0xc0) * xt[6];
+            accum += (w[4] & 0x7) * (xt[6] * 256.0f);
+            accum += (w[4] & 0xf8) * xt[7];
+        }
+    } else if (bits == 6) {
+        for (int i = 0; i < N / 4; ++i) {
+            xt += 4 * i;
+            w += 3 * i;
+            accum += (w[0] & 0x3f) * xt[0];
+            accum += (w[0] & 0xc0) * xt[1];
+            accum += (w[1] & 0x0f) * (xt[1] * 256.0f);
+            accum += (w[1] & 0xf0) * xt[2];
+            accum += (w[2] & 0x03) * (xt[2] * 256.0f);
+            accum += (w[2] & 0xfc) * xt[3];
+        }
+    } else if (bits == 8) {
+        for (int i = 0; i < N; ++i) accum += xt[i] * w[i];
+    }
+    return scale * accum + sum * bias;
+}
+
+
+template <typename T, int N, int bits>
+inline float hc_load_vector_tg(const threadgroup T* x, thread float* xt) {
+    float sum = 0.0f;
+    if (bits == 4) {
+        for (int i = 0; i < N; i += 4) {
+            sum += float(x[i]) + float(x[i + 1]) + float(x[i + 2]) + float(x[i + 3]);
+            xt[i] = x[i];
+            xt[i + 1] = x[i + 1] / 16.0f;
+            xt[i + 2] = x[i + 2] / 256.0f;
+            xt[i + 3] = x[i + 3] / 4096.0f;
+        }
+    } else if (bits == 5) {
+        for (int i = 0; i < N; i += 8) {
+            sum += float(x[i]) + float(x[i + 1]) + float(x[i + 2]) + float(x[i + 3])
+                + float(x[i + 4]) + float(x[i + 5]) + float(x[i + 6]) + float(x[i + 7]);
+            xt[i] = x[i];
+            xt[i + 1] = x[i + 1] / 32.0f;
+            xt[i + 2] = x[i + 2] / 4.0f;
+            xt[i + 3] = x[i + 3] / 128.0f;
+            xt[i + 4] = x[i + 4] / 16.0f;
+            xt[i + 5] = x[i + 5] / 2.0f;
+            xt[i + 6] = x[i + 6] / 64.0f;
+            xt[i + 7] = x[i + 7] / 8.0f;
+        }
+    } else if (bits == 6) {
+        for (int i = 0; i < N; i += 4) {
+            sum += float(x[i]) + float(x[i + 1]) + float(x[i + 2]) + float(x[i + 3]);
+            xt[i] = x[i];
+            xt[i + 1] = x[i + 1] / 64.0f;
+            xt[i + 2] = x[i + 2] / 16.0f;
+            xt[i + 3] = x[i + 3] / 4.0f;
+        }
+    } else if (bits == 8) {
+        for (int i = 0; i < N; ++i) {
+            sum += x[i];
+            xt[i] = x[i];
+        }
+    }
+    return sum;
+}
+)msl";
+}
+
+namespace native {
+inline string affine_source(int inputs,int outputs,int bits,int group_size=64){
+    return "constant constexpr int INPUTS="+to_string(inputs)+",OUTPUTS="+to_string(outputs)+
+           ",GS="+to_string(group_size)+",BITS="+to_string(bits)+R"msl(;
+kernel void affine_rows(device const half* x,device const uchar* weights,
+                     device const half* scales,device const half* biases,
+                     device half* logits,
+#ifdef DRAFT_ROWS
+                     device const int* selection,
+#endif
+                     uint3 group [[threadgroup_position_in_grid]],
+                     uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
+    constexpr int width=(INPUTS==256 && (BITS==4 || BITS==5)?1:2)*hc_pack_factor<BITS>();
+    uint base=group.x*8+simd*4;
+    if(base>=OUTPUTS) return;
+    float acc[4]={};
+    for(uint k=lane*width;k<INPUTS;k+=32*width){
+        float v[width];
+        float sum=hc_load_vector<half,width,BITS>(x+group.y*INPUTS+k,v);
+        for(uint i=0;i<4;i++){
+            uint row=min(base+i,uint(OUTPUTS-1));
+#ifdef DRAFT_ROWS
+            if(row>=uint(selection[0])) row=selection[2+row-selection[0]];
+#endif
+            uint g=row*(INPUTS/GS)+k/GS;
+            acc[i]+=hc_qdot<width,BITS>(weights+row*(INPUTS*BITS/8)+k*BITS/8,v,scales[g],biases[g],sum);
+        }
+    }
+    for(uint i=0;i<4;i++){
+        float value=simd_sum(acc[i]);
+        if(!lane && base+i<OUTPUTS) logits[group.y*OUTPUTS+base+i]=half(value);
+    }
+}
+)msl";
+}
+
+inline A affine_rows(const A& x,const A& packed,const A& scales,const A& biases,int group,int bits){
+    int inputs=x.shape(-1),outputs=packed.shape(0),n=x.size()/inputs;
+    struct Layout {
+        NS::SharedPtr<MTL::ComputePipelineState> kernel;
+        array<shared_ptr<Plan>,13> plans;
+    };
+    static thread_local map<array<int,4>,Layout> projections;
+    auto& layout=projections[{inputs,outputs,bits,group}];
+    auto& plan=layout.plans.at(n-1);
+    if(!layout.kernel){
+        Library lib("#include <metal_stdlib>\n"+hc::projection_math+affine_source(inputs,outputs,bits,group));
+        layout.kernel=lib.pipeline("affine_rows");
+    }
+    if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
+            {layout.kernel,{size_t((outputs+7)/8),size_t(n),1},{64,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+        },initializer_list<size_t>{});
+    auto shape=x.shape();
+    shape.back()=outputs;
+    return A(shape,mx::float16,plan,{x,packed,scales,biases});
+}
+}
