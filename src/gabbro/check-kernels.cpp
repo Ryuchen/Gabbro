@@ -743,6 +743,14 @@ int main(int argc,char** argv){
             cache=native::append_index(cache,rows(x,2051,2052),A(2051),2176);
             check("QSA replace rejected block",rows(cache,8,8+blocks),native::pool_keys(x));
         }
+        {
+            auto scale=mx::arange(1,129,mx::float32)/A(128.f);
+            auto cache=native::append_index(nullopt,rows(x,0,split_at),A(0),count,&scale);
+            cache=native::append_index(cache,rows(x,split_at,count),A(split_at),count,&scale);
+            auto norm=native::rms(native::pool_keys(x),scale);
+            auto rotated=native::rope(mx::reshape(norm,{1,1,blocks,128}),native::rope_frequencies(),A(0),4);
+            check("QSA persisted RoPE",rows(cache,8,8+blocks),mx::reshape(rotated,{blocks,128}));
+        }
         check("QSA pooled keys",native::pool_keys(x),fp16(mx::mean(fp32(raw),1)));
     }
     for(int n:{1,2,3,4,5,8,17,129}) for(int blocks:{513,1024,4097,16384}){
@@ -1105,7 +1113,8 @@ int main(int argc,char** argv){
             Cache ref;
             ref.keys=rnd({1,2,start,256});
             ref.values=rnd({1,2,start,256});
-            ref.index=native::append_index(nullopt,rnd({start,128}),A(0),start);
+            ref.index=native::append_index(nullopt,rnd({start,128}),A(0),start,
+                &w.prepared.at("mtp.layers.0.self_attn.indexer.k_layernorm.weight"));
             auto actual=ref;
             string p="mtp.layers.0.self_attn.";
             int pos=start;

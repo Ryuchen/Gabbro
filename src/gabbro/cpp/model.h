@@ -157,14 +157,16 @@ struct Session {
         bool planned=pos.has_value();
         int n=qk.shape(0),len=offset+n,blocks=len/4;
         auto proj=gbr::split(qk,gbr::Shape{512},1);
-        cache.index=native::append_index(cache.index,proj[1],pos?*pos:A(offset),capacity);
+        auto& scale=w.prepared.at(p+"k_layernorm.weight");
+        cache.index=native::append_index(cache.index,proj[1],pos?*pos:A(offset),capacity,vision?nullptr:&scale);
         if(blocks<=512) return nullopt;
         auto qnorm=native::rms<4,640,128>(qk,w.prepared.at(p+"q_layernorm.weight"));
         auto q=rotate(qnorm,offset,1,pos?*pos:A(offset));
-        auto keys=native::rms(rows(*cache.index,8,8+capacity/4),w.prepared.at(p+"k_layernorm.weight"));
-        // Block positions are 0, 4, 8, ... in the uncompressed sequence.
+        auto keys=rows(*cache.index,8,8+capacity/4);
+        // Multimodal positions depend on the image grid, not just the block ID.
+        if(vision) keys=native::rms(keys,scale);
         keys=gbr::reshape(keys,{1,1,keys.shape(0),128});
-        keys=rotate(keys,0,4,A(0));
+        if(vision) keys=rotate(keys,0,4,A(0));
         auto score=native::score(q,keys);
         if(planned) return native::sparse_mask(score,*pos,capacity);
         radix_rows+=n;

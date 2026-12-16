@@ -1,5 +1,5 @@
 #pragma once
-#include "metal_plan.h"
+#include "attention_ops.h"
 
 // FP32 QSA scores are nonnegative. Walk four bytes from high to low to
 // find the cutoff, then order just the selected 512 entries.
@@ -155,7 +155,9 @@ struct IndexWrite final:gbr::Primitive {
         using namespace metal;
         kernel void append_index(device const half* old,device const half* rows,device half* dst,
             device const uint& start,constant uint& count,constant uint& stride,constant uint& reuse,constant uint& capacity,
+            device const float* scale,device const float* freq,constant uint& transform,
             uint group [[threadgroup_position_in_grid]],uint col [[thread_index_in_threadgroup]]){
+            threadgroup half pooled[128];
             uint first=start/4,end=start+count;
             uint block=reuse?first+group:group;
             if(block<first){
@@ -166,7 +168,32 @@ struct IndexWrite final:gbr::Primitive {
                 float total=0;
                 for(uint t=4*block;t<4*block+4;t++)
                     total+=float(t<start?old[(t%8)*128+col]:rows[(t-start)*stride+col]);
-                dst[(8+block)*128+col]=half(total*0.25f);
+                half mean=half(total*0.25f);
+                if(transform){
+                    pooled[col]=mean;
+                    threadgroup_barrier(mem_flags::mem_threadgroup);
+                    if(col<32){
+                        float sum=0;
+                        half values[4];
+                        for(uint i=0;i<4;i++){
+                            values[i]=pooled[4*col+i];
+                            float v=values[i];
+                            sum+=v*v;
+                        }
+                        float inv=precise::rsqrt(simd_sum(sum)/128.f+1e-6f);
+                        for(uint i=0;i<4;i++)
+                            pooled[4*col+i]=half((float(values[i])*inv)*scale[4*col+i]);
+                    }
+                    threadgroup_barrier(mem_flags::mem_threadgroup);
+                    mean=pooled[col];
+                    if(col<64){
+                        uint j=col%32;
+                        float angle=float(4*block)*freq[j],c=metal::cos(angle),s=metal::sin(angle);
+                        float l=pooled[j],r=pooled[j+32];
+                        mean=half(col<32?l*c-r*s:r*c+l*s);
+                    }
+                }
+                dst[(8+block)*128+col]=mean;
             }else if(!reuse && block<capacity){
                 dst[(8+block)*128+col]=0;
             }
@@ -195,14 +222,19 @@ struct IndexWrite final:gbr::Primitive {
         e.set_bytes(int(x[1].strides(0)),5);
         e.set_bytes(int(reuse),6);
         e.set_bytes(int(dst.shape(0)-8),7);
+        e.set_input_array(x.size()==5?x[3]:x[2],8);
+        e.set_input_array(x.size()==5?x[4]:x[2],9);
+        e.set_bytes(int(x.size()==5),10);
         e.dispatch_threadgroups({size_t(reuse?(n+3)/4+1:dst.shape(0)-7),1,1},{128,1,1});
     }
 };
 
 // Eight raw rows cover a partial block plus rollback of a four-row window.
-inline A append_index(const optional<A>& previous,const A& rows,const A& start,int capacity){
+inline A append_index(const optional<A>& previous,const A& rows,const A& start,int capacity,const A* scale=nullptr){
     static auto op=make_shared<IndexWrite>();
-    return A({8+capacity/4,128},gbr::float16,op,{previous?*previous:A(0),rows,start});
+    vector<A> inputs{previous?*previous:A(0),rows,start};
+    if(scale) inputs.insert(inputs.end(),{*scale,rope_frequencies()});
+    return A({8+capacity/4,128},gbr::float16,op,std::move(inputs));
 }
 
 inline A pool_keys(const A& rows){
