@@ -282,6 +282,20 @@ int main(int argc,char** argv){
             check("ANE shared scale",native::ane_scale(x,limit),scale);
         }
     }
+    for(auto dtype:{mx::float16,mx::bfloat16,mx::float32}){
+        auto matrix=mx::astype(mx::reshape(mx::arange(51,mx::float32),{3,17})*A(.123f),dtype);
+        mx::eval(matrix);
+        for(bool peft:{false,true}){
+            auto original=peft?mx::transpose(matrix):matrix;
+            auto left=Weights::adapter_matrix(matrix,peft);
+            auto right=Weights::adapter_matrix(matrix,peft,1.317f);
+            if(left.shape()!=original.shape() || left.dtype()!=dtype ||
+               right.shape()!=original.shape() || right.dtype()!=mx::float32)
+                throw runtime_error("Wrong LoRA projection layout");
+            check("LoRA A",left,original);
+            check("LoRA B",right,original*A(1.317f));
+        }
+    }
     MemoryBudget small{1024,1000};
     if(small.prefix_limit()!=24 || MemoryBudget{1024,1025}.remaining()!=0)
         throw runtime_error("Incorrect memory headroom");

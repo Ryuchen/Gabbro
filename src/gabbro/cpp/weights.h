@@ -95,6 +95,40 @@ struct Weights {
     string head="language_model.lm_head";
     unordered_map<string,pair<A,A>> adapters;
 
+    static A adapter_matrix(const A& source,bool transpose,optional<float> scale={}){
+        if(!scale && !transpose) return source;
+        auto shape=source.shape();
+        if(transpose) swap(shape[0],shape[1]);
+        auto dtype=scale?mx::float32:source.dtype();
+        auto storage=mx::allocator::malloc(source.size()*dtype.size());
+        auto read=[&](auto input){
+            using T=remove_cv_t<remove_pointer_t<decltype(input)>>;
+            auto raw=storage.buffer().raw_ptr();
+            for(size_t i=0;i<source.size();i++){
+                size_t j=transpose?(i%shape[0])*shape[1]+i/shape[0]:i;
+                if(scale) static_cast<float*>(raw)[j]=float(input[i]) * *scale;
+                else static_cast<T*>(raw)[j]=input[i];
+            }
+        };
+        switch(source.dtype()){
+            case mx::float16:read(source.data<_Float16>());break;
+            case mx::bfloat16:read(source.data<mx::bfloat16_t>());break;
+            case mx::float32:read(source.data<float>());break;
+            case mx::float64:read(source.data<double>());break;
+            case mx::int8:read(source.data<int8_t>());break;
+            case mx::int16:read(source.data<int16_t>());break;
+            case mx::int32:read(source.data<int32_t>());break;
+            case mx::int64:read(source.data<int64_t>());break;
+            case mx::bool_:
+            case mx::uint8:read(source.data<uint8_t>());break;
+            case mx::uint16:read(source.data<uint16_t>());break;
+            case mx::uint32:read(source.data<uint32_t>());break;
+            case mx::uint64:read(source.data<uint64_t>());break;
+            default:throw invalid_argument("Invalid adapter type");
+        }
+        return A(std::move(storage),shape,dtype);
+    }
+
     void apply_adapter(const string& path){
         if(path.empty()) return;
         auto config=own(json_object_from_file((path+"/adapter_config.json").c_str()));
@@ -125,17 +159,13 @@ struct Weights {
             if(base.ndim()!=2 || a.ndim()!=2 || b.ndim()!=2) throw invalid_argument("Expected linear adapter");
             int input=base.shape(1);
             if(formats.contains(name)) input=at(name+".scales").shape(1)*formats.at(name).first;
-            A x=peft?mx::transpose(a):a,y=peft?mx::transpose(b):b;
-            int rank=x.shape(1);
-            if(rank<=0 || x.shape(0)!=input || y.shape(0)!=rank || y.shape(1)!=base.shape(0))
+            int rank=a.shape(peft?0:1);
+            if(rank<=0 || a.shape(peft?1:0)!=input || b.shape(peft?1:0)!=rank || b.shape(peft?0:1)!=base.shape(0))
                 throw invalid_argument("Adapter dimensions do not match "+name);
             auto scale=peft?json_object_get_double(get(cfg,"lora_alpha"))/rank:
                 json_object_get_double(get(get(cfg,"lora_parameters"),"scale"));
             if(!isfinite(scale) || !scale) throw invalid_argument("Invalid LoRA scale");
-            x=mx::contiguous(x);
-            y=mx::contiguous(y*A(float(scale)));
-            mx::eval(x,y);
-            adapters.emplace(name,make_pair(x,y));
+            adapters.emplace(name,make_pair(adapter_matrix(a,peft),adapter_matrix(b,peft,float(scale))));
         }
         if(adapters.empty() || adapters.size()*2!=tensors.size()) throw invalid_argument("Incomplete LoRA tensor pairs");
     }
