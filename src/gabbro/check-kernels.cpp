@@ -184,6 +184,26 @@ int main(int argc,char** argv){
             check("expert weights",scores,selected/mx::sum(selected,1,true));
         }
     }
+    for(int count:{31,32,33,8192}){
+        vector<uint32_t> ids;
+        for(int expert:{0,1,128,255}) ids.insert(ids.end(),count+expert%3,expert);
+        auto blocks=route_blocks(A(ids.begin(),{int(ids.size())},mx::uint32));
+        mx::eval(blocks);
+        int size=blocks[1].item<int>();
+        if(size<1 || size>blocks[0].shape(0)) throw runtime_error("Invalid expert block count");
+        vector<uint32_t> restored(ids.size(),256);
+        for(int i=0;i<size;i++){
+            auto block=blocks[0].data<int>()+3*i;
+            int first=block[0],expert=block[1],rows=block[2];
+            if(first<0 || rows<1 || rows>32 || first>int(ids.size())-rows)
+                throw runtime_error("Invalid expert block range");
+            for(int j=first;j<first+rows;j++){
+                if(restored[j]!=256) throw runtime_error("Overlapping expert blocks");
+                restored[j]=expert;
+            }
+        }
+        if(restored!=ids) throw runtime_error("Incorrect expert block mapping");
+    }
     for(int n:{16,1024}){
         auto scores=mx::softmax(rnd({n,8}),1,true);
         auto idx=mx::astype(mx::abs(fp32(rnd({n*8},255.875))),mx::uint32);
