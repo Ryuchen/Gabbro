@@ -61,11 +61,14 @@ struct Weights {
         if(it==arrays.end()) throw runtime_error("Missing tensor "+name);
         return it->second;
     }
-    static constexpr auto requirement="Expected Qwen4-35B-A3B-oQ3e-mtp (7 MLX shards)";
-    static constexpr auto repository="Qwen4-35B-A3B-oQ3e-mtp";
+    static constexpr auto requirement="Expected Qwen4-35B-A3B-oQ3e-mtp or Qwen4-35B-A3B-oQ4e-mtp (7 MLX shards)";
+    static bool repository(string_view name){
+        return name=="Qwen4-35B-A3B-oQ3e-mtp" || name=="Qwen4-35B-A3B-oQ4e-mtp";
+    }
     static bool supported(J config){
         auto type=get(config,"model_type");
         auto text=get(config,"text_config"),quant=get(config,"quantization");
+        int bits=num(quant,"bits");
         return json_object_is_type(type,json_type_string) && str(type)=="qwen4_moe" &&
             num(text,"hidden_size")==2048 && num(text,"num_hidden_layers")==40 &&
             num(text,"num_attention_heads")==16 && num(text,"num_key_value_heads")==2 &&
@@ -73,7 +76,10 @@ struct Weights {
             num(text,"num_experts")==256 && num(text,"num_experts_per_tok")==8 &&
             num(text,"moe_intermediate_size")==512 && num(text,"split_ngram_parts")==128 &&
             num(text,"mtp_num_hidden_layers")==1 && num(quant,"group_size")==64 &&
-            num(quant,"bits")==3 && num(get(quant,"language_model.lm_head"),"bits")==6;
+            (bits==3 || bits==4) && json_object_is_type(get(quant,"mode"),json_type_string) &&
+            str(get(quant,"mode"))=="affine" &&
+            num(get(quant,"language_model.lm_head"),"bits")==6 &&
+            num(get(quant,"mtp.fc_hidden"),"bits")==(bits==4?8:4);
     }
     static string shard(int i){
         return "model-0000"+to_string(i)+"-of-00007.safetensors";
@@ -176,6 +182,7 @@ struct Weights {
         if(!supported(config.get())) throw invalid_argument(requirement);
         context=context_limit(config.get());
         auto quant=get(config.get(),"quantization");
+        int routed_bits=num(quant,"bits"),draft_bits=num(get(quant,"mtp.fc_hidden"),"bits");
         hot.resize(131072);
         gbr::set_cache_limit(1024ULL*1024*1024);
         for(int i=1;i<=7;i++){
@@ -235,7 +242,7 @@ struct Weights {
                 throw runtime_error("Unexpected router layout "+mlp);
             auto p=mlp+"switch_mlp.";
             auto gate=p+"gate_proj",up=p+"up_proj",both=p+"gate_up";
-            int bits=i==40?4:3;
+            int bits=i==40?4:routed_bits;
             validate(gate,2048,512,64,bits,true);
             validate(up,2048,512,64,bits,true);
             validate(p+"down_proj",512,2048,64,bits,true);
@@ -259,7 +266,7 @@ struct Weights {
                 auto& weight=at(key+".weight");
                 auto& scales=at(key+".scales");
                 auto& biases=at(key+".biases");
-                if(group!=64 || (bits!=4 && bits!=5 && bits!=6) ||
+                if(group!=64 || (routed_bits==4?bits!=8:(bits!=4 && bits!=5 && bits!=6)) ||
                    weight.dtype()!=gbr::uint32 || weight.shape()!=gbr::Shape{outputs,width*bits/32} ||
                    scales.dtype()!=gbr::float16 || biases.dtype()!=gbr::float16 ||
                    scales.shape()!=gbr::Shape{outputs,width/group} || biases.shape()!=scales.shape())
@@ -285,14 +292,14 @@ struct Weights {
                 throw runtime_error("Unexpected draft affine layout "+name);
         };
         draft_affine(head,2048,248320,6);
-        draft_affine("mtp.fc_hidden",2048,2048,4);
-        draft_affine("mtp.fc_embedding",2048,2048,4);
+        draft_affine("mtp.fc_hidden",2048,2048,draft_bits);
+        draft_affine("mtp.fc_embedding",2048,2048,draft_bits);
         string attn="mtp.layers.0.self_attn.";
-        draft_affine(attn+"q_proj",2048,8192,4);
-        draft_affine(attn+"o_proj",4096,2048,4);
-        draft_affine(attn+"k_proj",2048,512,4);
-        draft_affine(attn+"v_proj",2048,512,4);
-        draft_affine(attn+"indexer.index_qk_proj",2048,640,4);
+        draft_affine(attn+"q_proj",2048,8192,draft_bits);
+        draft_affine(attn+"o_proj",4096,2048,draft_bits);
+        draft_affine(attn+"k_proj",2048,512,draft_bits);
+        draft_affine(attn+"v_proj",2048,512,draft_bits);
+        draft_affine(attn+"indexer.index_qk_proj",2048,640,draft_bits);
         if(at("mtp.pre_fc_norm_embedding.weight").size()!=2048 ||
            at("mtp.pre_fc_norm_hidden.weight").size()!=8192)
             throw runtime_error("Unexpected draft normalization layout");

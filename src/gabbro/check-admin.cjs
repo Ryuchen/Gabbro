@@ -71,7 +71,7 @@ async function run(temp) {
             const html=await page.text()
             assert.match(html,/Gabbro/)
             if(route==='/admin/dashboard'){
-                assert.match(html,/mlx-community\/Qwen4-35B-A3B-oQ3e-mtp/)
+                for(const bits of [3,4])assert.ok(html.includes(`mlx-community/Qwen4-35B-A3B-oQ${bits}e-mtp`))
                 assert.doesNotMatch(html,/inkling2_loop|setModelsTab\('quantizer'\)|dflashDraftModelCandidates/)
             }
             assert.doesNotMatch(html,/gpu_power_limit|qwen35_ane_prefill|oq_a8_prefill|activation_fp16_enabled/)

@@ -1,8 +1,12 @@
 <div x-show="downloaderSource === 'recommended'" x-cloak class="rounded-xl border border-neutral-200 p-5">
     <h3 class="font-semibold">Qwen4-35B-A3B</h3>
-    <p class="mt-1 text-sm text-neutral-500">MLX · oQ3e · MTP · Apple M1 Max</p>
+    <p class="mt-1 text-sm text-neutral-500">MLX · oQ3e / oQ4e · MTP · Apple M1 Max</p>
     <button type="button" class="mt-4 text-sm font-medium underline"
             @click="setDownloaderSource('hf'); hfRepoId = 'mlx-community/Qwen4-35B-A3B-oQ3e-mtp'; startHFDownload()">
         mlx-community/Qwen4-35B-A3B-oQ3e-mtp
+    </button>
+    <button type="button" class="mt-4 text-sm font-medium underline"
+            @click="setDownloaderSource('hf'); hfRepoId = 'mlx-community/Qwen4-35B-A3B-oQ4e-mtp'; startHFDownload()">
+        mlx-community/Qwen4-35B-A3B-oQ4e-mtp
     </button>
 </div>

@@ -231,7 +231,11 @@ struct Session {
         auto logits=!w.adapters.empty()?w.linear(p+"gate",x,verifying):
             planned?native::router(x,w.at(p+"gate.weight")):native::prompt_router(x,w.at(p+"gate.weight"));
         bool target=n<=4 && p.starts_with(w.root);
-        if(target) return native::experts(w,p,planned?x:gbr::contiguous(x),logits);
+        if(target){
+            auto input=planned?x:gbr::contiguous(x);
+            return w.formats.at(p+"switch_mlp.gate_up").second==4?
+                native::experts<4>(w,p,input,logits):native::experts<3>(w,p,input,logits);
+        }
         auto [idx,scores]=verify::route(logits);
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";

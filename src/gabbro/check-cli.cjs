@@ -139,9 +139,12 @@ async function check(){
   mkdir(localModel)
   for(const name of fs.readdirSync(source))fs.symlinkSync(path.join(source,name),path.join(localModel,name))
   const config=json(source+"/config.json")
-  for(const [name,type] of [["legacy","qwen3"],["other","inkling2_loop"],["future","qwen4_future"],["wrong-size","qwen4_moe"]]){
+  for(const [name,type] of [["legacy","qwen3"],["other","inkling2_loop"],["future","qwen4_future"],["wrong-size","qwen4_moe"],["wrong-bits","qwen4_moe"],["wrong-draft","qwen4_moe"]]){
     const dir=path.join(models,name)
-    write(dir+"/config.json",JSON.stringify({...config,model_type:type,text_config:{...config.text_config,num_experts:name==="wrong-size"?64:256}}))
+    const quantization={...config.quantization}
+    if(name==="wrong-bits")quantization.bits=6
+    if(name==="wrong-draft")quantization["mtp.fc_hidden"]={bits:6}
+    write(dir+"/config.json",JSON.stringify({...config,quantization,model_type:type,text_config:{...config.text_config,num_experts:name==="wrong-size"?64:256}}))
     for(const file of fs.readdirSync(source).filter(x=>x.endsWith(".safetensors")||x==="tiktoken.model"||x==="tokenizer_config.json"))
       fs.symlinkSync(path.join(source,file),path.join(dir,file))
     const result=spawnSync(bin,["--model",dir,"--lazy"],{env,encoding:"utf8",timeout:10000})
