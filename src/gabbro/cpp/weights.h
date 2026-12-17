@@ -7,20 +7,24 @@
 #include <future>
 
 struct Weights {
-    static A pack_projections(const A& left,const A& right){
-        auto shape=left.shape();
+    static A pack_projections(initializer_list<A> parts){
+        auto shape=parts.begin()->shape();
         size_t groups=shape.size()==3?shape[0]:1;
-        shape[shape.size()-2]+=right.shape(-2);
-        size_t a=left.nbytes()/groups,b=right.nbytes()/groups;
-        MemoryBudget::current().check("Model load",left.nbytes()+right.nbytes());
-        auto storage=gbr::allocator::malloc(left.nbytes()+right.nbytes());
-        auto dst=static_cast<char*>(storage.buffer().raw_ptr());
-        for(size_t i=0;i<groups;i++){
-            memcpy(dst,left.data<char>()+i*a,a);
-            memcpy(dst+a,right.data<char>()+i*b,b);
-            dst+=a+b;
+        size_t bytes=0;
+        shape[shape.size()-2]=0;
+        for(auto& part:parts){
+            shape[shape.size()-2]+=part.shape(-2);
+            bytes+=part.nbytes();
         }
-        return A(std::move(storage),shape,left.dtype());
+        MemoryBudget::current().check("Model load",bytes);
+        auto storage=gbr::allocator::malloc(bytes);
+        auto dst=static_cast<char*>(storage.buffer().raw_ptr());
+        for(size_t i=0;i<groups;i++) for(auto& part:parts){
+            size_t size=part.nbytes()/groups;
+            memcpy(dst,part.data<char>()+i*size,size);
+            dst+=size;
+        }
+        return A(std::move(storage),shape,parts.begin()->dtype());
     }
 
     static string tensor_name(const string& key){
@@ -245,6 +249,19 @@ struct Weights {
                 validate(prefix+"z",2048,4096,64,8,false);
                 validate(prefix+"a",2048,32,64,8,false);
                 validate(prefix+"b",2048,32,64,8,false);
+                for(string suffix:{".weight",".scales",".biases"}){
+                    auto& q=arrays.at(prefix+"qkv"+suffix);
+                    auto& z=arrays.at(prefix+"z"+suffix);
+                    auto& a=arrays.at(prefix+"a"+suffix);
+                    auto& b=arrays.at(prefix+"b"+suffix);
+                    auto packed=pack_projections({q,z,a,b});
+                    size_t offset=0;
+                    for(auto part:{&q,&z,&a,&b}){
+                        part->copy_shared_buffer(packed,part->strides(),part->flags(),part->size(),offset);
+                        offset+=part->size();
+                    }
+                    arrays.emplace(prefix+"packed"+suffix,packed);
+                }
             }
             auto& router=at(mlp+"gate.weight");
             if(router.shape()!=gbr::Shape{256,2048} || router.dtype()!=gbr::float16)
@@ -260,7 +277,7 @@ struct Weights {
             validate(mlp+"shared_expert.down_proj",512,2048,128,8,false);
             validate(mlp+"shared_expert_gate",2048,1,64,8,false);
             for(string suffix:{".weight",".scales",".biases"}){
-                auto packed=pack_projections(at(gate+suffix),at(up+suffix));
+                auto packed=pack_projections({at(gate+suffix),at(up+suffix)});
                 arrays.emplace(both+suffix,packed);
                 arrays.erase(gate+suffix);
                 arrays.erase(up+suffix);
@@ -324,7 +341,7 @@ struct Weights {
             for(string suffix:{".weight",".scales",".biases"}){
                 auto& d=arrays.at(down+suffix);
                 auto& j=arrays.at(inject+suffix);
-                auto packed=pack_projections(d,j);
+                auto packed=pack_projections({d,j});
                 d.copy_shared_buffer(packed,d.strides(),d.flags(),d.size());
                 j.copy_shared_buffer(packed,j.strides(),j.flags(),j.size(),d.size());
                 arrays.emplace(both+suffix,packed);
