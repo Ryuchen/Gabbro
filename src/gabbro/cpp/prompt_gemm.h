@@ -76,6 +76,10 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
         #if BITS==2
         lo=(uint4(src[0])>>uint4(0,2,4,6))&3;
         hi=(uint4(src[1])>>uint4(0,2,4,6))&3;
+        #elif BITS==4
+        uint word=*(device const uint*)src;
+        lo=(uint4(word)>>uint4(0,4,8,12))&15;
+        hi=(uint4(word)>>uint4(16,20,24,28))&15;
         #elif BITS==8
         lo=uint4(*(device const uchar4*)src);
         hi=uint4(*(device const uchar4*)(src+4));

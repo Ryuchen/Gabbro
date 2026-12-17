@@ -208,7 +208,7 @@ struct Listeners {
         };
         if(!opt.audio||!opt.image)throw invalid_argument("Upload size must be positive");
         opt.side=integer_setting(server,"max_image_side_length",2048,0);
-        opt.requests=integer_setting(scheduler,"max_concurrent_requests",8);
+        opt.requests=integer_setting(scheduler,"max_concurrent_requests",1);
         opt.embeddings=integer_setting(scheduler,"embedding_batch_size",32);
         opt.guard=memory_ceiling(memory);
         opt.cache=flag(cache,"enabled",true);

@@ -39,6 +39,9 @@ inline Pipelines& device(Device){
     return pipelines;
 }
 
+#ifdef PROFILE_METAL
+#include "profile.h"
+#endif
 class Encoder {
     // Activation slots and scratch are reused in dispatch order on one queue.
     static constexpr auto dispatchType=MTL::DispatchTypeSerial;
@@ -61,6 +64,9 @@ class Encoder {
                 throw std::runtime_error("Metal command failed: "+message);
             }
             if(cmd->status()!=MTL::CommandBufferStatusCompleted) break;
+#ifdef PROFILE_METAL
+            if(traceStep) fprintf(stderr,"cb %d %.9f %.9f\n",traceStep,cmd->GPUStartTime(),cmd->GPUEndTime());
+#endif
             pending.pop_front();
         }
     }
@@ -102,6 +108,12 @@ public:
         if(dispatches>=target) submit(false);
     }
     void set_compute_pipeline_state(MTL::ComputePipelineState* kernel){
+#ifdef PROFILE_METAL
+        if(sampled){
+            end_encoding();
+            encoder=NS::RetainPtr(get_command_buffer()->computeCommandEncoder(stage(kernel)));
+        }else
+#endif
         if(!encoder) encoder=NS::RetainPtr(get_command_buffer()->computeCommandEncoder(dispatchType));
         encoder->setComputePipelineState(kernel);
     }
@@ -116,6 +128,9 @@ public:
     template<class T> void set_bytes(const T& value,size_t slot){encoder->setBytes(&value,sizeof(T),slot);}
     template<class T> void set_bytes(const T* values,size_t count,size_t slot){encoder->setBytes(values,count*sizeof(T),slot);}
     void dispatch_threadgroups(MTL::Size grid,MTL::Size threads){
+#ifdef PROFILE_METAL
+        if(sampled && ops.back()=="affine_rows") ops.back()+="_"+std::to_string(grid.width);
+#endif
         encoder->dispatchThreadgroups(grid,threads);
         dispatches++;
     }

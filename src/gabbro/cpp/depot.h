@@ -159,8 +159,9 @@ struct Depot {
         auto slash=repo.find('/');
         if(slash==string::npos || !component(repo.substr(0,slash)) || !component(repo.substr(slash+1)))
             throw invalid_argument("Expected organization/model");
-        if(repo.substr(slash+1)!=Weights::repository) throw invalid_argument(Weights::requirement);
-        return Weights::repository;
+        auto name=repo.substr(slash+1);
+        if(!Weights::repository(name)) throw invalid_argument(Weights::requirement);
+        return name;
     }
     static Info info(const string& repo,const string& provider,const string& token){
         basename(repo);

@@ -37,6 +37,7 @@ struct Cache {
 
 // All recurrent, PLE and attention state belongs to one generation.
 struct Session {
+    bool packed_kv=false;
     bool capture_flash=false;
     vector<A> flash_layers;
     const Weights& w;
@@ -113,17 +114,18 @@ struct Session {
                 return native::project(w,p+name,input);
             return w.linear(p+name,input,verify);
         };
-        auto qkv=project("in_proj_qkv",x,verifying);
+        auto [qkv,z,a,b]=w.gdn8 && x.shape(0)==1 && decode_window(1) && w.adapters.empty()
+            ? native::gdn_inputs8(w,p,x)
+            : array<A,4>{project("in_proj_qkv",x,verifying),project("in_proj_z",x,verifying),
+                         project("in_proj_a",x,false),project("in_proj_b",x,false)};
         // The kernels only read these initial values. Each session owns the outputs.
         static const A empty_conv(vector<gbr::float16_t>(3*8192).begin(),{3,8192},gbr::float16);
         static const A empty_state(vector<float>(32*128*128).begin(),{1,32,128,128},gbr::float32);
         auto previous=cache.conv?*cache.conv:empty_conv;
         if(verifying && !decode_window(x.shape(0))) windows.insert(windows.end(),{previous,qkv});
-        auto a=project("in_proj_a",x,false),b=project("in_proj_b",x,false);
         auto& log_a=w.at(p+"A_log");
         auto& bias=w.at(p+"dt_bias");
         if(!cache.state) cache.state=empty_state;
-        auto z=project("in_proj_z",x,verifying);
         auto gates=native::activations(log_a,a,bias,b);
         if(decode_window(x.shape(0))){
             auto result=native::recurrent(qkv,previous,w.at(p+"conv1d.weight"),gates[0],gates[1],
@@ -152,20 +154,22 @@ struct Session {
         if(vision) return vision->rotate(x,offset,stride);
         return native::rope(pos?x:gbr::contiguous(x),native::rope_frequencies(),pos?*pos:A(offset),stride);
     }
-    optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,bool reserve,const optional<A>& pos){
+    optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,int capacity,const optional<A>& pos){
         bool planned=pos.has_value();
         int n=qk.shape(0),len=offset+n,blocks=len/4;
         auto proj=gbr::split(qk,gbr::Shape{512},1);
-        auto raw=Cache::extend(cache.index,proj[1],0,offset,reserve,pos);
+        auto& scale=w.prepared.at(p+"k_layernorm.weight");
+        cache.index=native::append_index(cache.index,proj[1],pos?*pos:A(offset),capacity,vision?nullptr:&scale);
         if(blocks<=512) return nullopt;
         auto qnorm=native::rms<4,640,128>(qk,w.prepared.at(p+"q_layernorm.weight"));
         auto q=rotate(qnorm,offset,1,pos?*pos:A(offset));
-        auto keys=native::rms(native::pool_keys(planned?raw:gbr::contiguous(raw)),w.prepared.at(p+"k_layernorm.weight"));
-        // Block positions are 0, 4, 8, ... in the uncompressed sequence.
+        auto keys=rows(*cache.index,8,8+capacity/4);
+        // Multimodal positions depend on the image grid, not just the block ID.
+        if(vision) keys=native::rms(keys,scale);
         keys=gbr::reshape(keys,{1,1,keys.shape(0),128});
-        keys=rotate(keys,0,4,A(0));
+        if(vision) keys=rotate(keys,0,4,A(0));
         auto score=native::score(q,keys);
-        if(planned) return native::sparse_mask(score,*pos,raw.shape(0));
+        if(n<=4) return native::partition_index(score,planned?*pos:A(offset),capacity,native::partitions(len));
         radix_rows+=n;
         if(offset>=2048 && n>=16){
             return gbr::reshape(native::top_blocks(score,offset,true),{1,1,n,512});
@@ -203,22 +207,23 @@ struct Session {
         auto k=rotate(knorm,offset,1,start);
         auto v=heads(value,2,256);
         bool reserve=planned || (verifying && offset>=16384);
-        k=Cache::extend(cache.keys,k,2,offset,reserve,pos);
-        v=Cache::extend(cache.values,v,2,offset,reserve,pos);
-        auto mask=selection(p+"indexer.",index,cache,offset,reserve,pos);
+        auto fresh=k;
+        k=Cache::extend(cache.keys,packed_kv?native::pack_kv(k):k,2,offset,reserve,pos);
+        v=Cache::extend(cache.values,packed_kv?native::pack_kv(v):v,2,offset,reserve,pos);
+        auto mask=selection(p+"indexer.",index,cache,offset,k.shape(2),pos);
         int n=query.shape(0);
         if(n<=4){
             auto y=native::attention(q,k,v,mask,offset+n,start);
             return native::attention_gate(query,y);
         }
         if(n==2048 && offset==0)
-            return native::attention_gate(query,native::full_prompt_attention(q,k,value));
+            return native::attention_gate(query,native::full_prompt_attention(q,fresh,value));
         if(mask && mask->dtype()==gbr::uint32){
             auto y=native::indexed_attention(q,k,v,*mask,offset);
             return native::attention_gate(query,y);
         }
-        auto y=!mask && n<=8 && k.shape(2)>=128?native::split_prompt_attention(q,k,v):
-            native::prompt_attention(q,k,offset?v:value,mask);
+        auto y=!packed_kv && !mask && n<=8 && k.shape(2)>=128?native::split_prompt_attention(q,k,v):
+            native::prompt_attention(q,k,offset || packed_kv?v:value,mask);
         return native::attention_gate(query,y);
     }
     A moe(const string& p,const A& x,bool offload=false) const {
@@ -292,7 +297,7 @@ struct Session {
         offset=target;
         auto [in,gate]=mixer(p+"mlp_hyper_connection.",h);
         auto out=planned && !(shared_expert && offload)?
-            native::experts<4>(w,p+"mlp.",in,native::prompt_router(in,w.at(p+"mlp.gate.weight"))):
+            native::experts(w,p+"mlp.",in,native::prompt_router(in,w.at(p+"mlp.gate.weight"))):
             moe(p+"mlp.",in,shared_expert && offload);
         return planned?native::residual(h,out,gate):write(h,out,gate);
     }

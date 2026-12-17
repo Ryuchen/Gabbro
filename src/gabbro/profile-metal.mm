@@ -146,3 +146,9 @@ extern "C" void gpu_install() {
         (decltype(origCommit))method_setImplementation(cb, (IMP)commit);
   }
 }
+
+extern "C" const char* kernelname(void* p){
+    std::lock_guard<std::mutex> g(lock);
+    auto it=labels.find((uintptr_t)p);
+    return it==labels.end()?"unknown":it->second.c_str();
+}

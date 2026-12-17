@@ -77,11 +77,11 @@
 5872dbca,omlx/admin/routes.py,9679,POST,/admin/api/bench/ane-tune/start,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用
 5872dbca,omlx/admin/routes.py,9763,GET,/admin/api/bench/ane-tune/{tuning_id}/results,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用
 5872dbca,omlx/admin/routes.py,9776,POST,/admin/api/bench/ane-tune/{tuning_id}/cancel,部分覆盖,仅 Qwen4 MTP 投影三种模式，手动应用
-5872dbca,omlx/admin/routes.py,9802,GET,/admin/api/bench/context/active,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token
-5872dbca,omlx/admin/routes.py,9818,POST,/admin/api/bench/context/start,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token
-5872dbca,omlx/admin/routes.py,9947,GET,/admin/api/bench/context/{bench_id}/stream,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token
-5872dbca,omlx/admin/routes.py,10004,POST,/admin/api/bench/context/{bench_id}/cancel,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token
-5872dbca,omlx/admin/routes.py,10030,GET,/admin/api/bench/context/{bench_id}/results,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 65536 token
+5872dbca,omlx/admin/routes.py,9802,GET,/admin/api/bench/context/active,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 262144 token
+5872dbca,omlx/admin/routes.py,9818,POST,/admin/api/bench/context/start,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 262144 token
+5872dbca,omlx/admin/routes.py,9947,GET,/admin/api/bench/context/{bench_id}/stream,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 262144 token
+5872dbca,omlx/admin/routes.py,10004,POST,/admin/api/bench/context/{bench_id}/cancel,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 262144 token
+5872dbca,omlx/admin/routes.py,10030,GET,/admin/api/bench/context/{bench_id}/results,部分覆盖,真实预填充和单步生成验证，Qwen4 最多 262144 token
 5872dbca,omlx/admin/routes.py,10060,GET,/admin/api/bench/active,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
 5872dbca,omlx/admin/routes.py,10095,POST,/admin/api/bench/start,部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎
 5872dbca,omlx/admin/routes.py,10207,DELETE,/admin/api/bench/queue/{queue_id},部分覆盖,本机单请求测试、队列及状态，未覆盖批量与外部引擎

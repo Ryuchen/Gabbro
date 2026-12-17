@@ -34,7 +34,7 @@ struct Catalogue {
     vector<Item> fetch(string order,bool recommend){
         auto q=params["q"];
         if(q.size()>256) throw invalid_argument("Search query too long");
-        if(q.empty()) q=Weights::repository;
+        if(q.empty()) q="Qwen4-35B-A3B-oQ";
         auto format=params["model_format"];
         if(format.empty()) format=params["mlx_only"]=="false"?"all":"mlx";
         if(format!="all" && format!="mlx") throw invalid_argument("Unknown model format");
@@ -89,7 +89,7 @@ struct Catalogue {
                 m.created=History::local(number(row,"CreatedTime"),"%FT%T%z");
                 m.updated=History::local(number(row,"LastUpdatedTime"),"%FT%T%z");
             }
-            if(m.repo.empty() || m.name!=Weights::repository) continue;
+            if(m.repo.empty() || !Weights::repository(m.name)) continue;
             if(m.params<input("min_params",0) || m.params>input("max_params",INT64_MAX) ||
                m.size<input("min_size",0) || m.size>input("max_size",INT64_MAX)) continue;
             result.push_back(m);
