@@ -154,17 +154,22 @@ static void audit_cache(const Session& s){
         <<gbr::get_cache_memory()<<" "<<gbr::get_peak_memory()<<endl;
 }
 
-static int profile_cache(const Weights& w,int length,int steps,bool packed,int depth=0,bool replay=false){
+static int profile_cache(const Weights& w,int length,int steps,bool packed,int depth=0,bool replay=false,bool supplied=false){
     if(length<2 || steps<2 || steps>8192 || length>w.context-steps) return 2;
-    vector<int> reference(depth || replay?steps:0);
-    for(auto& id:reference){
-        if(!(cin>>id) || id<0 || id>=248320) throw invalid_argument("Expected reference token IDs on stdin");
-    }
+    auto read_ids=[](int count){
+        vector<int> ids(count);
+        for(auto& id:ids)
+            if(!(cin>>id) || id<0 || id>=248320) throw invalid_argument("Expected token IDs on stdin");
+        return ids;
+    };
+    vector<int> prompt(length);
+    if(supplied) prompt=read_ids(length);
+    else for(int i=0;i<length;i++) prompt[i]=1000+i%1024;
+    auto reference=read_ids(depth || replay?steps:0);
+    if(supplied && (cin>>ws).peek()!=EOF) throw invalid_argument("Extra token IDs");
     Session s(w);
     s.prompt_length=length;
     s.packed_kv=packed;
-    vector<int> prompt(length);
-    for(int i=0;i<length;i++) prompt[i]=1000+i%1024;
     DramCounters dram;
     mach_timebase_info_data_t clock;
     mach_timebase_info(&clock);
@@ -228,6 +233,10 @@ int main(int argc,char** argv){
         studio_host();
         return profile_cache(Weights(argv[1]),stoi(argv[3]),stoi(argv[4]),string_view(argv[2])=="--kv8");
     }
+    if(argc==5 && (string_view(argv[2])=="--prompt" || string_view(argv[2])=="--replay")){
+        studio_host();
+        return profile_cache(Weights(argv[1]),stoi(argv[3]),stoi(argv[4]),false,0,string_view(argv[2])=="--replay",true);
+    }
     if(argc==5 && string_view(argv[2])=="--kv8-replay"){
         studio_host();
         return profile_cache(Weights(argv[1]),stoi(argv[3]),stoi(argv[4]),true,0,true);
@@ -240,7 +249,7 @@ int main(int argc,char** argv){
     }
     bool reference=argc==5 && string_view(argv[4])=="--reference";
     if(argc!=4 && !reference){
-        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --kv|--kv8|--kv8-replay PROMPT_LENGTH OUTPUTS | MODEL --oracle PROMPT_LENGTH OUTPUTS DEPTH | MODEL --projections\n";
+        cerr<<"Usage: profile-decode MODEL PROMPT_LENGTH STEPS [--reference] | MODEL --prompt|--replay|--kv|--kv8|--kv8-replay PROMPT_LENGTH OUTPUTS | MODEL --oracle PROMPT_LENGTH OUTPUTS DEPTH | MODEL --projections\n";
         return 2;
     }
     int length=stoi(argv[2]),steps=stoi(argv[3]);

@@ -86,6 +86,15 @@ or count bound buffer sizes as hardware reads.
 
 ### SoloSpec 理想草稿上限
 
+真实输入使用相同的 FP16 KV 路径。将仓库源码或文档用模型分词器编码为一行空格分隔的 ID，保存到 `prompt.ids`。下例首轮自由生成，第二轮每步喂入参考序列的前一个 ID。两轮都执行完整词表预测。要求 `matches 8192`，并比较完整 ID 行。保存输入和输出文件的校验和，以便跨版本复测。
+
+```sh
+src/gabbro/profile-decode "$MODEL" --prompt 253952 8192 < prompt.ids > free.txt
+{ cat prompt.ids; echo; sed -n 's/^ids //p' free.txt; } > replay.ids
+.dev/cpp/profile-decode "$MODEL" --replay 253952 8192 < replay.ids > replay.txt
+grep -qx 'matches 8192' replay.txt
+```
+
 先运行 `src/gabbro/profile-decode "$MODEL" --kv 4096 8192 > .dev/cpp/serial.txt`，再用 `sed -n 's/^ids //p' .dev/cpp/serial.txt | .dev/cpp/profile-decode "$MODEL" --oracle 4096 8192 3`。深度 1、2、3 分别对应每轮最多验证 2、3、4 行。候选来自串行参考，目标模型独立执行每行并逐个比较 token ID，首次分叉即退出。这里假设提案零成本、全接受，只测当前验证器的上限。未运行 LoRA、双向草稿或 LiteTree，也不代表真实 SoloSpec 的速度。
 
 用同一串行参考 ID 作为标准输入，`--kv8-replay 4096 8192` 每步将 FP16 上一步的 token 输入 INT8 推理，保留实际预测并报告与参考一致的数量。这项测量固定了输入序列，内部激活和专家路由仍可能不同。普通 `--kv8 4096 8192` 则使用 INT8 自己的预测继续生成。
