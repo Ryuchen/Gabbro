@@ -71,7 +71,7 @@ static void profile_projections(const Weights& w){
     DramCounters counters;
     const auto now=[](){return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);};
     for(string suffix:{"lm_head","self_attn.q_proj","self_attn.o_proj",
-                       "linear_attn.in_proj_qkv","linear_attn.out_proj"}){
+                       "linear_attn.in_proj_qkv","linear_attn.in_proj_z","linear_attn.out_proj"}){
         vector<string> names;
         if(suffix=="lm_head") names.push_back(w.head);
         else for(int i=0;i<40;i++){
@@ -189,8 +189,14 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
     vector<int> ids(steps);
     measure("prefill",length,[&]{
         for(int i=0;i<length-1;i+=2048){
+#ifdef PROFILE_METAL
+            gbr::metal::begin_step(-1-i/2048,i==2048 || i/2048==length/4096 || i+2048>=length-1);
+#endif
             MemoryBudget::current().check("Prefill");
             gbr::eval(s.forward({prompt.begin()+i,prompt.begin()+min(length-1,i+2048)}));
+#ifdef PROFILE_METAL
+            gbr::metal::resolveTimes();
+#endif
             if(s.offset%16384==0) cerr<<"prefilled "<<s.offset<<endl;
         }
         ids[0]=Sampling{}.sample(s.predict(s.forward({prompt.back()}),w.root));
@@ -200,6 +206,9 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
     measure("decode",steps-1,[&]{
         if(depth && ids[0]!=reference[0]) throw runtime_error("Oracle prefill mismatch");
         for(int i=1;i<steps;){
+#ifdef PROFILE_METAL
+            gbr::metal::begin_step(i,i==1 || i%512==255);
+#endif
             MemoryBudget::current().check("Decode");
             int width=1+native::verification_depth(s.offset,min(depth,steps-i-1));
             vector<int> input{replay?reference[i-1]:ids[i-1]};
@@ -212,6 +221,9 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
                     throw runtime_error("Oracle divergence at token "+to_string(i+j+1));
             }
             if(width>1) s.settle(input,width,prev,older);
+#ifdef PROFILE_METAL
+            gbr::metal::resolveTimes();
+#endif
             i+=width;
         }
     });
@@ -224,6 +236,9 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
 }
 
 int main(int argc,char** argv){
+#ifdef PROFILE_METAL
+    gpu_install();
+#endif
     if(argc==3 && string_view(argv[2])=="--projections"){
         studio_host();
         profile_projections(Weights(argv[1]));
@@ -256,7 +271,9 @@ int main(int argc,char** argv){
     if(length<2 || length>32768 || steps<1 || steps>1024) return 2;
     Sampling sampler;
     studio_host();
+#ifndef PROFILE_METAL
     gpu_install();
+#endif
     Weights w(argv[1]);
     vector<int> prompt(length);
     for(int i=0;i<length;i++) prompt[i]=1000+i%1024;
