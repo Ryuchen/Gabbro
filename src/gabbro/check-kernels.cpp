@@ -152,20 +152,21 @@ inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject)
 namespace verify {
 struct Kernels {
     mx::fast::CustomKernelFunction up,down;
-    explicit Kernels(bool pre){
-        string suffix=pre?"prevec":"vec";
+    Kernels(bool pre,int bits){
+        string suffix=(pre?"prevec":"vec")+to_string(bits);
         up=mx::fast::metal_kernel("m1_gate_"+suffix,
             {"x","w","scales","biases","rhs","sg_w","sg_s","sg_b","su_w","su_s","su_b",
-             "g_w","g_s","g_b"},{"y"},code(up_body,pre),header);
+             "g_w","g_s","g_b"},{"y"},code(up_body,pre,bits),header);
         down=mx::fast::metal_kernel("m1_down_"+suffix,
             {"x","w","scales","biases","sd_w","sd_s","sd_b","rhs","scores"},
-            {"y"},code(down_body,pre),header);
+            {"y"},code(down_body,pre,bits),header);
     }
 };
 inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share){
-    static Kernels vec(false),prevec(true);
+    static map<pair<int,bool>,Kernels> kernels;
     int m=x.shape(0);
-    auto& k=m==4?prevec:vec;
+    int bits=weights.formats.at(p+"switch_mlp.gate_up").second;
+    auto& k=kernels.try_emplace(pair{bits,m==4},m==4,bits).first->second;
     auto inputs=expert_inputs(weights,p,x);
     vector<A> args(inputs.begin(),inputs.begin()+13);
     args.insert(args.begin()+4,idx);
@@ -1084,7 +1085,11 @@ int main(int argc,char** argv){
             auto logits=w.linear(p+"gate",x);
             auto scores=native::prompt_router(x,w.at(p+"gate.weight"));
             check("draft router "+to_string(n),scores,logits);
-            check("draft experts "+to_string(n),native::experts<4>(w,p,x,scores),text.moe(p,x));
+            check("draft experts "+to_string(n),native::experts(w,p,x,scores),text.moe(p,x));
+            auto target=w.root+"layers.0.mlp.";
+            auto [routes,probs]=verify::route(scores);
+            check("target after draft "+to_string(n),native::experts(w,target,x,scores),
+                  verify::window(w,target,x,routes,probs,false));
         }
         for(int n:{1,2,3,4}){
             int tokens[]={813,248319,0,594};
@@ -1106,7 +1111,7 @@ int main(int argc,char** argv){
             auto state=fp16(mx::fast::rms_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight"),1e-6));
             check("draft hidden norm",native::draft_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight")),state);
             auto reference=[&](string p,const A& a){
-                return mx::quantized_matmul(a,w.at(p+".weight"),w.at(p+".scales"),w.at(p+".biases"),true,64,4);
+                return reference_projection(w,p,a);
             };
             auto emb=reference("mtp.fc_embedding",x);
             auto branch=reference("mtp.fc_hidden",mx::reshape(state,{n,4,2048}));

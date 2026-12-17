@@ -176,7 +176,7 @@ METAL_FUNC void project(
       dot+=half(ushort(us[2] & 0xe000u)) * ((a[15] / 256.0f));
         }
       }else if constexpr(bits==4){
-        const auto words=(const device ushort*)p;
+        const auto words=*(const device ushort4*)p;
         for(int i=0;i<4;i++){
           ushort v=words[i];
           dot+=a[4*i]*float(v&15)+a[4*i+1]*float(v&240)+

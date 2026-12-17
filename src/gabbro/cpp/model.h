@@ -231,11 +231,7 @@ struct Session {
         auto logits=!w.adapters.empty()?w.linear(p+"gate",x,verifying):
             planned?native::router(x,w.at(p+"gate.weight")):native::prompt_router(x,w.at(p+"gate.weight"));
         bool target=n<=4 && p.starts_with(w.root);
-        if(target){
-            auto input=planned?x:gbr::contiguous(x);
-            return w.formats.at(p+"switch_mlp.gate_up").second==4?
-                native::experts<4>(w,p,input,logits):native::experts<3>(w,p,input,logits);
-        }
+        if(target) return native::experts(w,p,planned?x:gbr::contiguous(x),logits);
         auto [idx,scores]=verify::route(logits);
         auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
         auto name=p+"shared_expert.";
@@ -300,7 +296,7 @@ struct Session {
         offset=target;
         auto [in,gate]=mixer(p+"mlp_hyper_connection.",h);
         auto out=planned && !(shared_expert && offload)?
-            native::experts<4>(w,p+"mlp.",in,native::prompt_router(in,w.at(p+"mlp.gate.weight"))):
+            native::experts(w,p+"mlp.",in,native::prompt_router(in,w.at(p+"mlp.gate.weight"))):
             moe(p+"mlp.",in,shared_expert && offload);
         return planned?native::residual(h,out,gate):write(h,out,gate);
     }
