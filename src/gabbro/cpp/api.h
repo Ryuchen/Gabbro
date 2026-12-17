@@ -244,7 +244,7 @@ struct Service {
             for(size_t i=recent.size()-min(recent.size(),count);i<recent.size();i++){
                 auto row=own(json_tokener_parse(recent[i].c_str()));
                 auto stamp=History::local(json_object_get_int64(get(row.get(),"created")),"%Y-%m-%d %H:%M:%S");
-                logs+=stamp+",000 - omlx.inference - INFO - "+recent[i]+"\n";
+                logs+=stamp+",000 - gabbro.inference - INFO - "+recent[i]+"\n";
             }
             client.respond("{\"log_file\":\"inference\",\"available_files\":[\"inference\"],\"total_lines\":"+
                            to_string(log_count)+",\"logs\":"+json_quote(logs)+"}");
@@ -353,6 +353,9 @@ struct Service {
         Sampling opts=inference_defaults();
         if(auto mode=get(req,"burst_decode_mode")) opts.burst_seconds=Sampling::burst_limit(str(mode));
         opts.store_prefix=client.cache_write;
+        int bits=integer(req,"kv_cache_bits",16,8,16);
+        if(bits!=8 && bits!=16) throw invalid_argument("Expected kv_cache_bits 8 or 16");
+        opts.packed_kv=bits==8;
         auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):defaults.strategy;
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
         opts.strategy=strategy;

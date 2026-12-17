@@ -6,7 +6,7 @@ const {promisify}=require("node:util"),run=promisify(execFile)
 const net=require("node:net"),http=require("node:http")
 const root=path.resolve(".dev/cpp"),bin=root+"/gabbro",tmp=fs.mkdtempSync(root+"/cli-check-")
 const home=tmp+"/home",base=tmp+"/config",mock=tmp+"/bin",models=tmp+"/models"
-const env={HOME:home,CFFIXED_USER_HOME:home,OMLX_BASE_PATH:base,TMPDIR:tmp,PATH:mock+":/usr/bin:/bin",NO_PROXY:"*",LC_ALL:"C"}
+const env={HOME:home,CFFIXED_USER_HOME:home,GABBRO_BASE_PATH:base,TMPDIR:tmp,PATH:mock+":/usr/bin:/bin",NO_PROXY:"*",LC_ALL:"C"}
 const mkdir=p=>fs.mkdirSync(p,{recursive:true})
 const write=(file,s)=>{mkdir(path.dirname(file));fs.writeFileSync(file,s,{mode:0o700})}
 const read=p=>fs.readFileSync(p,"utf8"),json=p=>JSON.parse(read(p))
@@ -139,9 +139,13 @@ async function check(){
   mkdir(localModel)
   for(const name of fs.readdirSync(source))fs.symlinkSync(path.join(source,name),path.join(localModel,name))
   const config=json(source+"/config.json")
-  for(const [name,type] of [["legacy","qwen3"],["other","inkling2_loop"],["future","qwen4_future"],["wrong-size","qwen4_moe"]]){
+  const loadBudgetGB=config.quantization.bits===4?25:20.5
+  for(const [name,type] of [["legacy","qwen3"],["other","inkling2_loop"],["future","qwen4_future"],["wrong-size","qwen4_moe"],["wrong-bits","qwen4_moe"],["wrong-draft","qwen4_moe"]]){
     const dir=path.join(models,name)
-    write(dir+"/config.json",JSON.stringify({...config,model_type:type,text_config:{...config.text_config,num_experts:name==="wrong-size"?64:256}}))
+    const quantization={...config.quantization}
+    if(name==="wrong-bits")quantization.bits=6
+    if(name==="wrong-draft")quantization["mtp.fc_hidden"]={bits:6}
+    write(dir+"/config.json",JSON.stringify({...config,quantization,model_type:type,text_config:{...config.text_config,num_experts:name==="wrong-size"?64:256}}))
     for(const file of fs.readdirSync(source).filter(x=>x.endsWith(".safetensors")||x==="tiktoken.model"||x==="tokenizer_config.json"))
       fs.symlinkSync(path.join(source,file),path.join(dir,file))
     const result=spawnSync(bin,["--model",dir,"--lazy"],{env,encoding:"utf8",timeout:10000})
@@ -170,7 +174,7 @@ async function check(){
     assert.equal(json(home+"/.pi/agent/settings.json").defaultModel,"Main")
     assert.equal(json(home+"/.openclaw/openclaw.json").tools.profile,"minimal")
     assert.equal(json(home+"/.copilot/providers.json").models.length,2)
-    assert.match(read(home+"/.hermes/config.yaml"),/provider: omlx/)
+    assert.match(read(home+"/.hermes/config.yaml"),/provider: gabbro/)
     assert.match(read(home+"/.dsh/profiles/web/cordis.patch.yml"),/llm-pi-ai/)
     assert(!read(home+"/.codex/config.toml").includes("fake-token"))
   }finally{fixture.close()}
@@ -189,8 +193,8 @@ async function check(){
   `)
   write(tmp+"/mcp.yml","servers:\n  mock:\n    transport: stdio\n    command: "+JSON.stringify(process.execPath)+"\n    args: ["+JSON.stringify(tmp+"/mcp.cjs")+"]\n")
   const url="http://127.0.0.1:"+port
-  const flags=["--host","127.0.0.1,::1","--model-dir",models+","+tmp+"/extra","--headless","--log-level","debug","--api-key","fake-token","--max-image-upload-size","10MB","--max-audio-upload-size","1MB","--max-image-side-length","0","--embedding-batch-size","2","--max-concurrent-requests","3","--sse-keepalive-mode","comment","--memory-guard-gb","20.5","--paged-ssd-cache-dir",tmp+"/ssd","--paged-ssd-cache-max-size","512MB","--initial-cache-blocks","8","--hot-cache-max-size","4MB","--hot-cache-write-through","--mcp-config",tmp+"/mcp.yml","--hf-endpoint","https://example.invalid","--ms-endpoint","https://example.invalid","--no-hf-cache","--no-proxy","localhost","--tls-port",String(tls),"--tls-cert",cert,"--tls-key",key]
-  await serve(flags,port,{OMLX_PORT:"1234",OMLX_HTTP_PROXY:"http://example.invalid"})
+  const flags=["--host","127.0.0.1,::1","--model-dir",models+","+tmp+"/extra","--headless","--log-level","debug","--api-key","fake-token","--max-image-upload-size","10MB","--max-audio-upload-size","1MB","--max-image-side-length","0","--embedding-batch-size","2","--max-concurrent-requests","3","--sse-keepalive-mode","comment","--memory-guard-gb",String(loadBudgetGB),"--paged-ssd-cache-dir",tmp+"/ssd","--paged-ssd-cache-max-size","512MB","--initial-cache-blocks","8","--hot-cache-max-size","4MB","--hot-cache-write-through","--mcp-config",tmp+"/mcp.yml","--hf-endpoint","https://example.invalid","--ms-endpoint","https://example.invalid","--no-hf-cache","--no-proxy","localhost","--tls-port",String(tls),"--tls-cert",cert,"--tls-key",key]
+  await serve(flags,port,{GABBRO_PORT:"1234",GABBRO_HTTP_PROXY:"http://example.invalid"})
   const preconnect=net.createConnection({host:"127.0.0.1",port})
   const expired=new Promise((resolve,reject)=>{
     preconnect.once("error",reject)
@@ -209,7 +213,7 @@ async function check(){
   const saved=json(base+"/settings.json")
   assert.equal(saved.server.port,port)
   assert.equal(saved.memory.memory_guard_tier,"custom")
-  assert.equal(saved.memory.memory_guard_custom_ceiling_gb,20.5)
+  assert.equal(saved.memory.memory_guard_custom_ceiling_gb,loadBudgetGB)
   assert.equal(saved.model.model_dirs.length,2)
   assert.equal(saved.custom,"preserved")
   assert(!JSON.stringify(saved).includes("fake-token"))
@@ -348,7 +352,7 @@ async function check(){
     assert.equal(idle.memory_headroom_bytes,idle.memory_budget_bytes)
     assert.equal(idle.mlx_cache_bytes,0)
     await stop()
-    await serve(["--api-key","fake-token","--memory-guard-gb","20.5"],port)
+    await serve(["--api-key","fake-token","--memory-guard-gb",String(loadBudgetGB)],port)
     assert.deepEqual((await infer()).choices,first.choices)
     console.log("PASS model load guard releases weights and permits recovery with a higher limit")
   }

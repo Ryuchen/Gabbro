@@ -103,7 +103,7 @@ struct MCP {
     void initialize(){
         if(initialized) return;
         session.clear();
-        rpc("initialize",R"({"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"omlx-native","version":"1"}})");
+        rpc("initialize",R"({"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"gabbro-native","version":"1"}})");
         exchange(R"({"jsonrpc":"2.0","method":"notifications/initialized"})",true);
         initialized=true;
     }

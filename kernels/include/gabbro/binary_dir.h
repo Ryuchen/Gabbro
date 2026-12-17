@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace omlx {
+namespace gabbro {
 namespace {
 
 // Directory of the extension that includes this header, where its metallibs
@@ -16,7 +16,7 @@ std::string binary_dir() {
   static std::string dir = []() {
     Dl_info info;
     if (!dladdr(reinterpret_cast<void*>(&binary_dir), &info)) {
-      throw std::runtime_error("Unable to get the oMLX kernel binary dir.");
+      throw std::runtime_error("Unable to get the Gabbro kernel binary dir.");
     }
     return std::filesystem::path(info.dli_fname).parent_path().string();
   }();
@@ -24,4 +24,4 @@ std::string binary_dir() {
 }
 
 } // namespace
-} // namespace omlx
+} // namespace gabbro

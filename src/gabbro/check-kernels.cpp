@@ -152,20 +152,21 @@ inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject)
 namespace verify {
 struct Kernels {
     mx::fast::CustomKernelFunction up,down;
-    explicit Kernels(bool pre){
-        string suffix=pre?"prevec":"vec";
+    Kernels(bool pre,int bits){
+        string suffix=(pre?"prevec":"vec")+to_string(bits);
         up=mx::fast::metal_kernel("m1_gate_"+suffix,
             {"x","w","scales","biases","rhs","sg_w","sg_s","sg_b","su_w","su_s","su_b",
-             "g_w","g_s","g_b"},{"y"},code(up_body,pre),header);
+             "g_w","g_s","g_b"},{"y"},code(up_body,pre,bits),header);
         down=mx::fast::metal_kernel("m1_down_"+suffix,
             {"x","w","scales","biases","sd_w","sd_s","sd_b","rhs","scores"},
-            {"y"},code(down_body,pre),header);
+            {"y"},code(down_body,pre,bits),header);
     }
 };
 inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share){
-    static Kernels vec(false),prevec(true);
+    static map<pair<int,bool>,Kernels> kernels;
     int m=x.shape(0);
-    auto& k=m==4?prevec:vec;
+    int bits=weights.formats.at(p+"switch_mlp.gate_up").second;
+    auto& k=kernels.try_emplace(pair{bits,m==4},m==4,bits).first->second;
     auto inputs=expert_inputs(weights,p,x);
     vector<A> args(inputs.begin(),inputs.begin()+13);
     args.insert(args.begin()+4,idx);
@@ -378,7 +379,9 @@ int main(int argc,char** argv){
         shape[shape.size()-2]=2;
         auto right=mx::reshape(mx::arange(shape.size()==3?48:16,mx::uint32),shape);
         mx::eval(left,right);
-        check("packed projections",Weights::pack_projections(left,right),mx::concatenate({left,right},-2));
+        check("packed projections",Weights::pack_projections({left,right}),mx::concatenate({left,right},-2));
+        check("four packed projections",Weights::pack_projections({left,right,right,left}),
+              mx::concatenate({left,right,right,left},-2));
     }
     {
         vector<float> data(4*248320,-10.f);
@@ -730,6 +733,27 @@ int main(int argc,char** argv){
         auto x=rnd({count,128},12);
         int blocks=count/4;
         auto raw=mx::reshape(rows(x,0,blocks*4),{blocks,4,128});
+        auto split_at=x.shape(0)-3;
+        {
+            auto cache=native::append_index(nullopt,rows(x,0,split_at),A(0),x.shape(0));
+            cache=native::append_index(cache,rows(x,split_at,x.shape(0)),A(split_at),x.shape(0));
+            check("QSA incremental",rows(cache,8,cache.shape(0)),native::pool_keys(x));
+        }
+        if(count==2052){
+            auto cache=native::append_index(nullopt,rows(x,0,2051),A(0),2176);
+            cache=native::append_index(cache,rows(x,0,3),A(2051),2176);
+            mx::eval(cache);
+            cache=native::append_index(cache,rows(x,2051,2052),A(2051),2176);
+            check("QSA replace rejected block",rows(cache,8,8+blocks),native::pool_keys(x));
+        }
+        {
+            auto scale=mx::arange(1,129,mx::float32)/A(128.f);
+            auto cache=native::append_index(nullopt,rows(x,0,split_at),A(0),count,&scale);
+            cache=native::append_index(cache,rows(x,split_at,count),A(split_at),count,&scale);
+            auto norm=native::rms(native::pool_keys(x),scale);
+            auto rotated=native::rope(mx::reshape(norm,{1,1,blocks,128}),native::rope_frequencies(),A(0),4);
+            check("QSA persisted RoPE",rows(cache,8,8+blocks),mx::reshape(rotated,{blocks,128}));
+        }
         check("QSA pooled keys",native::pool_keys(x),fp16(mx::mean(fp32(raw),1)));
     }
     for(int n:{1,2,3,4,5,8,17,129}) for(int blocks:{513,1024,4097,16384}){
@@ -846,7 +870,73 @@ int main(int argc,char** argv){
         auto blocks=native::top_blocks(fp32(rnd({n,len/4})),offset,true);
         auto selected=mx::reshape(blocks,{1,1,n,512});
         check("indexed sdpa "+to_string(len),native::indexed_attention(q,k,v,selected,offset),
-              omlx::attention::sparse_gqa_attention(q,k,v,selected,1.f/16,offset,72,64));
+              gabbro::attention::sparse_gqa_attention(q,k,v,selected,1.f/16,offset,72,64));
+    }
+    {
+        auto quant_reference=[](A input){
+            auto plain=mx::contiguous(input);
+            mx::eval(plain);
+            auto src=plain.data<_Float16>();
+            vector<float> values(plain.size());
+            for(size_t i=0;i<values.size();i+=32){
+                float peak=0;
+                for(int j=0;j<32;j++) peak=max(peak,abs(float(src[i+j])));
+                float scale=_Float16(max(peak/127.f,0x1p-14f));
+                for(int j=0;j<32;j++)
+                    values[i+j]=clamp(nearbyintf(float(src[i+j])/scale),-127.f,127.f)*scale;
+            }
+            return fp16(A(values.begin(),input.shape(),mx::float32));
+        };
+        int len=2065;
+        auto k=rnd({1,2,len,256},2.f),v=mx::swapaxes(rnd({1,len,2,256}),1,2);
+        auto pk=native::pack_kv(k),pv=native::pack_kv(v);
+        auto rk=quant_reference(k),rv=quant_reference(v);
+        for(int n:{1,4}){
+            auto q=rnd({1,16,n,256});
+            auto mask=native::block_mask(mx::broadcast_to(mx::arange(512,mx::uint32),{n,512}),len-n);
+            check("INT8 decode "+to_string(n),native::attention(q,pk,pv,mask,len,A(len-n)),
+                  native::attention(q,rk,rv,mask,len,A(len-n)));
+        }
+        auto q=rnd({1,16,17,256});
+        auto selected=mx::broadcast_to(mx::arange(512,mx::uint32),{1,1,17,512});
+        check("INT8 indexed",native::indexed_attention(q,pk,pv,selected,2048),
+              native::indexed_attention(q,rk,rv,selected,2048));
+        check("INT8 prompt",native::prompt_attention(q,pk,pv),native::prompt_attention(q,rk,rv));
+    }
+    {
+        constexpr int start=8191,len=start+3;
+        auto q=rnd({1,16,3,256}),k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
+        auto mask=native::block_mask(mx::broadcast_to(mx::arange(512,mx::uint32),{3,512}),start);
+        auto scan=[&](int i,int n){
+            auto query=mx::slice(q,{0,0,i,0},{1,16,i+n,256});
+            auto selected=mx::slice(mask,{0,0,i,0},{1,1,i+n,len});
+            return native::attention(query,k,v,selected,start+i+n,A(start+i));
+        };
+        for(int i=0;i<3;){
+            int n=1+native::verification_depth(start+i,2-i);
+            auto batch=scan(i,n);
+            for(int j=0;j<n;j++)
+                check("verification partition "+to_string(i+j),
+                      mx::slice(batch,{0,0,j,0},{1,16,j+1,256}),scan(i+j,1));
+            i+=n;
+        }
+    }
+    for(auto [offset,n]:vector<pair<int,int>>{{2048,4},{8256,3},{16385,4},{18431,2},{65536,2},{262141,1},{262140,4}}){
+        int length=offset+n,capacity=(length+127)/128*128;
+        auto q=rnd({1,16,n,256}),k=rnd({1,2,capacity,256}),v=rnd({1,2,capacity,256});
+        auto scores=mx::abs(fp32(rnd({n,capacity/4})));
+        vector<float> skew(scores.size());
+        for(size_t i=0;i<skew.size();i++) skew[i]=i%32==0?1.f:0.f;
+        for(auto raw:{scores,mx::zeros_like(scores),A(skew.begin(),scores.shape(),mx::float32)}){
+            auto dense=native::sparse_mask(raw,A(offset),capacity);
+            auto index=native::partition_index(raw,A(offset),capacity,native::partitions(length));
+            auto compare=[&](const A& keys,const A& values){
+                check("indexed decode "+to_string(length),native::attention(q,keys,values,index,length,A(offset)),
+                      native::attention(q,keys,values,dense,length,A(offset)));
+            };
+            compare(k,v);
+            compare(native::pack_kv(k),native::pack_kv(v));
+        }
     }
     for(int len:{31,1023,1024,1025,2052,8193,32769,65537}){
         auto k=rnd({1,2,len,256}),v=rnd({1,2,len,256});
@@ -997,7 +1087,11 @@ int main(int argc,char** argv){
             auto logits=w.linear(p+"gate",x);
             auto scores=native::prompt_router(x,w.at(p+"gate.weight"));
             check("draft router "+to_string(n),scores,logits);
-            check("draft experts "+to_string(n),native::experts<4>(w,p,x,scores),text.moe(p,x));
+            check("draft experts "+to_string(n),native::experts(w,p,x,scores),text.moe(p,x));
+            auto target=w.root+"layers.0.mlp.";
+            auto [routes,probs]=verify::route(scores);
+            check("target after draft "+to_string(n),native::experts(w,target,x,scores),
+                  verify::window(w,target,x,routes,probs,false));
         }
         for(int n:{1,2,3,4}){
             int tokens[]={813,248319,0,594};
@@ -1019,7 +1113,7 @@ int main(int argc,char** argv){
             auto state=fp16(mx::fast::rms_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight"),1e-6));
             check("draft hidden norm",native::draft_norm(h,w.prepared.at("mtp.pre_fc_norm_hidden.weight")),state);
             auto reference=[&](string p,const A& a){
-                return mx::quantized_matmul(a,w.at(p+".weight"),w.at(p+".scales"),w.at(p+".biases"),true,64,4);
+                return reference_projection(w,p,a);
             };
             auto emb=reference("mtp.fc_embedding",x);
             auto branch=reference("mtp.fc_hidden",mx::reshape(state,{n,4,2048}));
@@ -1043,7 +1137,8 @@ int main(int argc,char** argv){
             Cache ref;
             ref.keys=rnd({1,2,start,256});
             ref.values=rnd({1,2,start,256});
-            ref.index=rnd({start,128});
+            ref.index=native::append_index(nullopt,rnd({start,128}),A(0),start,
+                &w.prepared.at("mtp.layers.0.self_attn.indexer.k_layernorm.weight"));
             auto actual=ref;
             string p="mtp.layers.0.self_attn.";
             int pos=start;
@@ -1055,7 +1150,7 @@ int main(int argc,char** argv){
                 check("draft attention "+to_string(n),y,expected);
                 check("draft keys",mx::slice(*actual.keys,{0,0,0,0},{1,2,pos,256}),*ref.keys);
                 check("draft values",mx::slice(*actual.values,{0,0,0,0},{1,2,pos,256}),*ref.values);
-                check("draft index",rows(*actual.index,0,pos),*ref.index);
+                check("draft index",rows(*actual.index,0,8+pos/4),*ref.index);
             }
         }
         {
@@ -1155,6 +1250,16 @@ int main(int argc,char** argv){
             }
         }
         for(int i=0;i<40;i++) if(i%4!=3){
+            if(w.gdn8){
+                auto prefix=w.root+"layers."+to_string(i)+".linear_attn.";
+                auto input=rows(mx::reshape(streams,{-1,2048}),0,1);
+                auto fused=native::gdn_inputs8(w,prefix,input);
+                size_t j=0;
+                for(string key:{"qkv","z","a","b"}){
+                    auto name=prefix+"in_proj_"+key;
+                    check("fused "+name,fused.at(j++),reference_projection(w,name,input,false));
+                }
+            }
             for(string key:{"in_proj_qkv","in_proj_z","in_proj_a","in_proj_b","out_proj"}){
                 auto name=w.root+"layers."+to_string(i)+".linear_attn."+key;
                 int width=key=="out_proj"?4096:2048;

@@ -7,20 +7,24 @@
 #include <future>
 
 struct Weights {
-    static A pack_projections(const A& left,const A& right){
-        auto shape=left.shape();
+    static A pack_projections(initializer_list<A> parts){
+        auto shape=parts.begin()->shape();
         size_t groups=shape.size()==3?shape[0]:1;
-        shape[shape.size()-2]+=right.shape(-2);
-        size_t a=left.nbytes()/groups,b=right.nbytes()/groups;
-        MemoryBudget::current().check("Model load",left.nbytes()+right.nbytes());
-        auto storage=gbr::allocator::malloc(left.nbytes()+right.nbytes());
-        auto dst=static_cast<char*>(storage.buffer().raw_ptr());
-        for(size_t i=0;i<groups;i++){
-            memcpy(dst,left.data<char>()+i*a,a);
-            memcpy(dst+a,right.data<char>()+i*b,b);
-            dst+=a+b;
+        size_t bytes=0;
+        shape[shape.size()-2]=0;
+        for(auto& part:parts){
+            shape[shape.size()-2]+=part.shape(-2);
+            bytes+=part.nbytes();
         }
-        return A(std::move(storage),shape,left.dtype());
+        MemoryBudget::current().check("Model load",bytes);
+        auto storage=gbr::allocator::malloc(bytes);
+        auto dst=static_cast<char*>(storage.buffer().raw_ptr());
+        for(size_t i=0;i<groups;i++) for(auto& part:parts){
+            size_t size=part.nbytes()/groups;
+            memcpy(dst,part.data<char>()+i*size,size);
+            dst+=size;
+        }
+        return A(std::move(storage),shape,parts.begin()->dtype());
     }
 
     static string tensor_name(const string& key){
@@ -30,6 +34,7 @@ struct Weights {
         }
         return key;
     }
+    bool gdn8=false;
     string root="language_model.model.";
     const string ple=root+"layers.1.ple.ple_embedding.";
     unordered_map<string,A> arrays,prepared;
@@ -61,11 +66,14 @@ struct Weights {
         if(it==arrays.end()) throw runtime_error("Missing tensor "+name);
         return it->second;
     }
-    static constexpr auto requirement="Expected Qwen4-35B-A3B-oQ3e-mtp (7 MLX shards)";
-    static constexpr auto repository="Qwen4-35B-A3B-oQ3e-mtp";
+    static constexpr auto requirement="Expected Qwen4-35B-A3B-oQ3e-mtp or Qwen4-35B-A3B-oQ4e-mtp (7 MLX shards)";
+    static bool repository(string_view name){
+        return name=="Qwen4-35B-A3B-oQ3e-mtp" || name=="Qwen4-35B-A3B-oQ4e-mtp";
+    }
     static bool supported(J config){
         auto type=get(config,"model_type");
         auto text=get(config,"text_config"),quant=get(config,"quantization");
+        int bits=num(quant,"bits");
         return json_object_is_type(type,json_type_string) && str(type)=="qwen4_moe" &&
             num(text,"hidden_size")==2048 && num(text,"num_hidden_layers")==40 &&
             num(text,"num_attention_heads")==16 && num(text,"num_key_value_heads")==2 &&
@@ -73,7 +81,10 @@ struct Weights {
             num(text,"num_experts")==256 && num(text,"num_experts_per_tok")==8 &&
             num(text,"moe_intermediate_size")==512 && num(text,"split_ngram_parts")==128 &&
             num(text,"mtp_num_hidden_layers")==1 && num(quant,"group_size")==64 &&
-            num(quant,"bits")==3 && num(get(quant,"language_model.lm_head"),"bits")==6;
+            (bits==3 || bits==4) && json_object_is_type(get(quant,"mode"),json_type_string) &&
+            str(get(quant,"mode"))=="affine" &&
+            num(get(quant,"language_model.lm_head"),"bits")==6 &&
+            num(get(quant,"mtp.fc_hidden"),"bits")==(bits==4?8:4);
     }
     static string shard(int i){
         return "model-0000"+to_string(i)+"-of-00007.safetensors";
@@ -85,7 +96,7 @@ struct Weights {
         for(int i=1;i<=7;i++) if(!filesystem::is_regular_file(dir/shard(i))) return false;
         return true;
     }
-    static constexpr int max_context=65536;
+    static constexpr int max_context=262144;
     static int context_limit(J config){
         auto text=get(config,"text_config");
         int native=num(text?text:config,"max_position_embeddings");
@@ -176,6 +187,7 @@ struct Weights {
         if(!supported(config.get())) throw invalid_argument(requirement);
         context=context_limit(config.get());
         auto quant=get(config.get(),"quantization");
+        int routed_bits=num(quant,"bits"),draft_bits=num(get(quant,"mtp.fc_hidden"),"bits");
         hot.resize(131072);
         gbr::set_cache_limit(1024ULL*1024*1024);
         for(int i=1;i<=7;i++){
@@ -213,6 +225,7 @@ struct Weights {
             MemoryBudget::current().check("Model load");
             cerr<<"Loaded shard "<<i<<"/7\n";
         }
+        gdn8=routed_bits==4;
         // Store Gate/Up contiguously, releasing the original tensors per layer.
         for(int i=0;i<41;i++){
             string mlp=(i==40?"mtp.layers.0.":root+"layers."+to_string(i)+".")+"mlp.";
@@ -230,12 +243,32 @@ struct Weights {
                    w.shape()!=weights || s.shape()!=scales || b.shape()!=scales)
                     throw runtime_error("Unexpected projection layout "+name);
             };
+            if(gdn8 && i<40 && i%4!=3){
+                auto prefix=root+"layers."+to_string(i)+".linear_attn.in_proj_";
+                validate(prefix+"qkv",2048,8192,64,8,false);
+                validate(prefix+"z",2048,4096,64,8,false);
+                validate(prefix+"a",2048,32,64,8,false);
+                validate(prefix+"b",2048,32,64,8,false);
+                for(string suffix:{".weight",".scales",".biases"}){
+                    auto& q=arrays.at(prefix+"qkv"+suffix);
+                    auto& z=arrays.at(prefix+"z"+suffix);
+                    auto& a=arrays.at(prefix+"a"+suffix);
+                    auto& b=arrays.at(prefix+"b"+suffix);
+                    auto packed=pack_projections({q,z,a,b});
+                    size_t offset=0;
+                    for(auto part:{&q,&z,&a,&b}){
+                        part->copy_shared_buffer(packed,part->strides(),part->flags(),part->size(),offset);
+                        offset+=part->size();
+                    }
+                    arrays.emplace(prefix+"packed"+suffix,packed);
+                }
+            }
             auto& router=at(mlp+"gate.weight");
             if(router.shape()!=gbr::Shape{256,2048} || router.dtype()!=gbr::float16)
                 throw runtime_error("Unexpected router layout "+mlp);
             auto p=mlp+"switch_mlp.";
             auto gate=p+"gate_proj",up=p+"up_proj",both=p+"gate_up";
-            int bits=i==40?4:3;
+            int bits=i==40?4:routed_bits;
             validate(gate,2048,512,64,bits,true);
             validate(up,2048,512,64,bits,true);
             validate(p+"down_proj",512,2048,64,bits,true);
@@ -244,7 +277,7 @@ struct Weights {
             validate(mlp+"shared_expert.down_proj",512,2048,128,8,false);
             validate(mlp+"shared_expert_gate",2048,1,64,8,false);
             for(string suffix:{".weight",".scales",".biases"}){
-                auto packed=pack_projections(at(gate+suffix),at(up+suffix));
+                auto packed=pack_projections({at(gate+suffix),at(up+suffix)});
                 arrays.emplace(both+suffix,packed);
                 arrays.erase(gate+suffix);
                 arrays.erase(up+suffix);
@@ -259,7 +292,7 @@ struct Weights {
                 auto& weight=at(key+".weight");
                 auto& scales=at(key+".scales");
                 auto& biases=at(key+".biases");
-                if(group!=64 || (bits!=4 && bits!=5 && bits!=6) ||
+                if(group!=64 || (routed_bits==4?bits!=8:(bits!=4 && bits!=5 && bits!=6)) ||
                    weight.dtype()!=gbr::uint32 || weight.shape()!=gbr::Shape{outputs,width*bits/32} ||
                    scales.dtype()!=gbr::float16 || biases.dtype()!=gbr::float16 ||
                    scales.shape()!=gbr::Shape{outputs,width/group} || biases.shape()!=scales.shape())
@@ -285,14 +318,14 @@ struct Weights {
                 throw runtime_error("Unexpected draft affine layout "+name);
         };
         draft_affine(head,2048,248320,6);
-        draft_affine("mtp.fc_hidden",2048,2048,4);
-        draft_affine("mtp.fc_embedding",2048,2048,4);
+        draft_affine("mtp.fc_hidden",2048,2048,draft_bits);
+        draft_affine("mtp.fc_embedding",2048,2048,draft_bits);
         string attn="mtp.layers.0.self_attn.";
-        draft_affine(attn+"q_proj",2048,8192,4);
-        draft_affine(attn+"o_proj",4096,2048,4);
-        draft_affine(attn+"k_proj",2048,512,4);
-        draft_affine(attn+"v_proj",2048,512,4);
-        draft_affine(attn+"indexer.index_qk_proj",2048,640,4);
+        draft_affine(attn+"q_proj",2048,8192,draft_bits);
+        draft_affine(attn+"o_proj",4096,2048,draft_bits);
+        draft_affine(attn+"k_proj",2048,512,draft_bits);
+        draft_affine(attn+"v_proj",2048,512,draft_bits);
+        draft_affine(attn+"indexer.index_qk_proj",2048,640,draft_bits);
         if(at("mtp.pre_fc_norm_embedding.weight").size()!=2048 ||
            at("mtp.pre_fc_norm_hidden.weight").size()!=8192)
             throw runtime_error("Unexpected draft normalization layout");
@@ -308,7 +341,7 @@ struct Weights {
             for(string suffix:{".weight",".scales",".biases"}){
                 auto& d=arrays.at(down+suffix);
                 auto& j=arrays.at(inject+suffix);
-                auto packed=pack_projections(d,j);
+                auto packed=pack_projections({d,j});
                 d.copy_shared_buffer(packed,d.strides(),d.flags(),d.size());
                 j.copy_shared_buffer(packed,j.strides(),j.flags(),j.size(),d.size());
                 arrays.emplace(both+suffix,packed);

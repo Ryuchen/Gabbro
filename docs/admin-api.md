@@ -7,12 +7,12 @@ Gabbro serves Qwen4-35B-A3B-oQ3e-mtp on the M1 Max. The endpoints below describe
 Send the main API key as a Bearer token:
 
 ```bash
-curl -H "Authorization: Bearer $OMLX_API_KEY" http://127.0.0.1:8000/admin/api/stats
+curl -H "Authorization: Bearer $GABBRO_API_KEY" http://127.0.0.1:8000/admin/api/stats
 ```
 
 - Only the main API key is accepted. Sub keys are for the inference API (`/v1/*`) and get 401 here. Rejected keys are logged by fingerprint, never in plain text.
 - `POST /admin/api/models/{model_id}/load` and `POST /admin/api/models/{model_id}/import-mtplx` also accept sub keys.
-- Browsers use a session cookie instead. `POST /admin/api/login` with `{"api_key": "...", "remember": false}` sets `omlx_admin_session`, valid for 24 hours, or 30 days with `"remember": true`. `POST /admin/api/logout` clears it.
+- Browsers use a session cookie instead. `POST /admin/api/login` with `{"api_key": "...", "remember": false}` sets `gabbro_session`, valid for up to 12 hours, or 30 days with `"remember": true`. `POST /admin/api/logout` clears it.
 - With "Disable all authentication" (`skip_api_key_verification`) enabled and a loopback-only bind, admin requests need no credentials. "Allow inference without API key" (`allow_unauthenticated_inference`) does not affect admin authentication.
 - Failed authentication returns 401 with a JSON `detail`. A browser request without credentials (`Accept: text/html`) is redirected to the `/admin` login page instead, except in headless mode, where there is no login page.
 
@@ -45,11 +45,9 @@ curl -H "Authorization: Bearer $OMLX_API_KEY" http://127.0.0.1:8000/admin/api/st
 | `GET /admin/api/device-info` | Chip, GPU cores, and memory |
 | `POST /admin/api/ssd-cache/clear`, `POST /admin/api/hot-cache/clear` | Clear the SSD or in-memory KV cache |
 
-Inference responses (`/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/responses`) carry the engine request id in the `X-oMLX-Request-ID` header. Streaming responses send it before prefill starts, so a client can find its request in the `waiting` and `prefilling` rows of `activity` by `request_id` while it waits. A `/v1/completions` request with a list of prompts has no single id and gets no header.
+Inference endpoints (`/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/responses`) accept an `X-Gabbro-Cache-Store: off` request header. The request still reuses any cached prefix, but its own prompt and output are not stored in the hot or SSD cache, so one-shot calls such as summaries do not evict prefixes that other requests reuse. Other values, or no header, keep the default behavior. Anthropic `cache_control` blocks and HTTP `Cache-Control` headers do not change what the engine stores.
 
-The same endpoints accept an `X-oMLX-Cache-Store: off` request header. The request still reuses any cached prefix, but its own prompt and output are not stored in the hot or SSD cache, so one-shot calls such as summaries do not evict prefixes that other requests reuse. Other values, or no header, keep the default behavior. Anthropic `cache_control` blocks and HTTP `Cache-Control` headers do not change what the engine stores.
-
-Send `X-oMLX-Cache: off` on the same endpoints to skip both reading and writing the oMLX prefix cache for one request. This takes precedence over `X-oMLX-Cache-Store`. Other requests can still reuse existing prefixes. Only `off` (case-insensitive) changes the behavior. The header does not control separate engine or image caches or guarantee identical output across requests.
+Send `X-Gabbro-Cache: off` on the same endpoints to skip both reading and writing the Gabbro prefix cache for one request. This takes precedence over `X-Gabbro-Cache-Store`. Other requests can still reuse existing prefixes. Only `off` (case-insensitive) changes the behavior. The header does not control separate engine or image caches or guarantee identical output across requests.
 
 ### Models
 
@@ -100,21 +98,21 @@ Downloads, oQ, uploads, and benchmarks run in the background. The start call ret
 ## Examples
 
 ```bash
-export OMLX=http://127.0.0.1:8000
-export AUTH="Authorization: Bearer $OMLX_API_KEY"
+export GABBRO=http://127.0.0.1:8000
+export AUTH="Authorization: Bearer $GABBRO_API_KEY"
 
 # Loaded models and serving stats
-curl -s -H "$AUTH" "$OMLX/admin/api/stats"
+curl -s -H "$AUTH" "$GABBRO/admin/api/stats"
 
 # Load a model
-curl -s -X POST -H "$AUTH" "$OMLX/admin/api/models/Qwen4-35B-A3B-oQ3e-mtp/load"
+curl -s -X POST -H "$AUTH" "$GABBRO/admin/api/models/Qwen4-35B-A3B-oQ3e-mtp/load"
 
 # Change a setting at runtime
 curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
-  -d '{"max_concurrent_requests": 16}' "$OMLX/admin/api/global-settings"
+  -d '{"max_concurrent_requests": 16}' "$GABBRO/admin/api/global-settings"
 
 # Download a model and watch progress
 curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" \
-  -d '{"repo_id": "mlx-community/Qwen4-35B-A3B-oQ3e-mtp"}' "$OMLX/admin/api/hf/download"
-curl -s -H "$AUTH" "$OMLX/admin/api/hf/tasks"
+  -d '{"repo_id": "mlx-community/Qwen4-35B-A3B-oQ3e-mtp"}' "$GABBRO/admin/api/hf/download"
+curl -s -H "$AUTH" "$GABBRO/admin/api/hf/tasks"
 ```

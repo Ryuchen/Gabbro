@@ -77,3 +77,28 @@ or count bound buffer sizes as hardware reads.
 2. 在代码和自然语言输入上分别运行，记录 `depth_counts`、草稿接受数、首 token 延迟和 Decode 速度。成本策略需要在请求内测量各种深度。相同输入长度下，接受率差异可以改变调度结果。
 3. 安装[指定的外部草稿权重](../src/gabbro/README.md#qwen4-生成策略)后，`make check` 自动执行 DFlash2 采样对照。独立复测时确认 `dflash_active` 为真且缓存命中数为零。草稿候选可以不同，目标模型在相同采样条件下应输出相同 token。
 4. 单测 Burst Decode 时固定深度，检查流式事件顺序和取消请求。单测保温时固定空闲时长，分别记录空闲能耗与下一条请求的首 token 延迟。保温窗口设得比卸载期限更长，验证模型仍按时卸载。
+
+### 单会话 KV 审计
+
+`src/gabbro/profile-decode "$MODEL" --kv 4096 8192` 使用固定合成输入，首个输出计入 Prefill，后续 8191 次贪心生成计入 Decode。为固定工作量，遇到结束符仍继续生成，不能用于评判回答质量。阶段行依次给出 token 数、起止单调时钟纳秒、系统和 GPU DRAM 字节、进程归因能量 nJ、CPU 毫秒和读盘字节。
+
+`cache` 行按主模型 KV、QSA 和 GDN 统计张量字节、去重 Metal 分配字节、mincore 报告的驻留页与缓冲区交集。驻留页是采样时的映射状态，不等于进程独占物理页。按首次出现的类别归属共享分配。`process` 行给出物理占用、活跃池、空闲池和活跃池峰值，单位均为字节。审计在计时区间之外执行，不含前缀快照和草稿模型。
+
+### SoloSpec 理想草稿上限
+
+真实输入使用相同的 FP16 KV 路径。将仓库源码或文档用模型分词器编码为一行空格分隔的 ID，保存到 `prompt.ids`。下例首轮自由生成，第二轮每步喂入参考序列的前一个 ID。两轮都执行完整词表预测。要求 `matches 8192`，并比较完整 ID 行。保存输入和输出文件的校验和，以便跨版本复测。
+
+```sh
+src/gabbro/profile-decode "$MODEL" --prompt 253952 8192 < prompt.ids > free.txt
+{ cat prompt.ids; echo; sed -n 's/^ids //p' free.txt; } > replay.ids
+.dev/cpp/profile-decode "$MODEL" --replay 253952 8192 < replay.ids > replay.txt
+grep -qx 'matches 8192' replay.txt
+```
+
+在同一份回放上单独运行 `src/gabbro/profile-decode --trace "$MODEL" --replay 253952 8192 < replay.ids > trace.txt 2> events.txt`。负编号为 Prefill 块，正编号为 Decode 步。标准错误中 `wall` 给出编号、墙钟纳秒及采样标记，`cb` 给出编号和命令缓冲区 GPU 起止秒，`op` 给出编号、Metal 起止纳秒和内核名。仅对未采样步骤计算命令缓冲区时间并集与墙钟的比例。未覆盖时间包含 CPU 准备、同步和排队，不能推断整个 GPU 空闲。采样会拆分编码器，算子耗时只用于定位。插桩文件单独构建为 `.dev/cpp/profile-decode-trace`。
+
+`src/gabbro/profile-decode "$MODEL" --projections` 逐组隔离投影。每行依次为标记、投影、行数、层数、重复次数、起止纳秒、读盘字节、系统读写和 GPU 读写字节。将 GPU 读写之和除以重复次数得到每次跨层扫描的流量。计数器覆盖设备，不能将重叠运行的访存精确归因于单个内核。
+
+先运行 `src/gabbro/profile-decode "$MODEL" --kv 4096 8192 > .dev/cpp/serial.txt`，再用 `sed -n 's/^ids //p' .dev/cpp/serial.txt | .dev/cpp/profile-decode "$MODEL" --oracle 4096 8192 3`。深度 1、2、3 分别对应每轮最多验证 2、3、4 行。候选来自串行参考，目标模型独立执行每行并逐个比较 token ID，首次分叉即退出。这里假设提案零成本、全接受，只测当前验证器的上限。未运行 LoRA、双向草稿或 LiteTree，也不代表真实 SoloSpec 的速度。
+
+用同一串行参考 ID 作为标准输入，`--kv8-replay 4096 8192` 每步将 FP16 上一步的 token 输入 INT8 推理，保留实际预测并报告与参考一致的数量。这项测量固定了输入序列，内部激活和专家路由仍可能不同。普通 `--kv8 4096 8192` 则使用 INT8 自己的预测继续生成。

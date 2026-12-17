@@ -8,11 +8,11 @@
 
 namespace mx = mlx::core;
 
-namespace omlx::attention {
+namespace gabbro::attention {
 
 mx::array sparse_gqa_attention(
     const mx::array &queries, const mx::array &keys, const mx::array &values,
     const mx::array &selected_blocks, float scale, int q_offset,
     int key_tile = 128, int dimension_tile = 32, mx::StreamOrDevice s = {});
 
-} // namespace omlx::attention
+} // namespace gabbro::attention

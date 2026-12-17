@@ -2,7 +2,7 @@
 // Draws the theme preview card for Theme Settings (UI language) and for the
 // shareable PNG (fixed English, so the file reads the same anywhere).
 (function () {
-    const KEYWORD = 'omlx-theme';
+    const KEYWORD = 'gabbro-theme';
     const MONO = 'ui-monospace, SFMono-Regular, Menlo, monospace';
     const MODES = ['light', 'dark'];
     const PAD = 32;
@@ -29,7 +29,7 @@
         tabStatus: 'Dashboard',
         tabSettings: 'Settings',
         status: { success: 'Success', warning: 'Warning', danger: 'Error', info: 'Info' },
-        hint: 'Every color above is its exact hex value. This PNG also carries the theme as JSON in its "omlx-theme" text chunk: choose Load image in Theme Settings to load it into the editor.',
+        hint: 'Every color above is its exact hex value. This PNG also carries the theme as JSON in its "gabbro-theme" text chunk: choose Load image in Theme Settings to load it into the editor.',
     };
     const GROUP_LABELS = {
         surfaces: 'Surfaces',
@@ -445,6 +445,6 @@
         KEYWORD, LABELS, GROUP_LABELS, TOKEN_LABELS, CARD_W,
         png, drawCard, drawPreview, regionAt, withTextChunk, readTextChunk, crc32,
     };
-    if (typeof window !== 'undefined') window.OmlxThemePreview = api;
+    if (typeof window !== 'undefined') window.GabbroThemePreview = api;
     if (typeof module !== 'undefined') module.exports = api;
 })();

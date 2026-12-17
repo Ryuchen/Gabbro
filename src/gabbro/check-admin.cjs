@@ -63,6 +63,7 @@ async function run(temp) {
         assert.equal(accepted.status,302)
         assert.equal(accepted.headers.get('location'),'/admin/chat')
         const cookie=accepted.headers.get('set-cookie').split(';')[0]
+        assert.equal(cookie.split('=')[0],'gabbro_session')
         assert.equal((await fetch(base+'/admin/api/models',{headers:{cookie}})).status,200)
         for(const route of ['/admin/dashboard','/admin/chat']){
             const page=await fetch(base+route,{headers:{cookie},redirect:'manual'})
@@ -70,7 +71,7 @@ async function run(temp) {
             const html=await page.text()
             assert.match(html,/Gabbro/)
             if(route==='/admin/dashboard'){
-                assert.match(html,/mlx-community\/Qwen4-35B-A3B-oQ3e-mtp/)
+                for(const bits of [3,4])assert.ok(html.includes(`mlx-community/Qwen4-35B-A3B-oQ${bits}e-mtp`))
                 assert.doesNotMatch(html,/inkling2_loop|setModelsTab\('quantizer'\)|dflashDraftModelCandidates/)
             }
             assert.doesNotMatch(html,/gpu_power_limit|qwen35_ane_prefill|oq_a8_prefill|activation_fp16_enabled/)
@@ -108,6 +109,9 @@ async function run(temp) {
         const defaults=await request('global-settings/defaults')
         const settings=await request('global-settings')
         assert.equal(settings.chunk,defaults.chunk)
+        assert.equal(settings.scheduler.max_concurrent_requests,1)
+        assert.equal(settings.sampling.max_context_window,262144)
+        await request('global-settings',{sampling_max_context_window:262145},'POST',400)
         assert.equal(settings.system.total_memory_bytes,64*2**30)
         const native={mtp_strategy:'default',burst_decode_mode:'balanced',gpu_keep_warm_interval:0.5,
           gpu_keep_warm_idle_window:5,thinking_budget_tokens:128}
@@ -188,7 +192,7 @@ async function run(temp) {
             assert.equal((await request('claude-desktop/'+op,{})).configured,expected)
         assert.deepEqual(JSON.parse(fs.readFileSync(desktop)),{theme:'dark',deploymentMode:'1p'})
         const recipe='models/'+model_id+'/settings/recipe'
-        const encode=data=>'omlx-recipe:1:'+deflateSync(JSON.stringify(data)).toString('base64url')
+        const encode=data=>'gabbro-recipe:1:'+deflateSync(JSON.stringify(data)).toString('base64url')
         const applied=await request(recipe,{recipe:encode({temperature:0.2,mocked:true})})
         assert.equal(applied.settings.temperature,0.2)
         assert.equal(applied.skipped[0].feature,'mocked')
@@ -222,9 +226,13 @@ async function run(temp) {
         const repeat=await request('/v1/chat/completions',prompt)
         const usage2=repeat.usage
         assert.equal(usage2.prompt_tokens_details.cached_tokens,repeat.metrics.cached_tokens)
-        const bypass=await request('/v1/chat/completions',prompt,'POST',200,{'X-oMLX-Cache':'OFF','X-oMLX-Cache-Store':'on'})
+        await request('/v1/chat/completions',{...prompt,kv_cache_bits:12},'POST',400)
+        const packed=await request('/v1/chat/completions',{...prompt,kv_cache_bits:8})
+        assert.equal(packed.metrics.cached_tokens,0)
+        assert.ok(packed.usage.completion_tokens>0)
+        const bypass=await request('/v1/chat/completions',prompt,'POST',200,{'X-Gabbro-Cache':'OFF','X-Gabbro-Cache-Store':'on'})
         assert.equal(bypass.metrics.cached_tokens,0)
-        const readOnly={'X-oMLX-Cache-Store':'off'}
+        const readOnly={'X-Gabbro-Cache-Store':'off'}
         assert.equal((await request('/v1/chat/completions',prompt,'POST',200,readOnly)).metrics.cached_tokens,usage2.prompt_tokens)
         const other={...prompt,messages:[{role:'user',content:'No cache entry'}]}
         await request('/v1/chat/completions',other,'POST',200,readOnly)

@@ -74,14 +74,14 @@ METAL_FUNC void swiglu_store(thread const float* result, device T* yp, uint simd
     for (int row = 0; row < RPS; row++) {
       T g = static_cast<T>(result[row]);
       T u = static_cast<T>(result[row + RPS]);
-      T t = g * omlx_mlx_sigmoid<T>(g);
+      T t = g * gabbro_mlx_sigmoid<T>(g);
       yp[row] = t * u;
     }
   }
 }
 
 )msl"+native::expert_dot;
-inline string code(string src,bool pre,int bits=3){
+inline string code(string src,bool pre,int bits){
     for(auto name:{"rt","rd","st","sd","gt"}){
         string key=string(name)+"::qmv_rows<";
         string variant=name[0]=='r'?(bits==4?"4,64,false,":pre?"3,64,true,":"3,64,false,"):
@@ -260,7 +260,7 @@ inline const string down_body=R"msl(
       }
       T sg;
       if constexpr (metal::is_same<T, half>::value) {
-        sg = omlx_mlx_sigmoid<T>(x[TOPK * K + KS]);
+        sg = gabbro_mlx_sigmoid<T>(x[TOPK * K + KS]);
       } else {
         const float g = float(x[TOPK * K + KS]);
         const T e = T(1.0f + float(T(metal::precise::exp(metal::abs(g)))));
@@ -360,11 +360,11 @@ inline A prompt_router(const A& x,const A& weight){
     return A({n,256},gbr::float16,plan,{gbr::contiguous(x),weight,A(n)});
 }
 
-template<int Bits=3>
 inline A experts(const Weights& w,const string& prefix,const A& x,const A& logits){
     int n=x.shape(0);
-    static thread_local shared_ptr<Plan> plans[4];
-    auto& plan=plans[n-1];
+    int bits=w.formats.at(prefix+"switch_mlp.gate_up").second;
+    static thread_local array<array<shared_ptr<Plan>,4>,2> plans;
+    auto& plan=plans.at(bits-3).at(n-1);
     if(!plan){
         Library lib("#include <metal_stdlib>\n"+verify::header+
             "constant constexpr int M="+to_string(n)+R"msl(;
@@ -380,7 +380,7 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
                 uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
                 constexpr int K=2048,NI=512,NS=512,RPS=2,NSG=2,TOPK=8;
                 constexpr bool SHARE=M>1;
-            )msl"+verify::code(verify::up_body,n==4,Bits)+R"msl(
+            )msl"+verify::code(verify::up_body,n==4,bits)+R"msl(
             }
             kernel void expert_down(device const half* x,device const uint* w,
                 device const half* scales,device const half* biases,device const uint* sd_w,
@@ -390,7 +390,7 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
                 uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
                 uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
                 constexpr int K=512,KS=512,N=2048,TOPK=8,NPART=9,RPS=M==1?2:4;
-            )msl"+verify::code(verify::down_body,n==4,Bits)+"}");
+            )msl"+verify::code(verify::down_body,n==4,bits)+"}");
         size_t rows=n,blocks=verify::gate_blocks(n,n>1);
         plan=make_shared<Plan>(vector<Dispatch>{
             {lib.pipeline("select_eight"),{1,rows,1},{32,1,1},{in(19),tmp(0),tmp(1)}},

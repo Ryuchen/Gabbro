@@ -1,5 +1,5 @@
 #pragma once
-#include "metal_plan.h"
+#include "kv_int8.h"
 
 namespace native {
 struct CacheWrite final:gbr::Primitive {
@@ -57,33 +57,58 @@ struct Accumulator {
     float peak=-FLT_MAX;
     float mass=0;
     float values[8]={};
+    void visit(thread const float* q,device const half* k,device const half* v,
+               constant Layout& d,uint t,uint lane){
+        float dot=0;
+        for(uint i=0;i<8;i++) dot+=q[i]*float(kv_read(k+t*d.ks,lane*8+i));
+        float score=simd_sum(dot),next=max(peak,score);
+        float a=fast::exp(peak-next),b=fast::exp(score-next);
+        peak=next;
+        mass=mass*a+b;
+        for(uint i=0;i<8;i++) values[i]=values[i]*a+b*float(kv_read(v+t*d.vs,lane*8+i));
+    }
     void scan(device const half* query,device const half* k,device const half* v,
-              device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride,uint start){
+              device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride,uint start,uint task){
         uint head=row/d.rows,token=row%d.rows;
         float q[8];
         for(uint i=0;i<8;i++) q[i]=float(query[row*256+lane*8+i])*0.0625f;
-        k+=(head/8)*d.kh+lane*8;
-        v+=(head/8)*d.vh+lane*8;
+        k+=(head/8)*d.kh;
+        v+=(head/8)*d.vh;
         uint end=start+token+1;
-        for(uint t=part;t<end;t+=stride){
-            if(d.masked && !mask[token*d.length+t]) continue;
-            float dot=0;
-            for(uint i=0;i<8;i++) dot+=q[i]*float(k[t*d.ks+i]);
-            float score=simd_sum(dot),next=max(peak,score);
-            float a=fast::exp(peak-next),b=fast::exp(score-next);
-            peak=next;
-            mass=mass*a+b;
-            for(uint i=0;i<8;i++) values[i]=values[i]*a+b*float(v[t*d.vs+i]);
+        if(d.masked==2){
+            uint buckets=stride/4;
+            auto schedule=reinterpret_cast<device const uint*>(mask)+token*(buckets+257);
+            auto ids=reinterpret_cast<device const ushort*>(schedule+buckets)+((task>>8)&1023);
+            for(uint i=0;i<(task>>18);i++){
+                uint t=uint(ids[i])*4+part%4;
+                if(t<end) visit(q,k,v,d,t,lane);
+            }
+        }else{
+            for(uint t=part;t<end;t+=stride)
+                if(!d.masked || mask[token*d.length+t]) visit(q,k,v,d,t,lane);
         }
     }
 };
 kernel void gqa_blocks(device const half* q,device const half* k,device const half* v,
     device const bool* mask,constant Layout& d,device half* partial,device float2* stats,device const uint& start [[buffer(8)]],
     uint3 group [[threadgroup_position_in_grid]],uint3 tid [[thread_position_in_threadgroup]]){
-    uint row=(group.x*8+tid.y)*d.rows+tid.z;
+    uint token=group.y+tid.z,row=(group.x*8+tid.y)*d.rows+token;
+    uint part=group.z,task=0;
+    if(d.masked==2){
+        uint buckets=d.parts/4;
+        auto schedule=reinterpret_cast<device const uint*>(mask)+token*(buckets+257);
+        task=schedule[group.z];
+        // Adjacent SIMD groups walk the four contiguous rows of the same KV block.
+        row=(group.x*2+tid.y/4)*d.rows+token;
+        part=(task&255)*4+tid.y%4;
+        if(!(task>>18)){
+            if(!tid.x) stats[row*d.parts+part]=float2(-FLT_MAX,0.f);
+            return;
+        }
+    }
     Accumulator acc;
-    acc.scan(q,k,v,mask,d,row,tid.x,group.z,d.parts,start);
-    uint index=row*d.parts+group.z;
+    acc.scan(q,k,v,mask,d,row,tid.x,part,d.parts,start,task);
+    uint index=row*d.parts+part;
     if(!tid.x) stats[index]=float2(acc.peak,acc.mass);
     for(uint i=0;i<8;i++) partial[index*256+tid.x*8+i]=half(acc.values[i]);
 }
@@ -97,7 +122,7 @@ kernel void gqa_finish(device const half* q,device const half* k,device const ha
     Accumulator acc;
     float multiplier=1.f,denom=0;
     if(d.parts==0){
-        acc.scan(q,k,v,mask,d,row,lane,simd,32,start);
+        acc.scan(q,k,v,mask,d,row,lane,simd,32,start,0);
         if(!lane) local[simd]=float2(acc.peak,acc.mass);
         threadgroup_barrier(mem_flags::mem_threadgroup);
         float2 s=local[lane];
@@ -112,6 +137,7 @@ kernel void gqa_finish(device const half* q,device const half* k,device const ha
             float2 s=stats[base+i+lane];
             denom+=s.y*fast::exp(s.x-peak);
             uint block=base+i+simd;
+            if(d.masked==2 && stats[block].y==0.f) continue;
             float scale=fast::exp(stats[block].x-peak);
             for(uint j=0;j<8;j++)
                 acc.values[j]+=scale*float(partial[block*256+lane*8+j]);
@@ -134,11 +160,15 @@ struct Attention final:gbr::Primitive {
     const char* name() const override{return "DecodeAttention";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Attention requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
-        static Library lib(gqa_source);
+        if(x[1].shape(3)==packed_width) run<true>(x,y);
+        else run<false>(x,y);
+    }
+    template<bool packed> void run(const vector<A>& x,vector<A>& y){
+        static Library lib(kv_source(packed)+gqa_source);
         static auto scan=lib.pipeline("gqa_blocks"),finish=lib.pipeline("gqa_finish");
         auto& e=gbr::metal::get_command_encoder(stream());
         int n=x[0].shape(2);
-        array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==5),
+        array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==5?(x[4].dtype()==gbr::uint32?2:1):0),
             uint32_t(x[1].strides(1)),uint32_t(x[1].strides(2)),uint32_t(x[2].strides(1)),uint32_t(x[2].strides(2))};
         y[0].set_data(gbr::allocator::malloc(y[0].nbytes()));
         auto bind=[&](auto kernel){
@@ -155,7 +185,8 @@ struct Attention final:gbr::Primitive {
             auto scratch=Workspace::acquire(stream(),scan->device(),stats+count*2*sizeof(float));
             e.set_buffer(scratch.get(),5,0);
             e.set_buffer(scratch.get(),6,stats);
-            e.dispatch_threadgroups({2,1,size_t(blocks)},{32,8,size_t(n)});
+            if(layout[3]==2) e.dispatch_threadgroups({8,size_t(n),size_t(blocks/4)},{32,8,1});
+            else e.dispatch_threadgroups({2,1,size_t(blocks)},{32,8,size_t(n)});
             e.barrier();
             bind(finish.get());
             e.set_buffer(scratch.get(),5,0);
@@ -172,6 +203,12 @@ struct Attention final:gbr::Primitive {
 };
 inline int partitions(int len){
     return len<1024?0:len==1024?64:len<=8192?128:len<=32768?256:len<=65536?512:1024;
+}
+// A window shares one softmax partition count. Crossing a threshold
+// changes the reduction order of rows before the threshold.
+inline int verification_depth(int offset,int depth){
+    while(depth>0 && partitions(offset+1)!=partitions(offset+1+depth)) --depth;
+    return depth;
 }
 inline A attention(const A& q,const A& k,const A& v,const optional<A>& mask,int len,const A& start){
     int parts=partitions(len);

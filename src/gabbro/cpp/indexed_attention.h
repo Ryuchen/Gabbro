@@ -1,5 +1,5 @@
 #pragma once
-#include "metal_plan.h"
+#include "kv_int8.h"
 
 namespace native {
 // The QSA-72 path processes 512 selected four-token blocks. The last
@@ -10,7 +10,11 @@ struct IndexedAttention final:gbr::Primitive {
     const char* name() const override{return "IndexedAttention";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Indexed attention requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
-        static auto kernel=Library(R"msl(
+        if(x[1].shape(3)==packed_width) run<true>(x,y);
+        else run<false>(x,y);
+    }
+    template<bool packed> void run(const vector<A>& x,vector<A>& y){
+        static auto kernel=Library(kv_source(packed)+R"msl(
         #include <metal_stdlib>
         #include <metal_simdgroup_matrix>
         using namespace metal;
@@ -24,7 +28,7 @@ struct IndexedAttention final:gbr::Primitive {
             q+=index;
             out+=index+warp*64;
             k+=tile.y*d.kh;
-            v+=tile.y*d.vh+warp*64;
+            v+=tile.y*d.vh;
             selected+=tile.x*512;
             float peak=-FLT_MAX,mass=0;
             float2 result[8];
@@ -57,7 +61,7 @@ struct IndexedAttention final:gbr::Primitive {
                         simdgroup_float8x8 dot;
                         for(uint u=0;u<2;u++){
                             uint t=keypos[j][u];
-                            key.thread_elements()[u]=t<end?k[t*d.ks+i+r]:0.h;
+                            key.thread_elements()[u]=t<end?kv_read(k+t*d.ks,i+r):0.h;
                         }
                         reinterpret_cast<thread float2&>(dot.thread_elements())=score[j];
                         simdgroup_multiply_accumulate(dot,query,key,dot);
@@ -97,7 +101,7 @@ struct IndexedAttention final:gbr::Primitive {
                         simdgroup_half8x8 value;
                         reinterpret_cast<thread float2&>(acc.thread_elements())=result[i];
                         reinterpret_cast<thread half2&>(value.thread_elements())=
-                            t<end?*(device const half2*)(v+t*d.vs+8*i+c):half2(0);
+                            t<end?kv_pair(v+t*d.vs,warp*64+8*i+c):half2(0);
                         simdgroup_multiply_accumulate(acc,prob,value,acc);
                         result[i]=reinterpret_cast<thread float2&>(acc.thread_elements());
                     }

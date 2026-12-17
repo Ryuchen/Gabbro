@@ -51,7 +51,7 @@ struct Desktop {
             set_json(meta,"appliedId",json_quote(id));
             set_json(profile,"inferenceProvider","\"gateway\"");
             set_json(profile,"inferenceGatewayBaseUrl",json_quote("http://127.0.0.1:"+to_string(port)));
-            set_json(profile,"inferenceGatewayApiKey",json_quote(key.empty()?"omlx":key));
+            set_json(profile,"inferenceGatewayApiKey",json_quote(key.empty()?"gabbro":key));
             set_json(profile,"inferenceGatewayAuthScheme","\"bearer\"");
             set_json(profile,"disableDeploymentModeChooser","true");
             set_json(profile,"chatTabEnabled","true");

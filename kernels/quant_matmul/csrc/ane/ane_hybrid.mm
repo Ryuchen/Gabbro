@@ -35,7 +35,7 @@
 #include <vector>
 
 
-namespace omlx::quant_matmul {
+namespace gabbro::quant_matmul {
 namespace {
 
 using namespace gbr;
@@ -58,7 +58,7 @@ void load_ane_framework() {
 // temp-directory path that is deleted when the program unloads.
 bool ane_compile_cache_enabled() {
   static const bool enabled = [] {
-    const char *value = std::getenv("OMLX_QWEN35_ANE_COMPILE_CACHE");
+    const char *value = std::getenv("GABBRO_QWEN35_ANE_COMPILE_CACHE");
     return value && std::strcmp(value, "1") == 0;
   }();
   return enabled;
@@ -68,12 +68,12 @@ NSString *ane_compile_cache_root_directory() {
   NSArray *roots = NSSearchPathForDirectoriesInDomains(
       NSCachesDirectory, NSUserDomainMask, YES);
   NSString *root = roots.firstObject ?: NSTemporaryDirectory();
-  return [[[root stringByAppendingPathComponent:@"omlx"]
+  return [[[root stringByAppendingPathComponent:@"gabbro"]
       stringByAppendingPathComponent:@"ane"]
       stringByAppendingPathComponent:@"v1"];
 }
 
-// ~/Library/Caches/omlx/ane/v1/<os-build>/<identifier>. The private ANE
+// ~/Library/Caches/gabbro/ane/v1/<os-build>/<identifier>. The private ANE
 // runtime keys its compiled-program cache by this descriptor content hash.
 // oMLX only needs a matching cross-process lock; it must not assign this path
 // as the in-memory model URL (#3124).
@@ -1362,4 +1362,4 @@ array AneLinearModel::project_shared(const array &x, const array &scale,
   return *result;
 }
 
-} // namespace omlx::quant_matmul
+} // namespace gabbro::quant_matmul

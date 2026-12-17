@@ -36,7 +36,7 @@ struct GlobalSettings {
         Sampling values;
         return "{\"chunk\":"+to_string(values.chunk)+",\"mtp_depth\":"+to_string(values.depth)+
                        ",\"adaptive_mtp\":"+(values.adaptive?"true":"false")+
-                       R"(,"burst_decode_mode":"off","gpu_keep_warm_interval":0,"gpu_keep_warm_idle_window":30,"thinking_budget_tokens":-1,"dflash_enabled":false,"mtp_strategy":"cost","usage":{"usage_history":true},"sampling":{"max_context_window":65536,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
+                       R"(,"burst_decode_mode":"off","gpu_keep_warm_interval":0,"gpu_keep_warm_idle_window":30,"thinking_budget_tokens":-1,"dflash_enabled":false,"mtp_strategy":"cost","usage":{"usage_history":true},"sampling":{"max_context_window":)"+to_string(Weights::max_context)+R"(,"max_tokens":128,"temperature":0,"top_p":1,"top_k":0,"repetition_penalty":1},)"
                        R"("server":{},"model":{},"memory":{},"scheduler":{"prefill_priority":"context"},"cache":{},"mcp":{},"huggingface":{},"network":{},"auth":{},"idle_timeout":{"idle_timeout_seconds":null},"logging":{},"ui":{"language":"zh"}})";
     }
     Changes update(J root,const Registry& models,const Depot& depot){
@@ -167,7 +167,7 @@ struct GlobalSettings {
         set_json(system,"total_memory_bytes",to_string(studio_host().memory));
         set_json(system,"ssd_total_bytes",to_string(fs::space(state.directory).capacity));
         auto sampling=object_at(settings.get(),"sampling");
-        for(auto [k,v]:map<string,string>{{"max_tokens","128"},{"max_context_window","65536"},
+        for(auto [k,v]:map<string,string>{{"max_tokens","128"},{"max_context_window",to_string(Weights::max_context)},
                 {"temperature","0"},{"top_p","1"},{"top_k","0"},{"repetition_penalty","1"}}){
             auto field=get(get(config,"sampling"),k);
             set_json(sampling,k.c_str(),field?dump(field):v);

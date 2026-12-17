@@ -72,7 +72,7 @@ inline fs::path expand(string path){
     return fs::absolute(path).lexically_normal();
 }
 inline fs::path default_base(){
-    auto base=env("GABBRO_BASE_PATH",env("OMLX_BASE_PATH"));
+    auto base=env("GABBRO_BASE_PATH");
     return expand(trim(base).empty()?"~/.gabbro":trim(base));
 }
 inline bool managed_store(const fs::path& base){

@@ -32,7 +32,7 @@ inline J replace_entries(J root,string name,string key){
     auto old=get(root,name);
     if(old)for(size_t i=0;i<length(old);i++){
         auto item=element(old,i);
-        if(value(item,key)!="omlx")json_object_array_add(next,json_object_get(item));
+        if(value(item,key)!="gabbro")json_object_array_add(next,json_object_get(item));
     }
     json_object_object_add(root,name.c_str(),next);
     return next;
@@ -61,7 +61,7 @@ struct Launch {
             auto saved=read_object(default_base()/"state"/to_string(port)/"settings.json");
             key=value(saved.get(),"api_key");
         }
-        token=key.empty()?"omlx":key;
+        token=key.empty()?"gabbro":key;
         auto claude=get(settings.get(),"claude_code");
         if(name=="claude_desktop"&&!flag(claude,"desktop_enabled"))
             throw runtime_error("Claude Desktop mode is not enabled in Gabbro settings.\nEnable it in the Gabbro dashboard (Integrations → Claude Desktop) and re-run this command.");
@@ -69,7 +69,7 @@ struct Launch {
             Remote health(base+"/health");
             auto doc=own(json_tokener_parse(health.body.c_str()));
             preferred=value(doc.get(),"default_model");
-        }catch(const exception&){throw runtime_error("Gabbro server is not running at "+base+"\nStart the server first: omlx start");}
+        }catch(const exception&){throw runtime_error("Gabbro server is not running at "+base+"\nStart the server first: gabbro serve");}
         if(name=="claude_desktop")return;
         auto request=[&](string endpoint){
             Strings headers;
@@ -164,7 +164,7 @@ struct Launch {
         if(regex_search(version,match,regex(R"((\d+)\.(\d+)\.(\d+))"))&&stoi(match[1])==0&&stoi(match[2])<148)
             throw invalid_argument("Codex 0.148 or later is required to read the Gabbro model catalog");
         auto dir=home()/".codex";
-        auto file=dir/(string("omlx-")+(app?"codex-app":"codex")+"-models-"+hash_text(url).substr(0,12)+".json");
+        auto file=dir/(string("gabbro-")+(app?"codex-app":"codex")+"-models-"+hash_text(url).substr(0,12)+".json");
         auto root=own(json_tokener_parse(R"({"models":[]})"));
         auto items=get(root.get(),"models");
         int priority=0;
@@ -183,33 +183,33 @@ struct Launch {
             }
         }
         save_config(file,root.get());
-        environment("OMLX_API_KEY",token);
+        environment("GABBRO_API_KEY",token);
         if(app){
             auto path=dir/"config.toml";
             if(fs::is_symlink(path)||(fs::exists(path)&&!fs::is_regular_file(path)))throw invalid_argument("Invalid Codex config path");
             ifstream input(path);
             if(fs::exists(path)&&!input)throw runtime_error("Unable to read Codex configuration");
             ostringstream out;
-            out<<"model = "<<quote(model)<<"\nmodel_provider = \"omlx\"\nmodel_catalog_json = "<<quote(file.string())<<"\n";
+            out<<"model = "<<quote(model)<<"\nmodel_provider = \"gabbro\"\nmodel_catalog_json = "<<quote(file.string())<<"\n";
             bool top=true,skip=false;
             for(string line;getline(input,line);){
                 auto text=trim(line);
-                if(text.starts_with("[")){top=false;skip=text=="[model_providers.omlx]";}
+                if(text.starts_with("[")){top=false;skip=text=="[model_providers.gabbro]";}
                 if(skip)continue;
                 auto key=trim(text.substr(0,text.find('=')));
                 if(top&&(key=="model"||key=="model_provider"||key=="model_catalog_json"))continue;
                 out<<line<<"\n";
             }
-            out<<"\n[model_providers.omlx]\nname = \"Gabbro\"\nbase_url = "<<quote(url)<<"\nenv_key = \"OMLX_API_KEY\"\n";
+            out<<"\n[model_providers.gabbro]\nname = \"Gabbro\"\nbase_url = "<<quote(url)<<"\nenv_key = \"GABBRO_API_KEY\"\n";
             publish_config(path,out.str());cmd.push_back("app");
-        }else cmd.insert(cmd.end(),{"-c","model_provider=\"omlx\"","-c","model_providers.omlx.name=\"Gabbro\"",
-            "-c","model_providers.omlx.base_url="+quote(url),"-c","model_providers.omlx.env_key=\"OMLX_API_KEY\"",
+        }else cmd.insert(cmd.end(),{"-c","model_provider=\"gabbro\"","-c","model_providers.gabbro.name=\"Gabbro\"",
+            "-c","model_providers.gabbro.base_url="+quote(url),"-c","model_providers.gabbro.env_key=\"GABBRO_API_KEY\"",
             "-c","model_catalog_json="+quote(file.string()),"-m",model});
     }
     void opencode(){
         auto path=home()/".config/opencode/opencode.json";
         auto doc=Desktop::read(path);
-        auto provider=section(section(doc.get(),"provider"),"omlx");
+        auto provider=section(section(doc.get(),"provider"),"gabbro");
         put(provider,"name","Gabbro");put(provider,"npm","@ai-sdk/openai-compatible");
         set_json(provider,"options","{}");auto options=section(provider,"options");
         put(options,"baseURL",url);if(!key.empty())put(options,"apiKey",key);
@@ -218,7 +218,7 @@ struct Launch {
         set_json(modes,"output","[\"text\"]");
         if(vision)set_json(entry,"attachment","true");
         if(window){auto limits=section(entry,"limit");set_json(limits,"context",to_string(window));set_json(limits,"output",to_string(limit?limit:window));}
-        put(doc.get(),"model","omlx/"+model);
+        put(doc.get(),"model","gabbro/"+model);
         save_config(path,doc.get());
     }
     void pi_or_openclaw(Strings& cmd){
@@ -226,7 +226,7 @@ struct Launch {
         auto dir=pi?home()/".pi/agent":home()/".openclaw";
         auto path=dir/(pi?"models.json":"openclaw.json");
         auto doc=Desktop::read(path);
-        auto provider=section(section(pi?doc.get():section(doc.get(),"models"),"providers"),"omlx");
+        auto provider=section(section(pi?doc.get():section(doc.get(),"models"),"providers"),"gabbro");
         put(provider,"baseUrl",url);put(provider,"api","openai-completions");put(provider,"apiKey",token);
         if(pi)set_json(provider,"authHeader","true");
         set_json(provider,"models",R"([{"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}])");
@@ -239,11 +239,11 @@ struct Launch {
         if(limit)set_json(entry,"maxTokens",to_string(limit));
         if(pi){
             auto file=dir/"settings.json";auto config=Desktop::read(file);
-            put(config.get(),"defaultProvider","omlx");put(config.get(),"defaultModel",model);
+            put(config.get(),"defaultProvider","gabbro");put(config.get(),"defaultModel",model);
             save_config(file,config.get());
-            cmd.insert(cmd.end(),{"--model","omlx/"+model});
+            cmd.insert(cmd.end(),{"--model","gabbro/"+model});
         }else{
-            put(section(section(section(doc.get(),"agents"),"defaults"),"model"),"primary","omlx/"+model);
+            put(section(section(section(doc.get(),"agents"),"defaults"),"model"),"primary","gabbro/"+model);
             put(section(doc.get(),"tools"),"profile",args.arg("tools-profile","coding"));
             cmd.push_back("tui");
         }
@@ -252,10 +252,10 @@ struct Launch {
     void hermes(Strings& cmd){
         auto path=home()/".hermes/config.yaml";
         auto doc=yaml_file(path);
-        auto provider=doc["providers"]["omlx"];
+        auto provider=doc["providers"]["gabbro"];
         provider["name"]="Gabbro";provider["base_url"]=url;provider["api_key"]=token;
         provider["api_mode"]="chat_completions";provider["default_model"]=model;
-        auto entry=doc["model"];entry["provider"]="omlx";entry["default"]=model;
+        auto entry=doc["model"];entry["provider"]="gabbro";entry["default"]=model;
         for(auto k:{"base_url","api_key","api","api_mode","transport","context_length","max_tokens"})entry.remove(k);
         if(window)entry["context_length"]=window;
         if(limit)entry["max_tokens"]=limit;
@@ -263,9 +263,9 @@ struct Launch {
         cmd.insert(cmd.end(),{"chat","--tui","-m",model});
     }
     void vibe(){
-        auto alias="omlx-"+hash_text("["+quote(url)+", "+quote(model)+"]").substr(0,16);
-        environment("OMLX_API_KEY",token);environment("VIBE_ACTIVE_MODEL",alias);
-        auto providers=own(json_tokener_parse(R"([{"api_key_env_var":"OMLX_API_KEY","api_style":"openai","backend":"generic"}])"));
+        auto alias="gabbro-"+hash_text("["+quote(url)+", "+quote(model)+"]").substr(0,16);
+        environment("GABBRO_API_KEY",token);environment("VIBE_ACTIVE_MODEL",alias);
+        auto providers=own(json_tokener_parse(R"([{"api_key_env_var":"GABBRO_API_KEY","api_style":"openai","backend":"generic"}])"));
         auto item=element(providers.get(),0);put(item,"name",alias);put(item,"api_base",url);
         environment("VIBE_PROVIDERS",dump(providers.get()));
         auto models=own(json_tokener_parse(R"([{"input_price":0,"output_price":0,"thinking":"off"}])"));
@@ -279,11 +279,11 @@ struct Launch {
         auto path=expand(env("COPILOT_PROVIDERS_CONFIG",env("COPILOT_HOME","~/.copilot")+"/providers.json"));
         auto doc=Desktop::read(path);
         auto provider=array_item(replace_entries(doc.get(),"providers","name"));
-        put(provider,"name","omlx");put(provider,"type","openai");put(provider,"baseUrl",url);
+        put(provider,"name","gabbro");put(provider,"type","openai");put(provider,"baseUrl",url);
         put(provider,"wireApi","responses");put(provider,"bearerToken",token);
         auto models=replace_entries(doc.get(),"models","provider");
         for(auto& id:ids){
-            auto entry=array_item(models);put(entry,"id",id);put(entry,"provider","omlx");
+            auto entry=array_item(models);put(entry,"id",id);put(entry,"provider","gabbro");
             int n=context(id);if(n<=0)n=32768;
             set_json(entry,"maxPromptTokens",to_string(n));set_json(entry,"maxContextWindowTokens",to_string(n));
             auto supported=section(section(entry,"capabilities"),"supports");
@@ -291,12 +291,12 @@ struct Launch {
             if(int max=num(metadata[id],"max_tokens");max>0)set_json(entry,"maxOutputTokens",to_string(max));
         }
         save_config(path,doc.get());
-        cmd.insert(cmd.end(),{"--model","omlx/"+model});
+        cmd.insert(cmd.end(),{"--model","gabbro/"+model});
     }
     void dsh(Strings& cmd){
-        auto dir=expand(env("OMLX_DSH_HOME","~/.dsh"));
-        auto protocol=env("OMLX_DSH_API","openai-responses");
-        if(protocol!="openai-responses"&&protocol!="openai-completions"&&protocol!="anthropic-messages")throw invalid_argument("Invalid OMLX_DSH_API");
+        auto dir=expand(env("GABBRO_DSH_HOME","~/.dsh"));
+        auto protocol=env("GABBRO_DSH_API","openai-responses");
+        if(protocol!="openai-responses"&&protocol!="openai-completions"&&protocol!="anthropic-messages")throw invalid_argument("Invalid GABBRO_DSH_API");
         for(auto profile:{"desktop","web"}){
             auto path=dir/"profiles"/profile/"cordis.patch.yml";
             if(fs::is_symlink(path))throw invalid_argument("Invalid DSH config path");
@@ -307,8 +307,8 @@ struct Launch {
                 YAML::Node node;node["id"]=id;node["name"]="@deepseek-ai/dsh-"+id;
                 doc.push_back(node);return node["config"];
             };
-            auto provider=entry("llm-pi-ai")["providers"]["omlx"];
-            provider["displayName"]="Gabbro";provider["api"]=protocol;provider["baseURL"]=url;provider["apiKeyEnv"]="OMLX_API_KEY";
+            auto provider=entry("llm-pi-ai")["providers"]["gabbro"];
+            provider["displayName"]="Gabbro";provider["api"]=protocol;provider["baseURL"]=url;provider["apiKeyEnv"]="GABBRO_API_KEY";
             provider["models"]=YAML::Node(YAML::NodeType::Sequence);
             for(auto& id:ids){
                 YAML::Node item;item["id"]=id;item["name"]=id;item["input"].push_back("text");
@@ -317,10 +317,10 @@ struct Launch {
                 if(auto n=num(metadata[id],"max_tokens"))item["maxTokens"]=n;
                 provider["models"].push_back(item);
             }
-            if(!model.empty()){auto item=entry("agent-default-model");item["provider"]="omlx";item["model"]=model;}
+            if(!model.empty()){auto item=entry("agent-default-model");item["provider"]="gabbro";item["model"]=model;}
             publish_config(path,YAML::Dump(doc)+"\n");
         }
-        auto path=dir/".credentials.yaml";auto credentials=yaml_file(path);credentials["refs"]["OMLX_API_KEY"]=token;
+        auto path=dir/".credentials.yaml";auto credentials=yaml_file(path);credentials["refs"]["GABBRO_API_KEY"]=token;
         publish_config(path,YAML::Dump(credentials)+"\n");
         for(auto k:{"DSH_HOME","DSH_PROFILE","DSH_PROFILE_DIR"})unsetenv(k);
         cmd={"open","-a","DeepSeek Harness"};

@@ -33,6 +33,7 @@ struct Sampling {
 
     function<int(const float*,int)> constrain;
     function<void(const float*,int,int)> report;
+    bool packed_kv=false;
     bool adaptive=true,store_prefix=true,cost_aware=false;
     int top_k=0,depth=3,limit=128,chunk=1024;
     mt19937 rng{random_device{}()};
@@ -98,6 +99,9 @@ struct Stats {
 template<class Emit>
 Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr,DraftProjection* accelerator=nullptr){
     Session s(weights);
+    s.packed_kv=options.packed_kv;
+    // Existing prefix snapshots are FP16 and cannot seed packed attention.
+    if(s.packed_kv) prefix=nullptr;
     optional<FlashDraft> flash;
     if(options.flash_weights){
         flash.emplace(*options.flash_weights);
@@ -201,6 +205,8 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         auto cycle=Clock::now();
         int count=use_cost?budget.choose(options.limit-stats.generated):min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
 
+        int available=native::verification_depth(s.offset,min(depth,options.limit-stats.generated-1));
+        count=min(count,available);
         if(flash && use_cost && budget.pause){
             s.capture_flash=false;
             flash.reset();
@@ -209,7 +215,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             policy=DepthPolicy(0);
         }
         vector<int> input{current};
-        int proposed=!flash && depth && !vision && (!use_cost || count)?lookup.propose(input,use_cost?count:min(depth,options.limit-stats.generated-1)):0;
+        int proposed=!flash && depth && !vision && (!use_cost || count)?lookup.propose(input,use_cost?count:available):0;
         if(flash && count) flash->propose(weights,input,count);
         bool defer=!flash && use_cost && !count;
         if(defer){
