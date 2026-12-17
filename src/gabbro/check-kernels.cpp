@@ -1248,6 +1248,16 @@ int main(int argc,char** argv){
             }
         }
         for(int i=0;i<40;i++) if(i%4!=3){
+            if(w.gdn8){
+                auto prefix=w.root+"layers."+to_string(i)+".linear_attn.";
+                auto input=rows(mx::reshape(streams,{-1,2048}),0,1);
+                auto fused=native::gdn_inputs8(w,prefix,input);
+                size_t j=0;
+                for(string key:{"qkv","z","a","b"}){
+                    auto name=prefix+"in_proj_"+key;
+                    check("fused "+name,fused.at(j++),reference_projection(w,name,input,false));
+                }
+            }
             for(string key:{"in_proj_qkv","in_proj_z","in_proj_a","in_proj_b","out_proj"}){
                 auto name=w.root+"layers."+to_string(i)+".linear_attn."+key;
                 int width=key=="out_proj"?4096:2048;

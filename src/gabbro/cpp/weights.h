@@ -30,6 +30,7 @@ struct Weights {
         }
         return key;
     }
+    bool gdn8=false;
     string root="language_model.model.";
     const string ple=root+"layers.1.ple.ple_embedding.";
     unordered_map<string,A> arrays,prepared;
@@ -220,6 +221,7 @@ struct Weights {
             MemoryBudget::current().check("Model load");
             cerr<<"Loaded shard "<<i<<"/7\n";
         }
+        gdn8=routed_bits==4;
         // Store Gate/Up contiguously, releasing the original tensors per layer.
         for(int i=0;i<41;i++){
             string mlp=(i==40?"mtp.layers.0.":root+"layers."+to_string(i)+".")+"mlp.";
@@ -237,6 +239,13 @@ struct Weights {
                    w.shape()!=weights || s.shape()!=scales || b.shape()!=scales)
                     throw runtime_error("Unexpected projection layout "+name);
             };
+            if(gdn8 && i<40 && i%4!=3){
+                auto prefix=root+"layers."+to_string(i)+".linear_attn.in_proj_";
+                validate(prefix+"qkv",2048,8192,64,8,false);
+                validate(prefix+"z",2048,4096,64,8,false);
+                validate(prefix+"a",2048,32,64,8,false);
+                validate(prefix+"b",2048,32,64,8,false);
+            }
             auto& router=at(mlp+"gate.weight");
             if(router.shape()!=gbr::Shape{256,2048} || router.dtype()!=gbr::float16)
                 throw runtime_error("Unexpected router layout "+mlp);

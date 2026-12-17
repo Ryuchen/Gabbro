@@ -114,17 +114,18 @@ struct Session {
                 return native::project(w,p+name,input);
             return w.linear(p+name,input,verify);
         };
-        auto qkv=project("in_proj_qkv",x,verifying);
+        auto [qkv,z,a,b]=w.gdn8 && x.shape(0)==1 && decode_window(1) && w.adapters.empty()
+            ? native::gdn_inputs8(w,p,x)
+            : array<A,4>{project("in_proj_qkv",x,verifying),project("in_proj_z",x,verifying),
+                         project("in_proj_a",x,false),project("in_proj_b",x,false)};
         // The kernels only read these initial values. Each session owns the outputs.
         static const A empty_conv(vector<gbr::float16_t>(3*8192).begin(),{3,8192},gbr::float16);
         static const A empty_state(vector<float>(32*128*128).begin(),{1,32,128,128},gbr::float32);
         auto previous=cache.conv?*cache.conv:empty_conv;
         if(verifying && !decode_window(x.shape(0))) windows.insert(windows.end(),{previous,qkv});
-        auto a=project("in_proj_a",x,false),b=project("in_proj_b",x,false);
         auto& log_a=w.at(p+"A_log");
         auto& bias=w.at(p+"dt_bias");
         if(!cache.state) cache.state=empty_state;
-        auto z=project("in_proj_z",x,verifying);
         auto gates=native::activations(log_a,a,bias,b);
         if(decode_window(x.shape(0))){
             auto result=native::recurrent(qkv,previous,w.at(p+"conv1d.weight"),gates[0],gates[1],
