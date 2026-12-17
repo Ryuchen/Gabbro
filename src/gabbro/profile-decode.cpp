@@ -284,7 +284,7 @@ int main(int argc,char** argv){
     int token=sampler.sample(s.predict(s.forward({prompt.back()}),w.root));
     gbr::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
     for(auto& table:{&w.arrays,&w.prepared}) for(auto& [key,v]:*table){
-        if(v.has_primitive() || key.find(".packed_hc.")!=string::npos) continue;
+        if(v.has_primitive() || key.find(".packed_hc.")!=string::npos || key.find(".in_proj_packed.")!=string::npos) continue;
         size_t bytes=v.nbytes();
         if(key.find(".switch_mlp.")!=string::npos) bytes=bytes*8/256;
         if(key.find(".embed_tokens.")!=string::npos) bytes/=v.shape(0);

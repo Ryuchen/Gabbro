@@ -379,7 +379,9 @@ int main(int argc,char** argv){
         shape[shape.size()-2]=2;
         auto right=mx::reshape(mx::arange(shape.size()==3?48:16,mx::uint32),shape);
         mx::eval(left,right);
-        check("packed projections",Weights::pack_projections(left,right),mx::concatenate({left,right},-2));
+        check("packed projections",Weights::pack_projections({left,right}),mx::concatenate({left,right},-2));
+        check("four packed projections",Weights::pack_projections({left,right,right,left}),
+              mx::concatenate({left,right,right,left},-2));
     }
     {
         vector<float> data(4*248320,-10.f);
