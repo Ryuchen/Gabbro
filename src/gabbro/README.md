@@ -1,4 +1,4 @@
-# Gabbro 0.9.1 · M1 Max 本地 C++ 推理服务
+# Gabbro 0.9.2 · M1 Max 本地 C++ 推理服务
 
 [项目首页](../../README.md) · [累计改动与实测](../../README.zh.md) · [接口覆盖表](routes.csv)
 
