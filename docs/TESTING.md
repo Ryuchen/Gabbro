@@ -17,7 +17,16 @@
 
 ### GDN 和 Attention 层
 
-Rattle 正式编译器导出的二进制 MIR 生成十份执行计划（`src/gabbro/cpp/rattle/*.inc`）和五个 Metal 头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h`）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+Rattle 正式编译器导出的二进制 MIR 生成十份执行计划（`src/gabbro/cpp/rattle/*.inc`）和九个 Metal 头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h` 以及下表四项）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+
+| 分块内核 | 实际调用 | 对照内容 |
+| --- | --- | --- |
+| `quant_tile.h` | 32×32 预填充投影和分组专家矩阵乘法 | MLX 量化矩阵乘法、分块求和、权重分组、非整块行列和专家路由 |
+| `prompt_matrix.h` | 满足尺寸条件的 3 至 16 行宽矩阵投影 | 跨字节解包、四组 FP32 累加和末行裁剪 |
+| `prompt_delta.h` | 长提示词 GDN | 与 MLX 对照 1 至 2048 词元中 11 种长度的输出和最终状态，包括八行分块边界 |
+| `sparse_tiles.h` | 按索引访问 512 个块的稀疏 Attention | QSA-72 参考实现、末块因果边界、非连续 V 和 INT8 KV |
+
+单词元和验证阶段使用的 `affine_rows`、稠密掩码 Attention 与分区解码仍使用原生实现。在线和离线 Metal 测试使用独立的小矩阵，带模型的 `make check-all` 覆盖实际调度与权重。
 
 Gabbro 编译生成的 C++ 计划，按权重布局执行全部 40 层（30 层 GDN、10 层 Attention），管理张量、缓冲区和 Metal 调度。生成的计划也决定 PLE 注入位置、DFlash 采集位置和部分接受后的状态恢复顺序。ARM64 目标文件用于独立的回调测试。
 
