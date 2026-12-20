@@ -290,7 +290,7 @@ async function check(){
     assert.equal(confidence,probabilities.find(p=>p.value===choice).probability)
     assert.deepEqual(list.data.map(x=>x.id),[id])
     const payload={model:id,mtp_depth:0,prompt:"Paris is the capital of",temperature:0,max_tokens:5}
-    const infer=async(body=payload)=>{const r=await fetch(url+"/v1/completions",{method:"POST",headers,body:JSON.stringify(body)})
+    const infer=async(body=payload,extra={})=>{const r=await fetch(url+"/v1/completions",{method:"POST",headers:{...headers,...extra},body:JSON.stringify(body)})
       const data=await r.json();assert(r.ok,JSON.stringify(data));return data}
     const first=await infer(),second=await infer()
     assert.equal(first.metrics.cached_tokens,0)
@@ -301,7 +301,7 @@ async function check(){
     assert.equal(drafted.metrics.cached_tokens,0)
     payload.mtp_depth=0
     await stop()
-    await serve(["--api-key","fake-token"],port)
+    await serve(["--api-key","fake-token","--hot-cache-max-size","512MB"],port)
     const disk=await infer()
     assert.equal(disk.metrics.cached_tokens,first.usage.prompt_tokens)
     assert.deepEqual(disk.choices,first.choices)
@@ -309,6 +309,29 @@ async function check(){
     const restored=await infer()
     assert.equal(restored.metrics.cached_tokens,drafted.usage.prompt_tokens)
     assert.deepEqual(restored.choices,drafted.choices)
+    const shared=Array.from({length:1024},(_,i)=>1000+i)
+    const branch=tail=>({...payload,prompt:[...shared,...tail],adaptive_mtp:false,return_token_ids:true})
+    const left=branch([813,493,1527,328]),right=branch([350,311,402,813])
+    const coldLeft=await infer({...left,cache_prompt:false})
+    const coldRight=await infer({...right,cache_prompt:false})
+    assert.equal(coldLeft.metrics.cached_tokens,0)
+    assert.equal(coldRight.metrics.cached_tokens,0)
+    assert.notDeepEqual(coldLeft.token_ids,coldRight.token_ids)
+    assert.equal((await infer(branch([310,311]))).metrics.cached_tokens,0)
+    const checkBranch=async(body,cold)=>{
+      const result=await infer(body,{"X-Gabbro-Cache-Store":"off"})
+      assert.equal(result.metrics.cached_tokens,shared.length)
+      assert(result.metrics.drafted>0)
+      assert.deepEqual(result.token_ids,cold.token_ids)
+    }
+    await checkBranch(left,coldLeft)
+    assert.equal((await (await fetch(url+"/api/status",{headers})).json()).cached_tokens,shared.length)
+    await checkBranch(right,coldRight)
+    await checkBranch(left,coldLeft)
+    await stop()
+    await serve(["--api-key","fake-token"],port)
+    await checkBranch(right,coldRight)
+    console.log("PASS partial MTP prefix reuse across branches and SSD restart")
     payload.mtp_depth=0
     await stop()
     await serve(["--api-key","fake-token","--no-cache"],port)
@@ -324,6 +347,23 @@ async function check(){
       assert.deepEqual(verified.token_ids,sampled.token_ids)
       assert.deepEqual(verified.choices,sampled.choices)
     }
+    for(const strategy of ["default","cost"]){
+      const verified=await infer({...sampling,mtp_depth:3,adaptive_mtp:true,mtp_strategy:strategy})
+      assert.equal(verified.metrics.lookup_drafted,0)
+      for(const depth of strategy==="cost"?[0,1,2,3]:[3])
+        assert(verified.metrics.depth_counts[depth]>0, strategy+" missing depth "+depth)
+      assert.deepEqual(verified.token_ids,sampled.token_ids,strategy)
+    }
+    for(const candidate of [42,43]){
+      const copy={...sampling,prompt:[...Array(16).fill(42),candidate],logit_bias:{42:100},max_tokens:24}
+      const serial=await infer(copy)
+      assert.deepEqual(serial.token_ids,Array(copy.max_tokens).fill(42))
+      const lookup=await infer({...copy,mtp_depth:3,adaptive_mtp:false})
+      assert(lookup.metrics.lookup_drafted>0)
+      assert.equal(lookup.metrics.lookup_accepted,candidate===42?lookup.metrics.lookup_drafted:0)
+      assert.deepEqual(lookup.token_ids,serial.token_ids)
+    }
+    console.log("PASS adaptive, cost and accepted or rejected prompt continuations match serial sampling")
     if(fs.existsSync(path.join(root,"dflash2/model.safetensors"))){
       const result=await infer({...sampling,dflash_enabled:true,mtp_depth:3,adaptive_mtp:false})
       assert.equal(result.metrics.dflash_active,true)

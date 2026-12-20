@@ -366,6 +366,46 @@ static void check_safetensors(){
         throw runtime_error("Invalid safetensors accepted");
     }
 }
+static void check_verification_depth(){
+    for(int offset=0;offset<Weights::max_context;offset++){
+        for(int depth=0;depth<=3 && offset+depth<Weights::max_context;depth++){
+            int taken=native::verification_depth(offset,depth);
+            auto same=[&](int row){return native::partitions(offset+1+row)==native::partitions(offset+1);};
+            if(taken<0 || taken>depth || (taken<depth && same(taken+1)))
+                throw runtime_error("Wrong verification depth at "+to_string(offset)+" depth "+to_string(depth));
+            for(int row=1;row<=taken;row++)
+                if(!same(row)) throw runtime_error("Verification crosses partition at "+to_string(offset+1+row));
+        }
+    }
+}
+
+static void check_prefix_tree(){
+    vector<Prefix::Snapshot> entries;
+    vector<vector<int>> queries{{}};
+    for(size_t i=0;i<queries.size() && queries[i].size()<5;i++){
+        for(int token:{0,1}){
+            auto ids=queries[i];
+            ids.push_back(token);
+            queries.push_back(ids);
+            if(ids.size()<=3) entries.emplace_back().tokens=ids;
+        }
+    }
+    for(auto& a:entries) for(auto& b:entries) for(auto& c:entries){
+        if(&a==&b || &a==&c || &b==&c) continue;
+        Prefix::Node root;
+        for(auto entry:{&a,&b,&c}) root.insert(*entry);
+        for(auto& ids:queries){
+            Prefix::Snapshot* expected=nullptr;
+            for(auto entry:{&a,&b,&c}){
+                auto& prefix=entry->tokens;
+                if(prefix.size()<=ids.size() && equal(prefix.begin(),prefix.end(),ids.begin()) &&
+                   (!expected || prefix.size()>expected->tokens.size())) expected=entry;
+            }
+            if(root.longest(ids)!=expected) throw runtime_error("Wrong longest prefix snapshot");
+        }
+    }
+}
+
 int main(int argc,char** argv){
     // Pin the MLX reference before the first short prompt selects a different recurrence.
     if(setenv("MLX_GATED_DELTA_CHUNK","16",1)) throw runtime_error("Unable to configure GDN reference");
@@ -374,6 +414,8 @@ int main(int argc,char** argv){
     auto local=studio_host();
     check_json_lifetime();
     check_safetensors();
+    check_verification_depth();
+    check_prefix_tree();
     for(auto shape:{mx::Shape{3,4,8},mx::Shape{4,8}}){
         auto left=mx::reshape(mx::arange(shape.size()==3?96:32,mx::uint32),shape);
         shape[shape.size()-2]=2;
@@ -1353,6 +1395,24 @@ int main(int argc,char** argv){
                 check("GDN commit "+to_string(keep)+"/"+to_string(n),states(batch),saved[keep-1]);
                 if(keep<int(ids.size()))
                     check("resume logits",batch.predict(batch.forward({ids[keep]}),w.root),expected[keep]);
+                if(keep<n){
+                    Session branch(w),serial(w);
+                    restore(branch);
+                    restore(serial);
+                    mx::eval(branch.forward(window,true));
+                    branch.settle(window,keep,seed.prev,seed.older);
+                    for(int j=0;j<keep;j++) mx::eval(serial.forward({ids[j]}));
+                    auto label=to_string(keep)+"/"+to_string(n);
+                    if(branch.offset!=serial.offset || branch.prev!=serial.prev || branch.older!=serial.older)
+                        throw runtime_error("Wrong rollback history "+label);
+                    check("rollback PLE "+label,*branch.ple_state,*serial.ple_state);
+                    for(int id:{350,311,402}){
+                        auto actual=branch.predict(branch.forward({id}),w.root);
+                        auto reference=serial.predict(serial.forward({id}),w.root);
+                        check("branch logits "+label+" token "+to_string(id),actual,reference);
+                    }
+                    check("branch GDN "+label,states(branch),states(serial));
+                }
                 if(keep==1){
                     Session fresh(w);
                     restore(fresh);
