@@ -1,4 +1,4 @@
-// Rattle-Metal gemm_layout.rt SHA-256 00b232d93437ff5259272c6539fc57da048e182892fe987f7d7baae92d489812
+// Rattle-Metal gemm_layout.rt SHA-256 8fc76d61ef08c2464636f8f0889198c4c3c07e3bba831036d4b34b6cb4efd592
 {
     rattle::Slots<GemmLayout, 1> rt_gemm;
     const unsigned rt_args[] = {unsigned(m), unsigned(n), unsigned(bits), unsigned(experts)};

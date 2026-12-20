@@ -29,6 +29,57 @@
     "inputs": "half h, half branch, half scale", "outputs": "half out",
     "index": "position", "grid": ["rows*32",1,1], "threads": [256,1,1]
   },
+  "hc_chunk": {
+    "inputs": "half h, half branch, half scale, uint& start", "outputs": "half out",
+    "input_bindings": ["in(0)","part","in(1)","offset"],
+    "bodies": ["hc_residual"], "setup": "chunk",
+    "index": "position", "grid": ["rows*32",1,1], "threads": [256,1,1]
+  },
+  "hc_group": {
+    "inputs": "half x, float scale", "outputs": "half out",
+    "input_bindings": ["input","scale"], "bindings": ["output"],
+    "bodies": ["rms_rows"], "setup": "grouped",
+    "index": "row", "grid": ["rows*4",1,1], "threads": [512,1,1]
+  },
+  "hc_group_float": {
+    "inputs": "float x, float scale", "outputs": "half out",
+    "bodies": ["rms_rows"], "setup": "grouped",
+    "index": "row", "grid": ["rows*4",1,1], "threads": [512,1,1]
+  },
+  "ple_gate": {
+    "inputs": "half hidden, half keys, half values, float query_scale, float key_scale, half& divisor", "outputs": "half gated",
+    "index": "group", "grid": [4,"rows",1], "threads": [512,1,1]
+  },
+  "ple_temporal": {
+    "inputs": "half h, half gated, half x, half previous, half weights", "outputs": "half y, half window",
+    "input_bindings": ["in(0)","in(1)","normalized","in(3)","in(4)"],
+    "index": "grid", "grid": [32,"rows",1], "threads": [256,1,1]
+  },
+  "draft_norm": {
+    "inputs": "half x, float scale, uint2& layout", "outputs": "half out",
+    "input_bindings": ["input","in(0)","layout"],
+    "bodies": ["rms_rows"], "setup": "offset",
+    "index": "row", "grid": ["rows",1,1], "threads": ["lanes",1,1]
+  },
+  "draft_norm_float": {
+    "inputs": "float x, float scale, uint2& layout", "outputs": "half out",
+    "input_bindings": ["input","in(0)","layout"],
+    "bodies": ["rms_rows"], "setup": "offset",
+    "index": "row", "grid": ["rows",1,1], "threads": ["lanes",1,1]
+  },
+  "draft_add": {
+    "inputs": "half projected, half embedding", "outputs": "half h",
+    "index": "linear", "grid": ["rows*32",1,1], "threads": [256,1,1]
+  },
+  "route_permutation": {
+    "inputs": "uint ids, int& count", "outputs": "uint tokens, uint inverse, uint experts",
+    "index": "expert", "setup": "ordered", "grid": [1,1,1], "threads": [256,1,1]
+  },
+  "route_blocks": {
+    "inputs": "uint ids, int& count", "outputs": "uint tokens, uint inverse, int block_meta, int block_count",
+    "bodies": ["route_permutation"],
+    "index": "expert", "setup": "blocks", "grid": [1,1,1], "threads": [256,1,1]
+  },
   "prepare_prompt": {
     "inputs": "half qkv, half previous, half conv, half log_a, half a, half bias, half b, int& length",
     "outputs": "half q, half k, half v, half history, float decay, half beta",

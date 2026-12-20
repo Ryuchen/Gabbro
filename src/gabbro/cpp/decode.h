@@ -77,7 +77,15 @@ struct Sampling {
         double cutoff=0;
         auto begin_cutoff=[&](unsigned k){cutoff=accumulate(prob.begin(),prob.begin()+k,0.)*top_p;};
         auto subtract_mass=[&](unsigned i){cutoff-=prob[i];return cutoff>0;};
-        auto draw=[&](unsigned n){return idx[discrete_distribution<int>(prob.begin(),prob.begin()+n)(rng)];};
+        auto normalize=[&](unsigned n){
+            double mass=accumulate(prob.begin(),prob.begin()+n,0.);
+            for(unsigned i=0;i<n-1;i++) prob[i]/=mass;
+            partial_sum(prob.begin(),prob.begin()+n-1,prob.begin());
+        };
+        double draw=0;
+        auto draw_uniform=[&]{draw=uniform_real_distribution<double>{}(rng);};
+        auto before_cut=[&](unsigned i){return draw<prob[i];};
+        auto candidate=[&](unsigned i){return idx[i];};
 #include "rattle/sample_token.inc"
     }
     int confirm(int id){

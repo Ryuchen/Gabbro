@@ -1,0 +1,22 @@
+unsafe extern "Rattle" {
+    safe fn visit_root(index: u32) -> u32;
+    safe fn pending_inputs() -> u32;
+    safe fn visit_input() -> u32;
+    safe fn publish_node();
+}
+
+pub fn graph_visit(roots: u32) {
+    let mut root = 0;
+    while root < roots {
+        let mut depth = visit_root(root);
+        while depth > 0 {
+            if pending_inputs() == 1 {
+                depth = depth + visit_input();
+            } else {
+                publish_node();
+                depth = depth - 1;
+            }
+        }
+        root = root + 1;
+    }
+}

@@ -349,9 +349,9 @@ struct Session {
         auto prompt_residual=[&](const A& h,const pair<A,A>& mixed){
             return attention_residual(p+"self_attn.",mixed.first,cache,h,mixed.second,start);
         };
-        auto fused_draft=[&](const pair<A,A>& mixed){
+        auto fused_draft=[&](const A& h,const pair<A,A>& mixed){
             auto logits=native::prompt_router(mixed.first,w.at(p+"mlp.gate.weight"));
-            return native::experts(w,p+"mlp.",mixed.first,logits);
+            return native::experts(w,p+"mlp.",mixed.first,logits,pair{h,mixed.second});
         };
         auto draft_moe=[&](const pair<A,A>& mixed,bool ane){return moe(p+"mlp.",mixed.first,ane);};
         auto draft_residual=[](const A& h,const A& branch,const pair<A,A>& mixed){

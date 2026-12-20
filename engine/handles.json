@@ -51,7 +51,7 @@
       "draft_mixer": "pair tensor",
       "projected_attention": "tensor pair",
       "prompt_residual": "tensor tensor pair",
-      "fused_draft": "tensor pair",
+      "fused_draft": "tensor tensor pair",
       "draft_moe": "tensor pair",
       "draft_residual": "tensor tensor tensor pair",
       "draft_write": "tensor tensor tensor pair"

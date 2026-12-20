@@ -31,6 +31,7 @@ extern "C" unsigned rattle_graph_schedule(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_graph_slot(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_graph_slots(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_graph_unpack(void*, const unsigned*, Dispatch);
+extern "C" unsigned rattle_graph_visit(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_hyper_connection(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_layer(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_layout(void*, const unsigned*, Dispatch);

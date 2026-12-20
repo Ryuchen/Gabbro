@@ -338,7 +338,6 @@ struct Weights {
         };
         validate_hc(root+"hyper_connection_mixer.",false);
         validate_hc("mtp.hyper_connection_mixer.",false);
-        for(string side:{"attn","mlp"}) validate_hc("mtp.layers.0."+side+"_hyper_connection.",true);
         auto draft_affine=[&](const string& name,int k,int n,int bits){
             auto& w=at(name+".weight");
             auto& s=at(name+".scales");
@@ -362,13 +361,14 @@ struct Weights {
             throw runtime_error("Unexpected draft normalization layout");
         // A shared affine layout allows one projection without requantizing.
         // Keep the original views for independently adapted LoRA branches.
-        for(int i=0;i<depth;i++) for(string side:{"attn","mlp"}){
-            auto p=root+"layers."+to_string(i)+"."+side+"_hyper_connection.";
+        for(int i=0;i<=depth;i++) for(string side:{"attn","mlp"}){
+            auto base=i==depth?"mtp.layers.0.":root+"layers."+to_string(i)+".";
+            auto p=base+side+"_hyper_connection.";
             validate_hc(p,true);
             auto down=p+"input_mix_weight_down",inject=p+"block_inject_weight",both=p+"packed_hc";
             if(!formats.contains(down) || !formats.contains(inject) || formats.at(down)!=formats.at(inject)) continue;
             auto [group,bits]=formats.at(down);
-            if(group!=64 || (bits!=5 && bits!=6)) continue;
+            if(group!=64 || (i!=depth && bits!=5 && bits!=6)) continue;
             for(string suffix:{".weight",".scales",".biases"}){
                 auto& d=arrays.at(down+suffix);
                 auto& j=arrays.at(inject+suffix);
@@ -441,17 +441,16 @@ struct Weights {
         bool ordered=mode!=0,grouped=mode==2;
         auto flat=gbr::reshape(idx,{-1});
         auto layout=grouped?route_permutation<true>(flat):ordered?route_permutation(flat):vector<A>{};
-        auto experts=ordered?layout[0]:idx;
-        const auto& tokens=ordered?layout[1]:idx;
+        const auto& tokens=ordered?layout[0]:idx;
         vector<A> blocks;
-        if(grouped) blocks={layout[3],layout[4]};
+        if(grouped) blocks={layout[2],layout[3]};
         auto project=[&](const string& name,const A& activation,bool gate){
             auto& w=at(name+".weight");
             auto& s=at(name+".scales");
             auto& b=at(name+".biases");
             int bits=formats.at(name).second;
             if(!grouped){
-                auto result=native::expert_rows(activation,experts,tokens,w,s,b,bits);
+                auto result=native::expert_rows(activation,ordered?layout[2]:idx,tokens,w,s,b,bits);
                 return gate?native::expert_swiglu(result):result;
             }
             return gate?native::expert_matrix<true>(activation,tokens,blocks,w,s,b,bits):
@@ -460,7 +459,7 @@ struct Weights {
         auto gated=project(p+"gate_up",x,true);
         auto out=project(p+"down_proj",gated,false);
         vector<A> routed{gbr::contiguous(out),scores};
-        if(ordered) routed.push_back(layout[2]);
+        if(ordered) routed.push_back(layout[1]);
         return routed;
     }
     Packed read_rows(const vector<int>& ids,int prev,int older) const {

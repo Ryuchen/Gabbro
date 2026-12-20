@@ -30,6 +30,18 @@ inline half hc_gate(half x){
 }
 inline half gdn_silu(half x){return x*hc_gate(x);}
 
+
+inline half ple_activation(half dot,half divisor){
+    half g=dot/divisor;
+    g=sign(g)*precise::sqrt(max(abs(g),half(1e-6f)));
+    auto s=1/(1+precise::exp(abs(g)));
+    return g<0?s:1-s;
+}
+inline half ple_silu(half z){
+    auto s=1/(1+precise::exp(abs(z)));
+    return half(z<0?s:1-s)*z;
+}
+
 kernel void normalized_embedding(device const half* x, device float* y, uint t [[thread_index_in_threadgroup]]){
 threadgroup float partial[16]; float4 values=float4(*(device const half4*)(x+4*t));
     auto v1 = as_type<float>(0u);
@@ -217,6 +229,663 @@ kernel void hc_residual(device const half* h, device const half* branch, device 
     auto v11 = float(h[thread_position_in_grid.x]);
     auto v10 = (v11 + v2);
     out[thread_position_in_grid.x]=half(v10);
+}
+kernel void hc_chunk(device const half* h, device const half* branch, device const half* scale, device const uint& start, device half* out, uint3 thread_position_in_grid [[thread_position_in_grid]]){
+h+=start*8192; scale+=start*4; out+=start*8192;
+
+    auto v4 = (thread_position_in_grid.x / 8192u);
+    auto v3 = (v4 * 2048u);
+    auto v5 = (thread_position_in_grid.x % 2048u);
+    auto v1 = (v3 + v5);
+    auto v7 = float(branch[v1]);
+    auto v9 = (thread_position_in_grid.x / 2048u);
+    auto v8 = float(scale[v9]);
+    auto v6 = (v7 * v8);
+    auto v2 = float(half(v6));
+    auto v11 = float(h[thread_position_in_grid.x]);
+    auto v10 = (v11 + v2);
+    out[thread_position_in_grid.x]=half(v10);
+}
+kernel void hc_group(device const half* x, device const float* scale, device half* out, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]]){
+constexpr uint width=2048; uint scale_base=row%4*width,output_row=row;
+threadgroup float partial[32];
+    auto v6 = as_type<float>(0u);
+    auto v7 = (lane * 4u);
+    while (v7 < width) {
+        auto v12 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v12 < 4u; v12 += 1u) {
+            auto v17 = (row * width);
+            auto v16 = (v17 + v7);
+            auto v15 = (v16 + v12);
+            auto v14 = float(x[v15]);
+            auto v18 = metal::fma(v14, v14, v6);
+            v6 = v18;
+        }
+        auto v19 = v7;
+        auto v20 = (threads * 4u);
+        v7 = (v19 + v20);
+    }
+    auto v8 = simd_sum(v6);
+    auto v22 = (lane % 32u);
+    auto v21 = (v22 == 0u);
+    if (v21) {
+        auto v23 = (lane / 32u);
+        partial[v23]=float(v8);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v26 = (lane < 32u);
+    if (v26) {
+        auto v27 = as_type<float>(0u);
+        auto v30 = (threads / 32u);
+        auto v29 = (lane < v30);
+        if (v29) {
+            auto v31 = float(partial[lane]);
+            v27 = v31;
+        }
+        auto v28 = simd_sum(v27);
+        auto v32 = (lane == 0u);
+        if (v32) {
+            auto v36 = float(width);
+            auto v35 = (v28 / v36);
+            auto v34 = (v35 + as_type<float>(897988541u));
+            auto v33 = precise::rsqrt(v34);
+            partial[0u]=float(v33);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v9 = float(partial[0u]);
+    auto v10 = lane;
+    while (v10 < width) {
+        auto v41 = (output_row * width);
+        auto v40 = (v41 + v10);
+        auto v46 = (row * width);
+        auto v45 = (v46 + v10);
+        auto v44 = float(x[v45]);
+        auto v43 = (v44 * v9);
+        auto v48 = (scale_base + v10);
+        auto v47 = float(scale[v48]);
+        auto v42 = (v43 * v47);
+        out[v40]=half(v42);
+        v10 = (v10 + threads);
+    }
+}
+kernel void hc_group_float(device const float* x, device const float* scale, device half* out, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]]){
+constexpr uint width=2048; uint scale_base=row%4*width,output_row=row;
+threadgroup float partial[32];
+    auto v6 = as_type<float>(0u);
+    auto v7 = (lane * 4u);
+    while (v7 < width) {
+        auto v12 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v12 < 4u; v12 += 1u) {
+            auto v17 = (row * width);
+            auto v16 = (v17 + v7);
+            auto v15 = (v16 + v12);
+            auto v14 = float(x[v15]);
+            auto v18 = metal::fma(v14, v14, v6);
+            v6 = v18;
+        }
+        auto v19 = v7;
+        auto v20 = (threads * 4u);
+        v7 = (v19 + v20);
+    }
+    auto v8 = simd_sum(v6);
+    auto v22 = (lane % 32u);
+    auto v21 = (v22 == 0u);
+    if (v21) {
+        auto v23 = (lane / 32u);
+        partial[v23]=float(v8);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v26 = (lane < 32u);
+    if (v26) {
+        auto v27 = as_type<float>(0u);
+        auto v30 = (threads / 32u);
+        auto v29 = (lane < v30);
+        if (v29) {
+            auto v31 = float(partial[lane]);
+            v27 = v31;
+        }
+        auto v28 = simd_sum(v27);
+        auto v32 = (lane == 0u);
+        if (v32) {
+            auto v36 = float(width);
+            auto v35 = (v28 / v36);
+            auto v34 = (v35 + as_type<float>(897988541u));
+            auto v33 = precise::rsqrt(v34);
+            partial[0u]=float(v33);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v9 = float(partial[0u]);
+    auto v10 = lane;
+    while (v10 < width) {
+        auto v41 = (output_row * width);
+        auto v40 = (v41 + v10);
+        auto v46 = (row * width);
+        auto v45 = (v46 + v10);
+        auto v44 = float(x[v45]);
+        auto v43 = (v44 * v9);
+        auto v48 = (scale_base + v10);
+        auto v47 = float(scale[v48]);
+        auto v42 = (v43 * v47);
+        out[v40]=half(v42);
+        v10 = (v10 + threads);
+    }
+}
+kernel void ple_gate(device const half* hidden, device const half* keys, device const half* values, device const float* query_scale, device const float* key_scale, device const half& divisor, device half* gated, uint tid [[thread_index_in_threadgroup]], uint3 group [[threadgroup_position_in_grid]]){
+threadgroup float2 squares[16]; threadgroup half sums[16];
+    auto v12 = (group.x * 2048u);
+    auto v13 = (tid * 4u);
+    auto v3 = (v12 + v13);
+    auto v14 = (group.y * 8192u);
+    auto v4 = (v14 + v3);
+    auto v5 = as_type<float>(0u);
+    auto v6 = as_type<float>(0u);
+    auto v7 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v7 < 4u; v7 += 1u) {
+        auto v18 = (v4 + v7);
+        auto v16 = float(hidden[v18]);
+        auto v19 = (v4 + v7);
+        auto v17 = float(keys[v19]);
+        auto v20 = v5;
+        auto v21 = (v16 * v16);
+        v5 = (v20 + v21);
+        auto v22 = v6;
+        auto v23 = (v17 * v17);
+        v6 = (v22 + v23);
+    }
+    auto v8 = simd_sum(v5);
+    auto v9 = simd_sum(v6);
+    auto v25 = (tid % 32u);
+    auto v24 = (v25 == 0u);
+    if (v24) {
+        auto v26 = (tid / 32u);
+        squares[v26]=float2(v8,v9);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v29 = (tid < 32u);
+    if (v29) {
+        auto v30 = as_type<float>(0u);
+        auto v31 = as_type<float>(0u);
+        auto v34 = (tid < 16u);
+        if (v34) {
+            auto v35 = squares[tid].x;
+            v30 = v35;
+            auto v36 = squares[tid].y;
+            v31 = v36;
+        }
+        auto v32 = simd_sum(v30);
+        auto v33 = simd_sum(v31);
+        auto v37 = (tid == 0u);
+        if (v37) {
+            auto v40 = (v32 / as_type<float>(1157627904u));
+            auto v39 = (v40 + as_type<float>(897988541u));
+            auto v38 = precise::rsqrt(v39);
+            auto v43 = (v33 / as_type<float>(1157627904u));
+            auto v42 = (v43 + as_type<float>(897988541u));
+            auto v41 = precise::rsqrt(v42);
+            squares[0u]=float2(v38,v41);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v10 = as_type<float>(0u);
+    v7 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v7 < 4u; v7 += 1u) {
+        auto v52 = (v4 + v7);
+        auto v51 = float(hidden[v52]);
+        auto v53 = squares[0u].x;
+        auto v50 = (v51 * v53);
+        auto v55 = (v3 + v7);
+        auto v54 = float(query_scale[v55]);
+        auto v49 = (v50 * v54);
+        auto v47 = float(half(v49));
+        auto v59 = (v4 + v7);
+        auto v58 = float(keys[v59]);
+        auto v60 = squares[0u].y;
+        auto v57 = (v58 * v60);
+        auto v62 = (v3 + v7);
+        auto v61 = float(key_scale[v62]);
+        auto v56 = (v57 * v61);
+        auto v48 = float(half(v56));
+        auto v64 = v10;
+        auto v66 = (v47 * v48);
+        auto v65 = float(half(v66));
+        auto v63 = float(half(v64) + half(v65));
+        v10 = v63;
+    }
+    auto v11 = float(simd_sum(half(v10)));
+    auto v68 = (tid % 32u);
+    auto v67 = (v68 == 0u);
+    if (v67) {
+        auto v69 = (tid / 32u);
+        sums[v69]=half(v11);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v72 = (tid < 32u);
+    if (v72) {
+        auto v73 = as_type<float>(0u);
+        auto v75 = (tid < 16u);
+        if (v75) {
+            auto v76 = float(sums[tid]);
+            v73 = v76;
+        }
+        auto v74 = float(simd_sum(half(v73)));
+        auto v77 = (tid == 0u);
+        if (v77) {
+            auto v78 = float(ple_activation(half(v74),divisor));
+            sums[0u]=half(v78);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    v7 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v7 < 4u; v7 += 1u) {
+        auto v82 = (v4 + v7);
+        auto v84 = float(sums[0u]);
+        auto v88 = (group.y * 2048u);
+        auto v89 = (tid * 4u);
+        auto v87 = (v88 + v89);
+        auto v86 = (v87 + v7);
+        auto v85 = float(values[v86]);
+        auto v83 = (v84 * v85);
+        gated[v82]=half(v83);
+    }
+}
+kernel void ple_temporal(device const half* h, device const half* gated, device const half* x, device const half* previous, device const half* weights, device half* y, device half* window, uint2 gid [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]){
+
+    auto v8 = (gid.y * 8192u);
+    auto v3 = (v8 + gid.x);
+    auto v4 = 0u;
+    auto v9 = (grid.y > 4u);
+    if (v9) {
+        v4 = grid.y;
+    }
+    auto v10 = (gid.y == 0u);
+    if (v10) {
+        auto v11 = v4;
+        for (; v11 < 9u; v11 += 1u) {
+            auto v15 = (v11 - v4);
+            auto v14 = (v15 * 8192u);
+            auto v13 = (v14 + gid.x);
+            auto v18 = (v11 * 8192u);
+            auto v17 = (v18 + gid.x);
+            auto v16 = float(previous[v17]);
+            window[v13]=half(v16);
+        }
+    }
+    auto v21 = (gid.y + 9u);
+    auto v20 = (v21 >= v4);
+    if (v20) {
+        auto v25 = (gid.y + 9u);
+        auto v24 = (v25 - v4);
+        auto v23 = (v24 * 8192u);
+        auto v22 = (v23 + gid.x);
+        auto v26 = float(x[v3]);
+        window[v22]=half(v26);
+    }
+    auto v5 = as_type<float>(0u);
+    auto v6 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v6 < 4u; v6 += 1u) {
+        auto v31 = (v6 * 3u);
+        auto v29 = (gid.y + v31);
+        auto v30 = as_type<float>(0u);
+        auto v32 = (v29 < 9u);
+        if (v32) {
+            auto v35 = (v29 * 8192u);
+            auto v34 = (v35 + gid.x);
+            auto v33 = float(previous[v34]);
+            v30 = v33;
+        } else {
+            auto v39 = (v29 - 9u);
+            auto v38 = (v39 * 8192u);
+            auto v37 = (v38 + gid.x);
+            auto v36 = float(x[v37]);
+            v30 = v36;
+        }
+        auto v40 = v5;
+        auto v42 = v30;
+        auto v45 = (gid.x * 4u);
+        auto v44 = (v45 + v6);
+        auto v43 = float(weights[v44]);
+        auto v41 = (v42 * v43);
+        v5 = (v40 + v41);
+    }
+    auto v46 = float(gated[v3]);
+    auto v47 = float(ple_silu(half(v5)));
+    auto v7 = float(half(v46) + half(v47));
+    auto v49 = float(h[v3]);
+    auto v48 = (v49 + v7);
+    y[v3]=half(v48);
+}
+kernel void draft_norm(device const half* x, device const float* scale, device const uint2& layout, device half* out, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]]){
+uint width=layout.x,scale_base=0,output_row=layout.y+row;
+threadgroup float partial[32];
+    auto v6 = as_type<float>(0u);
+    auto v7 = (lane * 4u);
+    while (v7 < width) {
+        auto v12 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v12 < 4u; v12 += 1u) {
+            auto v17 = (row * width);
+            auto v16 = (v17 + v7);
+            auto v15 = (v16 + v12);
+            auto v14 = float(x[v15]);
+            auto v18 = metal::fma(v14, v14, v6);
+            v6 = v18;
+        }
+        auto v19 = v7;
+        auto v20 = (threads * 4u);
+        v7 = (v19 + v20);
+    }
+    auto v8 = simd_sum(v6);
+    auto v22 = (lane % 32u);
+    auto v21 = (v22 == 0u);
+    if (v21) {
+        auto v23 = (lane / 32u);
+        partial[v23]=float(v8);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v26 = (lane < 32u);
+    if (v26) {
+        auto v27 = as_type<float>(0u);
+        auto v30 = (threads / 32u);
+        auto v29 = (lane < v30);
+        if (v29) {
+            auto v31 = float(partial[lane]);
+            v27 = v31;
+        }
+        auto v28 = simd_sum(v27);
+        auto v32 = (lane == 0u);
+        if (v32) {
+            auto v36 = float(width);
+            auto v35 = (v28 / v36);
+            auto v34 = (v35 + as_type<float>(897988541u));
+            auto v33 = precise::rsqrt(v34);
+            partial[0u]=float(v33);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v9 = float(partial[0u]);
+    auto v10 = lane;
+    while (v10 < width) {
+        auto v41 = (output_row * width);
+        auto v40 = (v41 + v10);
+        auto v46 = (row * width);
+        auto v45 = (v46 + v10);
+        auto v44 = float(x[v45]);
+        auto v43 = (v44 * v9);
+        auto v48 = (scale_base + v10);
+        auto v47 = float(scale[v48]);
+        auto v42 = (v43 * v47);
+        out[v40]=half(v42);
+        v10 = (v10 + threads);
+    }
+}
+kernel void draft_norm_float(device const float* x, device const float* scale, device const uint2& layout, device half* out, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]]){
+uint width=layout.x,scale_base=0,output_row=layout.y+row;
+threadgroup float partial[32];
+    auto v6 = as_type<float>(0u);
+    auto v7 = (lane * 4u);
+    while (v7 < width) {
+        auto v12 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v12 < 4u; v12 += 1u) {
+            auto v17 = (row * width);
+            auto v16 = (v17 + v7);
+            auto v15 = (v16 + v12);
+            auto v14 = float(x[v15]);
+            auto v18 = metal::fma(v14, v14, v6);
+            v6 = v18;
+        }
+        auto v19 = v7;
+        auto v20 = (threads * 4u);
+        v7 = (v19 + v20);
+    }
+    auto v8 = simd_sum(v6);
+    auto v22 = (lane % 32u);
+    auto v21 = (v22 == 0u);
+    if (v21) {
+        auto v23 = (lane / 32u);
+        partial[v23]=float(v8);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v26 = (lane < 32u);
+    if (v26) {
+        auto v27 = as_type<float>(0u);
+        auto v30 = (threads / 32u);
+        auto v29 = (lane < v30);
+        if (v29) {
+            auto v31 = float(partial[lane]);
+            v27 = v31;
+        }
+        auto v28 = simd_sum(v27);
+        auto v32 = (lane == 0u);
+        if (v32) {
+            auto v36 = float(width);
+            auto v35 = (v28 / v36);
+            auto v34 = (v35 + as_type<float>(897988541u));
+            auto v33 = precise::rsqrt(v34);
+            partial[0u]=float(v33);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v9 = float(partial[0u]);
+    auto v10 = lane;
+    while (v10 < width) {
+        auto v41 = (output_row * width);
+        auto v40 = (v41 + v10);
+        auto v46 = (row * width);
+        auto v45 = (v46 + v10);
+        auto v44 = float(x[v45]);
+        auto v43 = (v44 * v9);
+        auto v48 = (scale_base + v10);
+        auto v47 = float(scale[v48]);
+        auto v42 = (v43 * v47);
+        out[v40]=half(v42);
+        v10 = (v10 + threads);
+    }
+}
+kernel void draft_add(device const half* projected, device const half* embedding, device half* h, uint i [[thread_position_in_grid]]){
+
+    auto v2 = float(projected[i]);
+    auto v6 = (i / 8192u);
+    auto v5 = (v6 * 2048u);
+    auto v7 = (i % 2048u);
+    auto v4 = (v5 + v7);
+    auto v3 = float(embedding[v4]);
+    auto v1 = (v2 + v3);
+    h[i]=half(v1);
+}
+kernel void route_permutation(device const uint* ids, device const int& count, device uint* tokens, device uint* inverse, device uint* experts, uint e [[thread_index_in_threadgroup]]){
+constexpr uint GROUPED=0; int block_meta[1],block_count[1];
+threadgroup atomic_uint cursor[256];
+threadgroup uint totals[8];
+threadgroup atomic_int local_count;
+    auto v6 = (uint(GROUPED) == 1u);
+    if (v6) {
+        auto v7 = (e == 0u);
+        if (v7) {
+            atomic_store_explicit(&local_count,0,memory_order_relaxed);
+        }
+    }
+    atomic_store_explicit(&cursor[e],0u,memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v3 = e;
+    for (; v3 < uint(count); v3 += 256u) {
+        auto v13 = ids[v3];
+        (void)(atomic_fetch_add_explicit(&cursor[v13],1u,memory_order_relaxed));
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v4 = atomic_load_explicit(&cursor[e],memory_order_relaxed);
+    auto v5 = simd_prefix_exclusive_sum(v4);
+    auto v16 = (e % 32u);
+    auto v15 = (v16 == 31u);
+    if (v15) {
+        auto v17 = (e / 32u);
+        auto v18 = (v5 + v4);
+        totals[v17]=v18;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    v3 = 0u;
+    while (true) {
+        auto v22 = v3;
+        auto v23 = (e / 32u);
+        auto v21 = (v22 < v23);
+        if (v21) {
+            auto v24 = v5;
+            auto v25 = totals[v3];
+            v5 = (v24 + v25);
+            v3 = (v3 + 1u);
+        } else {
+            break;
+        }
+    }
+    auto v26 = (uint(GROUPED) == 1u);
+    if (v26) {
+        auto v27 = v5;
+        while (true) {
+            auto v29 = v27;
+            auto v30 = (v5 + v4);
+            auto v28 = (v29 < v30);
+            if (v28) {
+                auto v33 = uint(atomic_fetch_add_explicit(&local_count,1,memory_order_relaxed));
+                auto v31 = (v33 * 3u);
+                auto v34 = (v5 + v4);
+                auto v32 = (v34 - v27);
+                auto v35 = (v32 > 32u);
+                if (v35) {
+                    v32 = 32u;
+                }
+                block_meta[v31]=int(v27);
+                auto v37 = (v31 + 1u);
+                block_meta[v37]=int(e);
+                auto v39 = (v31 + 2u);
+                block_meta[v39]=int(v32);
+                v27 = (v27 + 32u);
+            } else {
+                break;
+            }
+        }
+    }
+    atomic_store_explicit(&cursor[e],v5,memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v43 = (uint(GROUPED) == 1u);
+    if (v43) {
+        auto v44 = (e == 0u);
+        if (v44) {
+            block_count[0]=atomic_load_explicit(&local_count,memory_order_relaxed);
+        }
+    }
+    v3 = e;
+    for (; v3 < uint(count); v3 += 256u) {
+        auto v47 = ids[v3];
+        auto v48 = atomic_fetch_add_explicit(&cursor[v47],1u,memory_order_relaxed);
+        auto v49 = (uint(GROUPED) == 0u);
+        if (v49) {
+            experts[v48]=v47;
+        }
+        auto v51 = (v3 / 8u);
+        tokens[v48]=v51;
+        inverse[v3]=v48;
+    }
+}
+kernel void route_blocks(device const uint* ids, device const int& count, device uint* tokens, device uint* inverse, device int* block_meta, device int* block_count, uint e [[thread_index_in_threadgroup]]){
+constexpr uint GROUPED=1; uint experts[1];
+threadgroup atomic_uint cursor[256];
+threadgroup uint totals[8];
+threadgroup atomic_int local_count;
+    auto v6 = (uint(GROUPED) == 1u);
+    if (v6) {
+        auto v7 = (e == 0u);
+        if (v7) {
+            atomic_store_explicit(&local_count,0,memory_order_relaxed);
+        }
+    }
+    atomic_store_explicit(&cursor[e],0u,memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v3 = e;
+    for (; v3 < uint(count); v3 += 256u) {
+        auto v13 = ids[v3];
+        (void)(atomic_fetch_add_explicit(&cursor[v13],1u,memory_order_relaxed));
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v4 = atomic_load_explicit(&cursor[e],memory_order_relaxed);
+    auto v5 = simd_prefix_exclusive_sum(v4);
+    auto v16 = (e % 32u);
+    auto v15 = (v16 == 31u);
+    if (v15) {
+        auto v17 = (e / 32u);
+        auto v18 = (v5 + v4);
+        totals[v17]=v18;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    v3 = 0u;
+    while (true) {
+        auto v22 = v3;
+        auto v23 = (e / 32u);
+        auto v21 = (v22 < v23);
+        if (v21) {
+            auto v24 = v5;
+            auto v25 = totals[v3];
+            v5 = (v24 + v25);
+            v3 = (v3 + 1u);
+        } else {
+            break;
+        }
+    }
+    auto v26 = (uint(GROUPED) == 1u);
+    if (v26) {
+        auto v27 = v5;
+        while (true) {
+            auto v29 = v27;
+            auto v30 = (v5 + v4);
+            auto v28 = (v29 < v30);
+            if (v28) {
+                auto v33 = uint(atomic_fetch_add_explicit(&local_count,1,memory_order_relaxed));
+                auto v31 = (v33 * 3u);
+                auto v34 = (v5 + v4);
+                auto v32 = (v34 - v27);
+                auto v35 = (v32 > 32u);
+                if (v35) {
+                    v32 = 32u;
+                }
+                block_meta[v31]=int(v27);
+                auto v37 = (v31 + 1u);
+                block_meta[v37]=int(e);
+                auto v39 = (v31 + 2u);
+                block_meta[v39]=int(v32);
+                v27 = (v27 + 32u);
+            } else {
+                break;
+            }
+        }
+    }
+    atomic_store_explicit(&cursor[e],v5,memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v43 = (uint(GROUPED) == 1u);
+    if (v43) {
+        auto v44 = (e == 0u);
+        if (v44) {
+            block_count[0]=atomic_load_explicit(&local_count,memory_order_relaxed);
+        }
+    }
+    v3 = e;
+    for (; v3 < uint(count); v3 += 256u) {
+        auto v47 = ids[v3];
+        auto v48 = atomic_fetch_add_explicit(&cursor[v47],1u,memory_order_relaxed);
+        auto v49 = (uint(GROUPED) == 0u);
+        if (v49) {
+            experts[v48]=v47;
+        }
+        auto v51 = (v3 / 8u);
+        tokens[v48]=v51;
+        inverse[v3]=v48;
+    }
 }
 kernel void prepare_prompt(device const half* qkv, device const half* previous, device const half* conv, device const half* log_a, device const half* a, device const half* bias, device const half* b, device const int& length, device half* q, device half* k, device half* v, device half* history, device float* decay, device half* beta, uint3 thread_position_in_grid [[thread_position_in_grid]]){
 if(thread_position_in_grid.y>=uint(length)) return;
@@ -534,6 +1203,46 @@ inline Dispatch hc_final(size_t rows){
 inline Dispatch hc_residual(size_t rows){
     static auto pipeline=library().pipeline("hc_residual");
     return {pipeline,{rows*32,1,1},{256,1,1},{in(0),in(1),in(2),out(0)}};
+}
+inline Dispatch hc_chunk(size_t rows, Binding part, Binding offset){
+    static auto pipeline=library().pipeline("hc_chunk");
+    return {pipeline,{rows*32,1,1},{256,1,1},{in(0),part,in(1),offset,out(0)}};
+}
+inline Dispatch hc_group(size_t rows, Binding input, Binding scale, Binding output){
+    static auto pipeline=library().pipeline("hc_group");
+    return {pipeline,{rows*4,1,1},{512,1,1},{input,scale,output}};
+}
+inline Dispatch hc_group_float(size_t rows){
+    static auto pipeline=library().pipeline("hc_group_float");
+    return {pipeline,{rows*4,1,1},{512,1,1},{in(0),in(1),out(0)}};
+}
+inline Dispatch ple_gate(size_t rows){
+    static auto pipeline=library().pipeline("ple_gate");
+    return {pipeline,{4,rows,1},{512,1,1},{in(0),in(1),in(2),in(3),in(4),in(5),out(0)}};
+}
+inline Dispatch ple_temporal(size_t rows, Binding normalized){
+    static auto pipeline=library().pipeline("ple_temporal");
+    return {pipeline,{32,rows,1},{256,1,1},{in(0),in(1),normalized,in(3),in(4),out(0),out(1)}};
+}
+inline Dispatch draft_norm(size_t rows, size_t lanes, Binding input, Binding layout){
+    static auto pipeline=library().pipeline("draft_norm");
+    return {pipeline,{rows,1,1},{lanes,1,1},{input,in(0),layout,out(0)}};
+}
+inline Dispatch draft_norm_float(size_t rows, size_t lanes, Binding input, Binding layout){
+    static auto pipeline=library().pipeline("draft_norm_float");
+    return {pipeline,{rows,1,1},{lanes,1,1},{input,in(0),layout,out(0)}};
+}
+inline Dispatch draft_add(size_t rows){
+    static auto pipeline=library().pipeline("draft_add");
+    return {pipeline,{rows*32,1,1},{256,1,1},{in(0),in(1),out(0)}};
+}
+inline Dispatch route_permutation(){
+    static auto pipeline=library().pipeline("route_permutation");
+    return {pipeline,{1,1,1},{256,1,1},{in(0),in(1),out(0),out(1),out(2)}};
+}
+inline Dispatch route_blocks(){
+    static auto pipeline=library().pipeline("route_blocks");
+    return {pipeline,{1,1,1},{256,1,1},{in(0),in(1),out(0),out(1),out(2),out(3)}};
 }
 inline Dispatch prepare_prompt(size_t rows){
     static auto pipeline=library().pipeline("prepare_prompt");

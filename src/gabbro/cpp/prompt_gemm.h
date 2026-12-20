@@ -56,10 +56,10 @@ inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biase
 inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
                     initializer_list<A> affine={},bool activate=false){
     int k=x.shape(-1),m=x.size()/k,n=weights.shape(0);
-    static thread_local map<array<int,4>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
+    static thread_local map<array<int,5>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
     auto grid=gemm_layout(m,n,bits,0);
-    auto& pipe=pipelines[{group,bits,int(parts>1),activate}];
-    auto& sum=pipelines[{0,0,0,activate}];
+    auto& pipe=pipelines[{group,bits,int(parts>1),activate,int(grid.tile)}];
+    auto& sum=pipelines[{0,0,0,activate,0}];
     if(!pipe){
         string prefix=activate?string("#define HC_ACTIVATE\n")+program::activation:"";
         Library lib(prefix+"#define GROUP "+to_string(group)+"\n#define BITS "+to_string(bits)+
@@ -152,7 +152,7 @@ inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases
         throw invalid_argument("Unexpected prompt projection layout");
     auto finish=[&](A y){return activate?hc::activate(y):y;};
     auto striped=[&]{return finish(prompt_matrix(x,weights,scales,biases,group,bits));};
-    auto affine=[&]{return finish(affine_rows(x,weights,scales,biases,group,bits));};
+    auto affine=[&]{return affine_rows(x,weights,scales,biases,group,bits,activate);};
     auto tiled=[&](int parts){return tiled_gemm(x,weights,parts,bits,group,{scales,biases},activate);};
 #include "rattle/quant_projection.inc"
 }

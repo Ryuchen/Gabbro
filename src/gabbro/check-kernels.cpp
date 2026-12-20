@@ -214,6 +214,11 @@ static void check_graph_lifetimes(){
     auto replayed=mixed.run({A({4.f})});
     if(replayed[0].item<float>()!=8 || replayed[1].item<float>()!=16)
         throw runtime_error("Graph consumed a repeated view or exported tensor");
+    A constant({5.f});
+    replay::Graph shared({x},{add(a,constant),add(constant,a)});
+    auto sums=shared.run({A({3.f})});
+    if(sums[0].item<float>()!=11 || sums[1].item<float>()!=11 || shared.constants.size()!=1)
+        throw runtime_error("Graph lost a shared constant or an output");
     replay::Graph branch({x},{a,add(b,b)});
     auto outputs=branch.run({A({3.f})});
     if(outputs[0].item<float>()!=6 || outputs[1].item<float>()!=18)
@@ -554,7 +559,7 @@ static A reference_projection(const Weights& w,const string& name,const A& x,boo
 }
 static vector<A> grouped_blocks(const A& ids){
     auto layout=route_permutation<true>(ids);
-    return {layout[3],layout[4]};
+    return {layout[2],layout[3]};
 }
 
 static void check_expert_projections(const Weights& w){
@@ -596,6 +601,7 @@ static void check_prompt_gemm(){
     for(auto [bits,group,k,n]:vector<array<int,4>>{
             {4,64,2048,2048},{5,64,2048,2048},{6,64,4096,2048},{8,64,2048,4096},
             {4,64,2048,640},{4,64,256,8192},{5,64,256,8192},{6,64,256,8192},{6,64,8192,4},{8,128,512,2048},{8,64,2048,1},{8,64,256,33},
+            {8,64,256,8},{8,64,256,9},{8,64,256,32},
             {2,32,2048,1024},{3,64,2048,1024},{3,128,512,256},{5,32,4096,512},{5,32,256,33}}){
         vector<uint32_t> codes(n*k*bits/32);
         for(auto& code:codes) code=gen();
@@ -799,6 +805,20 @@ int main(int argc,char** argv){
         for(int expected:{2,2,2,3,1,2,3,3,2,1,2,1,1,1})
             if(sample.sample_scores(logits)!=expected) throw runtime_error("Changed seeded sample");
         if(sample.rng()!=1594399241) throw runtime_error("Changed sampling stream");
+        sample.min_p=0;
+        sample.top_p=1;
+        sample.temperature=1;
+        vector<float> scores{0,-1,-2,-3,-4};
+        auto reference=sample.rng;
+        for(int k:{1,2,5}){
+            sample.top_k=k;
+            vector<double> masses;
+            for(int i=0;i<k;i++) masses.push_back(exp(double(scores[i])));
+            discrete_distribution<int> draw(masses.begin(),masses.end());
+            for(int i=0;i<64;i++)
+                if(sample.sample_scores(scores)!=draw(reference) || sample.rng!=reference)
+                    throw runtime_error("Changed categorical draw or RNG consumption");
+        }
     }
     {
         Sampling sample;
@@ -1149,12 +1169,15 @@ int main(int argc,char** argv){
         auto scores=mx::softmax(rnd({n,8}),1,true);
         auto idx=mx::astype(mx::abs(fp32(rnd({n*8},255.875))),mx::uint32);
         auto layout=route_permutation(idx);
+        auto blocks=route_permutation<true>(idx);
+        auto tokens=mx::floor_divide(mx::arange(n*8,mx::uint32),A(uint32_t(8)));
+        check("block token order",mx::take(blocks[0],blocks[1],0),tokens);
         auto values=rnd({n*8,1,2048});
-        check("routing",idx,mx::take(layout[0],layout[2],0));
-        check("sorted",layout[0],mx::sort(idx));
-        auto routed=mx::reshape(mx::take(values,layout[2],0),{n,8,2048});
+        check("routing",idx,mx::take(layout[2],layout[1],0));
+        check("sorted",layout[2],mx::sort(idx));
+        auto routed=mx::reshape(mx::take(values,layout[1],0),{n,8,2048});
         auto shared=rnd({n,2048}),gate=rnd({n,1},12.f);
-        check("combine",native::combine_routes({values,scores,layout[2]},shared,gate),
+        check("combine",native::combine_routes({values,scores,layout[1]},shared,gate),
               mx::sum(routed*mx::expand_dims(scores,2),1)+mx::sigmoid(gate)*shared);
     }
     for(float magnitude:{1.e-5f,.001f,.01f,.1f,1.f,10.f,100.f,50000.f}){

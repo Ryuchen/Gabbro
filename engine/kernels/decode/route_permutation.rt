@@ -54,7 +54,7 @@ pub fn route_permutation(e: u32, count: u32, grouped: u32) {
     while i < count {
         let expert = id(i);
         let pos = increment(expert);
-        put_expert(pos, expert);
+        if grouped == 0 { put_expert(pos, expert); }
         put_token(pos, i / 8);
         put_inverse(i, pos);
         i = i + 256;

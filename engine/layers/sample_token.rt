@@ -7,7 +7,10 @@ unsafe extern "Rattle" {
     safe fn below_min(index: u32) -> u32;
     safe fn begin_cutoff(count: u32);
     safe fn subtract_mass(index: u32) -> u32;
-    safe fn draw(count: u32) -> u32;
+    safe fn normalize(count: u32);
+    safe fn draw_uniform();
+    safe fn before_cut(index: u32) -> u32;
+    safe fn candidate(index: u32) -> u32;
     safe fn report_token(id: u32) -> u32;
 }
 
@@ -34,5 +37,17 @@ pub fn sample_token(width: u32, top_k: u32, close: u32, constrained: u32,
         n = n + 1;
         if more == 0 { break; }
     }
-    report_token(draw(n))
+    if n > 1 { normalize(n); }
+    draw_uniform();
+    let mut low = 0;
+    let mut high = n - 1;
+    while low < high {
+        let mid = (low + high) / 2;
+        if before_cut(mid) == 1 {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    report_token(candidate(low))
 }

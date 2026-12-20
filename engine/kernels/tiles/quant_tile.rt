@@ -13,16 +13,54 @@ unsafe extern "Rattle" {
     safe fn store_element(dst: u32, column: u32, tile: u32, lane: u32);
 }
 
-pub fn quant_tile(first: u32, limit: u32, block: u32, part: u32, rows: u32, cols: u32, width: u32, span: u32, length: u32, tid: u32, warp: u32, lane: u32) {
+pub fn quant_tile(first: u32, limit: u32, block: u32, part: u32, rows: u32, cols: u32, width: u32, span: u32, length: u32, tid: u32, warp: u32, lane: u32, tile_size: u32) {
     let row = tid / 4;
     let col = tid % 4 * 8;
     let r = (lane & 16) / 4 + (lane / 2 & 3);
     let c = (lane / 2 & 4) + 2 * (lane & 1);
+    let a = input_row(min_index(first + row, limit - 1));
+    if tile_size == 32 {
+        if cols <= 8 {
+            let line = warp * 8 + r;
+            let mut product = zero_tile();
+            let mut offset = 0;
+            while offset < length {
+                let pos = part * span + offset + col;
+                let valid = offset + col < length;
+                let input = read_input(a * width + pos, valid);
+                sync_group();
+                if row < 8 {
+                    let b = min_index(row, cols - 1);
+                    let weights = read_eight(b * width + pos, valid);
+                    stage_weights(row * 40 + col, weights);
+                }
+                stage_input(row * 40 + col, input);
+                sync_group();
+                let mut k = 0;
+                while k < 32 {
+                    let lhs = left(line * 40 + k + c);
+                    let rhs = right(c * 40 + k + r);
+                    product = accumulate(lhs, rhs, product);
+                    k = k + 8;
+                }
+                offset = offset + 32;
+            }
+            if first + line < limit {
+                let mut j = 0;
+                while j < 2 {
+                    if c + j < cols {
+                        store_element((part * rows + first + line) * cols + c + j, c + j, product, j);
+                    }
+                    j = j + 1;
+                }
+            }
+            return;
+        }
+    }
     let strip = warp / 2 * 16;
     let m = strip + r;
     let n = warp % 2 * 16 + c;
     let base = block * 32;
-    let a = input_row(min_index(first + row, limit - 1));
     let b = min_index(base + row, cols - 1);
     let mut acc00 = zero_tile();
     let mut acc01 = zero_tile();

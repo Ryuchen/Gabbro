@@ -27,22 +27,43 @@ struct Graph {
       types.push_back(x.dtype());
       used.push_back(false);
     }
-    auto visit = [&](auto &&self, const A &x) -> size_t {
+    struct Frame {
+      A tensor;
+      Node node;
+    };
+    std::vector<Frame> stack;
+    auto attach = [&](size_t id) {
+      (stack.empty() ? result : stack.back().node.inputs).push_back(id);
+    };
+    auto visit = [&](const A &x) {
       auto pos = ids.find(x.id());
       if (pos != ids.end()) {
         if (pos->second < args.size())
           used[pos->second] = true;
-        return pos->second;
+        attach(pos->second);
+        return false;
       }
       if (!x.has_primitive() || x.status() != A::Status::unscheduled) {
         size_t id = ~constants.size();
         constants.push_back(x);
         ids.emplace(x.id(), id);
-        return id;
+        attach(id);
+        return false;
       }
-      Node node;
-      for (auto &v : x.inputs())
-        node.inputs.push_back(self(self, v));
+      stack.push_back({x, {}});
+      return true;
+    };
+    auto visit_root = [&](unsigned i) { return visit(out[i]); };
+    auto pending_inputs = [&] {
+      auto &frame = stack.back();
+      return frame.node.inputs.size() < frame.tensor.inputs().size();
+    };
+    auto visit_input = [&] {
+      auto &frame = stack.back();
+      return visit(frame.tensor.inputs()[frame.node.inputs.size()]);
+    };
+    auto publish_node = [&] {
+      auto &[x, node] = stack.back();
       node.primitive = x.primitive_ptr();
       for (auto &y : x.outputs()) {
         if (!ids.emplace(y.id(), count++).second)
@@ -51,10 +72,12 @@ struct Graph {
         node.types.push_back(y.dtype());
       }
       ops.push_back(std::move(node));
-      return ids.at(x.id());
+      size_t id = ids.at(x.id());
+      stack.pop_back();
+      attach(id);
     };
-    for (auto &x : out)
-      result.push_back(visit(visit, x));
+    size_t roots = out.size();
+#include "rattle/graph_visit.inc"
     for (size_t i = 0; i < used.size(); i++)
       if (!used[i])
         throw std::invalid_argument("unconnected dynamic input " +
