@@ -1,9 +1,15 @@
-.PHONY: build web check-fast check check-kernels check-all require-large
+.PHONY: build engine verify-engine web check-fast check check-kernels check-all require-large
 # The service and kernel suites share the same build and unified memory.
 .NOTPARALLEL:
 
 build:
 	src/gabbro/build
+
+engine:
+	python3 -B engine/build.py generate
+
+verify-engine:
+	python3 -B engine/build.py verify
 
 web:
 	src/gabbro/build-web

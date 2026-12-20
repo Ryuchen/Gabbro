@@ -3,13 +3,12 @@
 #include "affine_rows.h"
 #include "quant_tile.h"
 #include "prompt_matrix.h"
-#include <bit>
 
 namespace native {
 struct GemmLayout {
     size_t tile,columns,rows,threads;
 };
-inline constexpr GemmLayout gemm_layout(unsigned m,unsigned n,unsigned bits,unsigned experts){
+inline GemmLayout gemm_layout(unsigned m,unsigned n,unsigned bits,unsigned experts){
     auto gemm_schedule=[](unsigned tile,unsigned columns,unsigned rows,unsigned threads){
         return GemmLayout{tile,columns,rows,threads};
     };
@@ -36,14 +35,6 @@ inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biase
     auto shape=x.shape();
     shape.back()=width;
     return A(shape,gbr::float16,plan,{x,packed,scales,biases,A(k),A(n)});
-}
-
-inline int prompt_parts(int m,int n,int k,int group){
-    // Changing the split changes the FP32 reduction tree.
-    int tiles=((m+31)/32)*((n+31)/32);
-    int parts=max(1,min(512/tiles,k/group));
-    while(k%(parts*group)) --parts;
-    return parts;
 }
 
 inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
@@ -80,10 +71,8 @@ inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
     return A(shape,gbr::float16,reduce,{partials,dims});
 }
 
-inline int dense_parts(int m,int n,int k){
-    if(k<128 || k<max(m,n) || ((m+15)/16)*((n+15)/16)>2048) return 1;
-    int tiles=((m+31)/32)*((n+31)/32);
-    return clamp(int(bit_ceil(unsigned(k/16/tiles))),2,32);
+inline int dense_parts(unsigned m,unsigned n,unsigned k){
+    return rattle::rattle_dense_parts(unsigned(m), unsigned(n), unsigned(k));
 }
 
 inline const string column_source=R"msl(
@@ -129,16 +118,15 @@ inline A dense_projection(const A& x,const A& weight,bool verify=false){
         })msl");
         pipes={lib.pipeline("dense_vector"),lib.pipeline("dense_tile")};
     }
-    bool vector_product=verify || m==1 || n==1;
-    // Zero selects the eight-lane reduction for batched single-column verification.
-    int outputs=n==1?(verify && m>1?0:m):n;
-    int parts=vector_product?outputs:dense_parts(m,n,k);
-    size_t tile=vector_product?1:8;
-    size_t threads=!vector_product?32:outputs==1?512:outputs && k>64 && k>=16*outputs?256:32;
-    auto plan=make_shared<Plan>(vector<Dispatch>{
-        {pipes[vector_product?0:1],{(n+tile-1)/tile,(m+tile-1)/tile,1},{threads,1,1},{in(0),in(1),in(2),out(0)}}
-    },initializer_list<size_t>{});
-    return A(shape,dtype,plan,{x,weight,A({m,n,k,parts})});
+    auto dispatch=[&](int pipeline,int parts,size_t tile,size_t threads){
+        auto plan=make_shared<Plan>(vector<Dispatch>{
+            {pipes[pipeline],{(n+tile-1)/tile,(m+tile-1)/tile,1},{threads,1,1},{in(0),in(1),in(2),out(0)}}
+        },initializer_list<size_t>{});
+        return A(shape,dtype,plan,{x,weight,A({m,n,k,parts})});
+    };
+    auto dense_vector=[&](int outputs,int threads){return dispatch(0,outputs,1,threads);};
+    auto dense_tile=[&](int parts){return dispatch(1,parts,8,32);};
+#include "rattle/dense_dispatch.inc"
 }
 
 inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits,bool verifying=false){
@@ -148,12 +136,9 @@ inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases
        weights.dtype()!=gbr::uint32 || scales.dtype()!=gbr::float16 || biases.dtype()!=gbr::float16 ||
        scales.shape()!=gbr::Shape{n,k/group} || biases.shape()!=scales.shape())
         throw invalid_argument("Unexpected prompt projection layout");
-    if(!verifying && m>=3 && m<=16 && k>=512 && n>=512 && k%128==0 && n%16==0 && int64_t(k)*n>=(1<<21))
-        return prompt_matrix(x,weights,scales,biases,group,bits);
-    int limit=max(k,n)<=2048?14:max(k,n)<=4096?10:7;
-    if(verifying || m<limit)
-        return affine_rows(x,weights,scales,biases,group,bits);
-    int parts=prompt_parts(m,n,k,group);
-    return tiled_gemm(x,weights,parts,bits,group,{scales,biases});
+    auto striped=[&]{return prompt_matrix(x,weights,scales,biases,group,bits);};
+    auto affine=[&]{return affine_rows(x,weights,scales,biases,group,bits);};
+    auto tiled=[&](int parts){return tiled_gemm(x,weights,parts,bits,group,{scales,biases});};
+#include "rattle/quant_projection.inc"
 }
 }

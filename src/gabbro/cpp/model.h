@@ -64,7 +64,7 @@ struct Session {
     explicit Session(const Weights& weights):w(weights){}
 
     bool decode_window(int n) const {
-        return offset>=prompt_length && (n==1 || (verifying && n>=2 && n<=4));
+        return rattle::rattle_decode_window(unsigned(offset), unsigned(prompt_length), unsigned(n), unsigned(verifying));
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
         if(h.shape(0)<=4 && w.adapters.empty() && p.starts_with(w.root)){
@@ -212,18 +212,14 @@ struct Session {
     }
     A attention_residual(const string& p,const A& x,Cache& cache,const A& h,const A& scale,int offset){
         int n=x.shape(0);
-        // Bound attention scratch space independently of the MoE batch.
-        if(n<=1024) return write(h,attend_range(p,x,cache,offset),scale);
         vector<A> parts;
-        for(int i=0;i<n;){
-            int start=offset+i;
-            int width=start<2048?2048-start:(start<8192?4096:1024);
-            int end=min(n,i+width);
-            parts.push_back(attend_range(p,rows(x,i,end),cache,start));
-            i=end;
-        }
-        if(parts.size()==1) return write(h,parts.front(),scale);
-        return native::chunk_residual(h,parts,scale);
+        auto attend_all=[&]{return write(h,attend_range(p,x,cache,offset),scale);};
+        auto attend_part=[&](int begin,int end,int position){
+            parts.push_back(attend_range(p,rows(x,begin,end),cache,position));
+        };
+        auto single_result=[&]{return write(h,parts.front(),scale);};
+        auto combine_parts=[&]{return native::chunk_residual(h,parts,scale);};
+#include "rattle/attention_chunks.inc"
     }
     A attend_range(const string& p,const A& x,Cache& cache,int offset){
         auto [q,k,v,index]=projections(p,x,false,false);
@@ -470,7 +466,6 @@ struct Session {
             auto graph_capacity=[&]{return plan.capacity;};
             auto graph_parts=[&]{return plan.parts;};
             auto graph_sparse=[&]{return plan.sparse;};
-            auto partitions=native::partitions;
             auto eager=[]{return Action::Eager;};
             auto reuse=[]{return Action::Reuse;};
             auto capture=[&](int parts,bool sparse){

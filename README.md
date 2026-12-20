@@ -15,12 +15,12 @@
 | --- | --- |
 | 机器 | Mac Studio `Mac13,1`，Apple M1 Max，8 个性能核和 2 个能效核，24 核 GPU，64 GiB 统一内存 |
 | 执行方式 | 单机，单进程保留一个活跃模型，串行生成。并发参数控制等待队列 |
-| 技术栈 | C++20、Objective-C++、Metal。Node.js 用于构建 WebUI 和运行测试，推理无需 Python 或 MLX |
+| 技术栈 | Rattle、C++20、Objective-C++、Metal。Node.js 用于构建 WebUI 和运行测试，推理无需 Python 或 MLX |
 | 支持的模型 | `Qwen4-35B-A3B-oQ3e-mtp` 和 `Qwen4-35B-A3B-oQ4e-mtp`，用于验证 MoE、稀疏注意力、MTP 和 ANE |
 
 构建和启动都会[检查硬件](src/gabbro/cpp/host.h)。相同配置的机器可以通过，程序不读取序列号。检测不到 GPU 核数或任一规格不符时，程序会退出。仓库只维护这套配置。
 
-只支持 **Qwen4-35B-A3B**。当前 C++ 内核要求 MLX oQ3e-MTP 布局、7 个原始 safetensors 分片、40 层、256 个专家（每次激活 8 个）、128 个 PLE 分区和 6-bit 输出投影。目录还须包含 `config.json`、`tiktoken.model` 和 `tokenizer_config.json`。自动发现按配置和文件检查，重命名其他模型不会使其兼容。
+只支持 **Qwen4-35B-A3B**。[权重加载器](src/gabbro/cpp/weights.h)要求 MLX oQ3e-MTP 或 oQ4e-MTP 布局、7 个原始 safetensors 分片、40 层、256 个专家（每次激活 8 个）、128 个 PLE 分区和 6-bit 输出投影。目录还须包含 `config.json`、`tiktoken.model` 和 `tokenizer_config.json`。自动发现按配置和文件检查，重命名其他模型不会使其兼容。
 
 ## 快速开始
 
@@ -28,7 +28,7 @@
 
 ### 1. 编译
 
-准备 Xcode 的 C++ 和 Metal 编译器、Node.js 与 npm、Apple metal-cpp 头文件、CMake、PCRE2、OpenSSL 3 和 yaml-cpp 0.8。头文件目录应包含 `Metal/Metal.hpp` 和 `Foundation/Foundation.hpp`。首次构建时 npm 会准备 WebUI 依赖，[build-json-c](src/gabbro/build-json-c) 会下载并校验固定版本的 json-c，使用 CMake 在项目内编译。后续构建可复用缓存。
+准备 Xcode 的 C++ 和 Metal 编译器、Python 3、Node.js 与 npm、Apple metal-cpp 头文件、CMake、PCRE2、OpenSSL 3 和 yaml-cpp 0.8。头文件目录应包含 `Metal/Metal.hpp` 和 `Foundation/Foundation.hpp`。首次构建时 npm 会准备 WebUI 依赖，[build-json-c](src/gabbro/build-json-c) 会下载并校验固定版本的 json-c，使用 CMake 在项目内编译。后续构建可复用缓存。
 
 在仓库根目录执行以下命令，把第一行的路径换成metal-cpp 头文件目录。
 
@@ -76,6 +76,8 @@ curl -fsS -N http://127.0.0.1:8000/v1/chat/completions \
 接入客户端时填写 `http://127.0.0.1:8000/v1`。需要排查接口兼容性时，先查[路由覆盖表](src/gabbro/routes.csv)。开发入口 `src/gabbro/serve` 默认使用端口 `18092`，参数与上面的日常入口不同，详见[原生服务手册](src/gabbro/README.md)。
 
 ## 一次请求如何执行
+
+Qwen4 MoE 的 40 层调度、预填充、解码、采样和图回放由 [Rattle 计划](engine/layers)控制。Rattle-Metal 将这些计划编译成 ARM64 代码，将[模型算子](engine/kernels)编译成 Metal 源码。仓库随附[生成产物](docs/TESTING.md#rattle-生成代码)，常规构建无需安装 Rattle 工具链。
 
 服务、CLI 和性能剖析工具共用 Gabbro 的 [C++ 张量](kernels/include/gabbro/tensor.h)、[共享内存池](kernels/include/gabbro/storage.h)和 Metal 命令队列。Prefill、Decode、MTP、视觉编码和 LoRA 均走这套运行时。权重继续沿用 MLX 文件布局，遇到不支持的输入会报错。健康检查返回 `C++/Metal`。为兼容旧客户端，`mlx_peak_bytes` 等字段保留名称，当前记录原生张量池的计数。
 
@@ -149,6 +151,7 @@ make check-all MLX_SDK=/path/to/mlx-sdk MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
 | 我要查什么 | 从这里开始 |
 | --- | --- |
 | 服务入口、CLI、接口 | [main.cpp](src/gabbro/cpp/main.cpp) · [cli](src/gabbro/cpp/cli) · [api.h](src/gabbro/cpp/api.h) |
+| Qwen4 MoE 推理 | [Rattle 执行计划](engine/layers) · [算子](engine/kernels) · [构建与验证](docs/TESTING.md#rattle-生成代码) |
 | 模型加载、前缀和注意力 | [weights.h](src/gabbro/cpp/weights.h) · [prefix.h](src/gabbro/cpp/prefix.h) · [qsa.h](src/gabbro/cpp/qsa.h) |
 | 草稿、验证与回滚 | [decode.h](src/gabbro/cpp/decode.h) · [proposals.h](src/gabbro/cpp/proposals.h) · [verify.h](src/gabbro/cpp/verify.h) · [gdn.h](src/gabbro/cpp/gdn.h) |
 | Metal 内核与 ANE 桥接 | [编译清单](src/gabbro/build-quant) · [Metal](src/gabbro/metal) · [ANE](kernels/quant_matmul/csrc/ane) |

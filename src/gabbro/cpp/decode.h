@@ -168,7 +168,6 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             gbr::eval(*hidden);
         };
         auto commit_prompt=[&](int n){flash->commit(s.flash_layers,n);};
-        using rattle::checkpoint;
         auto save_prompt=[&]{prefix->save(s,prompt,*hidden,depth>0);};
         auto first_token=[&]{
             int n=hidden->shape(0);

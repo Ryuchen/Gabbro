@@ -1,0 +1,25 @@
+unsafe extern "Rattle" {
+    safe fn attend_all() -> u32;
+    safe fn attend_part(begin: u32, end: u32, position: u32);
+    safe fn single_result() -> u32;
+    safe fn combine_parts() -> u32;
+}
+
+pub fn attention_chunks(n: u32, offset: u32) -> u32 {
+    if n <= 1024 { return attend_all(); }
+    let mut begin = 0;
+    while begin < n {
+        let position = offset + begin;
+        let mut width = 1024;
+        if position < 2048 { width = 2048 - position; }
+        else { if position < 8192 { width = 4096; } }
+        let mut end = begin + width;
+        if end > n { end = n; }
+        attend_part(begin, end, position);
+        if begin == 0 {
+            if end == n { return single_result(); }
+        }
+        begin = end;
+    }
+    combine_parts()
+}

@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn dense_parts(m: u32, n: u32, k: u32) -> u32;
+    safe fn dense_tile(parts: u32) -> u32;
+    safe fn dense_vector(outputs: u32, threads: u32) -> u32;
+}
+
+pub fn dense_dispatch(m: u32, n: u32, k: u32, verify: u32) -> u32 {
+    if verify == 0 && m > 1 && n > 1 { return dense_tile(dense_parts(m, n, k)); }
+    let mut outputs = n;
+    if n == 1 {
+        outputs = m;
+        if verify == 1 && m > 1 { outputs = 0; }
+    }
+    if outputs == 1 { return dense_vector(outputs, 512); }
+    if outputs > 0 && k > 64 && k >= 16 * outputs { return dense_vector(outputs, 256); }
+    dense_vector(outputs, 32)
+}

@@ -11,21 +11,31 @@
 
 ## Rattle 生成代码
 
-`src/gabbro/cpp/` 下的 `top_mask.h`、`top_token.h`、`cache_rows.h`、`kv_pack.h`、`accepted_history.h` 和 `select_eight.h` 分别来自同级 Rattle-Metal 的同名 `kernels/*.rt`。`rattle_state.h` 来自 `state/*.rt`。这些文件随 Gabbro 分发，直接构建不需要 Rattle 工具链。
+[engine/layers](../engine/layers) 包含 Qwen4 MoE 的 36 个执行计划，[engine/kernels](../engine/kernels) 包含模型算子。Rattle-Metal 提供编译后端、5 个共享状态计划和通用算子。`make build` 用 Python 3 核对 `engine/artifacts.json`，将随仓库分发的 `src/gabbro/cpp/rattle/plans.s` 汇编为 Darwin ARM64 目标文件，链接进服务。构建未改动的源码无需相邻仓库和 Linux 环境。
 
-更新在 Rattle-Metal 中进行。运行 `make check offline headers`，将对应的头文件从 `.build/` 复制到上述目录，再运行 `make verify-header`。回到 Gabbro 执行 `make check-all MODEL=/path/to/model`。回归覆盖提交和拒绝后的状态、回调停止、抛出取消异常后重用快照、分支命中和 SSD 重启恢复。设备缓冲区和快照读写仍由 Gabbro 负责。
+修改 `.rt` 后，使用同级 Rattle-Metal（或指定 `RATTLE_METAL`）和已构建的 Linux Stage 5 编译器。以下示例使用正在运行的容器，`RATTLE_ROOT` 指向容器内含 `build/rattle` 的目录。也可以[在 Linux 导出](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans)并指定 `MIR_DIR`，默认目录为 `.dev/engine/mir`。
+
+```sh
+RATTLE_CONTAINER=rattle-builder RATTLE_ROOT=/work/rattle make engine
+make verify-engine
+make check-all MODEL=/path/to/model
+```
+
+`make engine` 重新生成并更新清单。`make build` 在输入改变时自动执行同一生成流程。`make verify-engine` 在临时目录重新生成并逐字节核对，不更新仓库。导出的源码必须与当前源码相同。升级后端时，先审核 Rattle-Metal 的生成器和共享源码，再执行 `python3 -B engine/build.py pin` 更新 `engine/toolchain.sha256`，重新生成并提交源码、产物和清单。
+
+`plans.s` 实现控制流。纯标量函数使用 C 调用约定，其余计划通过 `rattle/*.inc` 绑定宿主回调。`engine/handles.json` 依次声明返回值和参数的句柄类型，`-` 和省略的尾部参数表示标量。张量保留在单次调用的局部槽位中。回调抛出异常时计划立即返回宿主，由宿主重新抛出异常。
+
+正式编译器的 MIR 还生成 `rattle/decode.h` 和十个 Metal 内核头文件。`top_mask.h`、`top_token.h`、`cache_rows.h`、`kv_pack.h` 和 `select_eight.h` 单独使用 Rattle-Metal 的 `make headers` 更新，从 `.build/` 复制到 `src/gabbro/cpp/` 后运行 `make verify-header`。在 Rattle-Metal 运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 检查 ARM64 调用和 GPU 结果。
 
 ### GDN 和 Attention 层
 
-Rattle 正式编译器导出的二进制 MIR 生成三十份执行计划（`src/gabbro/cpp/rattle/*.inc`）、一份函数体头文件（`src/gabbro/cpp/rattle/decode.h`）和九个 Metal 内核头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h` 以及下表四项）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+`prefill.rt` 负责恢复前缀、分块、保存检查点和发出首词元。部分命中时从缓存末端继续，最后一个提示词元单独投影。完整命中时直接使用缓存中的隐藏状态。首词元回调要求停止时，立即结束生成。
 
-`prefill.inc` 负责恢复前缀、分块、保存检查点和发出首词元。部分命中时从缓存末端继续，最后一个提示词元单独投影。完整命中时直接使用缓存中的隐藏状态。首词元回调要求停止时，立即结束生成。
-
-`proposal_window.inc` 在验证深度限制内调度提示词查找、MTP 和外部草稿。成本策略暂缓草稿时保留待处理的隐藏状态，恢复后先合并，再检查草稿偏移。`draft_chain.inc` 在提示词查找命中时异步提交草稿状态，预测到结束标记时停止追加。ARM64 回调测试检查执行顺序，`make check-all` 用真实模型对照串行采样及前缀恢复结果。
+`proposal_window.rt` 在验证深度限制内调度提示词查找、MTP 和外部草稿。成本策略暂缓草稿时保留待处理的隐藏状态，恢复后先合并，再检查草稿偏移。`draft_chain.rt` 在提示词查找命中时异步提交草稿状态，预测到结束标记时停止追加。ARM64 回调测试检查执行顺序，`make check-all` 用真实模型对照串行采样及前缀恢复结果。
 
 采样计划决定强制结束思考、约束采样、贪心和随机采样的顺序。概率计算和随机数仍由 Gabbro 负责。固定种子用例检查连续 14 个词元和下一次随机数。生成窗口遇到首个不匹配时保留该行的目标词元，后续草稿行不触发回调，也不影响思考预算和惩罚计数。
 
-`decode_round.inc` 在交付词元前结算已接受的草稿。回调停止后不得继续交付。检查 `model_pass.inc` 的直接执行、录制和回放三条路径，确保偏移只推进一次。`graph_slots.inc` 和 `graph_unpack.inc` 分别决定输入顺序和输出区间。`graph_fence.inc` 在读写依赖和工作区复用时保留屏障。`attention_dispatch.inc` 和 `router_layout.inc` 的 ARM64 用例覆盖临时区大小、调度顺序和分区阈值。
+`decode_round.rt` 在交付词元前结算已接受的草稿。回调停止后不得继续交付。检查 `model_pass.rt` 的直接执行、录制和回放三条路径，确保偏移只推进一次。`graph_slots.rt` 和 `graph_unpack.rt` 分别决定输入顺序和输出区间。`graph_fence.rt` 在读写依赖和工作区复用时保留屏障。`attention_dispatch.rt` 和 `router_layout.rt` 的 ARM64 用例覆盖临时区大小、调度顺序和分区阈值。
 
 图回放只在最后一次读取已越过 Metal 屏障后复用临时空间。分支图用例检查四个中间结果最多占用三个临时块，连续两次回放的输出分别为 14 和 21。
 
@@ -40,13 +50,13 @@ Rattle 正式编译器导出的二进制 MIR 生成三十份执行计划（`src/
 
 `rattle/decode.h` 中的 54 个函数体覆盖嵌入、标签概率、PLE、HC、量化和稠密投影、GDN 卷积、QSA、提示词和分区 Attention、MoE 路由与专家计算。Gabbro 负责内核签名、缓冲区绑定与命令提交。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
 
-`rattle/gemm_layout.inc` 决定量化预填充、FP16 和分组专家的分块大小、网格和线程数。`rattle/mix_layout.inc` 决定 HC 混合层的分组。生成的归一化与下投影共用线程组内存，上投影函数体负责激活、门控、注入和合并。下投影的每个 SIMD 组复用归一化输入，单词元算 2 行，验证窗口算 4 行，上投影的每个线程组复用激活计算 128 个输出。层内和词表头的调度都要对照检查，覆盖带注入和不带注入的情况。
+`gemm_layout.rt` 决定量化预填充、FP16 和分组专家的分块大小、网格和线程数。`mix_layout.rt` 决定 HC 混合层的分组。生成的归一化与下投影共用线程组内存，上投影函数体负责激活、门控、注入和合并。下投影的每个 SIMD 组复用归一化输入，单词元算 2 行，验证窗口算 4 行，上投影的每个线程组复用激活计算 128 个输出。层内和词表头的调度都要对照检查，覆盖带注入和不带注入的情况。
 
-`draft.inc` 决定 MTP 草稿层的输入投影、Attention、专家和残差路径。覆盖提示词末尾、单词元、延迟补算、多模态、适配器和共享专家分支。草稿 Attention 直接接收草稿位置，目标模型的位置在执行期间保持不变。
+`draft.rt` 决定 MTP 草稿层的输入投影、Attention、专家和残差路径。覆盖提示词末尾、单词元、延迟补算、多模态、适配器和共享专家分支。草稿 Attention 直接接收草稿位置，目标模型的位置在执行期间保持不变。
 
-`graph_action.inc` 决定整模型直接执行、建图或回放。同一窗口复用图时，KV 容量、Attention 分区数和稀疏模式必须匹配。`partitions.inc` 和 `verification_depth.inc` 共用分区规则，验证窗口不得跨越分区边界。Rattle-Metal 的 ARM64 回调测试检查 1,024、8,192、32,768、65,536 附近的分区选择和 2,051 至 2,052 的稀疏切换。Gabbro 的内核测试遍历各窗口宽度和分区边界。
+`graph_action.rt` 决定整模型直接执行、建图或回放。同一窗口复用图时，KV 容量、Attention 分区数和稀疏模式必须匹配。`partitions.rt` 和 `verification_depth.rt` 共用分区规则，验证窗口不得跨越分区边界。Rattle-Metal 的 ARM64 回调测试检查 1,024、8,192、32,768、65,536 附近的分区选择和 2,051 至 2,052 的稀疏切换。Gabbro 的内核测试遍历各窗口宽度和分区边界。
 
-Gabbro 编译生成的 C++ 计划，按权重布局执行全部 40 层（30 层 GDN、10 层 Attention），管理张量、缓冲区和 Metal 调度。生成的计划也决定 PLE 注入位置、DFlash 采集位置和部分接受后的状态恢复顺序。ARM64 目标文件用于独立的回调测试。
+服务、内核测试和分析工具链接同一套 ARM64 计划，按权重布局执行全部 40 层（30 层 GDN、10 层 Attention），管理张量、缓冲区和 Metal 调度。生成的计划也决定 PLE 注入位置、DFlash 采集位置和部分接受后的状态恢复顺序。
 
 运行 `make check-all MODEL=/path/to/model` 对照原生运行时和 MLX。逐层检查覆盖 128 个词元的预填充、3 次单词元解码以及宽度为 2、3、4 的验证各两次，共建图 160 次、回放 200 次。预填充时单独计算 HC、主分支、残差和 MoE，重建每层输出并逐字节比较。指纹覆盖 PLE 窗口、GDN 卷积和递归状态、有效 KV 行及 QSA 索引。
 
@@ -58,7 +68,7 @@ Gabbro 编译生成的 C++ 计划，按权重布局执行全部 40 层（30 层 
 
 ## 准备权重
 
-- 将 `MODEL` 指向 Qwen4-35B-A3B-oQ3e-mtp 的实际目录。该目录应直接包含 `config.json` 和权重分片。
+- 将 `MODEL` 指向 Qwen4-35B-A3B-oQ4e-mtp 的实际目录。该目录应直接包含 `config.json` 和权重分片。
 - 预检查只确认配置和至少一个权重文件存在且非空。缺失分片、格式错误或模型不兼容仍需实际加载才能发现。
 
 首次构建需指定 metal-cpp 头文件目录。只有独立的内核对照程序链接 MLX 0.32.5，SDK 应包含 `include/mlx` 和 `lib`。已有项目内缓存时可省略对应路径。服务和 `make check` 无需 MLX。

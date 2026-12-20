@@ -1,0 +1,8 @@
+pub fn decode_window(offset: u32, prompt_length: u32, n: u32, verifying: u32) -> u32 {
+    if offset < prompt_length { return 0; }
+    if n == 1 { return 1; }
+    if verifying == 0 { return 0; }
+    if n < 2 { return 0; }
+    if n > 4 { return 0; }
+    1
+}

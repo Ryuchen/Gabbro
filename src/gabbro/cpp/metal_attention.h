@@ -122,12 +122,12 @@ struct Attention final:gbr::Primitive {
     }
 };
 inline int partitions(unsigned len){
-#include "rattle/partitions.inc"
+    return rattle::rattle_partitions(unsigned(len));
 }
 // A window shares one softmax partition count. Crossing a threshold
 // changes the reduction order of rows before the threshold.
 inline int verification_depth(unsigned offset,unsigned depth){
-#include "rattle/verification_depth.inc"
+    return rattle::rattle_verification_depth(unsigned(offset), unsigned(depth));
 }
 inline A attention(const A& q,const A& k,const A& v,const optional<A>& mask,int len,const A& start){
     int parts=partitions(len);

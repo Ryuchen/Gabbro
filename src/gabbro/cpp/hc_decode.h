@@ -56,7 +56,7 @@ namespace native {
 struct MixLayout {
     size_t down_rows,down_groups,down_threads,up_rows,up_groups,up_threads;
 };
-inline constexpr MixLayout mix_layout(unsigned rows,unsigned inject){
+inline MixLayout mix_layout(unsigned rows,unsigned inject){
     auto mix_schedule=[](unsigned width,unsigned groups,unsigned threads,
                          unsigned outputs,unsigned up_groups,unsigned up_threads){
         return MixLayout{width,groups,threads,outputs,up_groups,up_threads};
@@ -87,7 +87,7 @@ inline string mix_down(const string& name,size_t rows){
 )msl";
 }
 
-inline constexpr auto mix_window=mix_layout(2,0);
+inline const auto mix_window=mix_layout(2,0);
 inline const string mix_source="#include <metal_stdlib>\n"+hc::projection_math+
     "constant constexpr int NO="+to_string(mix_window.up_rows)+",TGS="+to_string(mix_window.up_threads)+";\n"+R"msl(
 using T=half;

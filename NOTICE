@@ -14,3 +14,9 @@ the MIT license. See third_party/licenses/LICENSE.json-c for attribution.
 Gabbro's visual merger uses the error function tail coefficients from
 MLX (https://github.com/ml-explore/mlx), Copyright © 2023 Apple Inc.
 See third_party/licenses/LICENSE.mlx for the MIT license.
+
+The Qwen4 Rattle programs in engine/ and generated ARM64 and Metal code
+include work from Rattle-Metal (https://github.com/Ryuchen/Rattle-Metal),
+licensed under Apache-2.0. The programs adapt Gabbro inference code,
+including routing derived from oMLX. Gabbro maintains the model-specific
+sources and the bindings to the native runtime.

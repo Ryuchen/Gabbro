@@ -1,5 +1,6 @@
 #pragma once
 #include "base.h"
+#include "rattle/entries.h"
 #include <map>
 
 namespace native {

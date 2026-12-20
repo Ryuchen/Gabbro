@@ -749,6 +749,24 @@ int main(int argc,char** argv){
            sample.counts!=unordered_map<int,int>{{5,1},{248069,1}})
             throw runtime_error("Rejected draft altered thinking budget or penalties");
     }
+    {
+        Sampling sample;
+        sample.presence=.5;
+        sample.thinking_budget=3;
+        vector<int> next;
+        sample.constrain=[](const float*,int)->int {throw Cancelled{};};
+        try{
+            sample.generation_window({3,4},{0.f,1.f,1.f,0.f},next);
+            throw runtime_error("Native generation lost a sampling exception");
+        }catch(const Cancelled&){
+            if(!next.empty() || sample.thinking_budget!=3 || !sample.counts.empty())
+                throw runtime_error("Cancelled sampling committed a row");
+        }
+        sample.constrain={};
+        auto count=sample.generation_window({3,1},{0.f,1.f,1.f,0.f},next);
+        if(count!=2 || next!=vector<int>{1,0} || sample.thinking_budget!=1)
+            throw runtime_error("Native plan retained cancelled callback state");
+    }
     check_prefix_tree();
     for(auto shape:{mx::Shape{3,4,8},mx::Shape{4,8}}){
         auto left=mx::reshape(mx::arange(shape.size()==3?96:32,mx::uint32),shape);

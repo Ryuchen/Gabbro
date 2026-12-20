@@ -11,10 +11,12 @@ struct SplitPrompt final:gbr::Primitive {
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Split attention requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
         int n=x[0].shape(2),len=x[1].shape(2);
-        // MLX 0.32.5 uses 32-key blocks below 1024, then at most 40 partitions.
-        int tile=len<1024?32:16;
-        int span=tile==32?32:16*((len+639)/640);
-        int parts=(len+span-1)/span;
+        struct SplitLayout {int tile,span,parts;};
+        auto layout=[&]{
+            auto split_schedule=[](int tile,int span,int parts){return SplitLayout{tile,span,parts};};
+#include "rattle/split_layout.inc"
+        };
+        auto [tile,span,parts]=layout();
         static thread_local map<int,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
         auto& split=pipelines[tile];
         auto& merge=pipelines[0];

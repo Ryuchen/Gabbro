@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn split_schedule(tile: u32, span: u32, parts: u32) -> u32;
+}
+
+// The partition count fixes the FP32 reduction order in MLX 0.32.5.
+pub fn split_layout(len: u32) -> u32 {
+    let mut tile = 32;
+    let mut span = 32;
+    if len >= 1024 {
+        tile = 16;
+        span = 16 * ((len + 639) / 640);
+    }
+    split_schedule(tile, span, (len + span - 1) / span)
+}

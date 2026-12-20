@@ -1,0 +1,14 @@
+pub fn dense_parts(m: u32, n: u32, k: u32) -> u32 {
+    if k < 128 { return 1; }
+    if k < m { return 1; }
+    if k < n { return 1; }
+    if ((m + 15) / 16) * ((n + 15) / 16) > 2048 { return 1; }
+    let tiles = ((m + 31) / 32) * ((n + 31) / 32);
+    let stripes = k / 16 / tiles;
+    let mut parts = 2;
+    while parts < stripes {
+        if parts == 32 { return parts; }
+        parts = parts * 2;
+    }
+    parts
+}

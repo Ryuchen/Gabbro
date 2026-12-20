@@ -5,11 +5,14 @@ inline constexpr char accepted_history_source[] = R"msl(
 using namespace metal;
 kernel void accepted_history(device const half4* old, device const half4* rows,
     device const uint& keep, device half4* dst, uint i [[thread_position_in_grid]]) {
-    auto s15 = (i + (keep * 2048u));
-    if (s15 < 6144u) {
-        dst[i] = old[s15];
+    auto v3 = (keep * 2048u);
+    auto v2 = (i + v3);
+    auto v4 = (v2 < 6144u);
+    if (v4) {
+        dst[i] = old[v2];
         return;
     }
-    dst[i] = rows[(s15 - 6144u)];
+    auto v6 = (v2 - 6144u);
+    dst[i] = rows[v6];
 }
 )msl";
