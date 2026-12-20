@@ -40,21 +40,22 @@ struct Sampling {
     bool greedy() const {return !temperature && !adjusted() && !constrain && !report;}
     int sample(const A& logits){
         if(greedy()) return native::top_tokens(logits).item<uint32_t>();
-        auto x=native::token_scores(logits);
-        return sample(x.data(),int(x.size()));
+        auto values=native::token_scores(logits);
+        return sample_scores(values);
     }
-    int sample(const float* ptr,int width){
-        vector<float> adjusted_scores;
-        if(adjusted()){
-            adjusted_scores.assign(ptr,ptr+width);
-            for(auto [token,weight]:bias) adjusted_scores.at(token)+=weight;
+    int sample_scores(vector<float>& values){
+        int width=int(values.size());
+        auto ptr=values.data();
+        auto apply_bias=[&]{
+            for(auto [token,weight]:bias) values.at(token)+=weight;
+        };
+        auto apply_penalties=[&]{
             for(auto [token,count]:counts){
-                auto& value=adjusted_scores.at(token);
+                auto& value=values.at(token);
                 value=value<0?value*repetition:value/repetition;
                 value-=presence+count*frequency;
             }
-            ptr=adjusted_scores.data();
-        }
+        };
         auto report_token=[&](int id){
             if(report) report(ptr,width,id);
             return id;
@@ -86,11 +87,18 @@ struct Sampling {
         auto count_token=[&](int token){counts[token]++;};
 #include "rattle/confirm_token.inc"
     }
-    unsigned generation_window(const vector<int>& input,const vector<float>& logits,vector<int>& next){
-        unsigned rows=input.size(),width=logits.size()/rows;
-        bool scores=width!=0;
+    unsigned generation_window(const vector<int>& input,const optional<A>& logits,vector<int>& next){
+        unsigned rows=input.size();
+        bool scores=bool(logits);
+        vector<float> values;
+        if(scores) gbr::eval(*logits);
         auto exhausted=[&]{return thinking_budget==0;};
-        auto sample_row=[&](unsigned row){next.push_back(sample(logits.data()+row*width,width));};
+        auto sample_row=[&](unsigned row){
+            size_t width=logits->size()/rows;
+            auto begin=logits->data<__fp16>()+row*width;
+            values.assign(begin,begin+width);
+            next.push_back(sample_scores(values));
+        };
         auto replace_token=[&](unsigned row,int id){next[row]=id;};
         auto confirm_row=[&](unsigned row){return confirm(next[row]);};
         auto matches_draft=[&](unsigned consumed,int drawn){
@@ -239,14 +247,18 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                 states.clear();
                 s.draft_offset+=int(next.size());
                 auto publish_draft=[&]{gbr::async_eval({d});};
-                auto predict_draft=[&]{
-                    d=rows(d,d.shape(0)-1,d.shape(0));
-                    int guess=head.predict(s,d);
-                    input.push_back(guess);
-                    return guess;
+                vector<A> guesses;
+                guesses.reserve(count);
+                auto queue_draft=[&](unsigned index){
+                    if(index) d=s.draft_rows(guesses.back(),d,s.draft_cache,s.draft_offset+index-1);
+                    else d=rows(d,d.shape(0)-1,d.shape(0));
+                    guesses.push_back(head.predict(s,d));
                 };
-                auto extend_draft=[&](int guess,unsigned index){
-                    d=s.draft({guess},d,s.draft_cache,s.draft_offset+index);
+                auto evaluate_drafts=[&]{gbr::eval(guesses);};
+                auto read_draft=[&](unsigned index){
+                    int token=guesses.at(index).data<int>()[0];
+                    input.push_back(token);
+                    return token;
                 };
 #include "rattle/draft_chain.inc"
             };
@@ -258,7 +270,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         double draft_time;
         int prev;
         optional<A> target;
-        vector<float> scores;
+        optional<A> scores;
         auto target_rows=[&]{
             draft_time=seconds(cycle);
             stats.rounds[input.size()-1]++;
@@ -271,7 +283,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             auto& projection=native::Head::get(weights);
             auto ids=projection.run(weights,*target,greedy);
             if(greedy) next.assign(ids,ids+input.size());
-            else scores=native::token_scores(*projection.logits);
+            else scores=projection.logits;
         };
         auto project_adapter=[&](bool greedy){
             auto logits=s.predict(*target,weights.root);
@@ -279,7 +291,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                 auto ids=native::top_tokens(logits);
                 gbr::eval(ids);
                 next.assign(ids.data<uint32_t>(),ids.data<uint32_t>()+input.size());
-            }else scores=native::token_scores(logits);
+            }else scores=logits;
         };
         auto confirm_window=[&]{
             unsigned keep=options.generation_window(input,scores,next);

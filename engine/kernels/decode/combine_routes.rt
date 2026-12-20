@@ -5,6 +5,9 @@ unsafe extern "Rattle" {
     safe fn expert_value(x0: u32) -> f32;
     safe fn set_acc(x0: u32, x1: f32);
     safe fn acc(x0: u32) -> f32;
+    safe fn sigmoid(x: f32) -> f32;
+    safe fn gate(row: u32) -> f32;
+    safe fn shared_value(i: u32) -> f32;
     safe fn output(x0: u32, x1: f32);
 }
 
@@ -22,9 +25,12 @@ pub fn combine_routes(row: u32, col: u32) {
         }
         i = i + 1;
     }
+    let scale = sigmoid(gate(row));
     i = 0;
     while i < 4 {
-        output(row * 2048 + col * 4 + i, acc(i));
+        let index = row * 2048 + col * 4 + i;
+        let weighted = round_half(scale * shared_value(index));
+        output(index, acc(i) + weighted);
         i = i + 1;
     }
 }

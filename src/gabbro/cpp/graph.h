@@ -60,27 +60,35 @@ struct Graph {
         throw std::invalid_argument("unconnected dynamic input " +
                                     std::to_string(i));
     std::vector<size_t> last(count);
-    auto schedule = [&](size_t nodes, size_t slots, size_t outputs) {
-      auto input_count = [&](size_t i) { return ops[i].inputs.size(); };
-      auto read_slot = [&](size_t i, size_t j) { return std::min(slots, ops[i].inputs[j]); };
-      auto set_last = [&](size_t id, size_t node) { last[id] = node; };
-      auto mark_result = [&](size_t i, size_t end) {
-        if (result[i] < count) last[result[i]] = end;
-      };
+    std::vector<size_t> external(count, result.size());
+    size_t nodes = ops.size(), slots = count, outputs = result.size();
+    auto input_count = [&](size_t i) { return ops[i].inputs.size(); };
+    auto read_slot = [&](size_t i, size_t j) { return std::min(slots, ops[i].inputs[j]); };
+    auto set_last = [&](size_t id, size_t node) { last[id] = node; };
+    auto mark_result = [&](size_t i, size_t end) {
+      if (result[i] < count) {
+        last[result[i]] = end;
+        external[result[i]] = std::min(external[result[i]], i);
+      }
+    };
+    auto schedule = [&] {
 #include "rattle/graph_schedule.inc"
     };
-    schedule(ops.size(), count, result.size());
-    lower(out, last);
+    schedule();
+    lower(out, last, external);
     if (lowered) return;
-    for (size_t i = 0; i < ops.size(); ++i) {
-      auto& op = ops[i];
-      for (auto it = op.inputs.begin(); it != op.inputs.end(); ++it) {
-        bool consume = *it < count && last[*it] == i && find(it + 1, op.inputs.end(), *it) == op.inputs.end();
-        op.consume.push_back(consume);
-      }
-    }
+    for (auto& op : ops) op.consume.resize(op.inputs.size());
+    auto last_read = [&](size_t id) { return last[id]; };
+    auto consume = [&](size_t node, size_t index, size_t id) {
+      ops[node].consume[index] = true;
+      last[id] = nodes;
+    };
+    auto mark_consumed = [&] {
+#include "rattle/graph_consume.inc"
+    };
+    mark_consumed();
   }
-  void lower(const V &outputs, const std::vector<size_t>& last) {
+  void lower(const V &outputs, const std::vector<size_t>& last, const std::vector<size_t>& external) {
     using namespace native;
     size_t bytes = Workspace::capacity;
     for (auto &op : ops) {
@@ -115,31 +123,35 @@ struct Graph {
       };
       independent = graph_fence();
       if (!steps.empty() && steps.back().fence) completed = node;
-      for (size_t i = 0; i < op.shapes.size(); ++i) {
-        auto it = find(result.begin(), result.end(), slots.size());
-        if (it != result.end()) {
-          slots.push_back(out(it - result.begin()));
-        } else {
-          size_t size = op.types[i].size();
+      auto allocate = [&](size_t width, size_t outputs) {
+        size_t size = 0;
+        auto external_index = [&](size_t id) { return external[id]; };
+        auto bind_output = [&](size_t index) { slots.push_back(out(index)); };
+        auto last_read = [&](size_t id) { return last[id]; };
+        auto block_count = [&] { return blocks.size(); };
+        auto find_block = [&](size_t i, size_t completed) {
+          size = op.types[i].size();
           for (int dim : op.shapes[i]) size *= dim;
-          auto select = [&](size_t count) {
-            auto last_use = [&](size_t j) { return blocks[j].last; };
-            auto fits = [&](size_t j) { return blocks[j].size >= size; };
-            auto smaller = [&](size_t a, size_t b) { return blocks[a].size < blocks[b].size; };
+          size_t count = blocks.size();
+          auto last_use = [&](size_t j) { return blocks[j].last; };
+          auto fits = [&](size_t j) { return blocks[j].size >= size; };
+          auto smaller = [&](size_t a, size_t b) { return blocks[a].size < blocks[b].size; };
 #include "rattle/graph_slot.inc"
-          };
-          size_t index = select(blocks.size());
-          if (index == blocks.size()) {
-            bytes = (bytes + 255) & ~size_t(255);
-            blocks.push_back({bytes, size, 0});
-            bytes += size;
-          }
-          auto &block = blocks[index];
-          block.last = max(node, last[slots.size()]);
+        };
+        auto reserve_block = [&](size_t) {
+          bytes = (bytes + 255) & ~size_t(255);
+          blocks.push_back({bytes, size, 0});
+          bytes += size;
+        };
+        auto bind_block = [&](size_t index, size_t end) {
+          auto &block = blocks.at(index);
+          block.last = end;
           slots.push_back(tmp(offsets.size()));
           offsets.push_back(block.offset);
-        }
-      }
+        };
+#include "rattle/graph_allocate.inc"
+      };
+      allocate(op.shapes.size(), result.size());
       size_t scratch = offsets.size();
       offsets.insert(offsets.end(), plan.offsets.begin(), plan.offsets.end());
       for (auto step : plan.steps) {

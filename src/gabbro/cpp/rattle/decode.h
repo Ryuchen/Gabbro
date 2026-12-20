@@ -1,6 +1,6 @@
 #pragma once
 namespace rattle {
-// Generated from affine_dot.rt, SHA-256 5c4656e7a9b025cb087e5e0a85e2c9cf701ebbf3c81fa558ed748d009860a697
+// Generated from affine_dot.rt, SHA-256 909e2571fe2ced2c1f2b81dd9d9a631edd99a53ae39e787f712ab5786d647c85
 inline constexpr char affine_dot[] = R"msl(
 
     auto v2 = as_type<float>(0u);
@@ -18,93 +18,144 @@ inline constexpr char affine_dot[] = R"msl(
             v2 = (v8 + v9);
             v4 = (v4 + 1u);
         } else {
-            auto v13 = (uint(bits) == 4u);
+            auto v13 = (uint(bits) == 6u);
             if (v13) {
-                auto v19 = (v4 / 4u);
-                auto v14 = uint(((device const ushort*)w)[v19]);
-                auto v20 = xt[v4];
-                auto v22 = (v14 & 15u);
-                auto v21 = float(v22);
-                auto v15 = (v20 * v21);
-                auto v24 = (v4 + 1u);
-                auto v23 = xt[v24];
-                auto v26 = (v14 & 240u);
-                auto v25 = float(v26);
-                auto v16 = (v23 * v25);
-                auto v28 = (v4 + 2u);
-                auto v27 = xt[v28];
-                auto v30 = (v14 & 3840u);
-                auto v29 = float(v30);
-                auto v17 = (v27 * v29);
-                auto v32 = (v4 + 3u);
-                auto v31 = xt[v32];
-                auto v34 = (v14 & 61440u);
-                auto v33 = float(v34);
-                auto v18 = (v31 * v33);
-                auto v35 = v2;
-                auto v38 = (v15 + v16);
-                auto v37 = (v38 + v17);
-                auto v36 = (v37 + v18);
-                v2 = (v35 + v36);
+                auto v20 = (v4 / 4u);
+                auto v14 = (v20 * 3u);
+                auto v15 = uint(w[v14]);
+                auto v21 = (v14 + 1u);
+                auto v16 = uint(w[v21]);
+                auto v22 = (v14 + 2u);
+                auto v17 = uint(w[v22]);
+                auto v23 = (v4 + 1u);
+                auto v18 = xt[v23];
+                auto v24 = (v4 + 2u);
+                auto v19 = xt[v24];
+                auto v25 = v2;
+                auto v27 = xt[v4];
+                auto v29 = (v15 & 63u);
+                auto v28 = float(v29);
+                auto v26 = (v27 * v28);
+                v2 = (v25 + v26);
+                auto v30 = v2;
+                auto v33 = (v15 & 192u);
+                auto v32 = float(v33);
+                auto v31 = (v18 * v32);
+                v2 = (v30 + v31);
+                auto v34 = v2;
+                auto v36 = (v18 * as_type<float>(1132462080u));
+                auto v38 = (v16 & 15u);
+                auto v37 = float(v38);
+                auto v35 = (v36 * v37);
+                v2 = (v34 + v35);
+                auto v39 = v2;
+                auto v42 = (v16 & 240u);
+                auto v41 = float(v42);
+                auto v40 = (v19 * v41);
+                v2 = (v39 + v40);
+                auto v43 = v2;
+                auto v45 = (v19 * as_type<float>(1132462080u));
+                auto v47 = (v17 & 3u);
+                auto v46 = float(v47);
+                auto v44 = (v45 * v46);
+                v2 = (v43 + v44);
+                auto v48 = v2;
+                auto v51 = (v4 + 3u);
+                auto v50 = xt[v51];
+                auto v53 = (v17 & 252u);
+                auto v52 = float(v53);
+                auto v49 = (v50 * v52);
+                v2 = (v48 + v49);
                 v4 = (v4 + 4u);
             } else {
-                auto v39 = (uint(bits) == 2u);
-                if (v39) {
-                    auto v45 = (v4 / 4u);
-                    auto v40 = uint(w[v45]);
-                    auto v46 = xt[v4];
-                    auto v48 = (v40 & 3u);
-                    auto v47 = float(v48);
-                    auto v41 = (v46 * v47);
-                    auto v50 = (v4 + 1u);
-                    auto v49 = xt[v50];
-                    auto v52 = (v40 & 12u);
-                    auto v51 = float(v52);
-                    auto v42 = (v49 * v51);
-                    auto v54 = (v4 + 2u);
-                    auto v53 = xt[v54];
-                    auto v56 = (v40 & 48u);
-                    auto v55 = float(v56);
-                    auto v43 = (v53 * v55);
-                    auto v58 = (v4 + 3u);
-                    auto v57 = xt[v58];
-                    auto v60 = (v40 & 192u);
-                    auto v59 = float(v60);
-                    auto v44 = (v57 * v59);
-                    auto v61 = v2;
-                    auto v64 = (v41 + v42);
-                    auto v63 = (v64 + v43);
-                    auto v62 = (v63 + v44);
-                    v2 = (v61 + v62);
+                auto v54 = (uint(bits) == 4u);
+                if (v54) {
+                    auto v60 = (v4 / 4u);
+                    auto v55 = uint(((device const ushort*)w)[v60]);
+                    auto v61 = xt[v4];
+                    auto v63 = (v55 & 15u);
+                    auto v62 = float(v63);
+                    auto v56 = (v61 * v62);
+                    auto v65 = (v4 + 1u);
+                    auto v64 = xt[v65];
+                    auto v67 = (v55 & 240u);
+                    auto v66 = float(v67);
+                    auto v57 = (v64 * v66);
+                    auto v69 = (v4 + 2u);
+                    auto v68 = xt[v69];
+                    auto v71 = (v55 & 3840u);
+                    auto v70 = float(v71);
+                    auto v58 = (v68 * v70);
+                    auto v73 = (v4 + 3u);
+                    auto v72 = xt[v73];
+                    auto v75 = (v55 & 61440u);
+                    auto v74 = float(v75);
+                    auto v59 = (v72 * v74);
+                    auto v76 = v2;
+                    auto v79 = (v56 + v57);
+                    auto v78 = (v79 + v58);
+                    auto v77 = (v78 + v59);
+                    v2 = (v76 + v77);
                     v4 = (v4 + 4u);
                 } else {
-                    auto v68 = (v4 * uint(bits));
-                    auto v65 = (v68 / 8u);
-                    auto v69 = (v4 * uint(bits));
-                    auto v66 = (v69 % 8u);
-                    auto v67 = xt[v4];
-                    auto v70 = v2;
-                    auto v74 = uint(w[v65]);
-                    auto v75 = (v3 << v66);
-                    auto v73 = (v74 & v75);
-                    auto v72 = float(v73);
-                    auto v71 = (v67 * v72);
-                    v2 = (v70 + v71);
-                    auto v77 = (v66 + uint(bits));
-                    auto v76 = (v77 > 8u);
-                    if (v76) {
-                        auto v80 = (v65 + 1u);
-                        auto v79 = uint(w[v80]);
-                        auto v82 = (8u - v66);
-                        auto v81 = (v3 >> v82);
-                        auto v78 = (v79 & v81);
-                        auto v83 = v2;
-                        auto v85 = (v67 * as_type<float>(1132462080u));
-                        auto v86 = float(v78);
-                        auto v84 = (v85 * v86);
-                        v2 = (v83 + v84);
+                    auto v80 = (uint(bits) == 2u);
+                    if (v80) {
+                        auto v86 = (v4 / 4u);
+                        auto v81 = uint(w[v86]);
+                        auto v87 = xt[v4];
+                        auto v89 = (v81 & 3u);
+                        auto v88 = float(v89);
+                        auto v82 = (v87 * v88);
+                        auto v91 = (v4 + 1u);
+                        auto v90 = xt[v91];
+                        auto v93 = (v81 & 12u);
+                        auto v92 = float(v93);
+                        auto v83 = (v90 * v92);
+                        auto v95 = (v4 + 2u);
+                        auto v94 = xt[v95];
+                        auto v97 = (v81 & 48u);
+                        auto v96 = float(v97);
+                        auto v84 = (v94 * v96);
+                        auto v99 = (v4 + 3u);
+                        auto v98 = xt[v99];
+                        auto v101 = (v81 & 192u);
+                        auto v100 = float(v101);
+                        auto v85 = (v98 * v100);
+                        auto v102 = v2;
+                        auto v105 = (v82 + v83);
+                        auto v104 = (v105 + v84);
+                        auto v103 = (v104 + v85);
+                        v2 = (v102 + v103);
+                        v4 = (v4 + 4u);
+                    } else {
+                        auto v109 = (v4 * uint(bits));
+                        auto v106 = (v109 / 8u);
+                        auto v110 = (v4 * uint(bits));
+                        auto v107 = (v110 % 8u);
+                        auto v108 = xt[v4];
+                        auto v111 = v2;
+                        auto v115 = uint(w[v106]);
+                        auto v116 = (v3 << v107);
+                        auto v114 = (v115 & v116);
+                        auto v113 = float(v114);
+                        auto v112 = (v108 * v113);
+                        v2 = (v111 + v112);
+                        auto v118 = (v107 + uint(bits));
+                        auto v117 = (v118 > 8u);
+                        if (v117) {
+                            auto v121 = (v106 + 1u);
+                            auto v120 = uint(w[v121]);
+                            auto v123 = (8u - v107);
+                            auto v122 = (v3 >> v123);
+                            auto v119 = (v120 & v122);
+                            auto v124 = v2;
+                            auto v126 = (v108 * as_type<float>(1132462080u));
+                            auto v127 = float(v119);
+                            auto v125 = (v126 * v127);
+                            v2 = (v124 + v125);
+                        }
+                        v4 = (v4 + 1u);
                     }
-                    v4 = (v4 + 1u);
                 }
             }
         }
@@ -779,7 +830,7 @@ float4 acc;
     }
     result=v5;
 )msl";
-// Generated from combine_routes.rt, SHA-256 4d8d7a1442f5fe5cf893d3746fe44ed13ad9d3ab86c6b55ff2ec82b7e75291ad
+// Generated from combine_routes.rt, SHA-256 ad74a9818070431f6d07fb0d4f1f85c1ed53f59464f79a1d329511fa243ba519
 inline constexpr char combine_routes[] = R"msl(
 float sums[4]={};
 #if SORTED
@@ -790,36 +841,42 @@ float sums[4]={};
     auto v2 = 0u;
     #pragma clang loop unroll(full)
     for (; v2 < 8u; v2 += 1u) {
-        auto v8 = (thread_position_in_grid.y * 8u);
-        auto v4 = (v8 + v2);
-        auto v10 = route_position(v4);
-        auto v9 = (v10 * 2048u);
-        auto v11 = (thread_position_in_grid.x * 4u);
-        auto v5 = (v9 + v11);
-        auto v6 = float(scores[v4]);
-        auto v7 = 0u;
+        auto v9 = (thread_position_in_grid.y * 8u);
+        auto v5 = (v9 + v2);
+        auto v11 = route_position(v5);
+        auto v10 = (v11 * 2048u);
+        auto v12 = (thread_position_in_grid.x * 4u);
+        auto v6 = (v10 + v12);
+        auto v7 = float(scores[v5]);
+        auto v8 = 0u;
         #pragma clang loop unroll(full)
-        for (; v7 < 4u; v7 += 1u) {
-            auto v16 = (v5 + v7);
-            auto v15 = float(values[v16]);
-            auto v14 = (v15 * v6);
-            auto v13 = float(half(v14));
-            auto v17 = v7;
-            auto v20 = sums[v7];
-            auto v19 = (v20 + v13);
-            auto v18 = float(half(v19));
-            sums[v17]=v18;
+        for (; v8 < 4u; v8 += 1u) {
+            auto v17 = (v6 + v8);
+            auto v16 = float(values[v17]);
+            auto v15 = (v16 * v7);
+            auto v14 = float(half(v15));
+            auto v18 = v8;
+            auto v21 = sums[v8];
+            auto v20 = (v21 + v14);
+            auto v19 = float(half(v20));
+            sums[v18]=v19;
         }
     }
+    auto v23 = float(gate[thread_position_in_grid.y]);
+    auto v3 = float(gabbro_mlx_sigmoid(half(v23)));
     v2 = 0u;
     #pragma clang loop unroll(full)
     for (; v2 < 4u; v2 += 1u) {
-        auto v25 = (thread_position_in_grid.y * 2048u);
-        auto v26 = (thread_position_in_grid.x * 4u);
-        auto v24 = (v25 + v26);
-        auto v23 = (v24 + v2);
-        auto v27 = sums[v2];
-        result[v23]=half(v27);
+        auto v28 = (thread_position_in_grid.y * 2048u);
+        auto v29 = (thread_position_in_grid.x * 4u);
+        auto v27 = (v28 + v29);
+        auto v25 = (v27 + v2);
+        auto v31 = float(shared[v25]);
+        auto v30 = (v3 * v31);
+        auto v26 = float(half(v30));
+        auto v33 = sums[v2];
+        auto v32 = (v33 + v26);
+        result[v25]=half(v32);
     }
 )msl";
 // Generated from dense_streams.rt, SHA-256 dbb5e694934a289feea58d0868316e96626f8bacba7ce2b64c3659b0dcaf03c3
@@ -1603,7 +1660,7 @@ half2 query[16];
 inline constexpr char gdn_prepare[] = R"msl(
 half channels[4];
     auto v7 = (thread_position_in_grid.z * 128u);
-    auto v8 = (thread_position_in_threadgroup.x * 4u);
+    auto v8 = (thread_position_in_grid.x * 4u);
     auto v4 = (v7 + v8);
     auto v5 = as_type<float>(0u);
     auto v6 = 0u;
@@ -2487,24 +2544,6 @@ float4 a=0,b=0;
     auto v29 = (v30 + v31);
     *(device half4*)(out+v29)=half4(a*v8),*(device half4*)(out+v29+4)=half4(b*v8);
 )msl";
-// Generated from mix_experts.rt, SHA-256 e66049e224eae42e48787d0fc826c8ec626ba598c0a911a3086ad4517058a84a
-inline constexpr char mix_experts[] = R"msl(
-
-    auto v4 = (i / 512u);
-    auto v3 = float(gate[v4]);
-    auto v1 = float(gabbro_mlx_sigmoid(half(v3)));
-    auto v2 = 0u;
-    #pragma clang loop unroll(full)
-    for (; v2 < 4u; v2 += 1u) {
-        auto v8 = float(shared[i][v2]);
-        auto v7 = (v1 * v8);
-        auto v6 = float(half(v7));
-        auto v9 = v2;
-        auto v11 = float(routed[i][v2]);
-        auto v10 = (v11 + v6);
-        result[i][v9]=half(v10);
-    }
-)msl";
 // Generated from normalized_embedding.rt, SHA-256 3bd3f7e878fde982d2e03f1d58583cee34e9d6c33527bc0d13bfe7c8e49a4bfa
 inline constexpr char normalized_embedding[] = R"msl(
 threadgroup float partial[16]; float4 values=float4(*(device const half4*)(x+4*t));
@@ -3293,7 +3332,7 @@ inline constexpr char prompt_sum[] = R"msl(
         auto v10 = float(partials[v11]);
         v5 = (v9 + v10);
     }
-    y[i]=half(v5);
+    y[i]=finish_sum(half(v5));
 )msl";
 // Generated from radix_select.rt, SHA-256 29c3bb66da4d4b5ea83042eb3e81792570ea51bf9d8684a74eed78ef44fd0838
 inline constexpr char radix_select[] = R"msl(

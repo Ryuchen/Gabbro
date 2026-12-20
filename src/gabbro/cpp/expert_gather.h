@@ -46,17 +46,29 @@ inline A expert_swiglu(const A& gate,const optional<A>& up=nullopt){
     return A(shape,gbr::float16,plan,inputs);
 }
 
-inline A mix_experts(const A& routed,const A& shared,const A& gate){
-    static auto kernel=Library("#include <metal_stdlib>\n"+expert_sigmoid+R"msl(
-    kernel void mix_experts(device const half4* routed,device const half4* shared,
-                            device const half* gate,device half4* result,
-                            uint i [[thread_position_in_grid]]){
-)msl"+rattle::mix_experts+R"msl(
-    })msl").pipeline("mix_experts");
+inline A combine_routes(const vector<A>& routed,const A& shared,const A& gate){
+    static thread_local array<NS::SharedPtr<MTL::ComputePipelineState>,2> pipes;
+    bool sorted=routed.size()==3;
+    auto& kernel=pipes[sorted];
+    if(!kernel) kernel=Library("#include <metal_stdlib>\n"+expert_sigmoid+"#define SORTED "+to_string(sorted)+R"msl(
+    kernel void combine_routes(device const half* values,device const half* scores,
+    #if SORTED
+        device const uint* inverse,
+    #endif
+        device const half* shared,device const half* gate,device half* result,
+        uint3 thread_position_in_grid [[thread_position_in_grid]]){
+    )msl"+rattle::combine_routes+"}").pipeline("combine_routes");
+    int n=routed[1].shape(0);
+    vector<A> inputs=routed;
+    inputs.push_back(gbr::contiguous(shared));
+    inputs.push_back(gbr::contiguous(gate));
+    vector<Binding> bindings;
+    for(size_t i=0;i<inputs.size();++i) bindings.push_back(in(i));
+    bindings.push_back(out(0));
     auto plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{size_t(routed.shape(0))*2,1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
+        {kernel,{2,size_t(n),1},{256,1,1},std::move(bindings)}
     },initializer_list<size_t>{});
-    return A(routed.shape(),gbr::float16,plan,{routed,gbr::contiguous(shared),gbr::contiguous(gate)});
+    return A({n,2048},gbr::float16,plan,std::move(inputs));
 }
 
 // Shared with the D30 vec/prevec kernels. Preserve the order of the two

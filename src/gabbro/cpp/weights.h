@@ -417,21 +417,24 @@ struct Weights {
         for(int i=0;i<16;i++) if(sizes[i]<=0 || offsets[i]<0 ||
             uint64_t(offsets[i])+sizes[i]>end) throw runtime_error("Invalid PLE dimensions");
     }
-    A linear(const string& p,const A& x,bool verifying=false) const {
-        auto y=base_linear(p,x,verifying);
-        if(adapters.empty()) return y;
-        auto it=adapters.find(p);
-        if(it==adapters.end()) return y;
-        auto& [a,b]=it->second;
-        return native::lora(gbr::contiguous(x),a,b,y);
-    }
-    A base_linear(const string& p,const A& x,bool verifying) const {
+    A linear(const string& p,const A& x,bool verifying=false,bool activate=false) const {
         auto& w=at(p+".weight");
-        if(w.dtype()!=gbr::uint32) return native::dense_projection(gbr::contiguous(x),w,verifying);
-        auto [gs,bits]=formats.at(p);
-        return native::prompt_gemm(x,w,at(p+".scales"),at(p+".biases"),gs,bits,verifying);
+        auto it=adapters.find(p);
+        bool quantized=w.dtype()==gbr::uint32;
+        bool adapted=it!=adapters.end();
+        auto dense_weight=[&](const A& input){return native::dense_projection(gbr::contiguous(input),w,verifying);};
+        auto quant_weight=[&](const A& input,bool fused){
+            auto [gs,bits]=formats.at(p);
+            return native::prompt_gemm(input,w,at(p+".scales"),at(p+".biases"),gs,bits,verifying,fused);
+        };
+        auto add_adapter=[&](const A& input,const A& base){
+            auto& [a,b]=it->second;
+            return native::lora(gbr::contiguous(input),a,b,base);
+        };
+        auto activate_down=hc::activate;
+#include "rattle/weight_projection.inc"
     }
-    A routed(const string& p,const A& x,const A& idx,const A& scores) const {
+    vector<A> routed(const string& p,const A& x,const A& idx,const A& scores) const {
         int n=x.shape(0);
         // Grouped MMA rounds each dequantized weight to half, unlike the short FP32 dot.
         auto mode=rattle::rattle_expert_layout(n);
@@ -456,7 +459,9 @@ struct Weights {
         };
         auto gated=project(p+"gate_up",x,true);
         auto out=project(p+"down_proj",gated,false);
-        return ordered?combine_routes<true>(out,scores,layout):combine_routes<false>(out,scores,layout);
+        vector<A> routed{gbr::contiguous(out),scores};
+        if(ordered) routed.push_back(layout[2]);
+        return routed;
     }
     Packed read_rows(const vector<int>& ids,int prev,int older) const {
         Packed packed(int(ids.size())*16,prev,older);

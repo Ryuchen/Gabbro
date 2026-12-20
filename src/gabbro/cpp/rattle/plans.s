@@ -1500,6 +1500,249 @@ L_completion_depth_return:
 
 .text
 .p2align 2
+.globl _rattle_completion_observe
+_rattle_completion_observe:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #176
+    str x0, [sp, #0]
+    str x2, [sp, #8]
+    ldr w9, [x1, #0]
+    str w9, [sp, #16]
+    ldr w9, [x1, #4]
+    str w9, [sp, #24]
+    ldr w9, [x1, #8]
+    str w9, [sp, #32]
+    ldr w9, [x1, #12]
+    str w9, [sp, #40]
+    ldr w9, [x1, #16]
+    str w9, [sp, #48]
+    ldr w9, [sp, #32]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, hi
+    str w9, [sp, #56]
+    ldr w9, [sp, #56]
+    cbz w9, L_completion_observe_3_else
+    b L_completion_observe_3
+L_completion_observe_3_else:
+    b L_completion_observe_1
+L_completion_observe_3:
+    ldr w9, [sp, #40]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #64]
+    ldr w9, [sp, #64]
+    cbz w9, L_completion_observe_8_else
+    b L_completion_observe_8
+L_completion_observe_8_else:
+    b L_completion_observe_1
+L_completion_observe_8:
+    ldr w2, [sp, #16]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #0
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_completion_observe_return
+    str w0, [sp, #72]
+    ldr w9, [sp, #72]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #80]
+    ldr w9, [sp, #80]
+    cbz w9, L_completion_observe_16_else
+    b L_completion_observe_16
+L_completion_observe_16_else:
+    b L_completion_observe_13
+L_completion_observe_16:
+    ldr w9, [sp, #16]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #88]
+    ldr w9, [sp, #88]
+    cbz w9, L_completion_observe_21_else
+    b L_completion_observe_21
+L_completion_observe_21_else:
+    b L_completion_observe_13
+L_completion_observe_21:
+    b L_completion_observe_return
+L_completion_observe_13:
+L_completion_observe_12:
+    b L_completion_observe_0
+L_completion_observe_1:
+L_completion_observe_0:
+    ldr w9, [sp, #16]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #96]
+    ldr w9, [sp, #96]
+    cbz w9, L_completion_observe_32_else
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #1
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_completion_observe_return
+    b L_completion_observe_return
+    b L_completion_observe_32
+L_completion_observe_32_else:
+L_completion_observe_32:
+    ldr w9, [sp, #40]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #104]
+    ldr w9, [sp, #104]
+    cbz w9, L_completion_observe_38_else
+    ldr w9, [sp, #24]
+    ldr w10, [sp, #16]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #112]
+    ldr w9, [sp, #112]
+    cbz w9, L_completion_observe_40_else
+    ldr w9, [sp, #48]
+    movz w10, #2
+    umull x9, w9, w10
+    lsr x11, x9, #32
+    cbnz x11, L_completion_observe_trap
+    str w9, [sp, #120]
+    ldr w9, [sp, #120]
+    movz w10, #96
+    cmp x9, x10
+    cset w9, hi
+    str w9, [sp, #128]
+    ldr w9, [sp, #128]
+    cbz w9, L_completion_observe_43_else
+    movz w9, #96
+    str w9, [sp, #120]
+    b L_completion_observe_43
+L_completion_observe_43_else:
+L_completion_observe_43:
+    ldr w2, [sp, #120]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #2
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_completion_observe_return
+    b L_completion_observe_40
+L_completion_observe_40_else:
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #3
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_completion_observe_return
+L_completion_observe_40:
+    b L_completion_observe_38
+L_completion_observe_38_else:
+L_completion_observe_38:
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #4
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_completion_observe_return
+    movz w9, #0
+    str w9, [sp, #136]
+L_completion_observe_56:
+    ldr w9, [sp, #136]
+    ldr w10, [sp, #16]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #144]
+    ldr w9, [sp, #144]
+    cbz w9, L_completion_observe_60_else
+    b L_completion_observe_60
+L_completion_observe_60_else:
+    b L_completion_observe_58
+L_completion_observe_60:
+    ldr w9, [sp, #136]
+    ldr w10, [sp, #24]
+    cmp x9, x10
+    cset w9, ls
+    str w9, [sp, #152]
+    ldr w9, [sp, #152]
+    cbz w9, L_completion_observe_65_else
+    b L_completion_observe_65
+L_completion_observe_65_else:
+    b L_completion_observe_58
+L_completion_observe_65:
+    movz w9, #0
+    str w9, [sp, #160]
+    ldr w9, [sp, #136]
+    ldr w10, [sp, #24]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #168]
+    ldr w9, [sp, #168]
+    cbz w9, L_completion_observe_71_else
+    movz w9, #1
+    str w9, [sp, #160]
+    b L_completion_observe_71
+L_completion_observe_71_else:
+L_completion_observe_71:
+    ldr w2, [sp, #136]
+    ldr w3, [sp, #160]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #5
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_completion_observe_return
+    ldr w9, [sp, #136]
+    movz w10, #1
+    adds w9, w9, w10
+    b.hs L_completion_observe_trap
+    str w9, [sp, #136]
+    b L_completion_observe_57
+L_completion_observe_58:
+    b L_completion_observe_55
+L_completion_observe_57:
+    b L_completion_observe_56
+L_completion_observe_55:
+    b L_completion_observe_return
+L_completion_observe_trap:
+    brk #1
+L_completion_observe_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
 .globl _rattle_confirm_token
 _rattle_confirm_token:
     stp x29, x30, [sp, #-16]!
@@ -2717,7 +2960,7 @@ L_draft_chain_8:
     str w9, [sp, #48]
     ldr w9, [sp, #48]
     cbz w9, L_draft_chain_10_else
-    mov w2, wzr
+    ldr w2, [sp, #40]
     mov w3, wzr
     mov w4, wzr
     mov w5, wzr
@@ -2728,57 +2971,6 @@ L_draft_chain_8:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_draft_chain_return
-    str w0, [sp, #56]
-    ldr w9, [sp, #56]
-    movz w10, #51438
-    movk w10, #3, lsl #16
-    cmp x9, x10
-    cset w9, eq
-    str w9, [sp, #64]
-    ldr w9, [sp, #64]
-    cbz w9, L_draft_chain_13_else
-    b L_draft_chain_return
-    b L_draft_chain_13
-L_draft_chain_13_else:
-L_draft_chain_13:
-    ldr w9, [sp, #56]
-    movz w10, #51436
-    movk w10, #3, lsl #16
-    cmp x9, x10
-    cset w9, eq
-    str w9, [sp, #72]
-    ldr w9, [sp, #72]
-    cbz w9, L_draft_chain_18_else
-    b L_draft_chain_return
-    b L_draft_chain_18
-L_draft_chain_18_else:
-L_draft_chain_18:
-    ldr w9, [sp, #40]
-    movz w10, #1
-    adds w9, w9, w10
-    b.hs L_draft_chain_trap
-    str w9, [sp, #80]
-    ldr w9, [sp, #80]
-    ldr w10, [sp, #16]
-    cmp x9, x10
-    cset w9, lo
-    str w9, [sp, #88]
-    ldr w9, [sp, #88]
-    cbz w9, L_draft_chain_24_else
-    ldr w2, [sp, #56]
-    ldr w3, [sp, #40]
-    mov w4, wzr
-    mov w5, wzr
-    mov w6, wzr
-    mov w7, wzr
-    ldr x0, [sp, #0]
-    mov w1, #2
-    ldr x16, [sp, #8]
-    blr x16
-    tbnz x0, #32, L_draft_chain_return
-    b L_draft_chain_24
-L_draft_chain_24_else:
-L_draft_chain_24:
     ldr w9, [sp, #40]
     movz w10, #1
     adds w9, w9, w10
@@ -2790,6 +2982,80 @@ L_draft_chain_10_else:
 L_draft_chain_10:
     b L_draft_chain_8
 L_draft_chain_7:
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #2
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_draft_chain_return
+    movz w9, #0
+    str w9, [sp, #40]
+L_draft_chain_21:
+    ldr w9, [sp, #40]
+    ldr w10, [sp, #16]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #56]
+    ldr w9, [sp, #56]
+    cbz w9, L_draft_chain_23_else
+    ldr w2, [sp, #40]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #3
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_draft_chain_return
+    str w0, [sp, #64]
+    ldr w9, [sp, #64]
+    movz w10, #51438
+    movk w10, #3, lsl #16
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #72]
+    ldr w9, [sp, #72]
+    cbz w9, L_draft_chain_30_else
+    b L_draft_chain_30
+L_draft_chain_30_else:
+    b L_draft_chain_28
+L_draft_chain_30:
+    b L_draft_chain_27
+L_draft_chain_28:
+    ldr w9, [sp, #64]
+    movz w10, #51436
+    movk w10, #3, lsl #16
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #80]
+    ldr w9, [sp, #80]
+    cbz w9, L_draft_chain_37_else
+    b L_draft_chain_37
+L_draft_chain_37_else:
+    b L_draft_chain_26
+L_draft_chain_37:
+L_draft_chain_27:
+    b L_draft_chain_return
+L_draft_chain_26:
+L_draft_chain_25:
+    ldr w9, [sp, #40]
+    movz w10, #1
+    adds w9, w9, w10
+    b.hs L_draft_chain_trap
+    str w9, [sp, #40]
+    b L_draft_chain_23
+L_draft_chain_23_else:
+    b L_draft_chain_20
+L_draft_chain_23:
+    b L_draft_chain_21
+L_draft_chain_20:
     b L_draft_chain_return
 L_draft_chain_trap:
     brk #1
@@ -2800,35 +3066,104 @@ L_draft_chain_return:
 
 .text
 .p2align 2
+.globl _rattle_draft_credit
+_rattle_draft_credit:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #80
+    str w0, [sp, #0]
+    str w1, [sp, #8]
+    str w2, [sp, #16]
+    ldr w9, [sp, #8]
+    ldr w10, [sp, #16]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #24]
+    ldr w9, [sp, #24]
+    cbz w9, L_draft_credit_1_else
+    ldr w9, [sp, #0]
+    movz w10, #3
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #32]
+    ldr w9, [sp, #32]
+    cbz w9, L_draft_credit_3_else
+    movz w0, #0
+    b L_draft_credit_return
+    b L_draft_credit_3
+L_draft_credit_3_else:
+L_draft_credit_3:
+    ldr w9, [sp, #0]
+    movz w10, #3
+    subs w9, w9, w10
+    b.lo L_draft_credit_trap
+    str w9, [sp, #40]
+    ldr w0, [sp, #40]
+    b L_draft_credit_return
+    b L_draft_credit_1
+L_draft_credit_1_else:
+L_draft_credit_1:
+    ldr w9, [sp, #0]
+    ldr w10, [sp, #8]
+    adds w9, w9, w10
+    b.hs L_draft_credit_trap
+    str w9, [sp, #48]
+    ldr w9, [sp, #48]
+    movz w10, #16
+    cmp x9, x10
+    cset w9, hi
+    str w9, [sp, #56]
+    ldr w9, [sp, #56]
+    cbz w9, L_draft_credit_13_else
+    movz w0, #16
+    b L_draft_credit_return
+    b L_draft_credit_13
+L_draft_credit_13_else:
+L_draft_credit_13:
+    ldr w9, [sp, #0]
+    ldr w10, [sp, #8]
+    adds w9, w9, w10
+    b.hs L_draft_credit_trap
+    str w9, [sp, #64]
+    ldr w0, [sp, #64]
+    b L_draft_credit_return
+L_draft_credit_trap:
+    brk #1
+L_draft_credit_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
 .globl _rattle_draft_vocab
 _rattle_draft_vocab:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
-    sub sp, sp, #160
+    sub sp, sp, #144
     str w0, [sp, #0]
     str w1, [sp, #8]
     str w2, [sp, #16]
     str w3, [sp, #24]
-    str w4, [sp, #32]
     movz w9, #16384
     movk w9, #1, lsl #16
-    str w9, [sp, #40]
+    str w9, [sp, #32]
     movz w9, #0
     movk w9, #1, lsl #16
-    str w9, [sp, #48]
+    str w9, [sp, #40]
     ldr w9, [sp, #0]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, ls
+    str w9, [sp, #48]
+    ldr w9, [sp, #48]
+    cbz w9, L_draft_vocab_3_else
+    ldr w9, [sp, #8]
     movz w10, #1
     cmp x9, x10
     cset w9, eq
     str w9, [sp, #56]
     ldr w9, [sp, #56]
-    cbz w9, L_draft_vocab_3_else
-    ldr w9, [sp, #16]
-    movz w10, #1
-    cmp x9, x10
-    cset w9, eq
-    str w9, [sp, #64]
-    ldr w9, [sp, #64]
     cbz w9, L_draft_vocab_11_else
     b L_draft_vocab_11
 L_draft_vocab_11_else:
@@ -2836,12 +3171,12 @@ L_draft_vocab_11_else:
 L_draft_vocab_11:
     b L_draft_vocab_8
 L_draft_vocab_9:
-    ldr w9, [sp, #24]
+    ldr w9, [sp, #16]
     movz w10, #0
     cmp x9, x10
     cset w9, eq
-    str w9, [sp, #72]
-    ldr w9, [sp, #72]
+    str w9, [sp, #64]
+    ldr w9, [sp, #64]
     cbz w9, L_draft_vocab_18_else
     b L_draft_vocab_18
 L_draft_vocab_18_else:
@@ -2850,12 +3185,12 @@ L_draft_vocab_18:
 L_draft_vocab_8:
     b L_draft_vocab_6
 L_draft_vocab_7:
-    ldr w9, [sp, #32]
-    ldr w10, [sp, #40]
+    ldr w9, [sp, #24]
+    ldr w10, [sp, #32]
     cmp x9, x10
     cset w9, hs
-    str w9, [sp, #80]
-    ldr w9, [sp, #80]
+    str w9, [sp, #72]
+    ldr w9, [sp, #72]
     cbz w9, L_draft_vocab_26_else
     b L_draft_vocab_26
 L_draft_vocab_26_else:
@@ -2867,69 +3202,69 @@ L_draft_vocab_6:
     b L_draft_vocab_return
 L_draft_vocab_5:
 L_draft_vocab_4:
-    ldr w9, [sp, #40]
-    str w9, [sp, #88]
-    ldr w0, [sp, #88]
+    ldr w9, [sp, #32]
+    str w9, [sp, #80]
+    ldr w0, [sp, #80]
     b L_draft_vocab_return
     b L_draft_vocab_3
 L_draft_vocab_3_else:
 L_draft_vocab_3:
+    ldr w9, [sp, #0]
+    movz w10, #10
+    cmp x9, x10
+    cset w9, hs
+    str w9, [sp, #88]
+    ldr w9, [sp, #88]
+    cbz w9, L_draft_vocab_39_else
     ldr w9, [sp, #8]
-    movz w10, #1
+    movz w10, #0
     cmp x9, x10
     cset w9, eq
     str w9, [sp, #96]
     ldr w9, [sp, #96]
-    cbz w9, L_draft_vocab_39_else
-    ldr w9, [sp, #16]
-    movz w10, #0
-    cmp x9, x10
-    cset w9, eq
-    str w9, [sp, #104]
-    ldr w9, [sp, #104]
     cbz w9, L_draft_vocab_43_else
     b L_draft_vocab_43
 L_draft_vocab_43_else:
     b L_draft_vocab_41
 L_draft_vocab_43:
-    ldr w9, [sp, #24]
+    ldr w9, [sp, #16]
     movz w10, #1
     cmp x9, x10
     cset w9, eq
-    str w9, [sp, #112]
-    ldr w9, [sp, #112]
+    str w9, [sp, #104]
+    ldr w9, [sp, #104]
     cbz w9, L_draft_vocab_48_else
     b L_draft_vocab_48
 L_draft_vocab_48_else:
     b L_draft_vocab_41
 L_draft_vocab_48:
-    ldr w9, [sp, #32]
-    ldr w10, [sp, #48]
+    ldr w9, [sp, #24]
+    ldr w10, [sp, #40]
     cmp x9, x10
     cset w9, hs
-    str w9, [sp, #120]
-    ldr w9, [sp, #120]
+    str w9, [sp, #112]
+    ldr w9, [sp, #112]
     cbz w9, L_draft_vocab_53_else
     b L_draft_vocab_53
 L_draft_vocab_53_else:
     b L_draft_vocab_41
 L_draft_vocab_53:
+    ldr w9, [sp, #32]
+    str w9, [sp, #120]
+    ldr w0, [sp, #120]
+    b L_draft_vocab_return
+L_draft_vocab_41:
+L_draft_vocab_40:
     ldr w9, [sp, #40]
     str w9, [sp, #128]
     ldr w0, [sp, #128]
     b L_draft_vocab_return
-L_draft_vocab_41:
-L_draft_vocab_40:
-    ldr w9, [sp, #48]
-    str w9, [sp, #136]
-    ldr w0, [sp, #136]
-    b L_draft_vocab_return
     b L_draft_vocab_39
 L_draft_vocab_39_else:
 L_draft_vocab_39:
-    ldr w9, [sp, #40]
-    str w9, [sp, #144]
-    ldr w0, [sp, #144]
+    ldr w9, [sp, #32]
+    str w9, [sp, #136]
+    ldr w0, [sp, #136]
     b L_draft_vocab_return
 L_draft_vocab_trap:
     brk #1
@@ -3230,9 +3565,16 @@ _rattle_gdn:
     blr x16
     tbnz x0, #32, L_gdn_return
     str w0, [sp, #64]
-    ldr w2, [sp, #64]
-    mov w3, wzr
-    mov w4, wzr
+    ldr w9, [sp, #56]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #72]
+    ldr w9, [sp, #72]
+    cbz w9, L_gdn_2_else
+    ldr w2, [sp, #24]
+    ldr w3, [sp, #64]
+    ldr w4, [sp, #40]
     mov w5, wzr
     mov w6, wzr
     mov w7, wzr
@@ -3241,17 +3583,19 @@ _rattle_gdn:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
-    str w0, [sp, #72]
-    ldr w9, [sp, #56]
+    b L_gdn_2
+L_gdn_2_else:
+L_gdn_2:
+    ldr w9, [sp, #40]
     movz w10, #1
     cmp x9, x10
     cset w9, eq
     str w9, [sp, #80]
     ldr w9, [sp, #80]
-    cbz w9, L_gdn_3_else
-    ldr w2, [sp, #24]
-    ldr w3, [sp, #64]
-    ldr w4, [sp, #40]
+    cbz w9, L_gdn_7_else
+    ldr w2, [sp, #64]
+    ldr w3, [sp, #24]
+    ldr w4, [sp, #32]
     mov w5, wzr
     mov w6, wzr
     mov w7, wzr
@@ -3260,20 +3604,11 @@ _rattle_gdn:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
-    b L_gdn_3
-L_gdn_3_else:
-L_gdn_3:
-    ldr w9, [sp, #40]
-    movz w10, #1
-    cmp x9, x10
-    cset w9, eq
-    str w9, [sp, #88]
-    ldr w9, [sp, #88]
-    cbz w9, L_gdn_8_else
-    ldr w2, [sp, #64]
-    ldr w3, [sp, #24]
-    ldr w4, [sp, #72]
-    ldr w5, [sp, #32]
+    str w0, [sp, #88]
+    ldr w2, [sp, #88]
+    movz w3, #0
+    mov w4, wzr
+    mov w5, wzr
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
@@ -3281,9 +3616,8 @@ L_gdn_3:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
-    str w0, [sp, #96]
-    ldr w2, [sp, #96]
-    movz w3, #0
+    ldr w2, [sp, #88]
+    mov w3, wzr
     mov w4, wzr
     mov w5, wzr
     mov w6, wzr
@@ -3293,7 +3627,7 @@ L_gdn_3:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
-    ldr w2, [sp, #96]
+    ldr w2, [sp, #88]
     mov w3, wzr
     mov w4, wzr
     mov w5, wzr
@@ -3304,8 +3638,14 @@ L_gdn_3:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
-    ldr w2, [sp, #96]
-    mov w3, wzr
+    str w0, [sp, #96]
+    ldr w0, [sp, #96]
+    b L_gdn_return
+    b L_gdn_7
+L_gdn_7_else:
+L_gdn_7:
+    ldr w2, [sp, #64]
+    ldr w3, [sp, #24]
     mov w4, wzr
     mov w5, wzr
     mov w6, wzr
@@ -3316,13 +3656,8 @@ L_gdn_3:
     blr x16
     tbnz x0, #32, L_gdn_return
     str w0, [sp, #104]
-    ldr w0, [sp, #104]
-    b L_gdn_return
-    b L_gdn_8
-L_gdn_8_else:
-L_gdn_8:
-    ldr w2, [sp, #64]
-    ldr w3, [sp, #24]
+    ldr w2, [sp, #104]
+    movz w3, #3
     mov w4, wzr
     mov w5, wzr
     mov w6, wzr
@@ -3332,9 +3667,15 @@ L_gdn_8:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
-    str w0, [sp, #112]
-    ldr w2, [sp, #112]
-    movz w3, #3
+    ldr w9, [sp, #48]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #112]
+    ldr w9, [sp, #112]
+    cbz w9, L_gdn_18_else
+    ldr w2, [sp, #104]
+    ldr w3, [sp, #32]
     mov w4, wzr
     mov w5, wzr
     mov w6, wzr
@@ -3344,21 +3685,26 @@ L_gdn_8:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
-    ldr w9, [sp, #48]
-    movz w10, #1
-    cmp x9, x10
-    cset w9, eq
-    str w9, [sp, #120]
-    ldr w9, [sp, #120]
-    cbz w9, L_gdn_19_else
-    ldr w2, [sp, #112]
-    ldr w3, [sp, #72]
-    ldr w4, [sp, #32]
+    str w0, [sp, #120]
+    ldr w2, [sp, #120]
+    mov w3, wzr
+    mov w4, wzr
     mov w5, wzr
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
     mov w1, #9
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_gdn_return
+    ldr w2, [sp, #120]
+    ldr w3, [sp, #64]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #10
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
@@ -3370,24 +3716,18 @@ L_gdn_8:
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
-    mov w1, #10
-    ldr x16, [sp, #8]
-    blr x16
-    tbnz x0, #32, L_gdn_return
-    ldr w2, [sp, #128]
-    ldr w3, [sp, #64]
-    mov w4, wzr
-    mov w5, wzr
-    mov w6, wzr
-    mov w7, wzr
-    ldr x0, [sp, #0]
     mov w1, #11
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
     str w0, [sp, #136]
-    ldr w2, [sp, #136]
-    mov w3, wzr
+    ldr w0, [sp, #136]
+    b L_gdn_return
+    b L_gdn_18
+L_gdn_18_else:
+L_gdn_18:
+    ldr w2, [sp, #104]
+    ldr w3, [sp, #32]
     mov w4, wzr
     mov w5, wzr
     mov w6, wzr
@@ -3398,19 +3738,25 @@ L_gdn_8:
     blr x16
     tbnz x0, #32, L_gdn_return
     str w0, [sp, #144]
-    ldr w0, [sp, #144]
-    b L_gdn_return
-    b L_gdn_19
-L_gdn_19_else:
-L_gdn_19:
-    ldr w2, [sp, #112]
-    ldr w3, [sp, #72]
-    ldr w4, [sp, #32]
+    ldr w2, [sp, #144]
+    mov w3, wzr
+    mov w4, wzr
     mov w5, wzr
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
     mov w1, #13
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_gdn_return
+    ldr w2, [sp, #144]
+    ldr w3, [sp, #64]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #14
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
@@ -3422,35 +3768,12 @@ L_gdn_19:
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
-    mov w1, #14
-    ldr x16, [sp, #8]
-    blr x16
-    tbnz x0, #32, L_gdn_return
-    ldr w2, [sp, #152]
-    ldr w3, [sp, #64]
-    mov w4, wzr
-    mov w5, wzr
-    mov w6, wzr
-    mov w7, wzr
-    ldr x0, [sp, #0]
     mov w1, #15
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_gdn_return
     str w0, [sp, #160]
-    ldr w2, [sp, #160]
-    mov w3, wzr
-    mov w4, wzr
-    mov w5, wzr
-    mov w6, wzr
-    mov w7, wzr
-    ldr x0, [sp, #0]
-    mov w1, #16
-    ldr x16, [sp, #8]
-    blr x16
-    tbnz x0, #32, L_gdn_return
-    str w0, [sp, #168]
-    ldr w0, [sp, #168]
+    ldr w0, [sp, #160]
     b L_gdn_return
 L_gdn_trap:
     brk #1
@@ -4061,6 +4384,300 @@ L_graph_action_54:
 L_graph_action_trap:
     brk #1
 L_graph_action_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
+.globl _rattle_graph_allocate
+_rattle_graph_allocate:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #144
+    str x0, [sp, #0]
+    str x2, [sp, #8]
+    ldr w9, [x1, #0]
+    str w9, [sp, #16]
+    ldr w9, [x1, #4]
+    str w9, [sp, #24]
+    ldr w9, [x1, #8]
+    str w9, [sp, #32]
+    ldr w9, [x1, #12]
+    str w9, [sp, #40]
+    ldr w9, [x1, #16]
+    str w9, [sp, #48]
+    movz w9, #0
+    str w9, [sp, #56]
+L_graph_allocate_2:
+    ldr w9, [sp, #56]
+    ldr w10, [sp, #32]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #64]
+    ldr w9, [sp, #64]
+    cbz w9, L_graph_allocate_4_else
+    ldr w9, [sp, #24]
+    ldr w10, [sp, #56]
+    adds w9, w9, w10
+    b.hs L_graph_allocate_trap
+    str w9, [sp, #72]
+    ldr w2, [sp, #72]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #0
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_allocate_return
+    str w0, [sp, #80]
+    ldr w9, [sp, #80]
+    ldr w10, [sp, #48]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #88]
+    ldr w9, [sp, #88]
+    cbz w9, L_graph_allocate_8_else
+    ldr w2, [sp, #80]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #1
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_allocate_return
+    b L_graph_allocate_8
+L_graph_allocate_8_else:
+    ldr w2, [sp, #56]
+    ldr w3, [sp, #40]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #2
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_allocate_return
+    str w0, [sp, #96]
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #3
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_allocate_return
+    str w0, [sp, #104]
+    ldr w9, [sp, #96]
+    ldr w10, [sp, #104]
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #112]
+    ldr w9, [sp, #112]
+    cbz w9, L_graph_allocate_14_else
+    ldr w2, [sp, #56]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #4
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_allocate_return
+    b L_graph_allocate_14
+L_graph_allocate_14_else:
+L_graph_allocate_14:
+    ldr w2, [sp, #72]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #5
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_allocate_return
+    str w0, [sp, #120]
+    ldr w9, [sp, #120]
+    ldr w10, [sp, #16]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #128]
+    ldr w9, [sp, #128]
+    cbz w9, L_graph_allocate_20_else
+    ldr w9, [sp, #16]
+    str w9, [sp, #120]
+    b L_graph_allocate_20
+L_graph_allocate_20_else:
+L_graph_allocate_20:
+    ldr w2, [sp, #96]
+    ldr w3, [sp, #120]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #6
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_allocate_return
+L_graph_allocate_8:
+    ldr w9, [sp, #56]
+    movz w10, #1
+    adds w9, w9, w10
+    b.hs L_graph_allocate_trap
+    str w9, [sp, #56]
+    b L_graph_allocate_4
+L_graph_allocate_4_else:
+    b L_graph_allocate_1
+L_graph_allocate_4:
+    b L_graph_allocate_2
+L_graph_allocate_1:
+    b L_graph_allocate_return
+L_graph_allocate_trap:
+    brk #1
+L_graph_allocate_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
+.globl _rattle_graph_consume
+_rattle_graph_consume:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #96
+    str x0, [sp, #0]
+    str x2, [sp, #8]
+    ldr w9, [x1, #0]
+    str w9, [sp, #16]
+    ldr w9, [x1, #4]
+    str w9, [sp, #24]
+    movz w9, #0
+    str w9, [sp, #32]
+L_graph_consume_2:
+    ldr w9, [sp, #32]
+    ldr w10, [sp, #16]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #40]
+    ldr w9, [sp, #40]
+    cbz w9, L_graph_consume_4_else
+    ldr w2, [sp, #32]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #0
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_consume_return
+    str w0, [sp, #48]
+L_graph_consume_7:
+    ldr w9, [sp, #48]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, hi
+    str w9, [sp, #56]
+    ldr w9, [sp, #56]
+    cbz w9, L_graph_consume_9_else
+    ldr w9, [sp, #48]
+    movz w10, #1
+    subs w9, w9, w10
+    b.lo L_graph_consume_trap
+    str w9, [sp, #48]
+    ldr w2, [sp, #32]
+    ldr w3, [sp, #48]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #1
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_consume_return
+    str w0, [sp, #64]
+    ldr w9, [sp, #64]
+    ldr w10, [sp, #24]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #72]
+    ldr w9, [sp, #72]
+    cbz w9, L_graph_consume_13_else
+    ldr w2, [sp, #64]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #2
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_consume_return
+    str w0, [sp, #80]
+    ldr w9, [sp, #80]
+    ldr w10, [sp, #32]
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #88]
+    ldr w9, [sp, #88]
+    cbz w9, L_graph_consume_16_else
+    ldr w2, [sp, #32]
+    ldr w3, [sp, #48]
+    ldr w4, [sp, #64]
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #3
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_graph_consume_return
+    b L_graph_consume_16
+L_graph_consume_16_else:
+L_graph_consume_16:
+    b L_graph_consume_13
+L_graph_consume_13_else:
+L_graph_consume_13:
+    b L_graph_consume_9
+L_graph_consume_9_else:
+    b L_graph_consume_6
+L_graph_consume_9:
+    b L_graph_consume_7
+L_graph_consume_6:
+    ldr w9, [sp, #32]
+    movz w10, #1
+    adds w9, w9, w10
+    b.hs L_graph_consume_trap
+    str w9, [sp, #32]
+    b L_graph_consume_4
+L_graph_consume_4_else:
+    b L_graph_consume_1
+L_graph_consume_4:
+    b L_graph_consume_2
+L_graph_consume_1:
+    b L_graph_consume_return
+L_graph_consume_trap:
+    brk #1
+L_graph_consume_return:
     mov sp, x29
     ldp x29, x30, [sp], #16
     ret
@@ -4697,6 +5314,233 @@ L_graph_unpack_15:
 L_graph_unpack_trap:
     brk #1
 L_graph_unpack_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
+.globl _rattle_hyper_connection
+_rattle_hyper_connection:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #192
+    str x0, [sp, #0]
+    str x2, [sp, #8]
+    ldr w9, [x1, #0]
+    str w9, [sp, #16]
+    ldr w9, [x1, #4]
+    str w9, [sp, #24]
+    ldr w9, [x1, #8]
+    str w9, [sp, #32]
+    ldr w9, [x1, #12]
+    str w9, [sp, #40]
+    ldr w9, [sp, #24]
+    movz w10, #4
+    cmp x9, x10
+    cset w9, ls
+    str w9, [sp, #48]
+    ldr w9, [sp, #48]
+    cbz w9, L_hyper_connection_3_else
+    b L_hyper_connection_3
+L_hyper_connection_3_else:
+    b L_hyper_connection_1
+L_hyper_connection_3:
+    ldr w9, [sp, #40]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #56]
+    ldr w9, [sp, #56]
+    cbz w9, L_hyper_connection_8_else
+    b L_hyper_connection_8
+L_hyper_connection_8_else:
+    b L_hyper_connection_1
+L_hyper_connection_8:
+    ldr w2, [sp, #16]
+    ldr w3, [sp, #32]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #0
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #64]
+    ldr w0, [sp, #64]
+    b L_hyper_connection_return
+L_hyper_connection_1:
+L_hyper_connection_0:
+    ldr w2, [sp, #16]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #1
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #72]
+    ldr w9, [sp, #32]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #80]
+    ldr w9, [sp, #80]
+    cbz w9, L_hyper_connection_18_else
+    ldr w2, [sp, #72]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #2
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #88]
+    ldr w2, [sp, #88]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #3
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #96]
+    ldr w2, [sp, #72]
+    ldr w3, [sp, #96]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #4
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #104]
+    ldr w0, [sp, #104]
+    b L_hyper_connection_return
+    b L_hyper_connection_18
+L_hyper_connection_18_else:
+L_hyper_connection_18:
+    movz w9, #0
+    str w9, [sp, #112]
+    ldr w9, [sp, #24]
+    movz w10, #4
+    cmp x9, x10
+    cset w9, ls
+    str w9, [sp, #120]
+    ldr w9, [sp, #120]
+    cbz w9, L_hyper_connection_29_else
+    b L_hyper_connection_29
+L_hyper_connection_29_else:
+    b L_hyper_connection_27
+L_hyper_connection_29:
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #5
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #128]
+    ldr w9, [sp, #128]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #136]
+    ldr w9, [sp, #136]
+    cbz w9, L_hyper_connection_35_else
+    b L_hyper_connection_35
+L_hyper_connection_35_else:
+    b L_hyper_connection_27
+L_hyper_connection_35:
+    ldr w2, [sp, #72]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #6
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #144]
+    ldr w9, [sp, #144]
+    str w9, [sp, #112]
+    b L_hyper_connection_26
+L_hyper_connection_27:
+    ldr w2, [sp, #72]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #7
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #152]
+    ldr w9, [sp, #152]
+    str w9, [sp, #112]
+L_hyper_connection_26:
+    ldr w2, [sp, #112]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #8
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #160]
+    ldr w2, [sp, #160]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #9
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #168]
+    ldr w2, [sp, #72]
+    ldr w3, [sp, #168]
+    ldr w4, [sp, #112]
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #10
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_hyper_connection_return
+    str w0, [sp, #176]
+    ldr w0, [sp, #176]
+    b L_hyper_connection_return
+L_hyper_connection_trap:
+    brk #1
+L_hyper_connection_return:
     mov sp, x29
     ldp x29, x30, [sp], #16
     ret
@@ -7366,15 +8210,7 @@ _rattle_sample_token:
     str w9, [sp, #48]
     ldr w9, [x1, #20]
     str w9, [sp, #56]
-    ldr w9, [sp, #32]
-    movz w10, #1
-    cmp x9, x10
-    cset w9, eq
-    str w9, [sp, #64]
-    ldr w9, [sp, #64]
-    cbz w9, L_sample_token_1_else
-    movz w2, #51461
-    movk w2, #3, lsl #16
+    mov w2, wzr
     mov w3, wzr
     mov w4, wzr
     mov w5, wzr
@@ -7385,19 +8221,6 @@ _rattle_sample_token:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
-    str w0, [sp, #72]
-    ldr w0, [sp, #72]
-    b L_sample_token_return
-    b L_sample_token_1
-L_sample_token_1_else:
-L_sample_token_1:
-    ldr w9, [sp, #40]
-    movz w10, #1
-    cmp x9, x10
-    cset w9, eq
-    str w9, [sp, #80]
-    ldr w9, [sp, #80]
-    cbz w9, L_sample_token_7_else
     mov w2, wzr
     mov w3, wzr
     mov w4, wzr
@@ -7409,8 +8232,15 @@ L_sample_token_1:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
-    str w0, [sp, #88]
-    ldr w2, [sp, #88]
+    ldr w9, [sp, #32]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #64]
+    ldr w9, [sp, #64]
+    cbz w9, L_sample_token_3_else
+    movz w2, #51461
+    movk w2, #3, lsl #16
     mov w3, wzr
     mov w4, wzr
     mov w5, wzr
@@ -7421,19 +8251,19 @@ L_sample_token_1:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
-    str w0, [sp, #96]
-    ldr w0, [sp, #96]
+    str w0, [sp, #72]
+    ldr w0, [sp, #72]
     b L_sample_token_return
-    b L_sample_token_7
-L_sample_token_7_else:
-L_sample_token_7:
-    ldr w9, [sp, #48]
+    b L_sample_token_3
+L_sample_token_3_else:
+L_sample_token_3:
+    ldr w9, [sp, #40]
     movz w10, #1
     cmp x9, x10
     cset w9, eq
-    str w9, [sp, #104]
-    ldr w9, [sp, #104]
-    cbz w9, L_sample_token_14_else
+    str w9, [sp, #80]
+    ldr w9, [sp, #80]
+    cbz w9, L_sample_token_9_else
     mov w2, wzr
     mov w3, wzr
     mov w4, wzr
@@ -7445,8 +8275,8 @@ L_sample_token_7:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
-    str w0, [sp, #112]
-    ldr w2, [sp, #112]
+    str w0, [sp, #88]
+    ldr w2, [sp, #88]
     mov w3, wzr
     mov w4, wzr
     mov w5, wzr
@@ -7457,27 +8287,20 @@ L_sample_token_7:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
-    str w0, [sp, #120]
-    ldr w0, [sp, #120]
+    str w0, [sp, #96]
+    ldr w0, [sp, #96]
     b L_sample_token_return
-    b L_sample_token_14
-L_sample_token_14_else:
-L_sample_token_14:
-    ldr w9, [sp, #24]
-    str w9, [sp, #128]
-    ldr w9, [sp, #128]
-    movz w10, #0
+    b L_sample_token_9
+L_sample_token_9_else:
+L_sample_token_9:
+    ldr w9, [sp, #48]
+    movz w10, #1
     cmp x9, x10
     cset w9, eq
-    str w9, [sp, #136]
-    ldr w9, [sp, #136]
-    cbz w9, L_sample_token_22_else
-    ldr w9, [sp, #16]
-    str w9, [sp, #128]
-    b L_sample_token_22
-L_sample_token_22_else:
-L_sample_token_22:
-    ldr w2, [sp, #128]
+    str w9, [sp, #104]
+    ldr w9, [sp, #104]
+    cbz w9, L_sample_token_16_else
+    mov w2, wzr
     mov w3, wzr
     mov w4, wzr
     mov w5, wzr
@@ -7488,21 +8311,64 @@ L_sample_token_22:
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
+    str w0, [sp, #112]
+    ldr w2, [sp, #112]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #6
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_sample_token_return
+    str w0, [sp, #120]
+    ldr w0, [sp, #120]
+    b L_sample_token_return
+    b L_sample_token_16
+L_sample_token_16_else:
+L_sample_token_16:
+    ldr w9, [sp, #24]
+    str w9, [sp, #128]
+    ldr w9, [sp, #128]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #136]
+    ldr w9, [sp, #136]
+    cbz w9, L_sample_token_24_else
+    ldr w9, [sp, #16]
+    str w9, [sp, #128]
+    b L_sample_token_24
+L_sample_token_24_else:
+L_sample_token_24:
+    ldr w2, [sp, #128]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #7
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_sample_token_return
     ldr w9, [sp, #56]
     movz w10, #1
     cmp x9, x10
     cset w9, eq
     str w9, [sp, #144]
     ldr w9, [sp, #144]
-    cbz w9, L_sample_token_28_else
-L_sample_token_30:
+    cbz w9, L_sample_token_30_else
+L_sample_token_32:
     ldr w9, [sp, #128]
     movz w10, #1
     cmp x9, x10
     cset w9, hi
     str w9, [sp, #152]
     ldr w9, [sp, #152]
-    cbz w9, L_sample_token_32_else
+    cbz w9, L_sample_token_34_else
     ldr w9, [sp, #128]
     movz w10, #1
     subs w9, w9, w10
@@ -7515,7 +8381,7 @@ L_sample_token_30:
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
-    mov w1, #6
+    mov w1, #8
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
@@ -7526,25 +8392,25 @@ L_sample_token_30:
     cset w9, eq
     str w9, [sp, #176]
     ldr w9, [sp, #176]
-    cbz w9, L_sample_token_36_else
-    b L_sample_token_29
-    b L_sample_token_36
-L_sample_token_36_else:
-L_sample_token_36:
+    cbz w9, L_sample_token_38_else
+    b L_sample_token_31
+    b L_sample_token_38
+L_sample_token_38_else:
+L_sample_token_38:
     ldr w9, [sp, #128]
     movz w10, #1
     subs w9, w9, w10
     b.lo L_sample_token_trap
     str w9, [sp, #128]
+    b L_sample_token_34
+L_sample_token_34_else:
+    b L_sample_token_31
+L_sample_token_34:
     b L_sample_token_32
-L_sample_token_32_else:
-    b L_sample_token_29
-L_sample_token_32:
+L_sample_token_31:
     b L_sample_token_30
-L_sample_token_29:
-    b L_sample_token_28
-L_sample_token_28_else:
-L_sample_token_28:
+L_sample_token_30_else:
+L_sample_token_30:
     ldr w2, [sp, #128]
     mov w3, wzr
     mov w4, wzr
@@ -7552,20 +8418,20 @@ L_sample_token_28:
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
-    mov w1, #7
+    mov w1, #9
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
     movz w9, #0
     str w9, [sp, #184]
-L_sample_token_51:
+L_sample_token_53:
     ldr w9, [sp, #184]
     ldr w10, [sp, #128]
     cmp x9, x10
     cset w9, lo
     str w9, [sp, #192]
     ldr w9, [sp, #192]
-    cbz w9, L_sample_token_53_else
+    cbz w9, L_sample_token_55_else
     ldr w2, [sp, #184]
     mov w3, wzr
     mov w4, wzr
@@ -7573,7 +8439,7 @@ L_sample_token_51:
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
-    mov w1, #8
+    mov w1, #10
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
@@ -7589,17 +8455,17 @@ L_sample_token_51:
     cset w9, eq
     str w9, [sp, #208]
     ldr w9, [sp, #208]
-    cbz w9, L_sample_token_57_else
-    b L_sample_token_50
-    b L_sample_token_57
-L_sample_token_57_else:
-L_sample_token_57:
+    cbz w9, L_sample_token_59_else
+    b L_sample_token_52
+    b L_sample_token_59
+L_sample_token_59_else:
+L_sample_token_59:
+    b L_sample_token_55
+L_sample_token_55_else:
+    b L_sample_token_52
+L_sample_token_55:
     b L_sample_token_53
-L_sample_token_53_else:
-    b L_sample_token_50
-L_sample_token_53:
-    b L_sample_token_51
-L_sample_token_50:
+L_sample_token_52:
     ldr w2, [sp, #184]
     mov w3, wzr
     mov w4, wzr
@@ -7607,7 +8473,7 @@ L_sample_token_50:
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
-    mov w1, #9
+    mov w1, #11
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
@@ -7619,7 +8485,7 @@ L_sample_token_50:
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
-    mov w1, #10
+    mov w1, #12
     ldr x16, [sp, #8]
     blr x16
     tbnz x0, #32, L_sample_token_return
@@ -8238,6 +9104,146 @@ L_verification_depth_3:
 L_verification_depth_trap:
     brk #1
 L_verification_depth_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
+.globl _rattle_weight_projection
+_rattle_weight_projection:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #144
+    str x0, [sp, #0]
+    str x2, [sp, #8]
+    ldr w9, [x1, #0]
+    str w9, [sp, #16]
+    ldr w9, [x1, #4]
+    str w9, [sp, #24]
+    ldr w9, [x1, #8]
+    str w9, [sp, #32]
+    ldr w9, [x1, #12]
+    str w9, [sp, #40]
+    movz w9, #0
+    str w9, [sp, #48]
+    ldr w9, [sp, #24]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #56]
+    ldr w9, [sp, #56]
+    cbz w9, L_weight_projection_2_else
+    ldr w9, [sp, #32]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #64]
+    ldr w9, [sp, #64]
+    cbz w9, L_weight_projection_4_else
+    ldr w2, [sp, #16]
+    ldr w3, [sp, #40]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #0
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_weight_projection_return
+    str w0, [sp, #72]
+    ldr w0, [sp, #72]
+    b L_weight_projection_return
+    b L_weight_projection_4
+L_weight_projection_4_else:
+L_weight_projection_4:
+    ldr w2, [sp, #16]
+    movz w3, #0
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #1
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_weight_projection_return
+    str w0, [sp, #80]
+    ldr w9, [sp, #80]
+    str w9, [sp, #48]
+    b L_weight_projection_2
+L_weight_projection_2_else:
+    ldr w2, [sp, #16]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #2
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_weight_projection_return
+    str w0, [sp, #88]
+    ldr w9, [sp, #88]
+    str w9, [sp, #48]
+L_weight_projection_2:
+    ldr w9, [sp, #32]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #96]
+    ldr w9, [sp, #96]
+    cbz w9, L_weight_projection_16_else
+    ldr w2, [sp, #16]
+    ldr w3, [sp, #48]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #3
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_weight_projection_return
+    str w0, [sp, #104]
+    ldr w9, [sp, #104]
+    str w9, [sp, #48]
+    b L_weight_projection_16
+L_weight_projection_16_else:
+L_weight_projection_16:
+    ldr w9, [sp, #40]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #112]
+    ldr w9, [sp, #112]
+    cbz w9, L_weight_projection_22_else
+    ldr w2, [sp, #48]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #4
+    ldr x16, [sp, #8]
+    blr x16
+    tbnz x0, #32, L_weight_projection_return
+    str w0, [sp, #120]
+    ldr w0, [sp, #120]
+    b L_weight_projection_return
+    b L_weight_projection_22
+L_weight_projection_22_else:
+L_weight_projection_22:
+    ldr w9, [sp, #48]
+    str w9, [sp, #128]
+    ldr w0, [sp, #128]
+    b L_weight_projection_return
+L_weight_projection_trap:
+    brk #1
+L_weight_projection_return:
     mov sp, x29
     ldp x29, x30, [sp], #16
     ret

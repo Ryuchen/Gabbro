@@ -4,6 +4,15 @@
 #include "quant_tile.h"
 #include "prompt_matrix.h"
 
+namespace hc {
+inline A activate(const A& down){
+    auto plan=make_shared<native::Plan>(vector<native::Dispatch>{
+        native::program::hc_activate(down.size()/256)
+    },initializer_list<size_t>{});
+    return A(down.shape(),gbr::float16,plan,{gbr::contiguous(down)});
+}
+}
+
 namespace native {
 struct GemmLayout {
     size_t tile,columns,rows,threads;
@@ -16,6 +25,13 @@ inline GemmLayout gemm_layout(unsigned m,unsigned n,unsigned bits,unsigned exper
 }
 
 inline const string prompt_source=string(quant_tile_source)+R"msl(
+inline half finish_sum(half x){
+#ifdef HC_ACTIVATE
+    return hc_epilogue(x);
+#else
+    return x;
+#endif
+}
 kernel void prompt_sum(device const float* partials,constant Dims& d,
     device half* y,uint i [[thread_position_in_grid]]){
 )msl"+string(rattle::prompt_sum)+R"msl(
@@ -38,14 +54,15 @@ inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biase
 }
 
 inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
-                    initializer_list<A> affine={}){
+                    initializer_list<A> affine={},bool activate=false){
     int k=x.shape(-1),m=x.size()/k,n=weights.shape(0);
-    static thread_local map<array<int,3>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
+    static thread_local map<array<int,4>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
     auto grid=gemm_layout(m,n,bits,0);
-    auto& pipe=pipelines[{group,bits,int(parts>1)}];
-    auto& sum=pipelines[{0,0,0}];
+    auto& pipe=pipelines[{group,bits,int(parts>1),activate}];
+    auto& sum=pipelines[{0,0,0,activate}];
     if(!pipe){
-        Library lib("#define GROUP "+to_string(group)+"\n#define BITS "+to_string(bits)+
+        string prefix=activate?string("#define HC_ACTIVATE\n")+program::activation:"";
+        Library lib(prefix+"#define GROUP "+to_string(group)+"\n#define BITS "+to_string(bits)+
                     "\n#define GEMM_TILE "+to_string(grid.tile)+"\n#define SPLIT "+to_string(int(parts>1))+"\n"+prompt_source);
         pipe=lib.pipeline("prompt_gemm");
         if(!sum) sum=lib.pipeline("prompt_sum");
@@ -126,16 +143,17 @@ inline A dense_projection(const A& x,const A& weight,bool verify=false){
 #include "rattle/dense_dispatch.inc"
 }
 
-inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits,bool verifying=false){
+inline A prompt_gemm(const A& x,const A& weights,const A& scales,const A& biases,int group,int bits,bool verifying=false,bool activate=false){
     int k=x.shape(-1),m=x.size()/k,n=weights.shape(0);
     if((group!=32 && group!=64 && group!=128) || bits<2 || bits>8 || bits==7 ||
        x.dtype()!=gbr::float16 || k%group || weights.shape()!=gbr::Shape{n,k*bits/32} ||
        weights.dtype()!=gbr::uint32 || scales.dtype()!=gbr::float16 || biases.dtype()!=gbr::float16 ||
        scales.shape()!=gbr::Shape{n,k/group} || biases.shape()!=scales.shape())
         throw invalid_argument("Unexpected prompt projection layout");
-    auto striped=[&]{return prompt_matrix(x,weights,scales,biases,group,bits);};
-    auto affine=[&]{return affine_rows(x,weights,scales,biases,group,bits);};
-    auto tiled=[&](int parts){return tiled_gemm(x,weights,parts,bits,group,{scales,biases});};
+    auto finish=[&](A y){return activate?hc::activate(y):y;};
+    auto striped=[&]{return finish(prompt_matrix(x,weights,scales,biases,group,bits));};
+    auto affine=[&]{return finish(affine_rows(x,weights,scales,biases,group,bits));};
+    auto tiled=[&](int parts){return tiled_gemm(x,weights,parts,bits,group,{scales,biases},activate);};
 #include "rattle/quant_projection.inc"
 }
 }

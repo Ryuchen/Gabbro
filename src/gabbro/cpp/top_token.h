@@ -11,7 +11,9 @@ kernel void top_token(device const half* logits, device uint* ids,
     uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]]) {
 #ifdef DRAFT_ROWS
     uint width = selection[1];
+    #define token_id(i) ((i)<uint(selection[0])?(i):uint(selection[2+(i)-selection[0]]))
 #else
+    #define token_id(i) (i)
     constexpr uint width = 248320;
 #endif
     threadgroup float scratch[32];
@@ -56,8 +58,9 @@ kernel void top_token(device const half* logits, device uint* ids,
         auto v167 = simd_min(s145);
         auto s169 = v167;
         if (lane == 0u) {
-            ids[group.x] = s169;
+            ids[group.x] = token_id(s169);
         }
     }
 }
+#undef token_id
 )msl";

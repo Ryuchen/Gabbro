@@ -116,3 +116,4 @@ struct Plan final:gbr::Primitive {
     }
 };
 }
+#include "rattle/programs.h"

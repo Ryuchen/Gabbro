@@ -209,6 +209,11 @@ static void check_graph_lifetimes(){
     auto& plan=dynamic_cast<const Plan&>(*graph.ops.at(0).primitive);
     if(plan.workspace->length()>Workspace::capacity+512+sizeof(float))
         throw runtime_error("Graph retained a fourth temporary after its last read");
+    auto view=gbr::reshape(a,{1,1});
+    replay::Graph mixed({x},{a,add(view,view)});
+    auto replayed=mixed.run({A({4.f})});
+    if(replayed[0].item<float>()!=8 || replayed[1].item<float>()!=16)
+        throw runtime_error("Graph consumed a repeated view or exported tensor");
     replay::Graph branch({x},{a,add(b,b)});
     auto outputs=branch.run({A({3.f})});
     if(outputs[0].item<float>()!=6 || outputs[1].item<float>()!=18)
@@ -602,6 +607,8 @@ static void check_prompt_gemm(){
             check("prompt GEMM "+to_string(bits)+"b m="+to_string(m),
                 native::prompt_gemm(x,packed,scale,bias,group,bits),expected);
             if(bits==4 && k==2048 && n==2048){
+                check("activated projection "+to_string(m),
+                      native::prompt_gemm(x,packed,scale,bias,group,bits,false,true),hc::activate(expected));
                 auto view=rows(mx::concatenate({-x,x},0),m,2*m);
                 check("offset prompt GEMM "+to_string(m),native::prompt_gemm(view,packed,scale,bias,group,bits),expected);
             }
@@ -761,6 +768,12 @@ int main(int argc,char** argv){
             cost.record(d,0,.06,false);
         }
         if(cost.choose(32)!=0 || !cost.pause) throw runtime_error("Chose an expensive window");
+        CompletionPolicy probe(3);
+        probe.off=1;
+        if(probe.choose(32)!=2) throw runtime_error("Expected MTP probe");
+        probe.record(2,1,.03,false);
+        if(probe.backoff!=48 || probe.pause!=47 || probe.off || probe.hit[0]!=3*.90+1 || probe.hit[1]!=3*.90)
+            throw runtime_error("Wrong conditional acceptance after failed probe");
         DepthPolicy adaptive(3);
         adaptive.cost[0]=.01;
         adaptive.record(3,0,.06);
@@ -782,9 +795,9 @@ int main(int argc,char** argv){
         sample.min_p=.22;
         sample.top_p=.84;
         sample.rng.seed(403);
-        const float logits[]={1.2f,2.2f,1.9f,1.8f,1.1f,-3.f};
+        vector<float> logits{1.2f,2.2f,1.9f,1.8f,1.1f,-3.f};
         for(int expected:{2,2,2,3,1,2,3,3,2,1,2,1,1,1})
-            if(sample.sample(logits,size(logits))!=expected) throw runtime_error("Changed seeded sample");
+            if(sample.sample_scores(logits)!=expected) throw runtime_error("Changed seeded sample");
         if(sample.rng()!=1594399241) throw runtime_error("Changed sampling stream");
     }
     {
@@ -795,7 +808,7 @@ int main(int argc,char** argv){
         sample.report=[&](const float*,int,int token){reported.push_back(token);};
         vector<float> logits(4*8);
         logits[5]=1;
-        auto count=sample.generation_window({1,5,6,7},logits,next);
+        auto count=sample.generation_window({1,5,6,7},A(logits.begin(),{4,8},mx::float16),next);
         if(count!=2 || next!=vector<int>{5,248069} || reported!=next || sample.thinking_budget!=-1 ||
            sample.counts!=unordered_map<int,int>{{5,1},{248069,1}})
             throw runtime_error("Rejected draft altered thinking budget or penalties");
@@ -805,16 +818,17 @@ int main(int argc,char** argv){
         sample.presence=.5;
         sample.thinking_budget=3;
         vector<int> next;
+        auto logits=fp16(A({0.f,1.f,1.f,0.f}));
         sample.constrain=[](const float*,int)->int {throw Cancelled{};};
         try{
-            sample.generation_window({3,4},{0.f,1.f,1.f,0.f},next);
+            sample.generation_window({3,4},logits,next);
             throw runtime_error("Native generation lost a sampling exception");
         }catch(const Cancelled&){
             if(!next.empty() || sample.thinking_budget!=3 || !sample.counts.empty())
                 throw runtime_error("Cancelled sampling committed a row");
         }
         sample.constrain={};
-        auto count=sample.generation_window({3,1},{0.f,1.f,1.f,0.f},next);
+        auto count=sample.generation_window({3,1},logits,next);
         if(count!=2 || next!=vector<int>{1,0} || sample.thinking_budget!=1)
             throw runtime_error("Native plan retained cancelled callback state");
     }
@@ -1060,10 +1074,12 @@ int main(int argc,char** argv){
     }
     for(int n:{1,2,3,4}){
         auto qkv=rnd({n,8192}),prev=rnd({3,8192}),conv=rnd({8192,4,1});
-        auto decay=mx::sigmoid(fp32(rnd({n,32}))),beta=mx::sigmoid(rnd({n,32}));
         auto state=fp32(rnd({1,32,128,128})),z=rnd({n,4096}),weight=rnd({128});
-        auto actual=native::recurrent(qkv,prev,conv,decay,beta,state,z,weight);
-        auto parts=gdn_inputs(qkv,prev,conv);
+        auto log_a=rnd({32}),bias=rnd({32}),a=rnd({n,32}),b=rnd({n,32});
+        auto actual=native::recurrent(qkv,prev,conv,log_a,a,bias,b,state,z,weight);
+        auto parts=gdn_inputs(qkv,prev,conv,log_a,a,bias,b);
+        auto decay=parts[4],beta=parts[5];
+        if(n>1) check("checkpoint decay",actual[5],decay);
         vector<A> snapshots;
         auto ref=gdn_update(parts[0],parts[1],parts[2],decay,beta,state,&snapshots);
         snapshots.push_back(ref[1]);
@@ -1118,13 +1134,16 @@ int main(int argc,char** argv){
     }
     for(int n:{1,15,16,513}){
         auto routed=rnd({n,2048}),shared=rnd({n,2048}),gate=rnd({n,1},12.f);
-        check("shared gate",native::mix_experts(routed,shared,gate),routed+mx::sigmoid(gate)*shared);
+        auto values=mx::repeat(routed,8,0);
+        auto scores=mx::full({n,8},halfval(.125f));
+        auto base=mx::sum(mx::reshape(values,{n,8,2048})*mx::expand_dims(scores,2),1);
+        check("shared gate",native::combine_routes({mx::contiguous(values),scores},shared,gate),base+mx::sigmoid(gate)*shared);
     }
     for(int n:{1,5,15}){
         auto scores=mx::softmax(rnd({n,8}),1,true);
         auto values=rnd({n,8,1,2048});
         auto expected=mx::sum(mx::reshape(values,{n,8,2048})*mx::expand_dims(scores,2),1);
-        check("direct combine",combine_routes<false>(values,scores,{}),expected);
+        check("direct combine",native::combine_routes({values,scores},mx::zeros_like(expected),mx::zeros({n,1},mx::float16)),expected);
     }
     for(int n:{16,1024}){
         auto scores=mx::softmax(rnd({n,8}),1,true);
@@ -1134,7 +1153,9 @@ int main(int argc,char** argv){
         check("routing",idx,mx::take(layout[0],layout[2],0));
         check("sorted",layout[0],mx::sort(idx));
         auto routed=mx::reshape(mx::take(values,layout[2],0),{n,8,2048});
-        check("combine",combine_routes<true>(values,scores,layout),mx::sum(routed*mx::expand_dims(scores,2),1));
+        auto shared=rnd({n,2048}),gate=rnd({n,1},12.f);
+        check("combine",native::combine_routes({values,scores,layout[2]},shared,gate),
+              mx::sum(routed*mx::expand_dims(scores,2),1)+mx::sigmoid(gate)*shared);
     }
     for(float magnitude:{1.e-5f,.001f,.01f,.1f,1.f,10.f,100.f,50000.f}){
         for(int n:{1,3,4,64,512}){
@@ -1162,12 +1183,13 @@ int main(int argc,char** argv){
     }
     for(int n:{1,2,3,4,9,65,2048}){
         auto log_a=rnd({32},3),a=rnd({n,32},10),bias=rnd({32}),b=rnd({n,32},12);
-        auto gates=native::activations(log_a,a,bias,b);
+        auto gates=gdn_inputs(mx::zeros({n,8192},mx::float16),mx::zeros({3,8192},mx::float16),
+                              mx::zeros({8192,4,1},mx::float16),log_a,a,bias,b);
         auto gate=mx::compile([](const vector<A>& x)->vector<A>{
             return {mx::exp(-mx::exp(fp32(x[0]))*mx::logaddexp(x[1]+x[2],halfval(0)))};
         },true);
-        check("decay",gates[0],gate({log_a,a,bias})[0]);
-        check("beta",gates[1],mx::sigmoid(b));
+        check("decay",gates[4],gate({log_a,a,bias})[0]);
+        check("beta",gates[5],mx::sigmoid(b));
     }
     for(int n:{1,2,3,7,8,9,16,17,65,257,2048}){
         auto q=rnd({1,n,16,128},.1f),k=rnd({1,n,16,128},.1f),v=rnd({1,n,32,128});
@@ -1628,7 +1650,10 @@ int main(int argc,char** argv){
                 A selection(layout.begin(),{int(layout.size())},mx::int32);
                 auto result=native::draft_head(w,native::draft_mix(w,"mtp.hyper_connection_mixer.",h,false).first,selection,layout[1]);
                 check("draft logits",result[0],mx::transpose(expected));
-                check("draft argmax",result[1],mx::argmax(expected,0));
+                int rank=mx::argmax(expected,0).item<uint32_t>();
+                int token=rank<prefix?rank:layout.at(2+rank-prefix);
+                check("draft argmax",result[1],A({token}));
+                check("draft embedding",native::token_streams<1>(w,result[1]),reference_embedding(w,A({token})));
             }
         }
         static const string rope_body=R"metal(

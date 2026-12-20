@@ -5,31 +5,18 @@
 
 namespace native {
 inline A normalized_embedding(const A& x){
-    static auto kernel=Library(R"msl(
-    #include <metal_stdlib>
-    using namespace metal;
-    kernel void normalized_embedding(device const half* x,device float* y,uint t [[thread_index_in_threadgroup]]){
-    )msl"+string(rattle::normalized_embedding)+R"msl(
-    })msl").pipeline("normalized_embedding");
     static thread_local auto plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{1,1,1},{512,1,1},{in(0),out(0)}}
+        program::normalized_embedding()
     },initializer_list<size_t>{});
     return A({2048},gbr::float32,plan,{x});
 }
 
 inline A label_probabilities(const A& logits,const vector<int>& ids){
-    static auto kernel=Library(R"msl(
-    #include <metal_stdlib>
-    using namespace metal;
-    kernel void label_probabilities(device const half* logits,device const uint* ids,
-        device const uint& count,device float* out,uint t [[thread_index_in_threadgroup]]){
-    )msl"+string(rattle::label_probabilities)+R"msl(
-    })msl").pipeline("label_probabilities");
     int n=int(ids.size());
     if(n<2 || n>26 || any_of(ids.begin(),ids.end(),[&](int i){return i<0 || size_t(i)>=logits.size();}))
         throw invalid_argument("Invalid readout labels");
     static thread_local auto plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{1,1,1},{32,1,1},{in(0),in(1),in(2),out(0)}}
+        program::label_probabilities()
     },initializer_list<size_t>{});
     return A({n},gbr::float32,plan,{logits,A(ids.begin(),{n},gbr::int32),A(n)});
 }
@@ -100,17 +87,9 @@ inline A token_streams(const Weights& w,const A& ids){
     return embedding_rows<Streams>(ids,weight,group,bits,&w.at(p+".scales"),&w.at(p+".biases"));
 }
 inline A ple_rows(const Weights& w,const Weights::Packed& packed){
-    static auto kernel=Library(R"msl(
-    #include <metal_stdlib>
-    using namespace metal;
-    kernel void expand_ple(device const uchar* data,device const bfloat* scales,
-        device const bfloat* biases,device const half* multiplier,device half* y,
-        uint i [[thread_position_in_grid]]){
-    )msl"+string(rattle::expand_ple)+R"msl(
-    })msl").pipeline("expand_ple");
     int n=int(packed.w.size()/256);
     auto plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{size_t(n)*8,1,1},{256,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+        program::expand_ple(n)
     },initializer_list<size_t>{});
     return A({n,2048},gbr::float16,plan,{
         A(packed.w.begin(),{n,256},gbr::uint32),A(packed.s.begin(),{n,64},gbr::uint16),

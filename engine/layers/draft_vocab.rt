@@ -1,11 +1,11 @@
-pub fn draft_vocab(expand: u32, compact: u32, adapted: u32, rejected: u32, target: u32) -> u32 {
+pub fn draft_vocab(credit: u32, adapted: u32, rejected: u32, target: u32) -> u32 {
     let standard = 81920;
     let small = 65536;
-    if expand == 1 {
+    if credit <= 1 {
         if adapted == 1 || rejected == 0 || target >= standard { return 248320; }
         return standard;
     }
-    if compact == 1 {
+    if credit >= 10 {
         if adapted == 0 && rejected == 1 && target >= small { return standard; }
         return small;
     }

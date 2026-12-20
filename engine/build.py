@@ -26,7 +26,7 @@ def digest(base, paths):
 
 
 def toolchain_hash():
-    modules = "layers arm64 group scalar fragments tiles packed specialize darwin"
+    modules = "layers programs arm64 group scalar fragments tiles packed specialize darwin"
     paths = [TOOLCHAIN / "compiler" / (name + ".py") for name in modules.split()]
     paths.append(TOOLCHAIN / "compiler/export-layers.sh")
     paths.extend((TOOLCHAIN / "state").glob("*.rt"))
@@ -38,13 +38,13 @@ def toolchain_hash():
 def inputs():
     return digest(
         ROOT,
-        [*ENGINE.rglob("*.rt"), ENGINE / "handles.json", CPP / "rattle/host.h", PIN],
+        [*ENGINE.rglob("*.rt"), ENGINE / "handles.json", ENGINE / "dispatch.json", CPP / "rattle/host.h", PIN],
     )
 
 
 def outputs(base):
     paths = list((base / "rattle").glob("*.inc"))
-    paths += [base / "rattle" / name for name in ("plans.s", "entries.h", "decode.h")]
+    paths += [base / "rattle" / name for name in ("plans.s", "entries.h", "decode.h", "programs.h")]
     paths += [base / (p.stem + ".h") for p in (ENGINE / "kernels").glob("*.rt")]
     paths += [base / (p.stem + ".h") for p in (ENGINE / "kernels/tiles").glob("*.rt")]
     paths += [

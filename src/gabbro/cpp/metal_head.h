@@ -3,6 +3,7 @@
 #include "metal_projection.h"
 
 namespace native {
+template<bool Draft=false>
 inline A top_tokens(const A& logits){
     int n=logits.shape(0);
     if(n<1 || n>4 || logits.shape()!=gbr::Shape{n,248320} ||
@@ -14,7 +15,7 @@ inline A top_tokens(const A& logits){
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
         {top,{size_t(n),1,1},{1024,1,1},{in(0),out(0)}}
     },initializer_list<size_t>{});
-    return A({n},gbr::uint32,plan,{logits});
+    return A({n},Draft?gbr::int32:gbr::uint32,plan,{logits});
 }
 
 inline vector<float> token_scores(const A& logits){
@@ -35,7 +36,7 @@ inline vector<A> draft_head(const Weights& w,const A& x,const A& selection,int c
         {top,{1,1,1},{1024,1,1},{out(0),out(1),in(4)}}
     },initializer_list<size_t>{});
     vector<A> args{x,w.at(w.head+".weight"),w.at(w.head+".scales"),w.at(w.head+".biases"),selection};
-    return A::make_arrays({{1,count},{1}},{gbr::float16,gbr::uint32},plan,args);
+    return A::make_arrays({{1,count},{1}},{gbr::float16,gbr::int32},plan,args);
 }
 
 struct Head {

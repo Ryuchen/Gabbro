@@ -1,4 +1,6 @@
 unsafe extern "Rattle" {
+    safe fn apply_bias();
+    safe fn apply_penalties();
     safe fn constrained_token() -> u32;
     safe fn maximum() -> u32;
     safe fn rank_candidates(count: u32);
@@ -11,6 +13,8 @@ unsafe extern "Rattle" {
 
 pub fn sample_token(width: u32, top_k: u32, close: u32, constrained: u32,
                     deterministic: u32, trim: u32) -> u32 {
+    apply_bias();
+    apply_penalties();
     if close == 1 { return report_token(248069); }
     if constrained == 1 { return report_token(constrained_token()); }
     if deterministic == 1 { return report_token(maximum()); }

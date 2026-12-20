@@ -1,0 +1,8 @@
+pub fn draft_credit(credit: u32, accepted: u32, tried: u32) -> u32 {
+    if accepted < tried {
+        if credit < 3 { return 0; }
+        return credit - 3;
+    }
+    if credit + accepted > 16 { return 16; }
+    credit + accepted
+}

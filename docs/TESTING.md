@@ -11,7 +11,7 @@
 
 ## Rattle 生成代码
 
-[engine/layers](../engine/layers) 包含 Qwen4 MoE 的 44 个执行计划，[engine/kernels](../engine/kernels) 包含模型算子。Rattle-Metal 提供编译后端、5 个共享状态计划和通用算子。`make build` 用 Python 3 核对 `engine/artifacts.json`，将随仓库分发的 `src/gabbro/cpp/rattle/plans.s` 汇编为 Darwin ARM64 目标文件，链接进服务。构建未改动的源码无需相邻仓库和 Linux 环境。
+[engine/layers](../engine/layers) 包含 Qwen4 MoE 的 50 个执行计划，[engine/kernels](../engine/kernels) 包含模型算子。Rattle-Metal 提供编译后端、5 个共享状态计划和通用算子。`make build` 用 Python 3 核对 `engine/artifacts.json`，将随仓库分发的 `src/gabbro/cpp/rattle/plans.s` 汇编为 Darwin ARM64 目标文件，链接进服务。构建未改动的源码无需相邻仓库和 Linux 环境。
 
 修改 `.rt` 后，使用同级 Rattle-Metal（或指定 `RATTLE_METAL`）和已构建的 Linux Stage 5 编译器。以下示例使用正在运行的容器，`RATTLE_ROOT` 指向容器内含 `build/rattle` 的目录。也可以[在 Linux 导出](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans)并指定 `MIR_DIR`，默认目录为 `.dev/engine/mir`。
 
@@ -52,13 +52,15 @@ make check-all MODEL=/path/to/model
 | `prompt_delta.h` | 长提示词 GDN | 与 MLX 对照 1 至 2048 词元中 11 种长度的输出和最终状态，包括八行分块边界 |
 | `sparse_tiles.h` | 按索引访问 512 个块的稀疏 Attention | QSA-72 参考实现、末块因果边界、非连续 V 和 INT8 KV |
 
-生成器会将可识别的循环条件和步长放到 Metal 循环头，展开小型固定分块。量化投影的每个分区必须包含完整的权重组（32、64 或 128 个元素），FP16 投影保留尾块检查。分块预取输入和权重，越过行尾的 SIMD 组仍参与屏障，跳过无效的矩阵乘加。8 位解码投影直接读取权重字节，按原顺序累加。GDN 的完整八行与尾块由同一段 MIR 生成，Rattle-Metal 的 `make verify-layers` 对照 7、8、9、23 行的输出和最终状态。
+生成器会将可识别的循环条件和步长放到 Metal 循环头，展开小型固定分块。量化投影的每个分区必须包含完整的权重组（32、64 或 128 个元素），FP16 投影保留尾块检查。分块预取输入和权重，越过行尾的 SIMD 组仍参与屏障，跳过无效的矩阵乘加。6 位解码投影每四个权重读取三个字节，8 位投影直接读取字节，均按原顺序累加。HC 下投影在最后一次归约后执行激活。GDN 在卷积准备时生成门控值。MoE 在专家归约后直接合并共享专家。GDN 的完整八行与尾块由同一段 MIR 生成，Rattle-Metal 的 `make verify-layers` 对照 7、8、9、23 行的输出和最终状态。
 
-`rattle/decode.h` 中的 57 个函数体覆盖嵌入、标签概率、PLE、HC、量化和稠密投影、GDN 卷积、QSA、提示词和分区 Attention、MoE 路由与专家计算。Gabbro 负责内核签名、缓冲区绑定与命令提交。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
+`engine/kernels/decode` 的 56 个函数体覆盖嵌入、标签概率、PLE、HC、量化和稠密投影、GDN 卷积、QSA、提示词和分区 Attention、MoE 路由与专家计算。`engine/dispatch.json` 描述嵌入、HC 和 GDN 的 9 个入口。编译器生成 `rattle/programs.h` 中的内核签名、网格和绑定表。其他入口仍由宿主组装。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
 
 `gemm_layout.rt` 决定量化预填充、FP16 和分组专家的分块大小、网格和线程数。`mix_layout.rt` 决定 HC 混合层的分组。生成的归一化与下投影共用线程组内存，上投影函数体负责激活、门控、注入和合并。下投影的每个 SIMD 组复用归一化输入，单词元算 2 行，验证窗口算 4 行，上投影的每个线程组复用激活计算 128 个输出。层内和词表头的调度都要对照检查，覆盖带注入和不带注入的情况。
 
-`draft.rt` 决定 MTP 草稿层的输入投影、Attention、专家和残差路径。覆盖提示词末尾、单词元、延迟补算、多模态、适配器和共享专家分支。草稿 Attention 直接接收草稿位置，目标模型的位置在执行期间保持不变。
+`draft.rt` 决定 MTP 草稿层的输入投影、Attention、专家和残差路径。覆盖提示词末尾、单词元、延迟补算、多模态、适配器和共享专家分支。草稿 Attention 直接接收草稿位置，目标模型的位置在执行期间保持不变。`draft_chain.rt` 先在 GPU 上串联候选，再一次性读回，遇到停止词时截断。短名单在选出局部下标后映射回真实词元。
+
+`graph_allocate.rt` 按最后读取位置和已完成节点分配临时缓冲区。`graph_consume.rt` 逆序处理同一节点的重复输入，只有最后一次读取能移走张量。
 
 `graph_action.rt` 决定整模型直接执行、建图或回放。同一窗口复用图时，KV 容量、Attention 分区数和稀疏模式必须匹配。`partitions.rt` 和 `verification_depth.rt` 共用分区规则，验证窗口不得跨越分区边界。Rattle-Metal 的 ARM64 回调测试检查 1,024、8,192、32,768、65,536 附近的分区选择和 2,051 至 2,052 的稀疏切换。Gabbro 的内核测试遍历各窗口宽度和分区边界。
 

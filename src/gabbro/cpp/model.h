@@ -66,29 +66,29 @@ struct Session {
         return rattle::rattle_decode_window(unsigned(offset), unsigned(prompt_length), unsigned(n), unsigned(verifying));
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
-        if(h.shape(0)<=4 && w.adapters.empty() && p.starts_with(w.root)){
-            return native::mix_layer(w,p,decode_window(h.shape(0))?h:gbr::contiguous(h),inject);
-        }
-        auto streams=hc::grouped_norm(h,w.prepared.at(p+"hc_norm.weight"));
-        auto x=gbr::reshape(streams,{-1,8192});
-        if(!inject){
-            auto low=hc::activate(w.linear(p+"input_mix_weight_down",x));
-            return {hc::final_mix(x,w.linear(p+"input_mix_weight_up",low)),halfval(0)};
-        }
-        auto down=p+"input_mix_weight_down",gate=p+"block_inject_weight";
-        auto projections=[&]() -> pair<A,A>{
-            // The 260-output QMM rounds differently from 256 + 4 on prompt
-            // matrices. Only co-project the validated 1–4 row decode windows.
-            if(x.shape(0)<=4 && w.formats.contains(p+"packed_hc") &&
-               !w.adapters.contains(down) && !w.adapters.contains(gate)){
-                auto proj=gbr::split(w.linear(p+"packed_hc",x),gbr::Shape{w.at(down+".weight").shape(0)},1);
-                return {proj[0],gbr::contiguous(proj[1])};
-            }
-            return {w.linear(down,x),w.linear(gate,x)};
+        int n=h.shape(0);
+        bool planned=w.adapters.empty() && p.starts_with(w.root);
+        auto short_mix=[&](const A& input,bool injection){
+            return native::mix_layer(w,p,decode_window(n)?input:gbr::contiguous(input),injection);
         };
-        auto [low,scales]=projections();
-        auto up=w.linear(p+"input_mix_weight_up",hc::activate(low));
-        return hc::combine(x,up,scales);
+        auto normalize_streams=[&](const A& input){
+            return gbr::reshape(hc::grouped_norm(input,w.prepared.at(p+"hc_norm.weight")),{-1,8192});
+        };
+        auto down=p+"input_mix_weight_down",gate=p+"block_inject_weight";
+        auto down_active=[&](const A& x){return w.linear(down,x,false,true);};
+        auto up_projection=[&](const A& x){return w.linear(p+"input_mix_weight_up",x);};
+        auto final_mix=[](const A& x,const A& gates){return pair{hc::final_mix(x,gates),halfval(0)};};
+        auto can_pack=[&]{
+            return w.formats.contains(p+"packed_hc") && !w.adapters.contains(down) && !w.adapters.contains(gate);
+        };
+        auto project_pair=[&](const A& x){
+            auto proj=gbr::split(w.linear(p+"packed_hc",x),gbr::Shape{w.at(down+".weight").shape(0)},1);
+            return pair{hc::activate(proj[0]),gbr::contiguous(proj[1])};
+        };
+        auto project_separate=[&](const A& x){return pair{down_active(x),w.linear(gate,x)};};
+        auto low_projection=[](const pair<A,A>& parts){return parts.first;};
+        auto blend=[](const A& x,const A& gates,const pair<A,A>& parts){return hc::combine(x,gates,parts.second);};
+#include "rattle/hyper_connection.inc"
     }
     static A write(const A& h,const A& branch,const A& scale){
         return native::residual(gbr::contiguous(h),gbr::contiguous(branch),scale);
@@ -145,25 +145,25 @@ struct Session {
         auto state=cache.state?*cache.state:empty_state;
         using Inputs=array<A,4>;
         auto project_inputs=[&](const A& in){return projections(p,in,true,planned);};
-        auto activate=[&](const Inputs& in){
-            return native::activations(w.at(p+"A_log"),in[2],w.at(p+"dt_bias"),in[3]);
-        };
+        auto& conv=w.at(p+"conv1d.weight");
+        auto& log_a=w.at(p+"A_log");
+        auto& bias=w.at(p+"dt_bias");
         auto remember=[&](const A& old,const Inputs& in,bool step){
             if(step) checkpoints={old,in[0]};
             else windows.insert(windows.end(),{old,in[0]});
         };
-        auto recurrent_step=[&](const Inputs& in,const A& old,const vector<A>& gates,const A& st){
-            auto out=native::recurrent(in[0],old,w.at(p+"conv1d.weight"),gates[0],gates[1],st,in[1],w.at(p+"norm.weight"));
+        auto recurrent_step=[&](const Inputs& in,const A& old,const A& st){
+            auto out=native::recurrent(in[0],old,conv,log_a,in[2],bias,in[3],st,in[1],w.at(p+"norm.weight"));
             if(verify && decode && in[0].shape(0)>1)
-                checkpoints.insert(checkpoints.end(),{st,out[3],gates[0],out[4]});
+                checkpoints.insert(checkpoints.end(),{st,out[3],out[5],out[4]});
             return out;
         };
-        auto convolution=[&](const Inputs& in,const A& old){return gdn_inputs(in[0],old,w.at(p+"conv1d.weight"));};
-        auto prompt_delta=[](const vector<A>& parts,const vector<A>& gates,const A& st){
-            return native::prompt_delta(parts[0],parts[1],parts[2],gates[0],gates[1],st);
+        auto convolution=[&](const Inputs& in,const A& old){return gdn_inputs(in[0],old,conv,log_a,in[2],bias,in[3]);};
+        auto prompt_delta=[](const vector<A>& parts,const A& st){
+            return native::prompt_delta(parts[0],parts[1],parts[2],parts[4],parts[5],st);
         };
-        auto delta_update=[&](const vector<A>& parts,const vector<A>& gates,const A& st){
-            return gdn_update(parts[0],parts[1],parts[2],gates[0],gates[1],st,verify?&history.emplace_back():nullptr);
+        auto delta_update=[&](const vector<A>& parts,const A& st){
+            return gdn_update(parts[0],parts[1],parts[2],parts[4],parts[5],st,verify?&history.emplace_back():nullptr);
         };
         auto save_conv=[&](const vector<A>& out,unsigned slot){cache.conv=out.at(slot);};
         auto save_state=[&](const vector<A>& out){cache.state=out[1];};
@@ -277,8 +277,8 @@ struct Session {
         auto routed_experts=[&](const A& input,const pair<A,A>& routes){
             return w.routed(p+"switch_mlp.",input,routes.first,routes.second);
         };
-        auto shared_ane=[&](const A& input,const A& routed){
-            return native::expert_swiglu(accelerator->project_shared(w,input,routed));
+        auto shared_ane=[&](const A& input,const vector<A>& routed){
+            return native::expert_swiglu(accelerator->project_shared(w,input,routed[0]));
         };
         auto shared_gpu=[&](const A& input){
             auto name=p+"shared_expert.";
@@ -286,7 +286,7 @@ struct Session {
         };
         auto shared_down=[&](const A& gated){return w.linear(p+"shared_expert.down_proj",gated);};
         auto shared_gate=[&](const A& input){return w.linear(p+"shared_expert_gate",input);};
-        auto combine_experts=native::mix_experts;
+        auto combine_experts=native::combine_routes;
 #include "rattle/experts.inc"
     }
     bool has_ple(unsigned i) const {return w.blocks[i].ple;}
@@ -327,11 +327,13 @@ struct Session {
         return w.linear(p+"o_proj",gated);
     }
     A draft(const vector<int>& next,const A& hidden,Cache& cache,unsigned start,const vector<A>& previous={}){
-        unsigned width=next.size(),prompt_length=this->prompt_length;
+        for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
+        return draft_rows(A(next.begin(),{int(next.size())},gbr::int32),hidden,cache,start,previous);
+    }
+    A draft_rows(const A& ids,const A& hidden,Cache& cache,unsigned start,const vector<A>& previous={}){
+        unsigned width=ids.shape(0),prompt_length=this->prompt_length;
         bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
         bool multimodal=vision!=nullptr,adapted=!w.adapters.empty(),shared=shared_expert && offload;
-        A ids(next.begin(),{int(width)},gbr::int32);
-        for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
         auto draft_input=[&](bool prompt){
             auto input=native::token_streams<1>(w,ids);
             return native::draft_input(w,hidden,input,offload?accelerator:nullptr,prompt,previous);

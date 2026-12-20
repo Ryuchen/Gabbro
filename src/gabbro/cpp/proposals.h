@@ -7,8 +7,9 @@
 struct DraftHead {
     vector<int> recent,extra;
     optional<A> selection;
-    int credit=0,prefix=0;
-    int requested=rattle::rattle_draft_vocab(0,0,0,0,0);
+    unsigned credit=4;
+    int prefix=0;
+    int requested=rattle::rattle_draft_vocab(credit,0,0,0);
     size_t refresh=0;
 
     explicit DraftHead(const vector<int>& ids):recent(ids){}
@@ -16,13 +17,13 @@ struct DraftHead {
         recent.insert(recent.end(),ids.begin(),ids.end());
         int accepted=int(ids.size())-1;
         bool rejected=accepted<tried;
-        credit=rejected?max(-4,credit-3):min(12,credit+accepted);
-        requested=rattle::rattle_draft_vocab(credit<=-3,credit>=6,adapted,rejected,ids.back());
+        credit=rattle::rattle_draft_credit(credit,accepted,tried);
+        requested=rattle::rattle_draft_vocab(credit,adapted,rejected,ids.back());
         if(rejected && ids.back()>=requested && !binary_search(extra.begin(),extra.end(),ids.back()))
             refresh=0;
     }
-    int predict(const Session& session,const A& hidden){
-        if(requested==248320 && !session.w.adapters.empty()) return native::top_tokens(session.predict(hidden,"mtp.")).item<uint32_t>();
+    A predict(const Session& session,const A& hidden){
+        if(requested==248320 && !session.w.adapters.empty()) return native::top_tokens<true>(session.predict(hidden,"mtp."));
         int n=requested;
         if(prefix!=n || recent.size()>=refresh){
             prefix=n;
@@ -39,8 +40,7 @@ struct DraftHead {
         auto x=session.w.adapters.empty()?native::draft_mix(session.w,"mtp.hyper_connection_mixer.",hidden,false).first:
             session.mix("mtp.hyper_connection_mixer.",hidden,false).first;
         auto result=native::draft_head(session.w,x,*selection,n+int(extra.size()));
-        int id=result[1].item<uint32_t>();
-        return id<n?id:extra.at(id-n);
+        return result[1];
     }
 };
 
@@ -71,28 +71,30 @@ struct CompletionPolicy {
         auto save_cost=[&](unsigned r){value[r]=best;};
 #include "rattle/completion_depth.inc"
     }
-    void record(int d,int accepted,double elapsed,bool lookup){
-        if(lookup)return;
-        if(round++ && !probing){
-            if(!cost[d]){
-                cost[d]=elapsed;
-                if(!d) return;
-            }else cost[d]+=.15*(std::clamp(elapsed,.65*cost[d],1.45*cost[d])-cost[d]);
-        }
-        if(!d){off++;return;}
-        if(probing){
-            if(accepted<d){
-                backoff=std::min(96,2*backoff);pause=backoff-1;
-            }else{
-                for(int j=0;j<3;j++){hit[j]=1.5;seen[j]=2;}
-                backoff=24;
-            }
-        }
-        off=0;
-        for(int j=0;j<d&&j<=accepted;j++){
-            hit[j]=hit[j]*.90+(j<accepted);
-            seen[j]=seen[j]*.90+1;
-        }
+    void record(unsigned depth,unsigned accepted,double elapsed,bool lookup){
+        if(lookup) return;
+        auto update_cost=[&](unsigned d){
+            bool first=!cost[d];
+            if(first) cost[d]=elapsed;
+            else cost[d]+=.15*(std::clamp(elapsed,.65*cost[d],1.45*cost[d])-cost[d]);
+            return first;
+        };
+        auto record_serial=[&]{++off;};
+        auto defer_probe=[&](unsigned delay){backoff=delay;pause=backoff-1;};
+        auto reset_estimates=[&]{
+            for(int j=0;j<3;j++){hit[j]=1.5;seen[j]=2;}
+            backoff=24;
+        };
+        auto resume_proposals=[&]{off=0;};
+        auto update_rate=[&](unsigned i,unsigned success){
+            hit[i]=hit[i]*.90+success;
+            seen[i]=seen[i]*.90+1;
+        };
+        auto observe=[&]{
+#include "rattle/completion_observe.inc"
+        };
+        observe();
+        ++round;
     }
 };
 
