@@ -76,28 +76,48 @@ struct Graph {
     vector<size_t> offsets;
     size_t bytes = Workspace::capacity;
     size_t independent = shapes.size();
-    for (auto &op : ops) {
+    vector<size_t> last(count);
+    for (size_t i = 0; i < ops.size(); ++i)
+      for (auto id : ops[i].inputs)
+        if (id < count) last[id] = i;
+    struct Block { size_t offset, size, last; };
+    vector<Block> blocks;
+    size_t completed = 0;
+    for (size_t node = 0; node < ops.size(); ++node) {
+      auto &op = ops[node];
       auto &plan = static_cast<Plan &>(*op.primitive);
       size_t base = slots.size();
-      // Unpooled nodes have disjoint output ranges. Delay the barrier until
-      // the first consumer or the next use of the shared scratch region.
+      // A removed fence leaves the preceding reads in flight.
       if (plan.workspace) independent = base + op.shapes.size();
       else {
         for (auto id : op.inputs)
           if (id >= independent && id < base) independent = base;
         if (independent < base) steps.back().fence = false;
       }
+      if (!steps.empty() && steps.back().fence) completed = node;
       for (size_t i = 0; i < op.shapes.size(); ++i) {
         auto it = find(result.begin(), result.end(), slots.size());
         if (it != result.end()) {
           slots.push_back(out(it - result.begin()));
         } else {
-          bytes = (bytes + 255) & ~size_t(255);
-          slots.push_back(tmp(offsets.size()));
-          offsets.push_back(bytes);
           size_t size = op.types[i].size();
           for (int dim : op.shapes[i]) size *= dim;
-          bytes += size;
+          auto select = [&](size_t count) {
+            auto last_use = [&](size_t j) { return blocks[j].last; };
+            auto fits = [&](size_t j) { return blocks[j].size >= size; };
+            auto smaller = [&](size_t a, size_t b) { return blocks[a].size < blocks[b].size; };
+#include "rattle/graph_slot.inc"
+          };
+          size_t index = select(blocks.size());
+          if (index == blocks.size()) {
+            bytes = (bytes + 255) & ~size_t(255);
+            blocks.push_back({bytes, size, 0});
+            bytes += size;
+          }
+          auto &block = blocks[index];
+          block.last = max(node, last[slots.size()]);
+          slots.push_back(tmp(offsets.size()));
+          offsets.push_back(block.offset);
         }
       }
       size_t scratch = offsets.size();

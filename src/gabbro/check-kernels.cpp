@@ -191,6 +191,31 @@ static void check_activation_views(){
         throw runtime_error("Reused a live activation or slice");
 }
 
+static void check_graph_lifetimes(){
+    using namespace native;
+    auto pipe=Library(R"msl(
+        #include <metal_stdlib>
+        using namespace metal;
+        kernel void plus_one_pair(device const float* a,device const float* b,device float* result){
+            result[0]=a[0]+b[0];
+        }
+    )msl").pipeline("plus_one_pair");
+    auto step=make_shared<Plan>(vector<Dispatch>{{pipe,{1,1,1},{1,1,1},{in(0),in(1),out(0)}}},
+                                initializer_list<size_t>{});
+    auto add=[&](const A& a,const A& b){return A({1},gbr::float32,step,{a,b});};
+    A x({2.f});
+    auto a=add(x,x),b=add(a,x),c=add(b,x),d=add(a,c);
+    replay::Graph graph({x},{add(d,x)});
+    auto& plan=dynamic_cast<const Plan&>(*graph.ops.at(0).primitive);
+    if(plan.workspace->length()>Workspace::capacity+512+sizeof(float))
+        throw runtime_error("Graph retained a fourth temporary after its last read");
+    auto first=graph.run({x}).front();
+    auto second=graph.run({A({3.f})}).front();
+    gbr::eval({first,second});
+    if(first.item<float>()!=14 || second.item<float>()!=21)
+        throw runtime_error("Graph reused a live branch or replay output");
+}
+
 static void check_failed_graph(){
     struct Injected {};
     struct Failure final:gbr::Primitive {
@@ -208,6 +233,7 @@ static void check_failed_graph(){
 }
 int main(int argc,char** argv){
     check_activation_views();
+    check_graph_lifetimes();
     check_failed_graph();
     return argc==2?fingerprint(argv[1]):2;
 }
@@ -698,6 +724,31 @@ int main(int argc,char** argv){
     check_json_lifetime();
     check_safetensors();
     check_verification_depth();
+    {
+        Sampling sample;
+        sample.temperature=.8;
+        sample.top_k=4;
+        sample.min_p=.22;
+        sample.top_p=.84;
+        sample.rng.seed(403);
+        const float logits[]={1.2f,2.2f,1.9f,1.8f,1.1f,-3.f};
+        for(int expected:{2,2,2,3,1,2,3,3,2,1,2,1,1,1})
+            if(sample.sample(logits,size(logits))!=expected) throw runtime_error("Changed seeded sample");
+        if(sample.rng()!=1594399241) throw runtime_error("Changed sampling stream");
+    }
+    {
+        Sampling sample;
+        sample.presence=.5;
+        sample.thinking_budget=1;
+        vector<int> next,reported;
+        sample.report=[&](const float*,int,int token){reported.push_back(token);};
+        vector<float> logits(4*8);
+        logits[5]=1;
+        auto count=sample.generation_window({1,5,6,7},logits,next);
+        if(count!=2 || next!=vector<int>{5,248069} || reported!=next || sample.thinking_budget!=-1 ||
+           sample.counts!=unordered_map<int,int>{{5,1},{248069,1}})
+            throw runtime_error("Rejected draft altered thinking budget or penalties");
+    }
     check_prefix_tree();
     for(auto shape:{mx::Shape{3,4,8},mx::Shape{4,8}}){
         auto left=mx::reshape(mx::arange(shape.size()==3?96:32,mx::uint32),shape);

@@ -55,26 +55,48 @@ struct Sampling {
             }
             ptr=adjusted_scores.data();
         }
-        auto finish=[&](int id){
+        auto report_token=[&](int id){
             if(report) report(ptr,width,id);
             return id;
         };
-        if(thinking_budget==0) return finish(248069);
-        if(constrain) return finish(constrain(ptr,width));
-        if(!temperature) return finish(int(max_element(ptr,ptr+width)-ptr));
-
-        vector<int> idx(width);
-        iota(idx.begin(),idx.end(),0);
-        int k=top_k?top_k:width;
-        partial_sort(idx.begin(),idx.begin()+k,idx.end(),[&](int a,int b){return ptr[a]>ptr[b];});
-        vector<double> prob(k);
-        for(int i=0;i<k;i++) prob[i]=exp((ptr[idx[i]]-ptr[idx[0]])/temperature);
-        if(min_p>0) while(k>1 && prob[k-1]<min_p) k--;
-        prob.resize(k);
-        double cutoff=accumulate(prob.begin(),prob.end(),0.)*top_p;
-        int n=0;
-        do{cutoff-=prob[n++];}while(n<k && cutoff>0);
-        return finish(idx[discrete_distribution<int>(prob.begin(),prob.begin()+n)(rng)]);
+        bool close=thinking_budget==0,constrained=bool(constrain),deterministic=!temperature,trim=min_p>0;
+        unsigned top_k=this->top_k;
+        auto constrained_token=[&]{return constrain(ptr,width);};
+        auto maximum=[&]{return int(max_element(ptr,ptr+width)-ptr);};
+        vector<int> idx;
+        vector<double> prob;
+        auto rank_candidates=[&](unsigned k){
+            idx.resize(width);
+            iota(idx.begin(),idx.end(),0);
+            partial_sort(idx.begin(),idx.begin()+k,idx.end(),[&](int a,int b){return ptr[a]>ptr[b];});
+            prob.resize(k);
+            for(unsigned i=0;i<k;i++) prob[i]=exp((ptr[idx[i]]-ptr[idx[0]])/temperature);
+        };
+        auto below_min=[&](unsigned i){return prob[i]<min_p;};
+        double cutoff=0;
+        auto begin_cutoff=[&](unsigned k){cutoff=accumulate(prob.begin(),prob.begin()+k,0.)*top_p;};
+        auto subtract_mass=[&](unsigned i){cutoff-=prob[i];return cutoff>0;};
+        auto draw=[&](unsigned n){return idx[discrete_distribution<int>(prob.begin(),prob.begin()+n)(rng)];};
+#include "rattle/sample_token.inc"
+    }
+    int confirm(int id){
+        bool limited=thinking_budget>0,adjusted=this->adjusted();
+        auto clear_budget=[&]{thinking_budget=-1;};
+        auto consume_budget=[&]{thinking_budget--;};
+        auto count_token=[&](int token){counts[token]++;};
+#include "rattle/confirm_token.inc"
+    }
+    unsigned generation_window(const vector<int>& input,const vector<float>& logits,vector<int>& next){
+        unsigned rows=input.size(),width=logits.size()/rows;
+        bool scores=width!=0;
+        auto exhausted=[&]{return thinking_budget==0;};
+        auto sample_row=[&](unsigned row){next.push_back(sample(logits.data()+row*width,width));};
+        auto replace_token=[&](unsigned row,int id){next[row]=id;};
+        auto confirm_row=[&](unsigned row){return confirm(next[row]);};
+        auto matches_draft=[&](unsigned consumed,int drawn){
+            return rattle::verify(rows,consumed,drawn,input.data());
+        };
+#include "rattle/generation_window.inc"
     }
 };
 struct Stats {
@@ -117,12 +139,6 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     DraftHead head(prompt);
     PromptLookup lookup(prompt);
     auto start=Clock::now();
-    auto confirm=[&](int id){
-        if(id==248069) options.thinking_budget=-1;
-        else if(options.thinking_budget>0) options.thinking_budget--;
-        if(options.adjusted()) options.counts[id]++;
-        return id;
-    };
     auto send_token=[&](int id){
         stats.captures=s.captures;stats.replays=s.replays;stats.fused=s.fused;
         stats.radix_rows=s.radix_rows;
@@ -148,7 +164,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         bool exact=rattle::resume(size,s.offset,s.draft_offset,range);
         if(exact){
             int n=hidden->shape(0);
-            current=confirm(options.thinking_budget==0 && !options.report?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
+            current=options.confirm(options.thinking_budget==0 && !options.report?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
         if(depth && !flash){
@@ -171,7 +187,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         if(flash) flash->commit(s.flash_layers,n);
         if(prefix && options.store_prefix && !vision && rattle::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
         if(end==size){
-            current=confirm(options.thinking_budget==0 && !options.report?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
+            current=options.confirm(options.thinking_budget==0 && !options.report?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
         if(depth && !flash){
@@ -268,17 +284,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         }
         // A deterministic proposal has unit mass on one ID. A target draw
         // conditioned on disagreement is exactly the rejection residual.
-        int width=int(scores.size()/input.size());
-        for(size_t j=0;j<input.size();j++){
-            bool close=options.thinking_budget==0;
-            if(width) next.push_back(options.sample(scores.data()+j*width,width));
-            if(close) next[j]=248069;
-            confirm(next[j]);
-            if(!rattle::verify(input.size(),j+1,next[j],input.data())){
-                next.resize(j+1);
-                break;
-            }
-        }
+        next.resize(options.generation_window(input,scores,next));
         if(input.size()>1){
             int accepted=s.settle(input,int(next.size()),prev);
             if(proposed){

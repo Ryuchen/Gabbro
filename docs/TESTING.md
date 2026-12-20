@@ -17,7 +17,11 @@
 
 ### GDN 和 Attention 层
 
-Rattle 正式编译器导出的二进制 MIR 生成十六份执行计划（`src/gabbro/cpp/rattle/*.inc`）、一份函数体头文件（`src/gabbro/cpp/rattle/decode.h`）和九个 Metal 内核头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h` 以及下表四项）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+Rattle 正式编译器导出的二进制 MIR 生成二十份执行计划（`src/gabbro/cpp/rattle/*.inc`）、一份函数体头文件（`src/gabbro/cpp/rattle/decode.h`）和九个 Metal 内核头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h` 以及下表四项）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+
+采样计划决定强制结束思考、约束采样、贪心和随机采样的顺序。概率计算和随机数仍由 Gabbro 负责。固定种子用例检查连续 14 个词元和下一次随机数。生成窗口遇到首个不匹配时保留该行的目标词元，后续草稿行不触发回调，也不影响思考预算和惩罚计数。
+
+图回放只在最后一次读取已越过 Metal 屏障后复用临时空间。分支图用例检查四个中间结果最多占用三个临时块，连续两次回放的输出分别为 14 和 21。
 
 | 分块内核 | 实际调用 | 对照内容 |
 | --- | --- | --- |
