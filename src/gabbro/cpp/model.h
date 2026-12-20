@@ -43,11 +43,12 @@ struct Session {
     vector<A> flash_layers;
     const Weights& w;
     const Vision* vision=nullptr;
-    Cache layers[40];
+    static constexpr unsigned depth=Weights::depth;
+    Cache layers[depth];
     struct LayerPlan {
         unique_ptr<replay::Graph> projections,body;
     };
-    LayerPlan graphs[40][4];
+    LayerPlan graphs[depth][4];
     int captures=0,replays=0,fused=0,hot_hits=0,overlaps=0;
 
     optional<A> ple_state,position;
@@ -285,7 +286,10 @@ struct Session {
         auto combine_experts=native::mix_experts;
 #include "rattle/experts.inc"
     }
-    // Restore every state at the accepted prefix, including the PLE convolution.
+    bool has_ple(unsigned i) const {return w.blocks[i].ple;}
+    bool is_attention(unsigned i) const {return !w.blocks[i].linear;}
+
+    // KV and QSA use the accepted offset. The next write replaces rejected rows.
     int settle(const vector<int>& input,int keep,int first){
         rattle::Commit plan{};
         rattle::settle(offset,input.size(),keep,first,input.data(),plan);
@@ -293,19 +297,17 @@ struct Session {
         prev=plan.prev;
         older=plan.older;
         if(plan.restore){
-            size_t window=0,layer=0;
-            for(int i=0;i<40;i++){
-                auto& c=layers[i];
-                if(i==1) ple_state=rows(windows.at(window++),plan.ple,plan.ple+9);
-                if(i%4==3){
-                    // KV and QSA use the accepted offset. The next write replaces rejected rows.
-                    continue;
-                }else{
-                    c.conv=native::accepted_history(windows.at(window),windows.at(window+1),keep);
-                    window+=2;
-                    c.state=history.at(layer++).at(plan.checkpoint);
-                }
-            }
+            auto first_row=plan.ple,checkpoint=plan.checkpoint;
+            auto restore_ple=[&](unsigned window,int first,int count){
+                ple_state=rows(windows.at(window),first,first+count);
+            };
+            auto restore_conv=[&](unsigned i,unsigned previous,unsigned current,int accepted){
+                layers[i].conv=native::accepted_history(windows.at(previous),windows.at(current),accepted);
+            };
+            auto restore_delta=[&](unsigned i,unsigned layer,unsigned index){
+                layers[i].state=history.at(layer).at(index);
+            };
+#include "rattle/restore.inc"
         }
         history.clear();
         windows.clear();
@@ -348,7 +350,7 @@ struct Session {
     // the two static programs. Capturing them would replay the first offset.
     A layer(const string& p,int i,A h){
         auto& cache=layers[i];
-        bool linear=i%4!=3;
+        bool linear=w.blocks[i].linear;
         auto residual=[&](const A& h,const A& branch,const A& scale){
             if(decode_window(h.shape(0)) && w.adapters.empty())
                 return native::residual(h,branch,scale);
@@ -453,8 +455,9 @@ struct Session {
         if(record){
             slots.reserve(1+size(layers)*2+size(layers)/4);
             slots.push_back(&ple_state);
-            for(auto& cache:layers){
-                if(cache.state) slots.insert(slots.end(),{&cache.conv,&cache.state});
+            for(unsigned i=0;i<depth;i++){
+                auto& cache=layers[i];
+                if(w.blocks[i].linear) slots.insert(slots.end(),{&cache.conv,&cache.state});
                 else slots.insert(slots.end(),{&cache.keys,&cache.values,&cache.index});
             }
             inputs.reserve(3+slots.size());
@@ -476,8 +479,8 @@ struct Session {
                 }
                 offset=end;
                 model_replays++;
-                replays+=40;
-                fused+=40;
+                replays+=depth;
+                fused+=depth;
                 return out.front();
             }
             plan={capacity,parts,sparse,nullptr};
@@ -487,20 +490,23 @@ struct Session {
             pending=async(launch::async,[this,&ids,p=prev,o=older]{return w.read_rows(ids,p,o);});
             overlaps++;
         }
-        auto h=vision?vision->streams(native::token_streams<1>(w,tokens),offset):native::token_streams(w,tokens);
-        for(int i=0;i<40;i++){
-            auto p=w.root+"layers."+to_string(i)+".";
-            if(i==1){
+        auto stack=[&](const A& input){
+            unsigned width=n;
+            auto inject_ple=[&](unsigned i,const A& h){
                 if(pending.valid()) gbr::async_eval({h});
                 auto emb=record?inputs[2]:prepare_ple(pending.valid()?pending.get():w.read_rows(ids,prev,older));
-                h=ple(p+"ple.",h,emb);
-            }
-            h=layer(p,i,h);
-            if(capture_flash && i>=19 && i<=35 && i%4==3)
+                return ple(w.root+"layers."+to_string(i)+".ple.",h,emb);
+            };
+            auto run_layer=[&](unsigned i,const A& h){return layer(w.root+"layers."+to_string(i)+".",i,h);};
+            auto flash_tap=[&](unsigned i){return w.blocks[i].flash;};
+            auto capture_hidden=[&](const A& h){
                 flash_layers.push_back(mix(w.root+"hyper_connection_mixer.",h,false).first);
-            if(n<=4) fused++;
-            if(!record && n>1 && i%4==3) gbr::async_eval({h});
-        }
+            };
+            auto submit=[](const A& h){gbr::async_eval({h});};
+#include "rattle/stack.inc"
+        };
+        auto h=stack(vision?vision->streams(native::token_streams<1>(w,tokens),offset):native::token_streams(w,tokens));
+        if(n<=4) fused+=depth;
         if(record){
             vector<A> outputs{h};
             for(auto slot:slots) outputs.push_back(slot->value());

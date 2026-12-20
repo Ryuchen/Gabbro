@@ -16,56 +16,70 @@ static int fingerprint(const char* model){
         for(auto byte:hash) printf("%02x",byte);
         puts("");
     };
-    for(int i:{0,3}){
+    {
         Session s(w);
         s.prompt_length=128;
-        auto prefix=w.root+"layers."+to_string(i)+".";
-        auto& cache=s.layers[i];
-        for(int n:{128,1,1,1}){
+        for(int n:{128,1,1,1,2,2,3,3,4,4}){
             vector<int> ids(n);
             iota(ids.begin(),ids.end(),1000+s.offset);
             s.position.emplace(s.offset);
+            s.verifying=n>1 && s.offset>0;
             auto input=native::token_streams(w,A(ids.begin(),{n},gbr::int32));
-            auto label="layer "+to_string(i)+" at "+to_string(s.offset);
-            auto hidden=s.layer(prefix,i,input);
-            digest(label,hidden);
-            if(n==s.prompt_length){
-                Cache isolated;
-                vector<A> checkpoints;
-                auto [x,scale]=s.mix(prefix+"attn_hyper_connection.",input);
-                digest(label+" HC",x);
-                auto branch=i==0?s.recurrent(prefix+"linear_attn.",x,isolated,checkpoints):
-                    s.attend_range(prefix+"self_attn.",x,isolated,0);
-                digest(label+" branch",branch);
-                auto residual=Session::write(input,branch,scale);
-                digest(label+" residual",residual);
-                auto [in,gate]=s.mix(prefix+"mlp_hyper_connection.",residual);
-                auto experts=s.moe(prefix+"mlp.",in);
-                digest(label+" experts",experts);
-                auto expected=Session::write(residual,experts,gate);
-                gbr::eval(expected);
-                if(hidden.shape()!=expected.shape() || hidden.dtype()!=expected.dtype() ||
-                   memcmp(hidden.data<uint16_t>(),expected.data<uint16_t>(),expected.nbytes()))
-                    throw runtime_error("Layer output differs from its individual operators");
+            for(int i=0;i<40;i++){
+                auto prefix=w.root+"layers."+to_string(i)+".";
+                auto& cache=s.layers[i];
+                bool linear=i%4!=3;
+                if(i==1){
+                    auto emb=s.prepare_ple(w.read_rows(ids,s.prev,s.older));
+                    input=s.ple(prefix+"ple.",input,emb);
+                    digest("PLE "+to_string(s.offset),input);
+                    digest("PLE window "+to_string(s.offset),s.ple_state.value());
+                }
+                auto label="layer "+to_string(i)+" at "+to_string(s.offset);
+                auto hidden=s.layer(prefix,i,input);
+                digest(label,hidden);
+                if(n==s.prompt_length){
+                    Cache isolated;
+                    vector<A> checkpoints;
+                    auto [x,scale]=s.mix(prefix+"attn_hyper_connection.",input);
+                    digest(label+" HC",x);
+                    auto branch=linear?s.recurrent(prefix+"linear_attn.",x,isolated,checkpoints):
+                        s.attend_range(prefix+"self_attn.",x,isolated,0);
+                    digest(label+" branch",branch);
+                    auto residual=Session::write(input,branch,scale);
+                    digest(label+" residual",residual);
+                    auto [in,gate]=s.mix(prefix+"mlp_hyper_connection.",residual);
+                    auto experts=s.moe(prefix+"mlp.",in);
+                    digest(label+" experts",experts);
+                    auto expected=Session::write(residual,experts,gate);
+                    gbr::eval(expected);
+                    if(hidden.shape()!=expected.shape() || hidden.dtype()!=expected.dtype() ||
+                       memcmp(hidden.data<uint16_t>(),expected.data<uint16_t>(),expected.nbytes()))
+                        throw runtime_error("Layer output differs from its individual operators");
+                }
+                if(linear){
+                    digest(label+" convolution",cache.conv.value());
+                    digest(label+" state",cache.state.value());
+                }else{
+                    auto end=cache.keys.value().shape();
+                    end[2]=s.offset+n;
+                    digest(label+" keys",gbr::slice(cache.keys.value(),{0,0,0,0},end));
+                    digest(label+" values",gbr::slice(cache.values.value(),{0,0,0,0},end));
+                    digest(label+" index",rows(cache.index.value(),0,8+(s.offset+n)/4));
+                }
+                input=hidden;
             }
-            if(i==0){
-                auto emb=s.prepare_ple(w.read_rows(ids,s.prev,s.older));
-                digest(label+" PLE",s.ple(w.root+"layers.1.ple.",hidden,emb));
-                digest(label+" PLE window",s.ple_state.value());
+            if(s.verifying){
+                if(s.windows.size()!=61 || s.history.size()!=30)
+                    throw runtime_error("Incomplete verification window");
+                for(const auto& states:s.history)
+                    if(states.size()!=size_t(n-1)) throw runtime_error("Missing GDN checkpoints");
+                s.windows.clear();
+                s.history.clear();
             }
             s.offset+=n;
-            if(i==0){
-                digest(label+" convolution",cache.conv.value());
-                digest(label+" state",cache.state.value());
-            }else{
-                auto end=cache.keys.value().shape();
-                end[2]=s.offset;
-                digest(label+" keys",gbr::slice(cache.keys.value(),{0,0,0,0},end));
-                digest(label+" values",gbr::slice(cache.values.value(),{0,0,0,0},end));
-                digest(label+" index",rows(cache.index.value(),0,8+s.offset/4));
-            }
         }
-        if(s.captures!=1 || s.replays!=2) throw runtime_error("Missing layer graph replay");
+        if(s.captures!=160 || s.replays!=200) throw runtime_error("Missing layer graph replay");
     }
     vector<int> prompt(256);
     iota(prompt.begin(),prompt.end(),1000);
@@ -1308,11 +1322,19 @@ int main(int argc,char** argv){
                 check("draft argmax",result[1],mx::argmax(expected,0));
             }
         }
+        static const string rope_body=R"metal(
+            uint i=thread_position_in_grid.x,j=i%WIDTH;
+            if(j>=64){y[i]=x[i];return;}
+            if(j>=32)return;
+            float a=float(offset+STRIDE*((i/WIDTH)%n))*freq[j],c=metal::cos(a),s=metal::sin(a);
+            float l=x[i],r=x[i+32];
+            y[i]=half(l*c-r*s);y[i+32]=half(r*c+l*s);
+        )metal";
         for(int width:{128,256}){
             auto x=rnd({1,4,513,width});
             for(int stride:{1,4}){
                 int pos=stride==1?65535:0;
-                static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},native::rope_body);
+                static auto run=mx::fast::metal_kernel("text_rope",{"x","freq","offset","n"},{"y"},rope_body);
                 auto freq=mx::reciprocal(mx::power(A(1e7f),mx::arange(32,mx::float32)/A(32.f)));
                 check("RoPE frequencies",native::rope_frequencies(),freq);
                 auto ref=run({x,freq,A(pos),A(x.shape(2))},{x.shape()},{x.dtype()},

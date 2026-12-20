@@ -34,6 +34,9 @@ struct Weights {
         }
         return key;
     }
+    struct Block {bool linear,ple,flash;};
+    static constexpr int depth=40;
+    array<Block,depth> blocks;
     bool gdn8=false;
     string root="language_model.model.";
     const string ple=root+"layers.1.ple.ple_embedding.";
@@ -75,7 +78,7 @@ struct Weights {
         auto text=get(config,"text_config"),quant=get(config,"quantization");
         int bits=num(quant,"bits");
         return json_object_is_type(type,json_type_string) && str(type)=="qwen4_moe" &&
-            num(text,"hidden_size")==2048 && num(text,"num_hidden_layers")==40 &&
+            num(text,"hidden_size")==2048 && num(text,"num_hidden_layers")==depth &&
             num(text,"num_attention_heads")==16 && num(text,"num_key_value_heads")==2 &&
             num(text,"head_dim")==256 && num(text,"vocab_size")==248320 &&
             num(text,"num_experts")==256 && num(text,"num_experts_per_tok")==8 &&
@@ -227,8 +230,8 @@ struct Weights {
         }
         gdn8=routed_bits==4;
         // Store Gate/Up contiguously, releasing the original tensors per layer.
-        for(int i=0;i<41;i++){
-            string mlp=(i==40?"mtp.layers.0.":root+"layers."+to_string(i)+".")+"mlp.";
+        for(int i=0;i<=depth;i++){
+            string mlp=(i==depth?"mtp.layers.0.":root+"layers."+to_string(i)+".")+"mlp.";
             auto validate=[&](const string& name,int k,int n,int group,int bits,bool routed){
                 auto& w=at(name+".weight");
                 auto& s=at(name+".scales");
@@ -243,17 +246,17 @@ struct Weights {
                    w.shape()!=weights || s.shape()!=scales || b.shape()!=scales)
                     throw runtime_error("Unexpected projection layout "+name);
             };
-            auto layout=[&](unsigned layer_id,bool eight_bit)->bool {
+            auto layout=[&](unsigned layer_id){
                 auto layer=root+"layers."+to_string(layer_id)+".";
                 auto affine=[&](const string& key,int input,int output){
                     auto [group,bits]=formats.at(key);
                     validate(key,input,output,group,bits,false);
                 };
-                auto gdn_layout=[&](int input,int qkv,int z,int gates){
+                auto gdn_layout=[&](int input,int qkv,int z,int gates,bool ple){
                     auto prefix=layer+"linear_attn.";
                     auto check=[&](const string& name,int width){
                         auto key=prefix+"in_proj_"+name;
-                        if(eight_bit) validate(key,input,width,64,8,false);
+                        if(gdn8) validate(key,input,width,64,8,false);
                         else affine(key,input,width);
                     };
                     check("qkv",qkv);
@@ -261,18 +264,21 @@ struct Weights {
                     check("a",gates);
                     check("b",gates);
                     affine(prefix+"out_proj",z,input);
+                    return Block{true,ple,false};
                 };
-                auto attention_layout=[&](int input,int query,int kv,int index,int output){
+                auto attention_layout=[&](int input,int query,int kv,int index,int output,bool flash){
                     auto prefix=layer+"self_attn.";
                     affine(prefix+"q_proj",input,query);
                     affine(prefix+"k_proj",input,kv);
                     affine(prefix+"v_proj",input,kv);
                     affine(prefix+"indexer.index_qk_proj",input,index);
                     affine(prefix+"o_proj",output,input);
+                    return Block{false,false,flash};
                 };
 #include "rattle/layout.inc"
             };
-            if(i<40 && layout(i,gdn8)){
+            if(i<depth) blocks[i]=layout(i);
+            if(i<depth && blocks[i].linear && gdn8){
                 auto prefix=root+"layers."+to_string(i)+".linear_attn.in_proj_";
                 for(string suffix:{".weight",".scales",".biases"}){
                     auto& q=arrays.at(prefix+"qkv"+suffix);
@@ -293,7 +299,7 @@ struct Weights {
                 throw runtime_error("Unexpected router layout "+mlp);
             auto p=mlp+"switch_mlp.";
             auto gate=p+"gate_proj",up=p+"up_proj",both=p+"gate_up";
-            int bits=i==40?4:routed_bits;
+            int bits=i==depth?4:routed_bits;
             validate(gate,2048,512,64,bits,true);
             validate(up,2048,512,64,bits,true);
             validate(p+"down_proj",512,2048,64,bits,true);
@@ -356,7 +362,7 @@ struct Weights {
             throw runtime_error("Unexpected draft normalization layout");
         // A shared affine layout allows one projection without requantizing.
         // Keep the original views for independently adapted LoRA branches.
-        for(int i=0;i<40;i++) for(string side:{"attn","mlp"}){
+        for(int i=0;i<depth;i++) for(string side:{"attn","mlp"}){
             auto p=root+"layers."+to_string(i)+"."+side+"_hyper_connection.";
             validate_hc(p,true);
             auto down=p+"input_mix_weight_down",inject=p+"block_inject_weight",both=p+"packed_hc";

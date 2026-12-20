@@ -17,9 +17,11 @@
 
 ### GDN 和 Attention 层
 
-`src/gabbro/cpp/rattle/*.inc`、`gdn_activation.h` 和 `gate_heads.h` 来自 Rattle 正式编译器的二进制 MIR。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应的八份执行计划和两个头文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+Rattle 正式编译器导出的二进制 MIR 生成十份执行计划（`src/gabbro/cpp/rattle/*.inc`）和五个 Metal 头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h`）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
 
-推理时 Gabbro 直接编译这些 C++ 计划，负责张量和缓冲区管理、原生算子与 Metal 调度。ARM64 目标文件用于独立的回调测试。运行 `make check-all MODEL=/path/to/model` 对照原生运行时和 MLX。第 0 层 GDN 和第 3 层 Attention 分别处理 128 个提示词元和 3 次单词元解码，检查一次建图和两次回放。预填充时单独计算 HC、主分支、残差和 MoE，重建层输出并逐字节比较。指纹覆盖 PLE 窗口、GDN 卷积和递归状态、有效 KV 行及 QSA 索引。
+Gabbro 编译生成的 C++ 计划，按权重布局执行全部 40 层（30 层 GDN、10 层 Attention），管理张量、缓冲区和 Metal 调度。生成的计划也决定 PLE 注入位置、DFlash 采集位置和部分接受后的状态恢复顺序。ARM64 目标文件用于独立的回调测试。
+
+运行 `make check-all MODEL=/path/to/model` 对照原生运行时和 MLX。逐层检查覆盖 128 个词元的预填充、3 次单词元解码以及宽度为 2、3、4 的验证各两次，共建图 160 次、回放 200 次。预填充时单独计算 HC、主分支、残差和 MoE，重建每层输出并逐字节比较。指纹覆盖 PLE 窗口、GDN 卷积和递归状态、有效 KV 行及 QSA 索引。
 
 ## QSA 融合掩码
 
