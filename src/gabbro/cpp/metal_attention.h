@@ -1,4 +1,5 @@
 #pragma once
+#include "cache_rows.h"
 #include "kv_int8.h"
 
 namespace native {
@@ -7,22 +8,7 @@ struct CacheWrite final:gbr::Primitive {
     const char* name() const override{return "DecodeCacheWrite";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Cache write requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
-        static auto write=Library(R"msl(
-        #include <metal_stdlib>
-        using namespace metal;
-        kernel void cache_rows(device const half* old,device const half* rows,device half* dst,
-            constant uint& start,constant uint& count,constant uint& capacity,
-            constant uint& head_stride,constant uint& row_stride,constant uint& first,
-            constant uint& new_head_stride,constant uint& new_row_stride,
-            uint3 gid [[thread_position_in_grid]],uint3 grid [[threads_per_grid]]){
-            uint row=first+gid.y;
-            uint index=(gid.z*capacity+row)*grid.x+gid.x;
-            if(row>=start && row<start+count)
-                dst[index]=rows[gid.z*new_head_stride+(row-start)*new_row_stride+gid.x];
-            else if(row<start)
-                dst[index]=old[gid.z*head_stride+row*row_stride+gid.x];
-            else dst[index]=0;
-        })msl").pipeline("cache_rows");
+        static auto write=Library(cache_rows_source).pipeline("cache_rows");
         auto& e=gbr::metal::get_command_encoder(stream());
         auto& old=x[0];
         auto& dst=y[0];

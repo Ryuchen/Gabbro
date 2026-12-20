@@ -1,45 +1,14 @@
 #pragma once
+#include "top_token.h"
 #include "metal_projection.h"
 
 namespace native {
-inline const string head_source=R"msl(
-kernel void top_token(device const half* logits,device uint* ids,
-#ifdef DRAFT_ROWS
-                      device const int* selection,
-#endif
-                      uint3 group [[threadgroup_position_in_grid]],uint t [[thread_index_in_threadgroup]],
-                      uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
-    threadgroup float values[32];
-    threadgroup uint indices[32];
-    float best=-INFINITY;
-    uint id=0;
-#ifdef DRAFT_ROWS
-    uint width=selection[1];
-#else
-    constexpr uint width=248320;
-#endif
-    for(uint i=t;i<width;i+=1024){
-        float value=logits[group.x*width+i];
-        if(value>best){ best=value; id=i; }
-    }
-    float high=simd_max(best);
-    uint first=simd_min(best==high?id:UINT_MAX);
-    if(!lane){ values[simd]=high; indices[simd]=first; }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if(!simd){
-        high=simd_max(values[lane]);
-        first=simd_min(values[lane]==high?indices[lane]:UINT_MAX);
-        if(!lane) ids[group.x]=first;
-    }
-}
-)msl";
-
 inline A top_tokens(const A& logits){
     int n=logits.shape(0);
     if(n<1 || n>4 || logits.shape()!=gbr::Shape{n,248320} ||
        logits.dtype()!=gbr::float16 || !logits.flags().row_contiguous)
         throw invalid_argument("Unexpected logits layout");
-    static auto top=Library("#include <metal_stdlib>\nusing namespace metal;\n"+head_source).pipeline("top_token");
+    static auto top=Library(top_token_source).pipeline("top_token");
     static thread_local shared_ptr<Plan> plans[4];
     auto& plan=plans[n-1];
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
@@ -57,7 +26,7 @@ inline vector<float> token_scores(const A& logits){
 // selection holds prefix length, total length and optional out-of-prefix IDs.
 // Rank by shortlist position so ties match the original concatenated argmax.
 inline vector<A> draft_head(const Weights& w,const A& x,const A& selection,int count){
-    static Library lib("#include <metal_stdlib>\n#define DRAFT_ROWS 1\n"+hc::projection_math+affine_source(2048,248320,6)+head_source);
+    static Library lib("#include <metal_stdlib>\n#define DRAFT_ROWS 1\n"+hc::projection_math+affine_source(2048,248320,6)+top_token_source);
     static auto project=lib.pipeline("affine_rows"),top=lib.pipeline("top_token");
     static thread_local map<int,shared_ptr<Plan>> plans;
     auto& plan=plans[count];
@@ -73,7 +42,7 @@ struct Head {
     shared_ptr<Plan> plans[4];
     optional<A> logits,ids;
     explicit Head(pair<int,int> bits){
-        Library lib(mix_program(bits.first,bits.second,0)+head_source);
+        Library lib(mix_program(bits.first,bits.second,0)+top_token_source);
         auto down=lib.pipeline("hc_down"),up=lib.pipeline("hc_up");
         auto top=lib.pipeline("top_token");
         for(size_t n=1;n<=4;n++){

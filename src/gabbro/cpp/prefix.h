@@ -130,7 +130,7 @@ struct Prefix {
                 Snapshot s;
                 s.layers.resize(expected_layers);s.speculative=mtp;s.tokens.assign(ids.begin(),ids.begin()+n);
                 s.prev=stoi(meta.at("prev"));s.older=stoi(meta.at("older"));s.draft_offset=stoi(meta.at("offset"));
-                if(s.draft_offset<0||size_t(s.draft_offset)>n)continue;
+                if(s.draft_offset<0||size_t(s.draft_offset)>=n)continue;
                 auto arrays=reader.load();
                 slots(s,[&](string key,optional<A>& v){if(arrays.contains(key))v=arrays.at(key);});
                 if(!s.hidden||any_of(s.layers.begin(),s.layers.end(),[](auto& c){return !(c.keys&&c.values)&&!(c.conv&&c.state);}))continue;
@@ -220,9 +220,6 @@ struct Prefix {
         }
         root[0]=Node{};root[1]=Node{};
         for(auto& item:lru) root[item.speculative].insert(item);
-    }
-    static bool checkpoint(int end,int size,int chunk){
-        return end==size || (end>=1024 && end%chunk==0 && (end&(end-1))==0);
     }
     void save(const Session& s,const vector<int>& ids,const A& tail,bool mtp){
         Snapshot item;

@@ -131,8 +131,9 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         stats.generated++;
         if(stats.generated==1) stats.ttft=seconds(start);
         lookup.append(id);
-        stats.stopped=id==248046 || id==248044 || !emit(id);
-        return !stats.stopped && stats.generated<options.limit;
+        auto action=rattle::delivery(id,stats.generated,options.limit,emit);
+        stats.stopped=action==0;
+        return action==2;
     };
     int size=int(prompt.size()),depth=options.constrain?0:options.depth;
     bool use_cost=options.cost_aware && options.adaptive && depth;
@@ -143,14 +144,16 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     if(prefix && !vision) hidden=prefix->restore(s,prompt,depth>0);
     if(hidden){
         stats.cached=s.offset;
-        if(size==s.offset){
+        rattle::Range range;
+        bool exact=rattle::resume(size,s.offset,s.draft_offset,range);
+        if(exact){
             int n=hidden->shape(0);
             current=confirm(options.thinking_budget==0 && !options.report?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
         if(depth && !flash){
-            next.assign(prompt.begin()+s.draft_offset+1,prompt.begin()+min(size,s.offset+1));
-            if(size==s.offset) next.push_back(current);
+            next.assign(prompt.begin()+range.begin,prompt.begin()+range.end);
+            if(exact) next.push_back(current);
             else{
                 gbr::eval(s.draft(next,*hidden,s.draft_cache,s.draft_offset));
                 s.draft_offset=s.offset;
@@ -166,15 +169,17 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
         gbr::eval(*hidden);
         if(flash) flash->commit(s.flash_layers,n);
-        if(prefix && options.store_prefix && !vision && Prefix::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
+        if(prefix && options.store_prefix && !vision && rattle::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
         if(end==size){
             current=confirm(options.thinking_budget==0 && !options.report?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
             if(!send_token(current)){stats.total=seconds(start);return stats;}
         }
         if(depth && !flash){
-            next.assign(prompt.begin()+i+1,prompt.begin()+min(end+1,size));
-            if(end==size) next.push_back(current);
-            if(end<size){
+            rattle::Range range;
+            bool exact=rattle::resume(size,end,i,range);
+            next.assign(prompt.begin()+range.begin,prompt.begin()+range.end);
+            if(exact) next.push_back(current);
+            else{
                 auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset);
                 gbr::eval(d);
                 s.draft_offset+=n;
@@ -244,7 +249,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         }
         double draft_time=seconds(cycle);
         stats.rounds[input.size()-1]++;
-        int prev=s.prev,older=s.older;
+        int prev=s.prev;
         auto target=s.forward(input,input.size()>1);
         next.clear();
         vector<float> scores;
@@ -269,19 +274,19 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             if(width) next.push_back(options.sample(scores.data()+j*width,width));
             if(close) next[j]=248069;
             confirm(next[j]);
-            if(j+1<input.size() && next[j]!=input[j+1]){
+            if(!rattle::verify(input.size(),j+1,next[j],input.data())){
                 next.resize(j+1);
                 break;
             }
         }
         if(input.size()>1){
+            int accepted=s.settle(input,int(next.size()),prev);
             if(proposed){
                 stats.lookup_drafted+=proposed;
-                stats.lookup_accepted+=int(next.size())-1;
+                stats.lookup_accepted+=accepted;
             }else head.observe(next,int(input.size())-1);
             stats.drafted+=input.size()-1;
-            stats.accepted+=next.size()-1;
-            s.settle(input,int(next.size()),prev,older);
+            stats.accepted+=accepted;
         }
         if(flash) flash->commit(s.flash_layers,int(next.size()));
         double elapsed=seconds(cycle);

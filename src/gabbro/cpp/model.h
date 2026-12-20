@@ -9,6 +9,7 @@
 #include "draft_projection.h"
 #include "draft_hc.h"
 #include "qsa.h"
+#include "rattle_state.h"
 #include "metal_attention.h"
 #include "prompt_attention.h"
 #include "split_attention.h"
@@ -244,30 +245,31 @@ struct Session {
         return native::mix_experts(routed,shared,w.linear(p+"shared_expert_gate",x));
     }
     // Restore every state at the accepted prefix, including the PLE convolution.
-    void settle(const vector<int>& input,int keep,int first,int second){
-        int n=int(input.size());
-        if(keep<n){
-            offset-=n-keep;
-            prev=first;
-            older=second;
-            for(int i=0;i<keep;i++){older=input[i]==248044?248044:prev;prev=input[i];}
+    int settle(const vector<int>& input,int keep,int first){
+        rattle::Commit plan{};
+        rattle::settle(offset,input.size(),keep,first,input.data(),plan);
+        offset=plan.offset;
+        prev=plan.prev;
+        older=plan.older;
+        if(plan.restore){
             size_t window=0,layer=0;
             for(int i=0;i<40;i++){
                 auto& c=layers[i];
-                if(i==1) ple_state=rows(windows.at(window++),keep,keep+9);
+                if(i==1) ple_state=rows(windows.at(window++),plan.ple,plan.ple+9);
                 if(i%4==3){
                     // KV and QSA use the accepted offset. The next write replaces rejected rows.
                     continue;
                 }else{
                     c.conv=native::accepted_history(windows.at(window),windows.at(window+1),keep);
                     window+=2;
-                    c.state=history.at(layer++).at(keep-1);
+                    c.state=history.at(layer++).at(plan.checkpoint);
                 }
             }
         }
         history.clear();
         windows.clear();
         verifying=false;
+        return plan.accepted;
     }
     A predict(const A& h,const string& prefix) const {
         return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first,verifying);

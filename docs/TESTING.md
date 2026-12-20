@@ -9,11 +9,17 @@
 | `make check-kernels MODEL=目录` | 本机构建环境、MLX 0.32.5 SDK 和 Qwen4 | 硬件匹配、取消后恢复缓存上限、HC 单行与多行输出、GDN 预填充交接、部分接受及回滚后的下一步输出、同分专家路由、量化矩阵计算和目标 logits |
 | `make check-all MODEL=目录` | 以上全部 | 先检查Qwen4 模型目录，串行执行上述三项，共用一次服务构建 |
 
+## Rattle 生成代码
+
+`src/gabbro/cpp/` 下的 `top_mask.h`、`top_token.h`、`cache_rows.h`、`kv_pack.h`、`accepted_history.h` 和 `select_eight.h` 分别来自同级 Rattle-Metal 的同名 `kernels/*.rt`。`rattle_state.h` 来自 `state/*.rt`。这些文件随 Gabbro 分发，直接构建不需要 Rattle 工具链。
+
+更新在 Rattle-Metal 中进行。运行 `make check offline headers`，将对应的头文件从 `.build/` 复制到上述目录，再运行 `make verify-header`。回到 Gabbro 执行 `make check-all MODEL=/path/to/model`。回归覆盖提交和拒绝后的状态、回调停止、抛出取消异常后重用快照、分支命中和 SSD 重启恢复。设备缓冲区和快照读写仍由 Gabbro 负责。
+
 ## QSA 融合掩码
 
 `Session::selection` 需要稠密掩码时，`native::sparse_mask` 在一次 Metal 调度中完成 Top-512 和因果掩码。分区索引与有序块列表保留独立路径。`make check-kernels` 把融合输出与 MLX 参考及原来的分步选择比较，覆盖同分、跨 2048 边界和长上下文。
 
-[生成头文件](../src/gabbro/cpp/top_mask.h)来自 Rattle-Metal 的 `kernels/top_mask.rt`，随 Gabbro 源码分发。更新时在同级 Rattle-Metal 生成 `.build/top_mask.h`，复制到上述位置并运行 `make verify-header`。在 Gabbro 构建后，可回到 Rattle-Metal 运行 `make benchmark` 对照 GPU 耗时，运行 `make model MODEL=/path/to/model` 对照原版与融合版的实际调度、隐藏状态和后续 logits。
+在 Gabbro 构建后，可回到 Rattle-Metal 运行 `make benchmark` 对照 GPU 耗时，运行 `make model MODEL=/path/to/model` 对照原版与融合版的实际调度、隐藏状态和后续 logits。
 
 ## 准备权重
 

@@ -72,6 +72,13 @@ static int fingerprint(const char* model){
             if(interrupted.size()!=2 || expected.size()<2 || !equal(interrupted.begin(),interrupted.end(),expected.begin()))
                 throw runtime_error("Wrong speculative output before cancellation");
         }
+        interrupted.clear();
+        auto stopped=generate(w,prompt,options,[&](int token){
+            interrupted.push_back(token);
+            return interrupted.size()<2;
+        },nullptr,&prefix);
+        if(!stopped.stopped || stopped.generated!=2 || interrupted!=vector<int>(expected.begin(),expected.begin()+2))
+            throw runtime_error("Wrong speculative output after stream closed");
         vector<int> actual;
         auto resumed=generate(w,prompt,options,[&](int token){
             actual.push_back(token);
@@ -1421,7 +1428,7 @@ int main(int argc,char** argv){
                     check("target_logits n="+to_string(n),logits,
                           mx::concatenate(vector<A>(expected.begin(),expected.begin()+n),0));
                 }
-                batch.settle(window,keep,seed.prev,seed.older);
+                if(batch.settle(window,keep,seed.prev)!=keep-1) throw runtime_error("Wrong accepted draft count");
                 check("GDN commit "+to_string(keep)+"/"+to_string(n),states(batch),saved[keep-1]);
                 if(keep<int(ids.size()))
                     check("resume logits",batch.predict(batch.forward({ids[keep]}),w.root),expected[keep]);
@@ -1430,7 +1437,7 @@ int main(int argc,char** argv){
                     restore(branch);
                     restore(serial);
                     mx::eval(branch.forward(window,true));
-                    branch.settle(window,keep,seed.prev,seed.older);
+                    branch.settle(window,keep,seed.prev);
                     for(int j=0;j<keep;j++) mx::eval(serial.forward({ids[j]}));
                     auto label=to_string(keep)+"/"+to_string(n);
                     if(branch.offset!=serial.offset || branch.prev!=serial.prev || branch.older!=serial.older)
@@ -1452,18 +1459,18 @@ int main(int argc,char** argv){
                     auto replayed=batch.forward(window,true);
                     auto captured=fresh.forward(window,true);
                     check("rebound attention "+to_string(n),replayed,captured);
-                    batch.settle(window,1,ids[1],ids[0]);
-                    fresh.settle(window,1,ids[1],ids[0]);
+                    batch.settle(window,1,ids[1]);
+                    fresh.settle(window,1,ids[1]);
                     check("replayed rollback "+to_string(n),states(batch),states(fresh));
-                    int prev=batch.prev,older=batch.older;
+                    int prev=batch.prev;
                     reverse(window.begin(),window.end());
                     auto next=batch.forward(window,true);
                     auto reference=fresh.forward(window,true);
                     check("static window "+to_string(n),next,reference);
                     if(batch.model_replays!=1 || fresh.model_replays!=0)
                         throw runtime_error("Static verification did not replay against fresh capture");
-                    batch.settle(window,n-1,prev,older);
-                    fresh.settle(window,n-1,prev,older);
+                    batch.settle(window,n-1,prev);
+                    fresh.settle(window,n-1,prev);
                     check("static rollback "+to_string(n),states(batch),states(fresh));
                     check("static PLE "+to_string(n),*batch.ple_state,*fresh.ple_state);
                     check("static resume "+to_string(n),batch.forward({350}),fresh.forward({350}));
