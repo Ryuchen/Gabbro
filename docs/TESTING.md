@@ -17,7 +17,7 @@
 
 ### GDN 和 Attention 层
 
-Rattle 正式编译器导出的二进制 MIR 生成十二份执行计划（`src/gabbro/cpp/rattle/*.inc`）、一份函数体头文件（`src/gabbro/cpp/rattle/decode.h`）和九个 Metal 内核头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h` 以及下表四项）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+Rattle 正式编译器导出的二进制 MIR 生成十六份执行计划（`src/gabbro/cpp/rattle/*.inc`）、一份函数体头文件（`src/gabbro/cpp/rattle/decode.h`）和九个 Metal 内核头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h` 以及下表四项）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
 
 | 分块内核 | 实际调用 | 对照内容 |
 | --- | --- | --- |
@@ -31,6 +31,10 @@ Rattle 正式编译器导出的二进制 MIR 生成十二份执行计划（`src/
 `rattle/decode.h` 中的 17 个函数体覆盖单词元和验证窗口的量化投影、GDN 输入投影、分区 Attention、HC 上投影与混合，以及 MoE 路由、专家投影调度、SwiGLU 和加权合并。Gabbro 提供缓冲区绑定、权重解包和向量点积。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
 
 `rattle/gemm_layout.inc` 决定量化预填充、FP16 和分组专家的分块大小、网格和线程数。`rattle/mix_layout.inc` 决定 HC 混合层的分组。Gabbro 保留归一化与下投影，生成的上投影函数体负责激活、门控、注入和合并。下投影的每个 SIMD 组复用归一化输入，单词元算 2 行，验证窗口算 4 行，上投影的每个线程组复用激活计算 128 个输出。层内和词表头的调度都要对照检查，覆盖带注入和不带注入的情况。
+
+`draft.inc` 决定 MTP 草稿层的输入投影、Attention、专家和残差路径。覆盖提示词末尾、单词元、延迟补算、多模态、适配器和共享专家分支。草稿 Attention 直接接收草稿位置，目标模型的位置在执行期间保持不变。
+
+`graph_action.inc` 决定整模型直接执行、建图或回放。同一窗口复用图时，KV 容量、Attention 分区数和稀疏模式必须匹配。`partitions.inc` 和 `verification_depth.inc` 共用分区规则，验证窗口不得跨越分区边界。Rattle-Metal 的 ARM64 回调测试检查 1,024、8,192、32,768、65,536 附近的分区选择和 2,051 至 2,052 的稀疏切换。Gabbro 的内核测试遍历各窗口宽度和分区边界。
 
 Gabbro 编译生成的 C++ 计划，按权重布局执行全部 40 层（30 层 GDN、10 层 Attention），管理张量、缓冲区和 Metal 调度。生成的计划也决定 PLE 注入位置、DFlash 采集位置和部分接受后的状态恢复顺序。ARM64 目标文件用于独立的回调测试。
 

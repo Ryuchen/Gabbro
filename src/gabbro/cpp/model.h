@@ -210,7 +210,7 @@ struct Session {
         };
 #include "rattle/selection.inc"
     }
-    A attention_residual(const string& p,const A& x,Cache& cache,const A& h,const A& scale){
+    A attention_residual(const string& p,const A& x,Cache& cache,const A& h,const A& scale,int offset){
         int n=x.shape(0);
         // Bound attention scratch space independently of the MoE batch.
         if(n<=1024) return write(h,attend_range(p,x,cache,offset),scale);
@@ -323,28 +323,39 @@ struct Session {
             w.linear(p+"indexer.index_qk_proj",x),cache,start,A(start));
         return w.linear(p+"o_proj",gated);
     }
-    A draft(const vector<int>& next,const A& hidden,Cache& cache,int start,const vector<A>& previous={}){
+    A draft(const vector<int>& next,const A& hidden,Cache& cache,unsigned start,const vector<A>& previous={}){
+        unsigned width=next.size(),prompt_length=this->prompt_length;
         bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
-        bool planned=!vision && w.adapters.empty() && next.size()<=4 && start+int(next.size())>=prompt_length;
-        A ids(next.begin(),{int(next.size())},gbr::int32);
+        bool multimodal=vision!=nullptr,adapted=!w.adapters.empty(),shared=shared_expert && offload;
+        A ids(next.begin(),{int(width)},gbr::int32);
         for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
-        auto input=native::token_streams<1>(w,ids);
-        auto h=native::draft_input(w,hidden,input,offload?accelerator:nullptr,start<prompt_length,previous);
+        auto draft_input=[&](bool prompt){
+            auto input=native::token_streams<1>(w,ids);
+            return native::draft_input(w,hidden,input,offload?accelerator:nullptr,prompt,previous);
+        };
         string p="mtp.layers.0.";
-        auto mixer=[&](const string& name,const A& input){
+        auto draft_mixer=[&](const A& input,bool mlp,bool planned){
+            auto name=p+(mlp?"mlp_hyper_connection.":"attn_hyper_connection.");
             return planned?native::draft_mix(w,name,input,true):mix(name,input);
         };
-        auto [x,scale]=mixer(p+"attn_hyper_connection.",h);
-        int target=offset;
-        offset=start;
-        h=planned?native::residual(h,draft_attention(p+"self_attn.",x,cache,start),scale):
-                  attention_residual(p+"self_attn.",x,cache,h,scale);
-        offset=target;
-        auto [in,gate]=mixer(p+"mlp_hyper_connection.",h);
-        auto out=planned && !(shared_expert && offload)?
-            native::experts(w,p+"mlp.",in,native::prompt_router(in,w.at(p+"mlp.gate.weight"))):
-            moe(p+"mlp.",in,shared_expert && offload);
-        return planned?native::residual(h,out,gate):write(h,out,gate);
+        auto projected_attention=[&](const pair<A,A>& mixed){
+            return draft_attention(p+"self_attn.",mixed.first,cache,start);
+        };
+        auto prompt_residual=[&](const A& h,const pair<A,A>& mixed){
+            return attention_residual(p+"self_attn.",mixed.first,cache,h,mixed.second,start);
+        };
+        auto fused_draft=[&](const pair<A,A>& mixed){
+            auto logits=native::prompt_router(mixed.first,w.at(p+"mlp.gate.weight"));
+            return native::experts(w,p+"mlp.",mixed.first,logits);
+        };
+        auto draft_moe=[&](const pair<A,A>& mixed,bool ane){return moe(p+"mlp.",mixed.first,ane);};
+        auto draft_residual=[](const A& h,const A& branch,const pair<A,A>& mixed){
+            return native::residual(h,branch,mixed.second);
+        };
+        auto draft_write=[](const A& h,const A& branch,const pair<A,A>& mixed){
+            return write(h,branch,mixed.second);
+        };
+#include "rattle/draft.inc"
     }
     // Attention positions, page lengths and QSA masks must be rebound between
     // the two static programs. Capturing them would replay the first offset.
@@ -369,7 +380,7 @@ struct Session {
         auto mixed_scale=[](const pair<A,A>& mixed){return mixed.second;};
         auto run_gdn=[&](const pair<A,A>& mixed){return recurrent(p+"linear_attn.",mixed.first,cache,checkpoints);};
         auto run_attention=[&](const A& input,const pair<A,A>& mixed){
-            return attention_residual(p+"self_attn.",mixed.first,cache,input,mixed.second);
+            return attention_residual(p+"self_attn.",mixed.first,cache,input,mixed.second,offset);
         };
         auto run_experts=[&](const pair<A,A>& mixed){return moe(p+"mlp.",mixed.first);};
         int n=h.shape(0);
@@ -445,13 +456,31 @@ struct Session {
         for(int id:ids)
             if(id<0 || id>=248320) throw invalid_argument("Invalid embedding ID");
         A tokens(ids.begin(),{n},gbr::int32);
-        auto& plan=plans[decode_window(n)?n-1:0];
+        bool decode=decode_window(n);
+        auto& plan=plans[decode?n-1:0];
         vector<A> inputs;
         vector<optional<A>*> slots;
         int capacity=layers[3].keys?layers[3].keys->shape(2):0;
         flash_layers.clear();
-        bool record=!capture_flash && decode_window(n) && !vision && w.adapters.empty() &&
-            capacity>=end && capacity%128==0 && graphs[0][n-1].body;
+        enum class Action { Eager, Capture, Reuse };
+        auto graph_action=[&]{
+            bool flash=capture_flash,multimodal=vision!=nullptr,adapted=!w.adapters.empty();
+            auto layer_ready=[&]{return bool(graphs[0][n-1].body);};
+            auto graph_ready=[&]{return bool(plan.program);};
+            auto graph_capacity=[&]{return plan.capacity;};
+            auto graph_parts=[&]{return plan.parts;};
+            auto graph_sparse=[&]{return plan.sparse;};
+            auto partitions=native::partitions;
+            auto eager=[]{return Action::Eager;};
+            auto reuse=[]{return Action::Reuse;};
+            auto capture=[&](int parts,bool sparse){
+                plan={capacity,parts,sparse,nullptr};
+                return Action::Capture;
+            };
+#include "rattle/graph_action.inc"
+        };
+        auto action=graph_action();
+        bool record=action!=Action::Eager;
         if(record){
             slots.reserve(1+size(layers)*2+size(layers)/4);
             slots.push_back(&ple_state);
@@ -463,9 +492,7 @@ struct Session {
             inputs.reserve(3+slots.size());
             inputs.insert(inputs.end(),{tokens,*position,prepare_ple(w.read_rows(ids,prev,older))});
             for(auto slot:slots) inputs.push_back(slot->value());
-            int parts=native::partitions(end);
-            bool sparse=end/4>512;
-            if(plan.program && plan.capacity==capacity && plan.parts==parts && plan.sparse==sparse){
+            if(action==Action::Reuse){
                 auto out=plan.program->run(inputs);
                 size_t next=1;
                 for(auto slot:slots) *slot=out.at(next++);
@@ -483,7 +510,6 @@ struct Session {
                 fused+=depth;
                 return out.front();
             }
-            plan={capacity,parts,sparse,nullptr};
         }
         future<Weights::Packed> pending;
         if(n>=32){

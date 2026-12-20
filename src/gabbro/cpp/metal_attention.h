@@ -113,14 +113,13 @@ struct Attention final:gbr::Primitive {
         if(blocks) e.barrier();
     }
 };
-inline int partitions(int len){
-    return len<1024?0:len==1024?64:len<=8192?128:len<=32768?256:len<=65536?512:1024;
+inline int partitions(unsigned len){
+#include "rattle/partitions.inc"
 }
 // A window shares one softmax partition count. Crossing a threshold
 // changes the reduction order of rows before the threshold.
-inline int verification_depth(int offset,int depth){
-    while(depth>0 && partitions(offset+1)!=partitions(offset+1+depth)) --depth;
-    return depth;
+inline int verification_depth(unsigned offset,unsigned depth){
+#include "rattle/verification_depth.inc"
 }
 inline A attention(const A& q,const A& k,const A& v,const optional<A>& mask,int len,const A& start){
     int parts=partitions(len);
