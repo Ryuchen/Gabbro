@@ -44,80 +44,64 @@ kernel void prompt_matrix(device const half* x,device const uchar* weights,
     auto v12 = (v24 + v10);
     auto v13 = make_filled_simdgroup_matrix<float,8,8>(0.f);
     auto v14 = (stripe * 128u);
-    while (true) {
-        auto v25 = (v14 < K);
-        if (v25) {
-            auto v26 = 0u;
-            while (true) {
-                auto v27 = (v26 < 16u);
-                if (v27) {
-                    auto v28 = 0u;
-                    while (true) {
-                        auto v29 = (v28 < 2u);
-                        if (v29) {
-                            auto v38 = (v11 * K);
-                            auto v37 = (v38 + v14);
-                            auto v40 = (v10 + v28);
-                            auto v39 = (16u * v40);
-                            auto v36 = (v37 + v39);
-                            auto v30 = (v36 + v26);
-                            auto v42 = (v30 / 8u);
-                            auto v41 = (v42 * uint(BITS));
-                            auto v45 = (v26 % 8u);
-                            auto v44 = (v45 * uint(BITS));
-                            auto v43 = (v44 / 8u);
-                            auto v31 = (v41 + v43);
-                            auto v46 = (v26 * uint(BITS));
-                            auto v32 = (v46 % 8u);
-                            auto v33 = uint(weights[v31]);
-                            auto v48 = (v32 + uint(BITS));
-                            auto v47 = (v48 > 8u);
-                            if (v47) {
-                                auto v49 = v33;
-                                auto v52 = (v31 + 1u);
-                                auto v51 = uint(weights[v52]);
-                                auto v50 = (v51 << 8u);
-                                v33 = (v49 | v50);
-                            }
-                            auto v53 = (v33 >> v32);
-                            auto v55 = (1u << uint(BITS));
-                            auto v54 = (v55 - 1u);
-                            auto v34 = (v53 & v54);
-                            auto v56 = v28;
-                            auto v58 = (v30 / uint(GROUP));
-                            auto v57 = fma(float(v34),float(scales[v58]),float(biases[v58]));
-                            a.thread_elements()[v56] = v57;
-                            auto v35 = as_type<float>(0u);
-                            auto v61 = (v12 + v28);
-                            auto v60 = (v61 < rows);
-                            if (v60) {
-                                auto v67 = (v12 + v28);
-                                auto v66 = (v67 * K);
-                                auto v65 = (v66 + v14);
-                                auto v68 = (16u * v9);
-                                auto v64 = (v65 + v68);
-                                auto v63 = (v64 + v26);
-                                auto v62 = float(x[v63]);
-                                v35 = v62;
-                            }
-                            b.thread_elements()[v28] = v35;
-                            v28 = (v28 + 1u);
-                        } else {
-                            break;
-                        }
-                    }
-                    auto v71 = a;
-                    auto v72 = b;
-                    auto v70 = tile_mma(v71, v72, v13);
-                    v13 = v70;
-                    v26 = (v26 + 1u);
-                } else {
-                    break;
+    for (; v14 < K; v14 += 512u) {
+        auto v26 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v26 < 16u; v26 += 1u) {
+            auto v28 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v28 < 2u; v28 += 1u) {
+                auto v38 = (v11 * K);
+                auto v37 = (v38 + v14);
+                auto v40 = (v10 + v28);
+                auto v39 = (16u * v40);
+                auto v36 = (v37 + v39);
+                auto v30 = (v36 + v26);
+                auto v42 = (v30 / 8u);
+                auto v41 = (v42 * uint(BITS));
+                auto v45 = (v26 % 8u);
+                auto v44 = (v45 * uint(BITS));
+                auto v43 = (v44 / 8u);
+                auto v31 = (v41 + v43);
+                auto v46 = (v26 * uint(BITS));
+                auto v32 = (v46 % 8u);
+                auto v33 = uint(weights[v31]);
+                auto v48 = (v32 + uint(BITS));
+                auto v47 = (v48 > 8u);
+                if (v47) {
+                    auto v49 = v33;
+                    auto v52 = (v31 + 1u);
+                    auto v51 = uint(weights[v52]);
+                    auto v50 = (v51 << 8u);
+                    v33 = (v49 | v50);
                 }
+                auto v53 = (v33 >> v32);
+                auto v55 = (1u << uint(BITS));
+                auto v54 = (v55 - 1u);
+                auto v34 = (v53 & v54);
+                auto v56 = v28;
+                auto v58 = (v30 / uint(GROUP));
+                auto v57 = fma(float(v34),float(scales[v58]),float(biases[v58]));
+                a.thread_elements()[v56] = v57;
+                auto v35 = as_type<float>(0u);
+                auto v61 = (v12 + v28);
+                auto v60 = (v61 < rows);
+                if (v60) {
+                    auto v67 = (v12 + v28);
+                    auto v66 = (v67 * K);
+                    auto v65 = (v66 + v14);
+                    auto v68 = (16u * v9);
+                    auto v64 = (v65 + v68);
+                    auto v63 = (v64 + v26);
+                    auto v62 = float(x[v63]);
+                    v35 = v62;
+                }
+                b.thread_elements()[v28] = v35;
             }
-            v14 = (v14 + 512u);
-        } else {
-            break;
+            auto v71 = a;
+            auto v72 = b;
+            auto v70 = tile_mma(v71, v72, v13);
+            v13 = v70;
         }
     }
     auto v74 = (stripe * 32u);
@@ -127,36 +111,25 @@ kernel void prompt_matrix(device const half* x,device const uchar* weights,
     auto v77 = (stripe == 0u);
     if (v77) {
         auto v78 = 0u;
-        while (true) {
-            auto v79 = (v78 < 2u);
-            if (v79) {
-                auto v81 = (v12 + v78);
-                auto v80 = (v81 < rows);
-                if (v80) {
-                    auto v82 = sums[lane][v78];
-                    auto v83 = 1u;
-                    while (true) {
-                        auto v84 = (v83 < 4u);
-                        if (v84) {
-                            auto v85 = v82;
-                            auto v88 = (v83 * 32u);
-                            auto v87 = (v88 + lane);
-                            auto v86 = sums[v87][v78];
-                            v82 = (v85 + v86);
-                            v83 = (v83 + 1u);
-                        } else {
-                            break;
-                        }
-                    }
-                    auto v92 = (v12 + v78);
-                    auto v91 = (v92 * grid.x);
-                    auto v90 = (v91 * 8u);
-                    auto v89 = (v90 + v11);
-                    y[v89] = half(v82);
+        #pragma clang loop unroll(full)
+        for (; v78 < 2u; v78 += 1u) {
+            auto v81 = (v12 + v78);
+            auto v80 = (v81 < rows);
+            if (v80) {
+                auto v82 = sums[lane][v78];
+                auto v83 = 1u;
+                for (; v83 < 4u; v83 += 1u) {
+                    auto v85 = v82;
+                    auto v88 = (v83 * 32u);
+                    auto v87 = (v88 + lane);
+                    auto v86 = sums[v87][v78];
+                    v82 = (v85 + v86);
                 }
-                v78 = (v78 + 1u);
-            } else {
-                break;
+                auto v92 = (v12 + v78);
+                auto v91 = (v92 * grid.x);
+                auto v90 = (v91 * 8u);
+                auto v89 = (v90 + v11);
+                y[v89] = half(v82);
             }
         }
     }

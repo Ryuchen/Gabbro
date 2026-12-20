@@ -20,102 +20,76 @@ kernel void gdn_update(device const half* q, device const half* k, device const 
     auto v11 = (4u * lane);
     auto v5 = (v8 + v11);
     auto v6 = 0u;
-    while (true) {
-        auto v12 = (v6 < 4u);
-        if (v12) {
-            auto v13 = v6;
-            auto v15 = (v5 + v6);
-            auto v14 = initial[v15];
-            local_state[v13] = v14;
-            v6 = (v6 + 1u);
-        } else {
-            break;
-        }
+    #pragma clang loop unroll(full)
+    for (; v6 < 4u; v6 += 1u) {
+        auto v13 = v6;
+        auto v15 = (v5 + v6);
+        auto v14 = initial[v15];
+        local_state[v13] = v14;
     }
     auto v7 = 0u;
-    while (true) {
-        auto v17 = (v7 < count);
-        if (v17) {
-            auto v25 = (v7 * 32u);
-            auto v18 = (v25 + pos.z);
-            auto v26 = (v18 * 128u);
-            auto v19 = (v26 + pos.y);
-            auto v28 = (v18 / 2u);
-            auto v27 = (v28 * 128u);
-            auto v29 = (lane * 4u);
-            auto v20 = (v27 + v29);
-            auto v21 = as_type<float>(0u);
-            v6 = 0u;
-            while (true) {
-                auto v30 = (v6 < 4u);
-                if (v30) {
-                    auto v32 = local_state[v6];
-                    auto v33 = decay[v18];
-                    auto v31 = (v32 * v33);
-                    local_state[v6] = v31;
-                    auto v37 = (v20 + v6);
-                    auto v36 = float(k[v37]);
-                    auto v35 = metal::fma(v31, v36, v21);
-                    v21 = v35;
-                    v6 = (v6 + 1u);
-                } else {
-                    break;
-                }
+    for (; v7 < count; v7 += 1u) {
+        auto v25 = (v7 * 32u);
+        auto v18 = (v25 + pos.z);
+        auto v26 = (v18 * 128u);
+        auto v19 = (v26 + pos.y);
+        auto v28 = (v18 / 2u);
+        auto v27 = (v28 * 128u);
+        auto v29 = (lane * 4u);
+        auto v20 = (v27 + v29);
+        auto v21 = as_type<float>(0u);
+        v6 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v6 < 4u; v6 += 1u) {
+            auto v32 = local_state[v6];
+            auto v33 = decay[v18];
+            auto v31 = (v32 * v33);
+            local_state[v6] = v31;
+            auto v37 = (v20 + v6);
+            auto v36 = float(k[v37]);
+            auto v35 = metal::fma(v31, v36, v21);
+            v21 = v35;
+        }
+        auto v39 = float(v[v19]);
+        auto v40 = simd_sum(v21);
+        auto v38 = (v39 - v40);
+        auto v41 = float(beta[v18]);
+        auto v22 = (v38 * v41);
+        auto v23 = as_type<float>(0u);
+        v6 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v6 < 4u; v6 += 1u) {
+            auto v45 = (v20 + v6);
+            auto v44 = float(k[v45]);
+            auto v46 = local_state[v6];
+            auto v43 = metal::fma(v22, v44, v46);
+            local_state[v6] = v43;
+            auto v50 = (v20 + v6);
+            auto v49 = float(q[v50]);
+            auto v48 = metal::fma(v43, v49, v23);
+            v23 = v48;
+            auto v51 = (save == 1u);
+            if (v51) {
+                auto v54 = (v7 * 524288u);
+                auto v53 = (v54 + v5);
+                auto v52 = (v53 + v6);
+                states[v52] = v43;
             }
-            auto v39 = float(v[v19]);
-            auto v40 = simd_sum(v21);
-            auto v38 = (v39 - v40);
-            auto v41 = float(beta[v18]);
-            auto v22 = (v38 * v41);
-            auto v23 = as_type<float>(0u);
-            v6 = 0u;
-            while (true) {
-                auto v42 = (v6 < 4u);
-                if (v42) {
-                    auto v45 = (v20 + v6);
-                    auto v44 = float(k[v45]);
-                    auto v46 = local_state[v6];
-                    auto v43 = metal::fma(v22, v44, v46);
-                    local_state[v6] = v43;
-                    auto v50 = (v20 + v6);
-                    auto v49 = float(q[v50]);
-                    auto v48 = metal::fma(v43, v49, v23);
-                    v23 = v48;
-                    auto v51 = (save == 1u);
-                    if (v51) {
-                        auto v54 = (v7 * 524288u);
-                        auto v53 = (v54 + v5);
-                        auto v52 = (v53 + v6);
-                        states[v52] = v43;
-                    }
-                    v6 = (v6 + 1u);
-                } else {
-                    break;
-                }
-            }
-            auto v24 = simd_sum(v23);
-            auto v56 = (lane == 0u);
-            if (v56) {
-                y[v19] = half(v24);
-            }
-            v7 = (v7 + 1u);
-        } else {
-            break;
+        }
+        auto v24 = simd_sum(v23);
+        auto v56 = (lane == 0u);
+        if (v56) {
+            y[v19] = half(v24);
         }
     }
     auto v58 = (save == 0u);
     if (v58) {
         v6 = 0u;
-        while (true) {
-            auto v59 = (v6 < 4u);
-            if (v59) {
-                auto v60 = (v5 + v6);
-                auto v61 = local_state[v6];
-                states[v60] = v61;
-                v6 = (v6 + 1u);
-            } else {
-                break;
-            }
+        #pragma clang loop unroll(full)
+        for (; v6 < 4u; v6 += 1u) {
+            auto v60 = (v5 + v6);
+            auto v61 = local_state[v6];
+            states[v60] = v61;
         }
     }
 }

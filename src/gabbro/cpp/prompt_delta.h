@@ -68,217 +68,331 @@ kernel void prompt_delta(device const half* queries, device const half* keys,
     auto v18 = (v19 + v4);
     auto v7 = (v18 * 128u);
     auto v8 = 0u;
-    while (true) {
-        auto v20 = (v8 < 16u);
-        if (v20) {
-            auto v21 = v8;
-            auto v23 = (v8 * 8u);
-            auto v22 = (v7 + v23);
-            simdgroup_load(state[v21], initial+v22, 128, ulong2(0), true);
-            v8 = (v8 + 1u);
-        } else {
-            break;
-        }
+    #pragma clang loop unroll(full)
+    for (; v8 < 16u; v8 += 1u) {
+        auto v21 = v8;
+        auto v23 = (v8 * 8u);
+        auto v22 = (v7 + v23);
+        simdgroup_load(state[v21], initial+v22, 128, ulong2(0), true);
     }
     auto v9 = 0u;
-    while (true) {
-        auto v25 = (v9 < count);
-        if (v25) {
-            auto v26 = 8u;
-            auto v55 = (count - v9);
-            auto v54 = (v55 < 8u);
-            if (v54) {
-                v26 = (count - v9);
-            }
-            auto v56 = (v9 * 32u);
-            auto v27 = (v56 + pos.z);
-            auto v57 = (v27 / 2u);
-            auto v28 = (v57 * 128u);
-            auto v58 = (v27 * 128u);
-            auto v29 = (v58 + v4);
-            auto v30 = as_type<float>(0u);
-            auto v59 = (lane < v26);
-            if (v59) {
-                auto v62 = (lane * 32u);
-                auto v61 = (v27 + v62);
-                auto v60 = fast::log(max(decay[v61],1e-6f));
-                v30 = v60;
-            }
-            auto v31 = simd_prefix_inclusive_sum(v30);
-            auto v63 = (pos.y % 4u);
-            auto v32 = (v63 * 8u);
-            auto v64 = (lane < 8u);
-            if (v64) {
-                auto v65 = (v32 + lane);
-                cache[v65] = v31;
-            }
-            simdgroup_barrier(mem_flags::mem_threadgroup);
-            auto v68 = (v32 + v5);
-            auto v33 = cache[v68];
-            auto v69 = (v32 + 7u);
-            auto v34 = cache[v69];
-            auto v35 = fast::exp(v33);
-            auto v36 = fast::exp(v34);
-            auto v37 = as_type<float>(0u);
-            auto v70 = (v5 < v26);
-            if (v70) {
-                auto v73 = (v5 * 32u);
-                auto v72 = (v27 + v73);
-                auto v71 = float(beta[v72]);
-                v37 = v71;
-            }
-            auto v74 = (v32 + v6);
-            auto v38 = cache[v74];
-            auto v76 = (v32 + v6);
-            auto v75 = (v76 + 1u);
-            auto v39 = cache[v75];
-            auto v40 = as_type<float>(0u);
-            auto v41 = as_type<float>(0u);
-            auto v42 = as_type<float>(0u);
-            auto v43 = as_type<float>(0u);
-            auto v77 = (v6 <= v5);
-            if (v77) {
-                auto v79 = (v33 - v38);
-                auto v78 = fast::exp(v79);
-                v40 = v78;
-            }
-            auto v81 = (v6 + 1u);
-            auto v80 = (v81 <= v5);
-            if (v80) {
-                auto v83 = (v33 - v39);
-                auto v82 = fast::exp(v83);
-                v41 = v82;
-            }
-            auto v84 = (v6 < v5);
-            if (v84) {
-                auto v85 = v37;
-                v42 = v85;
-            }
-            auto v87 = (v6 + 1u);
-            auto v86 = (v87 < v5);
-            if (v86) {
-                auto v88 = v37;
-                v43 = v88;
-            }
-            auto v44 = make_filled_simdgroup_matrix<float,8,8>(0.f);
-            v8 = 0u;
-            while (true) {
-                auto v89 = (v8 < 128u);
-                if (v89) {
-                    auto v92 = (v28 + v8);
-                    auto v91 = read_rows<false,2048>(keys+v92, v26, v5, v6);
-                    auto v94 = (v28 + v8);
-                    auto v93 = read_rows<true,2048>(keys+v94, v26, v5, v6);
-                    auto v90 = tile_mma(v91, v93, v44);
-                    v44 = v90;
-                    v8 = (v8 + 8u);
-                } else {
-                    break;
-                }
-            }
-            auto v95 = scale_tile(v44, v42, v43);
-            v44 = v95;
-            auto v96 = tile_pair(float(v5==v6), float(v5==v6+1));
-            auto v45 = subtract(v96, v44);
-            auto v46 = 0u;
-            while (true) {
-                auto v97 = (v46 < 2u);
-                if (v97) {
-                    auto v98 = tile_mm(v44, v44);
-                    v44 = v98;
-                    auto v99 = tile_mma(v45, v44, v45);
-                    v45 = v99;
-                    v46 = (v46 + 1u);
-                } else {
-                    break;
-                }
-            }
-            auto v47 = make_filled_simdgroup_matrix<float,8,8>(0.f);
-            auto v48 = make_filled_simdgroup_matrix<float,8,8>(0.f);
-            auto v49 = make_filled_simdgroup_matrix<float,8,8>(0.f);
-            v8 = 0u;
-            while (true) {
-                auto v100 = (v8 < 16u);
-                if (v100) {
-                    auto v106 = (v8 * 8u);
-                    auto v105 = (v28 + v106);
-                    auto v101 = read_rows<false,2048>(keys+v105, v26, v5, v6);
-                    auto v108 = (v8 * 8u);
-                    auto v107 = (v28 + v108);
-                    auto v102 = read_rows<true,2048>(keys+v107, v26, v5, v6);
-                    auto v110 = (v8 * 8u);
-                    auto v109 = (v28 + v110);
-                    auto v103 = read_rows<false,2048>(queries+v109, v26, v5, v6);
-                    auto v111 = tile_mma(v103, v102, v48);
-                    v48 = v111;
-                    auto v112 = v45;
-                    auto v113 = scale_tile(v101, v37, v37);
-                    auto v104 = tile_mm(v112, v113);
-                    auto v115 = scale_tile(v104, v35, v35);
-                    auto v116 = state[v8];
-                    auto v114 = tile_mma(v115, v116, v47);
-                    v47 = v114;
-                    auto v118 = scale_tile(v103, v35, v35);
-                    auto v119 = state[v8];
-                    auto v117 = tile_mma(v118, v119, v49);
-                    v49 = v117;
-                    v8 = (v8 + 1u);
-                } else {
-                    break;
-                }
-            }
-            auto v50 = read_rows<false,4096>(values+v29, v26, v5, v6);
-            auto v121 = scale_tile(v45, v40, v41);
-            auto v122 = scale_tile(v50, v37, v37);
-            auto v120 = tile_mm(v121, v122);
-            auto v51 = subtract(v120, v47);
-            auto v124 = scale_tile(v48, v40, v41);
-            auto v123 = tile_mma(v124, v51, v49);
-            v49 = v123;
-            auto v125 = (v5 < v26);
-            if (v125) {
-                auto v128 = (v5 * 4096u);
-                auto v127 = (v29 + v128);
-                auto v126 = (v127 + v6);
-                *(device half2*)(output+v126) = half2(v49.thread_elements()[0],v49.thread_elements()[1]);
-            }
-            auto v130 = (v34 - v38);
-            auto v52 = fast::exp(v130);
-            auto v131 = (v34 - v39);
-            auto v53 = fast::exp(v131);
-            v8 = 0u;
-            while (true) {
-                auto v132 = (v8 < 16u);
-                if (v132) {
-                    auto v135 = (v8 * 8u);
-                    auto v134 = (v28 + v135);
-                    auto v133 = read_rows<true,2048>(keys+v134, v26, v5, v6);
-                    auto v136 = v8;
-                    auto v138 = scale_tile(v133, v52, v53);
-                    auto v137 = tile_mm(v138, v51);
-                    update_state(state[v136], v36, v137);
-                    v8 = (v8 + 1u);
-                } else {
-                    break;
-                }
-            }
-            v9 = (v9 + 8u);
-        } else {
-            break;
+    for (; v9 + 8u <= count; v9 += 8u) {
+        constexpr uint v26 = 8u;
+        auto v56 = (v9 * 32u);
+        auto v27 = (v56 + pos.z);
+        auto v57 = (v27 / 2u);
+        auto v28 = (v57 * 128u);
+        auto v58 = (v27 * 128u);
+        auto v29 = (v58 + v4);
+        auto v30 = as_type<float>(0u);
+        auto v59 = (lane < v26);
+        if (v59) {
+            auto v62 = (lane * 32u);
+            auto v61 = (v27 + v62);
+            auto v60 = fast::log(max(decay[v61],1e-6f));
+            v30 = v60;
+        }
+        auto v31 = simd_prefix_inclusive_sum(v30);
+        auto v63 = (pos.y % 4u);
+        auto v32 = (v63 * 8u);
+        auto v64 = (lane < 8u);
+        if (v64) {
+            auto v65 = (v32 + lane);
+            cache[v65] = v31;
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        auto v68 = (v32 + v5);
+        auto v33 = cache[v68];
+        auto v69 = (v32 + 7u);
+        auto v34 = cache[v69];
+        auto v35 = fast::exp(v33);
+        auto v36 = fast::exp(v34);
+        auto v37 = as_type<float>(0u);
+        auto v70 = (v5 < v26);
+        if (v70) {
+            auto v73 = (v5 * 32u);
+            auto v72 = (v27 + v73);
+            auto v71 = float(beta[v72]);
+            v37 = v71;
+        }
+        auto v74 = (v32 + v6);
+        auto v38 = cache[v74];
+        auto v76 = (v32 + v6);
+        auto v75 = (v76 + 1u);
+        auto v39 = cache[v75];
+        auto v40 = as_type<float>(0u);
+        auto v41 = as_type<float>(0u);
+        auto v42 = as_type<float>(0u);
+        auto v43 = as_type<float>(0u);
+        auto v77 = (v6 <= v5);
+        if (v77) {
+            auto v79 = (v33 - v38);
+            auto v78 = fast::exp(v79);
+            v40 = v78;
+        }
+        auto v81 = (v6 + 1u);
+        auto v80 = (v81 <= v5);
+        if (v80) {
+            auto v83 = (v33 - v39);
+            auto v82 = fast::exp(v83);
+            v41 = v82;
+        }
+        auto v84 = (v6 < v5);
+        if (v84) {
+            auto v85 = v37;
+            v42 = v85;
+        }
+        auto v87 = (v6 + 1u);
+        auto v86 = (v87 < v5);
+        if (v86) {
+            auto v88 = v37;
+            v43 = v88;
+        }
+        auto v44 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        v8 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v8 < 128u; v8 += 8u) {
+            auto v92 = (v28 + v8);
+            auto v91 = read_rows<false,2048>(keys+v92, v26, v5, v6);
+            auto v94 = (v28 + v8);
+            auto v93 = read_rows<true,2048>(keys+v94, v26, v5, v6);
+            auto v90 = tile_mma(v91, v93, v44);
+            v44 = v90;
+        }
+        auto v95 = scale_tile(v44, v42, v43);
+        v44 = v95;
+        auto v96 = tile_pair(float(v5==v6), float(v5==v6+1));
+        auto v45 = subtract(v96, v44);
+        auto v46 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v46 < 2u; v46 += 1u) {
+            auto v98 = tile_mm(v44, v44);
+            v44 = v98;
+            auto v99 = tile_mma(v45, v44, v45);
+            v45 = v99;
+        }
+        auto v47 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        auto v48 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        auto v49 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        v8 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v8 < 16u; v8 += 1u) {
+            auto v106 = (v8 * 8u);
+            auto v105 = (v28 + v106);
+            auto v101 = read_rows<false,2048>(keys+v105, v26, v5, v6);
+            auto v108 = (v8 * 8u);
+            auto v107 = (v28 + v108);
+            auto v102 = read_rows<true,2048>(keys+v107, v26, v5, v6);
+            auto v110 = (v8 * 8u);
+            auto v109 = (v28 + v110);
+            auto v103 = read_rows<false,2048>(queries+v109, v26, v5, v6);
+            auto v111 = tile_mma(v103, v102, v48);
+            v48 = v111;
+            auto v112 = v45;
+            auto v113 = scale_tile(v101, v37, v37);
+            auto v104 = tile_mm(v112, v113);
+            auto v115 = scale_tile(v104, v35, v35);
+            auto v116 = state[v8];
+            auto v114 = tile_mma(v115, v116, v47);
+            v47 = v114;
+            auto v118 = scale_tile(v103, v35, v35);
+            auto v119 = state[v8];
+            auto v117 = tile_mma(v118, v119, v49);
+            v49 = v117;
+        }
+        auto v50 = read_rows<false,4096>(values+v29, v26, v5, v6);
+        auto v121 = scale_tile(v45, v40, v41);
+        auto v122 = scale_tile(v50, v37, v37);
+        auto v120 = tile_mm(v121, v122);
+        auto v51 = subtract(v120, v47);
+        auto v124 = scale_tile(v48, v40, v41);
+        auto v123 = tile_mma(v124, v51, v49);
+        v49 = v123;
+        auto v125 = (v5 < v26);
+        if (v125) {
+            auto v128 = (v5 * 4096u);
+            auto v127 = (v29 + v128);
+            auto v126 = (v127 + v6);
+            *(device half2*)(output+v126) = half2(v49.thread_elements()[0],v49.thread_elements()[1]);
+        }
+        auto v130 = (v34 - v38);
+        auto v52 = fast::exp(v130);
+        auto v131 = (v34 - v39);
+        auto v53 = fast::exp(v131);
+        v8 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v8 < 16u; v8 += 1u) {
+            auto v135 = (v8 * 8u);
+            auto v134 = (v28 + v135);
+            auto v133 = read_rows<true,2048>(keys+v134, v26, v5, v6);
+            auto v136 = v8;
+            auto v138 = scale_tile(v133, v52, v53);
+            auto v137 = tile_mm(v138, v51);
+            update_state(state[v136], v36, v137);
+        }
+    }
+    if (v9 < count) {
+        auto v26 = count - v9;
+        auto v56 = (v9 * 32u);
+        auto v27 = (v56 + pos.z);
+        auto v57 = (v27 / 2u);
+        auto v28 = (v57 * 128u);
+        auto v58 = (v27 * 128u);
+        auto v29 = (v58 + v4);
+        auto v30 = as_type<float>(0u);
+        auto v59 = (lane < v26);
+        if (v59) {
+            auto v62 = (lane * 32u);
+            auto v61 = (v27 + v62);
+            auto v60 = fast::log(max(decay[v61],1e-6f));
+            v30 = v60;
+        }
+        auto v31 = simd_prefix_inclusive_sum(v30);
+        auto v63 = (pos.y % 4u);
+        auto v32 = (v63 * 8u);
+        auto v64 = (lane < 8u);
+        if (v64) {
+            auto v65 = (v32 + lane);
+            cache[v65] = v31;
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        auto v68 = (v32 + v5);
+        auto v33 = cache[v68];
+        auto v69 = (v32 + 7u);
+        auto v34 = cache[v69];
+        auto v35 = fast::exp(v33);
+        auto v36 = fast::exp(v34);
+        auto v37 = as_type<float>(0u);
+        auto v70 = (v5 < v26);
+        if (v70) {
+            auto v73 = (v5 * 32u);
+            auto v72 = (v27 + v73);
+            auto v71 = float(beta[v72]);
+            v37 = v71;
+        }
+        auto v74 = (v32 + v6);
+        auto v38 = cache[v74];
+        auto v76 = (v32 + v6);
+        auto v75 = (v76 + 1u);
+        auto v39 = cache[v75];
+        auto v40 = as_type<float>(0u);
+        auto v41 = as_type<float>(0u);
+        auto v42 = as_type<float>(0u);
+        auto v43 = as_type<float>(0u);
+        auto v77 = (v6 <= v5);
+        if (v77) {
+            auto v79 = (v33 - v38);
+            auto v78 = fast::exp(v79);
+            v40 = v78;
+        }
+        auto v81 = (v6 + 1u);
+        auto v80 = (v81 <= v5);
+        if (v80) {
+            auto v83 = (v33 - v39);
+            auto v82 = fast::exp(v83);
+            v41 = v82;
+        }
+        auto v84 = (v6 < v5);
+        if (v84) {
+            auto v85 = v37;
+            v42 = v85;
+        }
+        auto v87 = (v6 + 1u);
+        auto v86 = (v87 < v5);
+        if (v86) {
+            auto v88 = v37;
+            v43 = v88;
+        }
+        auto v44 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        v8 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v8 < 128u; v8 += 8u) {
+            auto v92 = (v28 + v8);
+            auto v91 = read_rows<false,2048>(keys+v92, v26, v5, v6);
+            auto v94 = (v28 + v8);
+            auto v93 = read_rows<true,2048>(keys+v94, v26, v5, v6);
+            auto v90 = tile_mma(v91, v93, v44);
+            v44 = v90;
+        }
+        auto v95 = scale_tile(v44, v42, v43);
+        v44 = v95;
+        auto v96 = tile_pair(float(v5==v6), float(v5==v6+1));
+        auto v45 = subtract(v96, v44);
+        auto v46 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v46 < 2u; v46 += 1u) {
+            auto v98 = tile_mm(v44, v44);
+            v44 = v98;
+            auto v99 = tile_mma(v45, v44, v45);
+            v45 = v99;
+        }
+        auto v47 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        auto v48 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        auto v49 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        v8 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v8 < 16u; v8 += 1u) {
+            auto v106 = (v8 * 8u);
+            auto v105 = (v28 + v106);
+            auto v101 = read_rows<false,2048>(keys+v105, v26, v5, v6);
+            auto v108 = (v8 * 8u);
+            auto v107 = (v28 + v108);
+            auto v102 = read_rows<true,2048>(keys+v107, v26, v5, v6);
+            auto v110 = (v8 * 8u);
+            auto v109 = (v28 + v110);
+            auto v103 = read_rows<false,2048>(queries+v109, v26, v5, v6);
+            auto v111 = tile_mma(v103, v102, v48);
+            v48 = v111;
+            auto v112 = v45;
+            auto v113 = scale_tile(v101, v37, v37);
+            auto v104 = tile_mm(v112, v113);
+            auto v115 = scale_tile(v104, v35, v35);
+            auto v116 = state[v8];
+            auto v114 = tile_mma(v115, v116, v47);
+            v47 = v114;
+            auto v118 = scale_tile(v103, v35, v35);
+            auto v119 = state[v8];
+            auto v117 = tile_mma(v118, v119, v49);
+            v49 = v117;
+        }
+        auto v50 = read_rows<false,4096>(values+v29, v26, v5, v6);
+        auto v121 = scale_tile(v45, v40, v41);
+        auto v122 = scale_tile(v50, v37, v37);
+        auto v120 = tile_mm(v121, v122);
+        auto v51 = subtract(v120, v47);
+        auto v124 = scale_tile(v48, v40, v41);
+        auto v123 = tile_mma(v124, v51, v49);
+        v49 = v123;
+        auto v125 = (v5 < v26);
+        if (v125) {
+            auto v128 = (v5 * 4096u);
+            auto v127 = (v29 + v128);
+            auto v126 = (v127 + v6);
+            *(device half2*)(output+v126) = half2(v49.thread_elements()[0],v49.thread_elements()[1]);
+        }
+        auto v130 = (v34 - v38);
+        auto v52 = fast::exp(v130);
+        auto v131 = (v34 - v39);
+        auto v53 = fast::exp(v131);
+        v8 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v8 < 16u; v8 += 1u) {
+            auto v135 = (v8 * 8u);
+            auto v134 = (v28 + v135);
+            auto v133 = read_rows<true,2048>(keys+v134, v26, v5, v6);
+            auto v136 = v8;
+            auto v138 = scale_tile(v133, v52, v53);
+            auto v137 = tile_mm(v138, v51);
+            update_state(state[v136], v36, v137);
         }
     }
     v8 = 0u;
-    while (true) {
-        auto v140 = (v8 < 16u);
-        if (v140) {
-            auto v141 = v8;
-            auto v143 = (v8 * 8u);
-            auto v142 = (v7 + v143);
-            simdgroup_store(state[v141], final_state+v142, 128, ulong2(0), true);
-            v8 = (v8 + 1u);
-        } else {
-            break;
-        }
+    #pragma clang loop unroll(full)
+    for (; v8 < 16u; v8 += 1u) {
+        auto v141 = v8;
+        auto v143 = (v8 * 8u);
+        auto v142 = (v7 + v143);
+        simdgroup_store(state[v141], final_state+v142, 128, ulong2(0), true);
     }
 }
 )msl";

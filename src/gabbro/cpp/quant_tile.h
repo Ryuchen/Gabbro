@@ -88,6 +88,31 @@ inline simdgroup_half8x8 half_tile(threadgroup const half* p, uint stride) {
     tile.thread_elements()[1]=p[stride];
     return tile;
 }
+static_assert(GEMM_TILE==32 || GEMM_TILE==64);
+constant constexpr uint panels=GEMM_TILE/32;
+struct WeightTiles {simdgroup_half8x8 v[panels];};
+struct Products {Tile v[panels];};
+inline Products zero_products() {
+    Products out;
+    for (uint i=0; i<panels; ++i)
+        out.v[i]=make_filled_simdgroup_matrix<float,8,8>(0.f);
+    return out;
+}
+inline WeightTiles load_weights(threadgroup const half* p) {
+    WeightTiles out;
+    for (uint i=0; i<panels; ++i) out.v[i]=half_tile(p+i*32*40,40);
+    return out;
+}
+inline Products tile_mma(simdgroup_half8x8 a, WeightTiles b, Products acc) {
+    for (uint i=0; i<panels; ++i) acc.v[i]=tile_mma(a,b.v[i],acc.v[i]);
+    return acc;
+}
+inline void store_product(device Result* output, uint index, uint cols, Products acc, uint lane) {
+    output[index]=Result(acc.v[0].thread_elements()[lane]);
+    #if GEMM_TILE==64
+    if (index%cols+32<cols) output[index+32]=Result(acc.v[1].thread_elements()[lane]);
+    #endif
+}
 kernel void prompt_gemm(device const half* x,device const uchar* packed,
 #if BITS!=16
     device const half* scales,device const half* biases,
@@ -99,8 +124,8 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     device Result* output,uint3 tile [[threadgroup_position_in_grid]],
     uint tid [[thread_index_in_threadgroup]],uint warp [[simdgroup_index_in_threadgroup]],
     uint lane [[thread_index_in_simdgroup]]){
-    threadgroup half lhs[32*40],rhs[32*40];
-    uint first=tile.y*32,limit=d.m;
+    threadgroup half lhs[GEMM_TILE*40],rhs[GEMM_TILE*40];
+    uint first=tile.y*GEMM_TILE,limit=d.m;
 #ifdef EXPERTS
     if(tile.y>=uint(count[0])) return;
     first=blocks[3*tile.y];
@@ -142,7 +167,7 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     auto v40 = (warp % 2u);
     auto v39 = (v40 * 16u);
     auto v17 = (v39 + v15);
-    auto v18 = (tile.x * 32u);
+    auto v18 = ((tile.x * panels) * 32u);
     auto v42 = (first + v12);
     auto v43 = (limit - 1u);
     auto v41 = min(v42, v43);
@@ -150,117 +175,101 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     auto v44 = (v18 + v12);
     auto v45 = (d.n - 1u);
     auto v20 = min(v44, v45);
-    auto v21 = make_filled_simdgroup_matrix<float,8,8>(0.f);
-    auto v22 = make_filled_simdgroup_matrix<float,8,8>(0.f);
-    auto v23 = make_filled_simdgroup_matrix<float,8,8>(0.f);
-    auto v24 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+    auto v21 = zero_products();
+    auto v22 = zero_products();
+    auto v23 = zero_products();
+    auto v24 = zero_products();
     auto v25 = 0u;
-    while (true) {
-        auto v46 = (v25 < length);
-        if (v46) {
-            auto v52 = (tile.z * d.span);
-            auto v51 = (v52 + v25);
-            auto v47 = (v51 + v13);
-            auto v53 = (v25 + v13);
-            auto v48 = (v53 < length);
-            auto v55 = (v20 * d.k);
-            auto v54 = (v55 + v47);
-            auto v49 = READ8(v54, v48);
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            auto v58 = (v12 * 40u);
-            auto v57 = (v58 + v13);
-            stage_pair(rhs+v57, v49);
-            auto v61 = (v12 * 40u);
-            auto v60 = (v61 + v13);
-            auto v63 = (v19 * d.k);
-            auto v62 = (v63 + v47);
-            stage_input(lhs+v60, x+v62, v48);
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            auto v50 = 0u;
-            while (true) {
-                auto v66 = (v50 < 32u);
-                if (v66) {
-                    auto v73 = (v16 * 40u);
-                    auto v72 = (v73 + v50);
-                    auto v71 = (v72 + v15);
-                    auto v67 = half_tile(lhs+v71, 1);
-                    auto v77 = (v16 + 8u);
-                    auto v76 = (v77 * 40u);
-                    auto v75 = (v76 + v50);
-                    auto v74 = (v75 + v15);
-                    auto v68 = half_tile(lhs+v74, 1);
-                    auto v80 = (v17 * 40u);
-                    auto v79 = (v80 + v50);
-                    auto v78 = (v79 + v14);
-                    auto v69 = half_tile(rhs+v78, 40);
-                    auto v84 = (v17 + 8u);
-                    auto v83 = (v84 * 40u);
-                    auto v82 = (v83 + v50);
-                    auto v81 = (v82 + v14);
-                    auto v70 = half_tile(rhs+v81, 40);
-                    auto v85 = tile_mma(v67, v69, v21);
-                    v21 = v85;
-                    auto v86 = tile_mma(v67, v70, v22);
-                    v22 = v86;
-                    auto v87 = tile_mma(v68, v69, v23);
-                    v23 = v87;
-                    auto v88 = tile_mma(v68, v70, v24);
-                    v24 = v88;
-                    v50 = (v50 + 8u);
-                } else {
-                    break;
-                }
-            }
-            v25 = (v25 + 32u);
-        } else {
-            break;
+    for (; v25 < length; v25 += 32u) {
+        auto v52 = (tile.z * d.span);
+        auto v51 = (v52 + v25);
+        auto v47 = (v51 + v13);
+        auto v53 = (v25 + v13);
+        auto v48 = (v53 < length);
+        auto v55 = (v20 * d.k);
+        auto v54 = (v55 + v47);
+        auto v49 = READ8(v54, v48);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v58 = (v12 * 40u);
+        auto v57 = (v58 + v13);
+        stage_pair(rhs+v57, v49);
+        auto v61 = (v12 * 40u);
+        auto v60 = (v61 + v13);
+        auto v63 = (v19 * d.k);
+        auto v62 = (v63 + v47);
+        stage_input(lhs+v60, x+v62, BITS!=16 || v48);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v50 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v50 < 32u; v50 += 8u) {
+            auto v73 = (v16 * 40u);
+            auto v72 = (v73 + v50);
+            auto v71 = (v72 + v15);
+            auto v67 = half_tile(lhs+v71, 1);
+            auto v77 = (v16 + 8u);
+            auto v76 = (v77 * 40u);
+            auto v75 = (v76 + v50);
+            auto v74 = (v75 + v15);
+            auto v68 = half_tile(lhs+v74, 1);
+            auto v80 = (v17 * 40u);
+            auto v79 = (v80 + v50);
+            auto v78 = (v79 + v14);
+            auto v69 = load_weights(rhs+v78);
+            auto v84 = (v17 + 8u);
+            auto v83 = (v84 * 40u);
+            auto v82 = (v83 + v50);
+            auto v81 = (v82 + v14);
+            auto v70 = load_weights(rhs+v81);
+            auto v85 = tile_mma(v67, v69, v21);
+            v21 = v85;
+            auto v86 = tile_mma(v67, v70, v22);
+            v22 = v86;
+            auto v87 = tile_mma(v68, v69, v23);
+            v23 = v87;
+            auto v88 = tile_mma(v68, v70, v24);
+            v24 = v88;
         }
     }
     auto v26 = (first + v16);
     auto v27 = 0u;
-    while (true) {
-        auto v89 = (v27 < 2u);
-        if (v89) {
-            auto v92 = (v18 + v17);
-            auto v90 = (v92 + v27);
-            auto v95 = (tile.z * d.m);
-            auto v94 = (v95 + v26);
-            auto v93 = (v94 * d.n);
-            auto v91 = (v93 + v90);
-            auto v96 = (v26 < limit);
-            if (v96) {
-                auto v97 = (v90 < d.n);
-                if (v97) {
-                    output[v91] = Result(v21.thread_elements()[v27]);
-                }
-                auto v100 = (v90 + 8u);
-                auto v99 = (v100 < d.n);
-                if (v99) {
-                    auto v101 = (v91 + 8u);
-                    output[v101] = Result(v22.thread_elements()[v27]);
-                }
+    #pragma clang loop unroll(full)
+    for (; v27 < 2u; v27 += 1u) {
+        auto v92 = (v18 + v17);
+        auto v90 = (v92 + v27);
+        auto v95 = (tile.z * d.m);
+        auto v94 = (v95 + v26);
+        auto v93 = (v94 * d.n);
+        auto v91 = (v93 + v90);
+        auto v96 = (v26 < limit);
+        if (v96) {
+            auto v97 = (v90 < d.n);
+            if (v97) {
+                store_product(output, v91, d.n, v21, v27);
             }
-            auto v104 = (v26 + 8u);
-            auto v103 = (v104 < limit);
-            if (v103) {
-                auto v105 = (v90 < d.n);
-                if (v105) {
-                    auto v107 = (8u * d.n);
-                    auto v106 = (v91 + v107);
-                    output[v106] = Result(v23.thread_elements()[v27]);
-                }
-                auto v110 = (v90 + 8u);
-                auto v109 = (v110 < d.n);
-                if (v109) {
-                    auto v113 = (8u * d.n);
-                    auto v112 = (v91 + v113);
-                    auto v111 = (v112 + 8u);
-                    output[v111] = Result(v24.thread_elements()[v27]);
-                }
+            auto v100 = (v90 + 8u);
+            auto v99 = (v100 < d.n);
+            if (v99) {
+                auto v101 = (v91 + 8u);
+                store_product(output, v101, d.n, v22, v27);
             }
-            v27 = (v27 + 1u);
-        } else {
-            break;
+        }
+        auto v104 = (v26 + 8u);
+        auto v103 = (v104 < limit);
+        if (v103) {
+            auto v105 = (v90 < d.n);
+            if (v105) {
+                auto v107 = (8u * d.n);
+                auto v106 = (v91 + v107);
+                store_product(output, v106, d.n, v23, v27);
+            }
+            auto v110 = (v90 + 8u);
+            auto v109 = (v110 < d.n);
+            if (v109) {
+                auto v113 = (8u * d.n);
+                auto v112 = (v91 + v113);
+                auto v111 = (v112 + 8u);
+                store_product(output, v111, d.n, v24, v27);
+            }
         }
     }
 }

@@ -153,77 +153,27 @@ inline const string up_mix=R"msl(
     constexpr int ROW_BYTES = R * BP / PF;
     constexpr int GROUPS_R = R / GS_U;
     constexpr int CH = 2 * PF;
-    constexpr int CPG = GS_U / CH;
     constexpr int NC = R / CH;
-    constexpr int NCP = NC + 1;
-    constexpr int HB = NO / HC;
-    constexpr int JS = TGS / NC;
-    constexpr int KS = 4;
-    constexpr int PR = R + HC;
-    static_assert(HC == 4 && NO % 32 == 0 && TGS % NC == 0 && JS > 0,
+    static_assert(HC == 4 && NO % 32 == 0 && TGS >= R && TGS % NC == 0,
                   "up tiles: four streams, whole simdgroups, whole chunk rows");
-    threadgroup T acts[R];
-    threadgroup float q[NO * NCP];
-    const uint t = thread_index_in_threadgroup;
-    const int r = threadgroup_position_in_grid.z;
-    const int h0 = int(threadgroup_position_in_grid.y) * HB;
-    const int s = int(t & 3);
-    const int h = h0 + int(t >> 2);
-    const int n = s * H + h;
-    // Epilogue threads fetch their normed element before the weights.
-    const float xnv = int(t) < NO ? float(xn[(size_t)r * K + n]) : 0.0f;
-    const device float* pp = parts + (size_t)r * KS * PR;
-    for (int i = int(t); i < R; i += TGS) {
-        float v = pp[i] + pp[PR + i] + pp[2 * PR + i] + pp[3 * PR + i];
-        v = v / float(HC);
-        acts[i] = T(v / (1.0f + metal::exp(-v)));
-    }
-    const bool inj_thread = INJ != 0 && threadgroup_position_in_grid.y == 0 && int(t) < HC;
-    T injv = T(0.0f);
-    if (inj_thread) {
-        const int i = R + int(t);
-        float v = pp[i] + pp[PR + i] + pp[2 * PR + i] + pp[3 * PR + i];
-        v = v / float(HC);
-        injv = T(2.0f / (1.0f + metal::exp(-v)));
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    {
-        const int c = int(t) % NC;
-        const int gq = c / CPG;
-        const int e = c * CH;
-        float xv[CH];
-        float sum = hc_load_vector_tg<T, CH, BITS_U>(acts + e, xv);
-        for (int j = int(t) / NC; j < NO; j += JS) {
-            const int nj = (j / HB) * H + h0 + j % HB;
-            const device uint8_t* w = (const device uint8_t*)up_w + (size_t)nj * ROW_BYTES;
-            const float sc = float(up_s[(size_t)nj * GROUPS_R + gq]);
-            const float bi = float(up_b[(size_t)nj * GROUPS_R + gq]);
-            q[j * NCP + c] = hc_qdot<CH, BITS_U>(w + e * BP / PF, xv, sc, bi, sum);
-        }
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (int(t) >= NO) return;
-    const threadgroup float* qp = q + (s * HB + int(t >> 2)) * NCP;
-    float acc = 0.0f;
-    for (int c = 0; c < NC; ++c) {
-        acc += qp[c];
-    }
-    float gate = 1.0f / (1.0f + metal::exp(-acc));
-    float v = gate * xnv;
-    v += simd_shuffle_down(v, 1);
-    v += simd_shuffle_down(v, 2);
-    if (s == 0) mixed[(size_t)r * H + h] = T(v / float(HC));
-    if (inj_thread) inj[(size_t)r * HC + int(t)] = injv;
-)msl";
+)msl"+string(rattle::hc_mix);
 
 }
 
 namespace native {
-inline const string mix_source="#include <metal_stdlib>\n"+hc::projection_math+R"msl(
-using T=half;
-constant constexpr int K=8192,H=2048,R=256,HC=4,RPS=1,NO=32,TGS=320;
-constant constexpr int GS_D=64,GS_I=64,GS_U=64;
-kernel void hc_down(device const half* x,device const half* w,
+struct MixLayout {
+    size_t down_rows,down_groups,down_threads,up_rows,up_groups,up_threads;
+};
+inline constexpr MixLayout mix_layout(unsigned rows,unsigned inject){
+    auto mix_schedule=[](unsigned width,unsigned groups,unsigned threads,
+                         unsigned outputs,unsigned up_groups,unsigned up_threads){
+        return MixLayout{width,groups,threads,outputs,up_groups,up_threads};
+    };
+#include "rattle/mix_layout.inc"
+}
+
+inline string mix_down(const string& name,size_t rows){
+    return "kernel void "+name+R"msl((device const half* x,device const half* w,
                        device const uint* down_w,device const half* down_s,device const half* down_b,
                        device half* xn,device float* parts,
 #if INJ
@@ -233,6 +183,7 @@ kernel void hc_down(device const half* x,device const half* w,
                        uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
                        uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
                        uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+    constexpr int RPS=)msl"+to_string(rows)+R"msl(;
     constexpr float eps=1e-6f;
 #if !INJ
     const device uint* inject_w=down_w;
@@ -241,6 +192,16 @@ kernel void hc_down(device const half* x,device const half* w,
 #endif
 )msl"+hc::norm_down+R"msl(
 }
+)msl";
+}
+
+inline constexpr auto mix_window=mix_layout(2,0);
+inline const string mix_source="#include <metal_stdlib>\n"+hc::projection_math+
+    "constant constexpr int NO="+to_string(mix_window.up_rows)+",TGS="+to_string(mix_window.up_threads)+";\n"+R"msl(
+using T=half;
+constant constexpr int K=8192,H=2048,R=256,HC=4;
+constant constexpr int GS_D=64,GS_I=64,GS_U=64;
+)msl"+mix_down("hc_down_single",mix_layout(1,0).down_rows)+mix_down("hc_down",mix_window.down_rows)+R"msl(
 kernel void hc_up(device const half* xn,device const float* parts,
                      device const uint* up_w,device const half* up_s,device const half* up_b,
                      device half* mixed,
@@ -268,8 +229,9 @@ inline pair<A,A> mix_layer(const Weights& w,const string& prefix,const A& h,bool
     auto& plans=layouts[{db,ub,ib}];
     if(!plans[0]){
         Library lib(mix_program(db,ub,ib));
-        auto down=lib.pipeline("hc_down"),up=lib.pipeline("hc_up");
+        auto single=lib.pipeline("hc_down_single"),down=lib.pipeline("hc_down"),up=lib.pipeline("hc_up");
         for(size_t rows=1;rows<=4;rows++){
+            auto layout=mix_layout(rows,inject);
             vector<Binding> first{in(0),in(1),in(2),in(3),in(4),tmp(0),tmp(1)};
             vector<Binding> second{tmp(0),tmp(1),in(5),in(6),in(7),out(0)};
             if(inject){
@@ -277,8 +239,8 @@ inline pair<A,A> mix_layer(const Weights& w,const string& prefix,const A& h,bool
                 second.push_back(out(1));
             }
             plans[rows-1]=make_shared<Plan>(vector<Dispatch>{
-                {down,{1,inject?132u:128u,rows},{256,1,1},std::move(first)},
-                {up,{1,256,rows},{320,1,1},std::move(second)}
+                {rows==1?single:down,{1,layout.down_groups,rows},{layout.down_threads,1,1},std::move(first)},
+                {up,{1,layout.up_groups,rows},{layout.up_threads,1,1},std::move(second)}
             },initializer_list<size_t>{rows*8192*2,rows*4*260*4});
         }
     }

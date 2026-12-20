@@ -17,16 +17,20 @@
 
 ### GDN 和 Attention 层
 
-Rattle 正式编译器导出的二进制 MIR 生成十份执行计划（`src/gabbro/cpp/rattle/*.inc`）、一份函数体头文件（`src/gabbro/cpp/rattle/decode.h`）和九个 Metal 内核头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h` 以及下表四项）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+Rattle 正式编译器导出的二进制 MIR 生成十二份执行计划（`src/gabbro/cpp/rattle/*.inc`）、一份函数体头文件（`src/gabbro/cpp/rattle/decode.h`）和九个 Metal 内核头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h` 以及下表四项）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
 
 | 分块内核 | 实际调用 | 对照内容 |
 | --- | --- | --- |
-| `quant_tile.h` | 32×32 预填充投影和分组专家矩阵乘法 | MLX 量化矩阵乘法、分块求和、权重分组、非整块行列和专家路由 |
+| `quant_tile.h` | 64×64 量化预填充投影，32×32 分组专家和 FP16 矩阵乘法 | MLX 量化矩阵乘法、分块求和、权重分组、非整块行列和专家路由 |
 | `prompt_matrix.h` | 满足尺寸条件的 3 至 16 行宽矩阵投影 | 跨字节解包、四组 FP32 累加和末行裁剪 |
 | `prompt_delta.h` | 长提示词 GDN | 与 MLX 对照 1 至 2048 词元中 11 种长度的输出和最终状态，包括八行分块边界 |
 | `sparse_tiles.h` | 按索引访问 512 个块的稀疏 Attention | QSA-72 参考实现、末块因果边界、非连续 V 和 INT8 KV |
 
-`rattle/decode.h` 中的 16 个函数体覆盖单词元和验证窗口的量化投影、GDN 输入投影、分区 Attention，以及 MoE 路由、专家投影调度、SwiGLU 和加权合并。Gabbro 提供缓冲区绑定、权重解包和向量点积。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
+生成器会将可识别的循环条件和步长放到 Metal 循环头，展开小型固定分块。量化投影的每个分区必须包含完整的权重组（32、64 或 128 个元素），FP16 投影保留尾块检查。GDN 的完整八行与尾块由同一段 MIR 生成，Rattle-Metal 的 `make verify-layers` 对照 7、8、9、23 行的输出和最终状态。
+
+`rattle/decode.h` 中的 17 个函数体覆盖单词元和验证窗口的量化投影、GDN 输入投影、分区 Attention、HC 上投影与混合，以及 MoE 路由、专家投影调度、SwiGLU 和加权合并。Gabbro 提供缓冲区绑定、权重解包和向量点积。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
+
+`rattle/gemm_layout.inc` 决定量化预填充、FP16 和分组专家的分块大小、网格和线程数。`rattle/mix_layout.inc` 决定 HC 混合层的分组。Gabbro 保留归一化与下投影，生成的上投影函数体负责激活、门控、注入和合并。下投影的每个 SIMD 组复用归一化输入，单词元算 2 行，验证窗口算 4 行，上投影的每个线程组复用激活计算 128 个输出。层内和词表头的调度都要对照检查，覆盖带注入和不带注入的情况。
 
 Gabbro 编译生成的 C++ 计划，按权重布局执行全部 40 层（30 层 GDN、10 层 Attention），管理张量、缓冲区和 Metal 调度。生成的计划也决定 PLE 注入位置、DFlash 采集位置和部分接受后的状态恢复顺序。ARM64 目标文件用于独立的回调测试。
 

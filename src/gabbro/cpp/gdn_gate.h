@@ -11,55 +11,45 @@ kernel void gdn_gate(device const half* y, device const half* z,
     auto v3 = (v7 * 128u);
     auto v4 = as_type<float>(0u);
     auto v5 = 0u;
-    while (true) {
-        auto v9 = (v5 < 4u);
-        if (v9) {
-            auto v13 = (lane * 4u);
-            auto v12 = (v3 + v13);
-            auto v11 = (v12 + v5);
-            auto v10 = float(y[v11]);
-            auto v14 = metal::fma(v10, v10, v4);
-            v4 = v14;
-            v5 = (v5 + 1u);
-        } else {
-            break;
-        }
+    #pragma clang loop unroll(full)
+    for (; v5 < 4u; v5 += 1u) {
+        auto v13 = (lane * 4u);
+        auto v12 = (v3 + v13);
+        auto v11 = (v12 + v5);
+        auto v10 = float(y[v11]);
+        auto v14 = metal::fma(v10, v10, v4);
+        v4 = v14;
     }
     auto v17 = simd_sum(v4);
     auto v16 = (v17 / as_type<float>(1124073472u));
     auto v15 = (v16 + as_type<float>(897988541u));
     auto v6 = precise::rsqrt(v15);
     v5 = 0u;
-    while (true) {
-        auto v18 = (v5 < 4u);
-        if (v18) {
-            auto v24 = (lane * 4u);
-            auto v19 = (v24 + v5);
-            auto v29 = (v3 + v19);
-            auto v28 = float(y[v29]);
-            auto v27 = (v28 * v6);
-            auto v26 = float(half(v27));
-            auto v30 = float(weight[v19]);
-            auto v25 = (v26 * v30);
-            auto v20 = float(half(v25));
-            auto v31 = (v3 + v19);
-            auto v21 = float(z[v31]);
-            auto v34 = abs(v21);
-            auto v33 = precise::exp(v34);
-            auto v32 = (as_type<float>(1065353216u) + v33);
-            auto v22 = (as_type<float>(1065353216u) / v32);
-            auto v23 = (as_type<float>(1065353216u) - v22);
-            auto v35 = (v21 < as_type<float>(0u));
-            if (v35) {
-                v23 = v22;
-            }
-            auto v36 = (v3 + v19);
-            auto v37 = (v20 * v23);
-            out[v36] = half(v37);
-            v5 = (v5 + 1u);
-        } else {
-            break;
+    #pragma clang loop unroll(full)
+    for (; v5 < 4u; v5 += 1u) {
+        auto v24 = (lane * 4u);
+        auto v19 = (v24 + v5);
+        auto v29 = (v3 + v19);
+        auto v28 = float(y[v29]);
+        auto v27 = (v28 * v6);
+        auto v26 = float(half(v27));
+        auto v30 = float(weight[v19]);
+        auto v25 = (v26 * v30);
+        auto v20 = float(half(v25));
+        auto v31 = (v3 + v19);
+        auto v21 = float(z[v31]);
+        auto v34 = abs(v21);
+        auto v33 = precise::exp(v34);
+        auto v32 = (as_type<float>(1065353216u) + v33);
+        auto v22 = (as_type<float>(1065353216u) / v32);
+        auto v23 = (as_type<float>(1065353216u) - v22);
+        auto v35 = (v21 < as_type<float>(0u));
+        if (v35) {
+            v23 = v22;
         }
+        auto v36 = (v3 + v19);
+        auto v37 = (v20 * v23);
+        out[v36] = half(v37);
     }
 }
 )msl";

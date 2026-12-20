@@ -212,16 +212,17 @@ inline A expert_rows(const A& x,const A& ids,const A& tokens,const A& packed,con
 }
 
 inline A expert_matrix(const A& x,const A& tokens,const vector<A>& blocks,const A& packed,const A& scales,const A& biases,int bits){
+    int rows=tokens.size(),n=packed.shape(1),k=x.shape(-1);
+    auto grid=gemm_layout(blocks[0].shape(0),n,bits,1);
     static thread_local map<int,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
     auto& pipe=pipelines[bits];
     if(!pipe){
-        Library lib("#define EXPERTS\n#define GROUP 64\n#define SPLIT 0\n#define BITS "+to_string(bits)+"\n"+prompt_source);
+        Library lib("#define EXPERTS\n#define GEMM_TILE "+to_string(grid.tile)+"\n#define GROUP 64\n#define SPLIT 0\n#define BITS "+to_string(bits)+"\n"+prompt_source);
         pipe=lib.pipeline("prompt_gemm");
     }
-    int rows=tokens.size(),n=packed.shape(1),k=x.shape(-1);
     int layout[]={rows,n,k,k,1};
     auto plan=make_shared<Plan>(vector<Dispatch>{
-        {pipe,{size_t(n/32),size_t(blocks[0].shape(0)),1},{128,1,1},
+        {pipe,{grid.columns,grid.rows,1},{grid.threads,1,1},
          {in(0),in(1),in(2),in(3),in(4),in(5),in(6),in(7),out(0)}}
     },initializer_list<size_t>{});
     return A({rows,1,n},gbr::float16,plan,

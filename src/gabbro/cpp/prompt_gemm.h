@@ -5,8 +5,16 @@
 #include <bit>
 
 namespace native {
-// A 32x32 output tile reuses both operands across four SIMD groups.
-// The packed row is decoded in eight-value runs, including odd bit widths.
+struct GemmLayout {
+    size_t tile,columns,rows,threads;
+};
+inline constexpr GemmLayout gemm_layout(unsigned m,unsigned n,unsigned bits,unsigned experts){
+    auto gemm_schedule=[](unsigned tile,unsigned columns,unsigned rows,unsigned threads){
+        return GemmLayout{tile,columns,rows,threads};
+    };
+#include "rattle/gemm_layout.inc"
+}
+
 inline const string prompt_source=string(quant_tile_source)+R"msl(
 kernel void prompt_sum(device const float* partials,constant Dims& d,
     device half* y,uint i [[thread_position_in_grid]]){
@@ -19,7 +27,7 @@ kernel void prompt_sum(device const float* partials,constant Dims& d,
 )msl";
 
 // Wide 3-16 row products accumulate unrounded affine weights in four
-// independent stripes. The 32-row tile path rounds each weight to half.
+// independent stripes. The tiled path rounds each weight to half.
 inline A prompt_matrix(const A& x,const A& packed,const A& scales,const A& biases,int group,int bits){
     int k=x.shape(-1),n=x.size()/k,width=packed.shape(0);
     static thread_local map<pair<int,int>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
@@ -45,11 +53,12 @@ inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
                     initializer_list<A> affine={}){
     int k=x.shape(-1),m=x.size()/k,n=weights.shape(0);
     static thread_local map<array<int,3>,NS::SharedPtr<MTL::ComputePipelineState>> pipelines;
+    auto grid=gemm_layout(m,n,bits,0);
     auto& pipe=pipelines[{group,bits,int(parts>1)}];
     auto& sum=pipelines[{0,0,0}];
     if(!pipe){
         Library lib("#define GROUP "+to_string(group)+"\n#define BITS "+to_string(bits)+
-                    "\n#define SPLIT "+to_string(int(parts>1))+"\n"+prompt_source);
+                    "\n#define GEMM_TILE "+to_string(grid.tile)+"\n#define SPLIT "+to_string(int(parts>1))+"\n"+prompt_source);
         pipe=lib.pipeline("prompt_gemm");
         if(!sum) sum=lib.pipeline("prompt_sum");
     }
@@ -64,7 +73,7 @@ inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
     for(size_t i=0;i<inputs.size();i++) bindings.push_back(in(i));
     bindings.push_back(out(0));
     auto plan=make_shared<Plan>(vector<Dispatch>{
-        {pipe,{size_t((n+31)/32),size_t((m+31)/32),size_t(parts)},{128,1,1},bindings}
+        {pipe,{grid.columns,grid.rows,size_t(parts)},{grid.threads,1,1},bindings}
     },initializer_list<size_t>{});
     if(parts==1) return A(shape,gbr::float16,plan,inputs);
     A partials({parts,m,n},gbr::float32,plan,inputs);

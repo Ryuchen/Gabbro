@@ -63,16 +63,11 @@ kernel void indexed_attention(device const half* q, device const half* k, device
     auto v10 = -FLT_MAX;
     auto v11 = as_type<float>(0u);
     auto v12 = 0u;
-    while (true) {
-        auto v29 = (v12 < 8u);
-        if (v29) {
-            auto v30 = v12;
-            auto v31 = make_filled_simdgroup_matrix<float,8,8>(0.f);
-            result[v30] = v31;
-            v12 = (v12 + 1u);
-        } else {
-            break;
-        }
+    #pragma clang loop unroll(full)
+    for (; v12 < 8u; v12 += 1u) {
+        auto v30 = v12;
+        auto v31 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        result[v30] = v31;
     }
     auto v13 = 32u;
     auto v34 = (v8 % 4u);
@@ -81,224 +76,183 @@ kernel void indexed_attention(device const half* q, device const half* k, device
         v13 = 33u;
     }
     auto v14 = 0u;
-    while (true) {
-        auto v35 = (v14 < v13);
-        if (v35) {
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            auto v42 = (warp * 32u);
-            auto v36 = (v42 + lane);
-            auto v43 = (v36 < 64u);
-            if (v43) {
-                auto v44 = v8;
-                auto v45 = (v14 < 32u);
-                if (v45) {
-                    auto v49 = (tile.x * 512u);
-                    auto v50 = (v14 * 16u);
-                    auto v48 = (v49 + v50);
-                    auto v51 = (v36 / 4u);
-                    auto v47 = (v48 + v51);
-                    auto v46 = selected[v47];
-                    auto v53 = (v8 / 4u);
-                    auto v52 = (v46 < v53);
-                    if (v52) {
-                        auto v54 = (v46 * 4u);
-                        auto v55 = (v36 % 4u);
-                        v44 = (v54 + v55);
-                    }
-                } else {
-                    auto v57 = (v8 % 4u);
-                    auto v56 = (v8 - v57);
-                    v44 = (v56 + v36);
+    for (; v14 < v13; v14 += 1u) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v42 = (warp * 32u);
+        auto v36 = (v42 + lane);
+        auto v43 = (v36 < 64u);
+        if (v43) {
+            auto v44 = v8;
+            auto v45 = (v14 < 32u);
+            if (v45) {
+                auto v49 = (tile.x * 512u);
+                auto v50 = (v14 * 16u);
+                auto v48 = (v49 + v50);
+                auto v51 = (v36 / 4u);
+                auto v47 = (v48 + v51);
+                auto v46 = selected[v47];
+                auto v53 = (v8 / 4u);
+                auto v52 = (v46 < v53);
+                if (v52) {
+                    auto v54 = (v46 * 4u);
+                    auto v55 = (v36 % 4u);
+                    v44 = (v54 + v55);
                 }
-                rows[v36] = v44;
+            } else {
+                auto v57 = (v8 % 4u);
+                auto v56 = (v8 - v57);
+                v44 = (v56 + v36);
             }
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            auto v60 = make_filled_simdgroup_matrix<float,8,8>(0.f);
-            score[0u] = v60;
-            auto v62 = make_filled_simdgroup_matrix<float,8,8>(0.f);
-            score[1u] = v62;
+            rows[v36] = v44;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v60 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        score[0u] = v60;
+        auto v62 = make_filled_simdgroup_matrix<float,8,8>(0.f);
+        score[1u] = v62;
+        v12 = 0u;
+        #pragma clang loop unroll_count(8)
+        for (; v12 < 256u; v12 += 8u) {
+            auto v67 = (v9 + v12);
+            auto v65 = load_pair(*(device const half2*)(q+v67));
+            auto v66 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v66 < 2u; v66 += 1u) {
+                auto v71 = (warp * 16u);
+                auto v72 = (v66 * 8u);
+                auto v70 = (v71 + v72);
+                auto v69 = (v70 + v7);
+                auto v73 = rows[v69];
+                auto v74 = (v12 + v6);
+                key.thread_elements()[0u] = v73<v8 ? kv_read(k+v73*d.ks,v74) : 0.h;
+                auto v77 = (v69 + 1u);
+                auto v76 = rows[v77];
+                auto v78 = (v12 + v6);
+                key.thread_elements()[1u] = v76<v8 ? kv_read(k+v76*d.ks,v78) : 0.h;
+                auto v80 = v66;
+                auto v82 = key;
+                auto v83 = score[v66];
+                auto v81 = tile_mma(v65, v82, v83);
+                score[v80] = v81;
+            }
+        }
+        auto v86 = (warp * 64u);
+        auto v85 = (v86 + lane);
+        auto v87 = score[0u];
+        exchange[v85] = elements(v87);
+        auto v91 = (warp * 64u);
+        auto v90 = (v91 + 32u);
+        auto v89 = (v90 + lane);
+        auto v92 = score[1u];
+        exchange[v89] = elements(v92);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v37 = v10;
+        auto v38 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v38 < 8u; v38 += 1u) {
+            auto v100 = (v38 * 32u);
+            auto v99 = (v100 + lane);
+            auto v96 = tile_pair(exchange[v99].x,exchange[v99].y);
+            auto v97 = -INFINITY;
+            auto v98 = -INFINITY;
+            auto v104 = (v38 * 8u);
+            auto v103 = (v104 + v7);
+            auto v102 = rows[v103];
+            auto v101 = (v102 < v8);
+            if (v101) {
+                auto v105 = v96.thread_elements()[0u];
+                auto v106 = (M_LOG2E_F/16.f);
+                v97 = (v105 * v106);
+            }
+            auto v111 = (v38 * 8u);
+            auto v110 = (v111 + v7);
+            auto v109 = (v110 + 1u);
+            auto v108 = rows[v109];
+            auto v107 = (v108 < v8);
+            if (v107) {
+                auto v112 = v96.thread_elements()[1u];
+                auto v113 = (M_LOG2E_F/16.f);
+                v98 = (v112 * v113);
+            }
+            auto v115 = v37;
+            auto v116 = max(v97, v98);
+            auto v114 = max(v115, v116);
+            v37 = v114;
+            auto v117 = v38;
+            auto v118 = tile_pair(v97, v98);
+            score[v117] = v118;
+        }
+        auto v121 = v37;
+        auto v122 = simd_shuffle_xor(v37, 1u);
+        auto v120 = max(v121, v122);
+        v37 = v120;
+        auto v124 = v37;
+        auto v125 = simd_shuffle_xor(v37, 8u);
+        auto v123 = max(v124, v125);
+        v37 = v123;
+        auto v126 = (v10 - v37);
+        auto v39 = fast::exp2(v126);
+        auto v40 = as_type<float>(0u);
+        v38 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v38 < 8u; v38 += 1u) {
+            auto v128 = score[v38];
+            auto v134 = v128.thread_elements()[0u];
+            auto v133 = (v134 - v37);
+            auto v129 = fast::exp2(v133);
+            auto v136 = v128.thread_elements()[1u];
+            auto v135 = (v136 - v37);
+            auto v130 = fast::exp2(v135);
+            auto v137 = v38;
+            auto v138 = tile_pair(v129, v130);
+            score[v137] = v138;
+            auto v131 = (v129 + v130);
+            auto v140 = simd_shuffle_xor(v131, 1u);
+            auto v132 = (v131 + v140);
+            auto v141 = v40;
+            auto v143 = simd_shuffle_xor(v132, 8u);
+            auto v142 = (v132 + v143);
+            v40 = (v141 + v142);
+            auto v144 = v38;
+            auto v146 = result[v38];
+            auto v145 = tile_pair(v146.thread_elements()[0]*v39,v146.thread_elements()[1]*v39);
+            result[v144] = v145;
+        }
+        auto v148 = metal::fma(v11, v39, v40);
+        v11 = v148;
+        auto v149 = v37;
+        v10 = v149;
+        v38 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v38 < 8u; v38 += 1u) {
+            auto v151 = score[v38];
+            auto v154 = (v38 * 8u);
+            auto v153 = (v154 + v6);
+            auto v152 = rows[v153];
             v12 = 0u;
-            while (true) {
-                auto v64 = (v12 < 256u);
-                if (v64) {
-                    auto v67 = (v9 + v12);
-                    auto v65 = load_pair(*(device const half2*)(q+v67));
-                    auto v66 = 0u;
-                    while (true) {
-                        auto v68 = (v66 < 2u);
-                        if (v68) {
-                            auto v71 = (warp * 16u);
-                            auto v72 = (v66 * 8u);
-                            auto v70 = (v71 + v72);
-                            auto v69 = (v70 + v7);
-                            auto v73 = rows[v69];
-                            auto v74 = (v12 + v6);
-                            key.thread_elements()[0u] = v73<v8 ? kv_read(k+v73*d.ks,v74) : 0.h;
-                            auto v77 = (v69 + 1u);
-                            auto v76 = rows[v77];
-                            auto v78 = (v12 + v6);
-                            key.thread_elements()[1u] = v76<v8 ? kv_read(k+v76*d.ks,v78) : 0.h;
-                            auto v80 = v66;
-                            auto v82 = key;
-                            auto v83 = score[v66];
-                            auto v81 = tile_mma(v65, v82, v83);
-                            score[v80] = v81;
-                            v66 = (v66 + 1u);
-                        } else {
-                            break;
-                        }
-                    }
-                    v12 = (v12 + 8u);
-                } else {
-                    break;
-                }
+            #pragma clang loop unroll(full)
+            for (; v12 < 8u; v12 += 1u) {
+                auto v159 = (warp * 64u);
+                auto v160 = (8u * v12);
+                auto v158 = (v159 + v160);
+                auto v157 = (v158 + v7);
+                auto v156 = load_pair(v152<v8 ? kv_pair(v+v152*d.vs,v157) : half2(0));
+                auto v161 = v12;
+                auto v163 = result[v12];
+                auto v162 = tile_mma(v151, v156, v163);
+                result[v161] = v162;
             }
-            auto v86 = (warp * 64u);
-            auto v85 = (v86 + lane);
-            auto v87 = score[0u];
-            exchange[v85] = elements(v87);
-            auto v91 = (warp * 64u);
-            auto v90 = (v91 + 32u);
-            auto v89 = (v90 + lane);
-            auto v92 = score[1u];
-            exchange[v89] = elements(v92);
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            auto v37 = v10;
-            auto v38 = 0u;
-            while (true) {
-                auto v95 = (v38 < 8u);
-                if (v95) {
-                    auto v100 = (v38 * 32u);
-                    auto v99 = (v100 + lane);
-                    auto v96 = tile_pair(exchange[v99].x,exchange[v99].y);
-                    auto v97 = -INFINITY;
-                    auto v98 = -INFINITY;
-                    auto v104 = (v38 * 8u);
-                    auto v103 = (v104 + v7);
-                    auto v102 = rows[v103];
-                    auto v101 = (v102 < v8);
-                    if (v101) {
-                        auto v105 = v96.thread_elements()[0u];
-                        auto v106 = (M_LOG2E_F/16.f);
-                        v97 = (v105 * v106);
-                    }
-                    auto v111 = (v38 * 8u);
-                    auto v110 = (v111 + v7);
-                    auto v109 = (v110 + 1u);
-                    auto v108 = rows[v109];
-                    auto v107 = (v108 < v8);
-                    if (v107) {
-                        auto v112 = v96.thread_elements()[1u];
-                        auto v113 = (M_LOG2E_F/16.f);
-                        v98 = (v112 * v113);
-                    }
-                    auto v115 = v37;
-                    auto v116 = max(v97, v98);
-                    auto v114 = max(v115, v116);
-                    v37 = v114;
-                    auto v117 = v38;
-                    auto v118 = tile_pair(v97, v98);
-                    score[v117] = v118;
-                    v38 = (v38 + 1u);
-                } else {
-                    break;
-                }
-            }
-            auto v121 = v37;
-            auto v122 = simd_shuffle_xor(v37, 1u);
-            auto v120 = max(v121, v122);
-            v37 = v120;
-            auto v124 = v37;
-            auto v125 = simd_shuffle_xor(v37, 8u);
-            auto v123 = max(v124, v125);
-            v37 = v123;
-            auto v126 = (v10 - v37);
-            auto v39 = fast::exp2(v126);
-            auto v40 = as_type<float>(0u);
-            v38 = 0u;
-            while (true) {
-                auto v127 = (v38 < 8u);
-                if (v127) {
-                    auto v128 = score[v38];
-                    auto v134 = v128.thread_elements()[0u];
-                    auto v133 = (v134 - v37);
-                    auto v129 = fast::exp2(v133);
-                    auto v136 = v128.thread_elements()[1u];
-                    auto v135 = (v136 - v37);
-                    auto v130 = fast::exp2(v135);
-                    auto v137 = v38;
-                    auto v138 = tile_pair(v129, v130);
-                    score[v137] = v138;
-                    auto v131 = (v129 + v130);
-                    auto v140 = simd_shuffle_xor(v131, 1u);
-                    auto v132 = (v131 + v140);
-                    auto v141 = v40;
-                    auto v143 = simd_shuffle_xor(v132, 8u);
-                    auto v142 = (v132 + v143);
-                    v40 = (v141 + v142);
-                    auto v144 = v38;
-                    auto v146 = result[v38];
-                    auto v145 = tile_pair(v146.thread_elements()[0]*v39,v146.thread_elements()[1]*v39);
-                    result[v144] = v145;
-                    v38 = (v38 + 1u);
-                } else {
-                    break;
-                }
-            }
-            auto v148 = metal::fma(v11, v39, v40);
-            v11 = v148;
-            auto v149 = v37;
-            v10 = v149;
-            v38 = 0u;
-            while (true) {
-                auto v150 = (v38 < 8u);
-                if (v150) {
-                    auto v151 = score[v38];
-                    auto v154 = (v38 * 8u);
-                    auto v153 = (v154 + v6);
-                    auto v152 = rows[v153];
-                    v12 = 0u;
-                    while (true) {
-                        auto v155 = (v12 < 8u);
-                        if (v155) {
-                            auto v159 = (warp * 64u);
-                            auto v160 = (8u * v12);
-                            auto v158 = (v159 + v160);
-                            auto v157 = (v158 + v7);
-                            auto v156 = load_pair(v152<v8 ? kv_pair(v+v152*d.vs,v157) : half2(0));
-                            auto v161 = v12;
-                            auto v163 = result[v12];
-                            auto v162 = tile_mma(v151, v156, v163);
-                            result[v161] = v162;
-                            v12 = (v12 + 1u);
-                        } else {
-                            break;
-                        }
-                    }
-                    v38 = (v38 + 1u);
-                } else {
-                    break;
-                }
-            }
-            v14 = (v14 + 1u);
-        } else {
-            break;
         }
     }
     v12 = 0u;
-    while (true) {
-        auto v165 = (v12 < 8u);
-        if (v165) {
-            auto v168 = (warp * 64u);
-            auto v167 = (v9 + v168);
-            auto v169 = (8u * v12);
-            auto v166 = (v167 + v169);
-            auto v170 = result[v12];
-            *(device half2*)(out+v166) = half2(elements(v170)/v11);
-            v12 = (v12 + 1u);
-        } else {
-            break;
-        }
+    #pragma clang loop unroll(full)
+    for (; v12 < 8u; v12 += 1u) {
+        auto v168 = (warp * 64u);
+        auto v167 = (v9 + v168);
+        auto v169 = (8u * v12);
+        auto v166 = (v167 + v169);
+        auto v170 = result[v12];
+        *(device half2*)(out+v166) = half2(elements(v170)/v11);
     }
 }
 )msl";
