@@ -1,4 +1,5 @@
 #pragma once
+#include "rattle/decode.h"
 #include "select_eight.h"
 #include "weights.h"
 #include "metal_plan.h"
@@ -44,187 +45,6 @@ inline string code(string src,bool pre,int bits){
     }
     return src;
 }
-inline const string up_body=R"msl(
-    const uint simd_gid = simdgroup_index_in_threadgroup;
-    const uint simd_lid = thread_index_in_simdgroup;
-    constexpr int ROWS = NSG * RPS;
-    // Each SIMD group projects one shared expert channel across the window.
-    // Reuse both weight vectors without reordering a token's FP32 reduction.
-    constexpr int SHARED = NS / NSG;
-    const int block = int(threadgroup_position_in_grid.y);
-    if constexpr (SHARE) {
-      if (block >= M && block < M + SHARED) {
-        const int row = (block - M) * NSG + int(simd_gid);
-        float gate[M]={}, up[M]={};
-        for(int start=0; start<K; start+=256){
-          int col=start+int(simd_lid)*8;
-          auto wg=(const device uchar*)sg_w+row*K+col;
-          auto wu=(const device uchar*)su_w+row*K+col;
-          int group=row*(K/128)+col/128;
-          float gs=sg_s[group],gb=sg_b[group],us=su_s[group],ub=su_b[group];
-          float g[8],u[8];
-          for(int i=0;i<8;i++){g[i]=wg[i];u[i]=wu[i];}
-          for(int t=0;t<M;t++){
-            float sum=0,dg=0,du=0;
-            for(int i=0;i<8;i++){
-              float a=x[t*K+col+i];
-              sum+=a;
-              dg+=a*g[i];
-              du+=a*u[i];
-            }
-            gate[t]+=gs*dg+sum*gb;
-            up[t]+=us*du+sum*ub;
-          }
-        }
-        for(int t=0;t<M;t++){
-          float pair[2]={simd_sum(gate[t]),simd_sum(up[t])};
-          swiglu_store<T,1>(pair,y+t*(TOPK*NI+NS+1)+TOPK*NI+row,simd_lid);
-        }
-        return;
-      }
-    }
-    const int routed = SHARE && block>=M ? block-SHARED : block;
-    const int window_row = routed % M;
-    int b = routed / M;
-    if constexpr (SHARE) {if (b) b+=NS/ROWS;}
-    float result[2 * RPS];
-    const auto routes=rhs; const auto inputs=x; const auto outputs=y;
-    const auto x_row = x + window_row * K;
-    const auto rhs_row = rhs + window_row * TOPK;
-    const auto y_row = y + window_row * (TOPK * NI + NS + 1);
-    {
-    const auto x = x_row;
-    const auto rhs = rhs_row;
-    const auto y = y_row;
-
-    if (b == 0) {
-      // shared_expert_gate: MLX's qmv for its one output row. First in the
-      // grid, so its serial K walk overlaps the expert blocks.
-      if (simd_gid == 0) {
-        gt::qmv_rows<T, K, 1, 0>(
-            (const device uint8_t*)g_w, g_s, g_b, 0,
-            (const device uint8_t*)g_w, g_s, g_b, 0,
-            x, simd_lid, result);
-        if (simd_lid == 0) {
-          y[TOPK * NI + NS] = static_cast<T>(result[0]);
-        }
-      }
-      return;
-    }
-    if (b <= NS / ROWS) {
-      const int out_row = (b - 1) * ROWS + int(simd_gid) * RPS;
-      st::qmv_rows<T, K, RPS, RPS>(
-          (const device uint8_t*)sg_w, sg_s, sg_b, out_row,
-          (const device uint8_t*)su_w, su_s, su_b, out_row,
-          x, simd_lid, result);
-      swiglu_store<T, RPS>(result, y + TOPK * NI + out_row, simd_lid);
-      return;
-    }
-    b -= 1 + NS / ROWS;
-
-    const int slot = b / (NI / ROWS);
-    const int out_row = (b % (NI / ROWS)) * ROWS + int(simd_gid) * RPS;
-    const size_t expert = size_t(rhs[slot]);
-    if constexpr (SHARE) {
-      // Pair consecutive occurrences of each expert. The two original
-      // slots own disjoint channels and each writes both token rows.
-      uint pos=window_row*TOPK+slot;
-      uint matches=simd_sum((simd_lid<M*TOPK && routes[min(simd_lid,uint(M*TOPK-1))]==expert)
-                             ? 1u<<simd_lid : 0u);
-      uint lower=matches & ((1u<<pos)-1);
-      bool second=popcount(lower)&1;
-      uint rest=matches & ~lower & ~(1u<<pos);
-      if(second || rest){
-        uint peer=second?31-clz(lower):ctz(rest);
-        int row=out_row+int(second);
-        float2 pair[2];
-        rt::qmv_rows<T,K,1,1>(
-          (const device uint8_t*)w,scales,biases,expert*(2*NI)+row,
-          (const device uint8_t*)w,scales,biases,expert*(2*NI)+NI+row,
-          x,simd_lid,pair,inputs+(peer/TOPK)*K);
-        float a[2]={pair[0].x,pair[1].x},b[2]={pair[0].y,pair[1].y};
-        swiglu_store<T,1>(a,y+slot*NI+row,simd_lid);
-        swiglu_store<T,1>(b,outputs+(peer/TOPK)*(TOPK*NI+NS+1)+(peer%TOPK)*NI+row,simd_lid);
-        return;
-      }
-    }
-    rt::qmv_rows<T, K, RPS, RPS>(
-        (const device uint8_t*)w, scales, biases, expert * (2 * NI) + out_row,
-        (const device uint8_t*)w, scales, biases, expert * (2 * NI) + NI + out_row,
-        x, simd_lid, result);
-    swiglu_store<T, RPS>(result, y + size_t(slot) * NI + out_row, simd_lid);
-    }
-)msl";
-inline const string down_body=R"msl(
-    const uint3 tid = threadgroup_position_in_grid;
-    const uint simd_gid = simdgroup_index_in_threadgroup;
-    const uint simd_lid = thread_index_in_simdgroup;
-    const int window_row = int(tid.y) % M;
-    const int out_row = int(tid.y) / M * RPS;
-    const int slot = int(simd_gid);
-    threadgroup T part[NPART * RPS];
-    float result[RPS];
-    const auto x_row = x + window_row * (TOPK * K + KS + 1);
-    const auto rhs_row = rhs + window_row * TOPK;
-    const auto scores_row = scores + window_row * TOPK;
-    const auto y_row = y + window_row * N;
-    {
-    const auto x = x_row;
-    const auto rhs = rhs_row;
-    const auto scores = scores_row;
-    const auto y = y_row;
-
-    if (slot == TOPK) {
-      sd::qmv_rows<T, KS, RPS, 0>(
-          (const device uint8_t*)sd_w, sd_s, sd_b, out_row,
-          (const device uint8_t*)sd_w, sd_s, sd_b, out_row,
-          x + TOPK * K, simd_lid, result);
-    } else
-
-    {
-      const size_t expert = size_t(rhs[slot]);
-      rd::qmv_rows<T, K, RPS, 0>(
-          (const device uint8_t*)w, scales, biases, expert * N + out_row,
-          (const device uint8_t*)w, scales, biases, expert * N + out_row,
-          x + slot * K, simd_lid, result);
-    }
-    if (simd_lid == 0) {
-      for (int row = 0; row < RPS; row++) {
-        part[slot * RPS + row] = static_cast<T>(result[row]);
-      }
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (simd_gid == 0 && int(simd_lid) < RPS) {
-      // fused_moe_combine's arithmetic: each product and each add rounds to
-      // T; the k-sum is MLX's one-row col_reduce_small (lane j % 8 folds
-      // rows j, j + 8 onto +0, then lanes 1..7 add onto lane 0 in order).
-      const int h = out_row + int(simd_lid);
-      T lane[8];
-      for (int l = 0; l < 8; ++l) {
-        lane[l] = T(0.0f);
-      }
-      for (int j = 0; j < TOPK; ++j) {
-        const T p = T(float(part[j * RPS + int(simd_lid)]) * float(scores[j]));
-        lane[j % 8] = T(float(p) + float(lane[j % 8]));
-      }
-      T acc = lane[0];
-      for (int l = 1; l < 8; ++l) {
-        acc = T(float(lane[l]) + float(acc));
-      }
-      T sg;
-      if constexpr (metal::is_same<T, half>::value) {
-        sg = gabbro_mlx_sigmoid<T>(x[TOPK * K + KS]);
-      } else {
-        const float g = float(x[TOPK * K + KS]);
-        const T e = T(1.0f + float(T(metal::precise::exp(metal::abs(g)))));
-        const T sy = T(metal::precise::divide(1.0f, float(e)));
-        sg = g < 0.0f ? sy : T(1.0f - float(sy));
-      }
-      const T sh = T(float(sg) * float(part[TOPK * RPS + int(simd_lid)]));
-      y[h] = T(float(acc) + float(sh));
-    }
-    }
-)msl";
 inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x){
     vector<A> args{x};
     for(auto prefix:{"switch_mlp.gate_up","shared_expert.gate_proj","shared_expert.up_proj",
@@ -243,24 +63,13 @@ inline A router(const A& x,const A& weight){
     int n=x.shape(0);
     auto& plan=plans.at(n-1);
     if(!plan){
-        static auto kernel=Library(R"msl(
+        static auto kernel=Library(string()+R"msl(
         #include <metal_stdlib>
         using namespace metal;
         kernel void router_gemv(device const half* x,device const half* weights,device half* y,
             uint3 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
             uint simd [[simdgroup_index_in_threadgroup]]){
-            uint row=group.x*16+simd*4;
-            float acc[4]={};
-            for(uint k=lane*4;k<2048;k+=128){
-                for(uint j=0;j<4;j++){
-                    float a=x[group.y*2048+k+j];
-                    for(uint r=0;r<4;r++) acc[r]+=a*float(weights[(row+r)*2048+k+j]);
-                }
-            }
-            for(uint r=0;r<4;r++){
-                for(uint step=16;step;step/=2) acc[r]+=simd_shuffle_down(acc[r],step);
-                if(!lane) y[group.y*256+row+r]=half(acc[r]);
-            }
+)msl"+rattle::router_gemv+R"msl(
         })msl").pipeline("router_gemv");
         plan=make_shared<Plan>(vector<Dispatch>{
             {kernel,{16,size_t(n),1},{128,1,1},{in(0),in(1),out(0)}}
@@ -277,35 +86,14 @@ inline A prompt_router(const A& x,const A& weight){
     if(n==1) return router(x,weight);
     // MLX 0.32.5 changes the FP32 reduction tree at these row counts for 2048 x 256.
     if(n>32) return tiled_gemm(x,weight,n<=96?8:n<=160?4:n<=2048?2:1,16,0);
-    static auto kernel=Library(R"msl(
+    static auto kernel=Library(string()+R"msl(
     #include <metal_stdlib>
     #include <metal_simdgroup_matrix>
     using namespace metal;
     kernel void prompt_router(device const half* x,device const half* w,device const uint& n,
         device half* y,uint3 tile [[threadgroup_position_in_grid]],
         uint lane [[thread_index_in_simdgroup]],uint p [[simdgroup_index_in_threadgroup]]){
-        uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
-        r+=tile.y*8;
-        constexpr uint parts=16,span=2048/parts;
-        threadgroup float2 partials[512];
-        {
-            auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
-            for(uint k=p*span;k<(p+1)*span;k+=8){
-                simdgroup_float8x8 a,b;
-                for(uint j=0;j<2;j++){
-                    a.thread_elements()[j]=r<n?float(x[r*2048+k+c+j]):0.f;
-                    b.thread_elements()[j]=float(w[(tile.x*8+c+j)*2048+k+(r%8)]);
-                }
-                simdgroup_multiply_accumulate(acc,a,b,acc);
-            }
-            partials[p*32+lane]=float2(acc.thread_elements()[0],acc.thread_elements()[1]);
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        if(!p && r<n){
-            float2 sum=0;
-            for(uint i=0;i<parts;i++) sum+=partials[i*32+lane];
-            for(uint j=0;j<2;j++) y[r*256+tile.x*8+c+j]=half(sum[j]);
-        }
+)msl"+rattle::prompt_router+R"msl(
     })msl").pipeline("prompt_router");
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{32,size_t(n+7)/8,1},{512,1,1},{in(0),in(1),in(2),out(0)}}
@@ -331,9 +119,8 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
                 uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
                 uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
                 uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
-                constexpr int K=2048,NI=512,NS=512,RPS=2,NSG=2,TOPK=8;
-                constexpr bool SHARE=M>1;
-            )msl"+verify::code(verify::up_body,n==4,bits)+R"msl(
+                constexpr int K=2048,NI=512,RPS=2;
+            )msl"+verify::code(rattle::expert_gate,n==4,bits)+R"msl(
             }
             kernel void expert_down(device const half* x,device const uint* w,
                 device const half* scales,device const half* biases,device const uint* sd_w,
@@ -342,8 +129,8 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
                 uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
                 uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
                 uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
-                constexpr int K=512,KS=512,N=2048,TOPK=8,NPART=9,RPS=M==1?2:4;
-            )msl"+verify::code(verify::down_body,n==4,bits)+"}");
+                constexpr int K=512,KS=512,NPART=9,RPS=M==1?2:4;
+            )msl"+verify::code(rattle::expert_down,n==4,bits)+"}");
         size_t rows=n,blocks=verify::gate_blocks(n,n>1);
         plan=make_shared<Plan>(vector<Dispatch>{
             {lib.pipeline("select_eight"),{1,rows,1},{32,1,1},{in(19),tmp(0),tmp(1)}},

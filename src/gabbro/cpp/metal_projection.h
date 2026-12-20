@@ -1,4 +1,5 @@
 #pragma once
+#include "rattle/decode.h"
 #include "hc_decode.h"
 
 namespace native {
@@ -27,24 +28,7 @@ kernel void gdn_inputs8(device const half* x,
     device half* qkv,device half* z,device half* a,device half* b,
     uint group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
     uint simd [[simdgroup_index_in_threadgroup]]){
-    uint base=(group*2+simd)*4;
-    float acc[4]={};
-    for(uint k=lane*8;k<2048;k+=256){
-        float v[8];
-        float sum=hc_load_vector<half,8,8>(x+k,v);
-        for(uint i=0;i<4;i++){
-            uint g=(base+i)*32+k/64;
-            acc[i]+=hc_qdot<8,8>(weights+(base+i)*2048+k,v,scales[g],biases[g],sum);
-        }
-    }
-    auto dst=qkv;
-    if(base>=12320){base-=12320;dst=b;}
-    else if(base>=12288){base-=12288;dst=a;}
-    else if(base>=8192){base-=8192;dst=z;}
-    for(uint i=0;i<4;i++){
-        float value=simd_sum(acc[i]);
-        if(!lane) dst[base+i]=half(value);
-    }
+)msl"+rattle::gdn_projection+R"msl(
 }
 )msl");
         vector<Binding> args;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "rattle/decode.h"
 // Projection arithmetic adapted from oMLX 0.8.6rc2 hc_fused.py and hc_projection.py.
 #pragma once
 #include "metal_plan.h"
@@ -191,29 +192,8 @@ kernel void affine_rows(device const half* x,device const uchar* weights,
                      uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
     constexpr int pack=hc_pack_factor<BITS>();
     constexpr int width=(BITS==2 || INPUTS%(64*pack)?1:2)*pack;
-    uint base=(group.x*2+simd)*columns;
-    if(base>=OUTPUTS) return;
-    float acc[TILE][columns]={};
-    for(uint k=lane*width;k<INPUTS;k+=32*width){
-        float v[TILE][width],sum[TILE];
-        for(uint r=0;r<TILE;r++)
-            sum[r]=hc_load_vector<half,width,BITS>(x+(group.y*TILE+r)*INPUTS+k,v[r]);
-        for(uint i=0;i<columns;i++){
-            uint row=min(base+i,uint(OUTPUTS-1));
-#ifdef DRAFT_ROWS
-            if(row>=uint(selection[0])) row=selection[2+row-selection[0]];
-#endif
-            uint g=row*(INPUTS/GS)+k/GS;
-            auto block=weights+row*(INPUTS*BITS/8)+k*BITS/8;
-            float scale=scales[g],bias=biases[g];
-            for(uint r=0;r<TILE;r++)
-                acc[r][i]+=hc_qdot<width,BITS>(block,v[r],scale,bias,sum[r]);
-        }
-    }
-    for(uint r=0;r<TILE;r++) for(uint i=0;i<columns;i++){
-        float value=simd_sum(acc[r][i]);
-        if(!lane && base+i<OUTPUTS) logits[(group.y*TILE+r)*OUTPUTS+base+i]=half(value);
-    }
+)msl"+rattle::affine_projection+R"msl(
+#undef select_row
 }
 )msl";
 }

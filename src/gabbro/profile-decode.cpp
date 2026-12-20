@@ -213,14 +213,14 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
             int width=1+native::verification_depth(s.offset,min(depth,steps-i-1));
             vector<int> input{replay?reference[i-1]:ids[i-1]};
             if(width>1) input.insert(input.end(),reference.begin()+i,reference.begin()+i+width-1);
-            int prev=s.prev,older=s.older;
+            int prev=s.prev;
             auto tokens=native::Head::get(w).run(w,s.forward(input,width>1));
             for(int j=0;j<width;j++){
                 ids[i+j]=tokens[j];
                 if(depth && ids[i+j]!=reference[i+j])
                     throw runtime_error("Oracle divergence at token "+to_string(i+j+1));
             }
-            if(width>1) s.settle(input,width,prev,older);
+            if(width>1) s.settle(input,width,prev);
 #ifdef PROFILE_METAL
             gbr::metal::resolveTimes();
 #endif

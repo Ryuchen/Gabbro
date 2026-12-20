@@ -1,4 +1,5 @@
 #pragma once
+#include "rattle/decode.h"
 #include "prompt_gemm.h"
 
 namespace native {
@@ -18,10 +19,7 @@ inline A expert_swiglu(const A& gate,const optional<A>& up=nullopt){
     static auto lib=Library("#include <metal_stdlib>\n"+expert_sigmoid+R"msl(
     inline half4 activate(half4 g,half4 u){
         half4 result;
-        for(uint i=0;i<4;i++){
-            half t=g[i]*gabbro_mlx_sigmoid(g[i]);
-            result[i]=t*u[i];
-        }
+)msl"+rattle::expert_swiglu+R"msl(
         return result;
     }
     kernel void packed_swiglu(device const half4* pair,device half4* result,
@@ -54,9 +52,7 @@ inline A mix_experts(const A& routed,const A& shared,const A& gate){
     kernel void mix_experts(device const half4* routed,device const half4* shared,
                             device const half* gate,device half4* result,
                             uint i [[thread_position_in_grid]]){
-        half scale=gabbro_mlx_sigmoid(gate[i/512]);
-        half4 weighted=scale*shared[i];
-        result[i]=routed[i]+weighted;
+)msl"+rattle::mix_experts+R"msl(
     })msl").pipeline("mix_experts");
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{size_t(routed.shape(0))*2,1,1},{256,1,1},{in(0),in(1),in(2),out(0)}}
@@ -203,13 +199,7 @@ inline A expert_rows(const A& x,const A& ids,const A& tokens,const A& packed,con
             device const half* scales,device const half* biases,device const uint* tokens,device half* y,
             uint3 tile [[threadgroup_position_in_grid]],uint warp [[simdgroup_index_in_threadgroup]],
             uint lane [[thread_index_in_simdgroup]]){
-            uint col=tile.x*8+warp*4;
-            uint row=tile.y;
-            if constexpr(K==2048) row=RANK==1?tokens[tile.y]:tile.y/8;
-            float acc[4];
-            project<BITS,64,false,half,K,4,0,float>(w,scales,biases,ids[tile.y]*N+col,
-                w,scales,biases,0,x+row*K,lane,acc);
-            if(!lane) for(uint i=0;i<4;i++) y[tile.y*N+col+i]=half(acc[i]);
+)msl"+rattle::expert_rows+R"msl(
         })msl");
         pipe=lib.pipeline("expert_rows");
     }

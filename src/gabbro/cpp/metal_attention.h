@@ -1,4 +1,5 @@
 #pragma once
+#include "rattle/decode.h"
 #include "cache_rows.h"
 #include "kv_int8.h"
 
@@ -33,7 +34,7 @@ struct CacheWrite final:gbr::Primitive {
     }
 };
 
-inline const string gqa_source=R"msl(
+inline const string gqa_source=string()+R"msl(
 #include <metal_stdlib>
 using namespace metal;
 struct Layout {
@@ -45,98 +46,23 @@ struct Accumulator {
     float values[8]={};
     void visit(thread const float* q,device const half* k,device const half* v,
                constant Layout& d,uint t,uint lane){
-        float dot=0;
-        for(uint i=0;i<8;i++) dot+=q[i]*float(kv_read(k+t*d.ks,lane*8+i));
-        float score=simd_sum(dot),next=max(peak,score);
-        float a=fast::exp(peak-next),b=fast::exp(score-next);
-        peak=next;
-        mass=mass*a+b;
-        for(uint i=0;i<8;i++) values[i]=values[i]*a+b*float(kv_read(v+t*d.vs,lane*8+i));
+)msl"+rattle::gqa_visit+R"msl(
     }
     void scan(device const half* query,device const half* k,device const half* v,
               device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride,uint start,uint task){
-        uint head=row/d.rows,token=row%d.rows;
-        float q[8];
-        for(uint i=0;i<8;i++) q[i]=float(query[row*256+lane*8+i])*0.0625f;
-        k+=(head/8)*d.kh;
-        v+=(head/8)*d.vh;
-        uint end=start+token+1;
-        if(d.masked==2){
-            uint buckets=stride/4;
-            auto schedule=reinterpret_cast<device const uint*>(mask)+token*(buckets+257);
-            auto ids=reinterpret_cast<device const ushort*>(schedule+buckets)+((task>>8)&1023);
-            for(uint i=0;i<(task>>18);i++){
-                uint t=uint(ids[i])*4+part%4;
-                if(t<end) visit(q,k,v,d,t,lane);
-            }
-        }else{
-            for(uint t=part;t<end;t+=stride)
-                if(!d.masked || mask[token*d.length+t]) visit(q,k,v,d,t,lane);
-        }
+)msl"+rattle::gqa_scan+R"msl(
     }
 };
 kernel void gqa_blocks(device const half* q,device const half* k,device const half* v,
     device const bool* mask,constant Layout& d,device half* partial,device float2* stats,device const uint& start [[buffer(8)]],
     uint3 group [[threadgroup_position_in_grid]],uint3 tid [[thread_position_in_threadgroup]]){
-    uint token=group.y+tid.z,row=(group.x*8+tid.y)*d.rows+token;
-    uint part=group.z,task=0;
-    if(d.masked==2){
-        uint buckets=d.parts/4;
-        auto schedule=reinterpret_cast<device const uint*>(mask)+token*(buckets+257);
-        task=schedule[group.z];
-        // Adjacent SIMD groups walk the four contiguous rows of the same KV block.
-        row=(group.x*2+tid.y/4)*d.rows+token;
-        part=(task&255)*4+tid.y%4;
-        if(!(task>>18)){
-            if(!tid.x) stats[row*d.parts+part]=float2(-FLT_MAX,0.f);
-            return;
-        }
-    }
-    Accumulator acc;
-    acc.scan(q,k,v,mask,d,row,tid.x,part,d.parts,start,task);
-    uint index=row*d.parts+part;
-    if(!tid.x) stats[index]=float2(acc.peak,acc.mass);
-    for(uint i=0;i<8;i++) partial[index*256+tid.x*8+i]=half(acc.values[i]);
+)msl"+rattle::gqa_blocks+R"msl(
 }
 kernel void gqa_finish(device const half* q,device const half* k,device const half* v,
     device const bool* mask,constant Layout& d,device const half* partial,device const float2* stats,
     device half* out,device const uint& start [[buffer(8)]],uint3 group [[threadgroup_position_in_grid]],
     uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
-    uint row=group.x*d.rows+group.y;
-    threadgroup float2 local[32];
-    threadgroup float cross[1024];
-    Accumulator acc;
-    float multiplier=1.f,denom=0;
-    if(d.parts==0){
-        acc.scan(q,k,v,mask,d,row,lane,simd,32,start,0);
-        if(!lane) local[simd]=float2(acc.peak,acc.mass);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        float2 s=local[lane];
-        multiplier=fast::exp(s.x-simd_max(s.x));
-        denom=simd_sum(s.y*multiplier);
-    }else{
-        uint base=row*d.parts;
-        float peak=-FLT_MAX;
-        for(uint i=lane;i<d.parts;i+=32) peak=max(peak,stats[base+i].x);
-        peak=simd_max(peak);
-        for(uint i=0;i<d.parts;i+=32){
-            float2 s=stats[base+i+lane];
-            denom+=s.y*fast::exp(s.x-peak);
-            uint block=base+i+simd;
-            if(d.masked==2 && stats[block].y==0.f) continue;
-            float scale=fast::exp(stats[block].x-peak);
-            for(uint j=0;j<8;j++)
-                acc.values[j]+=scale*float(partial[block*256+lane*8+j]);
-        }
-        denom=simd_sum(denom);
-    }
-    for(uint i=0;i<8;i++){
-        cross[32*lane+simd]=acc.values[i];
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        float value=simd_sum(cross[32*simd+lane]*multiplier);
-        if(!lane) out[row*256+simd*8+i]=half(denom==0?value:value/denom);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
+)msl"+rattle::gqa_finish+R"msl(
 }
 )msl";
 
