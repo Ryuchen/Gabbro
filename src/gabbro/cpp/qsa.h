@@ -1,5 +1,6 @@
 #pragma once
 #include "attention_ops.h"
+#include "top_mask.h"
 
 // FP32 QSA scores are nonnegative. Walk four bytes from high to low to
 // find the cutoff, then order just the selected 512 entries.
@@ -187,7 +188,7 @@ inline Library& qsa_library(){
             threadgroup_barrier(mem_flags::mem_threadgroup);
             for(uint i=lane;i<512;i+=256) ordered[row*512+i]=items[i].y;
         }
-    )msl");
+    )msl"+top_mask_source);
     return lib;
 }
 
@@ -424,18 +425,23 @@ inline A partition_index(const A& score,const A& start,int capacity,int parts){
     return A({n,buckets+257},gbr::uint32,plan,{score,start,A(capacity),A(buckets),A(words),A(tile)});
 }
 
+inline shared_ptr<Plan> top_mask_plan(int n){
+    static auto kernel=qsa_library().pipeline("top_mask");
+    static thread_local map<int,shared_ptr<Plan>> plans;
+    auto& plan=plans[n];
+    if(!plan){
+        if(kernel->threadExecutionWidth()!=32 || kernel->maxTotalThreadsPerThreadgroup()<256)
+            throw runtime_error("Unsupported QSA threadgroup layout");
+        plan=make_shared<Plan>(vector<Dispatch>{
+            {kernel,{1,size_t(n),1},{256,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+        },initializer_list<size_t>{});
+    }
+    return plan;
+}
+
 inline A sparse_mask(const A& score,const A& offset,int capacity){
     int n=score.shape(0);
-    static thread_local array<shared_ptr<Plan>,4> plans;
-    auto& plan=plans.at(n-1);
-    if(!plan){
-        auto& lib=qsa_library();
-        size_t rows=n;
-        plan=make_shared<Plan>(vector<Dispatch>{
-            {lib.pipeline("choose_blocks"),{1,rows,1},{256,1,1},{in(0),in(1),in(2),tmp(0)}},
-            {lib.pipeline("causal_mask"),{1,rows,1},{512,1,1},{tmp(0),in(1),in(2),out(0)}}
-        },initializer_list<size_t>{rows*512*sizeof(uint32_t)});
-    }
-    return A({1,1,n,capacity},gbr::bool_,plan,{score,offset,A(capacity)});
+    return A({1,1,n,capacity},gbr::bool_,top_mask_plan(n),
+             {score,offset,A(capacity),A({score.shape(1),1},gbr::uint32)});
 }
 }

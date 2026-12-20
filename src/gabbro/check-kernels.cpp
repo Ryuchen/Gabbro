@@ -844,6 +844,7 @@ int main(int argc,char** argv){
         auto positions=mx::arange(len);
         auto selected=mx::take(hits,mx::floor_divide(positions,A(4)),1);
         auto ref=mx::logical_and(positions<ends,mx::logical_or(selected,positions>=complete*A(4)));
+        check("fused prompt mask",native::sparse_mask(raw,A(offset),len),mx::reshape(ref,{1,1,n,len}));
         check("prompt mask",native::block_mask(native::top_blocks(raw,offset,false),offset),
               mx::reshape(ref,{1,1,n,len}));
     }
@@ -929,8 +930,8 @@ int main(int argc,char** argv){
     for(auto [n,len]:vector<pair<int,int>>{{8,2052},{15,4096},{9,4097},{5,8193},{7,32769}}){
         auto q=rnd({1,16,n,256},2.f),k=rnd({1,2,len,256},2.f),v=rnd({1,2,len,256});
         auto scores=rnd({n,len/4});
-        auto selected=native::top_blocks(fp32(scores),len-n,false);
-        auto mask=native::block_mask(selected,len-n);
+        auto mask=native::sparse_mask(fp32(scores),A(len-n),len);
+        check("fused prompt selection",mask,native::block_mask(native::top_blocks(fp32(scores),len-n,false),len-n));
         check("masked prompt sdpa "+to_string(len),native::prompt_attention(q,k,v,mask),
               mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"",mask));
     }

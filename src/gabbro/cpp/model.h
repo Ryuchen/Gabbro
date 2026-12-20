@@ -174,7 +174,7 @@ struct Session {
         if(offset>=2048 && n>=16){
             return gbr::reshape(native::top_blocks(score,offset,true),{1,1,n,512});
         }
-        return native::block_mask(native::top_blocks(score,offset,false),offset);
+        return native::sparse_mask(score,A(offset),len);
     }
     A attention_residual(const string& p,const A& x,Cache& cache,const A& h,const A& scale){
         int n=x.shape(0);
