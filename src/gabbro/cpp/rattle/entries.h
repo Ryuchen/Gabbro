@@ -11,6 +11,7 @@ extern "C" unsigned rattle_dense_dispatch(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_dense_parts(unsigned, unsigned, unsigned);
 extern "C" unsigned rattle_draft(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_draft_chain(void*, const unsigned*, Dispatch);
+extern "C" unsigned rattle_draft_vocab(unsigned, unsigned, unsigned, unsigned, unsigned);
 extern "C" unsigned rattle_experts(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_gdn(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_gemm_layout(void*, const unsigned*, Dispatch);

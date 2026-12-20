@@ -8,17 +8,22 @@ struct DraftHead {
     vector<int> recent,extra;
     optional<A> selection;
     int credit=0,prefix=0;
+    int requested=rattle::rattle_draft_vocab(0,0,0,0,0);
     size_t refresh=0;
 
     explicit DraftHead(const vector<int>& ids):recent(ids){}
-    void observe(const vector<int>& ids,int tried){
+    void observe(const vector<int>& ids,int tried,bool adapted){
         recent.insert(recent.end(),ids.begin(),ids.end());
         int accepted=int(ids.size())-1;
-        credit=accepted<tried?max(-4,credit-3):min(12,credit+accepted);
+        bool rejected=accepted<tried;
+        credit=rejected?max(-4,credit-3):min(12,credit+accepted);
+        requested=rattle::rattle_draft_vocab(credit<=-3,credit>=6,adapted,rejected,ids.back());
+        if(rejected && ids.back()>=requested && !binary_search(extra.begin(),extra.end(),ids.back()))
+            refresh=0;
     }
     int predict(const Session& session,const A& hidden){
-        if(credit<=-3 && !session.w.adapters.empty()) return native::top_tokens(session.predict(hidden,"mtp.")).item<uint32_t>();
-        int n=credit<=-3?248320:(credit>=6?65536:81920);
+        if(requested==248320 && !session.w.adapters.empty()) return native::top_tokens(session.predict(hidden,"mtp.")).item<uint32_t>();
+        int n=requested;
         if(prefix!=n || recent.size()>=refresh){
             prefix=n;
             set<int> seen;

@@ -11,7 +11,7 @@
 
 ## Rattle 生成代码
 
-[engine/layers](../engine/layers) 包含 Qwen4 MoE 的 36 个执行计划，[engine/kernels](../engine/kernels) 包含模型算子。Rattle-Metal 提供编译后端、5 个共享状态计划和通用算子。`make build` 用 Python 3 核对 `engine/artifacts.json`，将随仓库分发的 `src/gabbro/cpp/rattle/plans.s` 汇编为 Darwin ARM64 目标文件，链接进服务。构建未改动的源码无需相邻仓库和 Linux 环境。
+[engine/layers](../engine/layers) 包含 Qwen4 MoE 的 37 个执行计划，[engine/kernels](../engine/kernels) 包含模型算子。Rattle-Metal 提供编译后端、5 个共享状态计划和通用算子。`make build` 用 Python 3 核对 `engine/artifacts.json`，将随仓库分发的 `src/gabbro/cpp/rattle/plans.s` 汇编为 Darwin ARM64 目标文件，链接进服务。构建未改动的源码无需相邻仓库和 Linux 环境。
 
 修改 `.rt` 后，使用同级 Rattle-Metal（或指定 `RATTLE_METAL`）和已构建的 Linux Stage 5 编译器。以下示例使用正在运行的容器，`RATTLE_ROOT` 指向容器内含 `build/rattle` 的目录。也可以[在 Linux 导出](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans)并指定 `MIR_DIR`，默认目录为 `.dev/engine/mir`。
 
@@ -31,7 +31,7 @@ make check-all MODEL=/path/to/model
 
 `prefill.rt` 负责恢复前缀、分块、保存检查点和发出首词元。部分命中时从缓存末端继续，最后一个提示词元单独投影。完整命中时直接使用缓存中的隐藏状态。首词元回调要求停止时，立即结束生成。
 
-`proposal_window.rt` 在验证深度限制内调度提示词查找、MTP 和外部草稿。成本策略暂缓草稿时保留待处理的隐藏状态，恢复后先合并，再检查草稿偏移。`draft_chain.rt` 在提示词查找命中时异步提交草稿状态，预测到结束标记时停止追加。ARM64 回调测试检查执行顺序，`make check-all` 用真实模型对照串行采样及前缀恢复结果。
+`proposal_window.rt` 在验证深度限制内调度提示词查找、MTP 和外部草稿。成本策略暂缓草稿时保留待处理的隐藏状态，恢复后先合并，再检查草稿偏移。`draft_chain.rt` 在提示词查找命中时异步提交草稿状态，预测到结束标记时停止追加。`draft_vocab.rt` 根据拒绝位置的目标词元选择下一轮草稿词表。没有适配器时，如果该词元落在常规候选范围内，拒绝本身不触发全词表投影。最终验证始终使用全词表。ARM64 回调测试检查执行顺序，`make check-all` 用真实模型对照串行采样及前缀恢复结果。
 
 采样计划决定强制结束思考、约束采样、贪心和随机采样的顺序。概率计算和随机数仍由 Gabbro 负责。固定种子用例检查连续 14 个词元和下一次随机数。生成窗口遇到首个不匹配时保留该行的目标词元，后续草稿行不触发回调，也不影响思考预算和惩罚计数。
 
@@ -46,7 +46,7 @@ make check-all MODEL=/path/to/model
 | `prompt_delta.h` | 长提示词 GDN | 与 MLX 对照 1 至 2048 词元中 11 种长度的输出和最终状态，包括八行分块边界 |
 | `sparse_tiles.h` | 按索引访问 512 个块的稀疏 Attention | QSA-72 参考实现、末块因果边界、非连续 V 和 INT8 KV |
 
-生成器会将可识别的循环条件和步长放到 Metal 循环头，展开小型固定分块。量化投影的每个分区必须包含完整的权重组（32、64 或 128 个元素），FP16 投影保留尾块检查。GDN 的完整八行与尾块由同一段 MIR 生成，Rattle-Metal 的 `make verify-layers` 对照 7、8、9、23 行的输出和最终状态。
+生成器会将可识别的循环条件和步长放到 Metal 循环头，展开小型固定分块。量化投影的每个分区必须包含完整的权重组（32、64 或 128 个元素），FP16 投影保留尾块检查。分块预取输入和权重，越过行尾的 SIMD 组仍参与屏障，跳过无效的矩阵乘加。8 位解码投影直接读取权重字节，按原顺序累加。GDN 的完整八行与尾块由同一段 MIR 生成，Rattle-Metal 的 `make verify-layers` 对照 7、8、9、23 行的输出和最终状态。
 
 `rattle/decode.h` 中的 54 个函数体覆盖嵌入、标签概率、PLE、HC、量化和稠密投影、GDN 卷积、QSA、提示词和分区 Attention、MoE 路由与专家计算。Gabbro 负责内核签名、缓冲区绑定与命令提交。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
 

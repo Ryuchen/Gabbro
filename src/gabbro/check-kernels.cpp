@@ -564,7 +564,7 @@ static void check_prompt_gemm(){
     mt19937 gen(731);
     for(auto [bits,group,k,n]:vector<array<int,4>>{
             {4,64,2048,2048},{5,64,2048,2048},{6,64,4096,2048},{8,64,2048,4096},
-            {4,64,2048,640},{4,64,256,8192},{5,64,256,8192},{6,64,256,8192},{6,64,8192,4},{8,128,512,2048},{8,64,2048,1},
+            {4,64,2048,640},{4,64,256,8192},{5,64,256,8192},{6,64,256,8192},{6,64,8192,4},{8,128,512,2048},{8,64,2048,1},{8,64,256,33},
             {2,32,2048,1024},{3,64,2048,1024},{3,128,512,256},{5,32,4096,512},{5,32,256,33}}){
         vector<uint32_t> codes(n*k*bits/32);
         for(auto& code:codes) code=gen();
@@ -724,6 +724,15 @@ int main(int argc,char** argv){
     check_json_lifetime();
     check_safetensors();
     check_verification_depth();
+    {
+        DraftHead draft({});
+        draft.observe({81919},3,false);
+        if(draft.requested!=81920) throw runtime_error("In-range rejection expanded draft vocabulary");
+        draft.observe({81920},3,false);
+        if(draft.requested!=248320) throw runtime_error("Missing target did not expand draft vocabulary");
+        draft.observe({1},3,true);
+        if(draft.requested!=248320) throw runtime_error("Adapted draft lost full projection");
+    }
     {
         Sampling sample;
         sample.temperature=.8;

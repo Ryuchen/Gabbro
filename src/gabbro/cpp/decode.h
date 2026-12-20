@@ -291,7 +291,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             stats.lookup_drafted+=proposed;
             stats.lookup_accepted+=accepted;
         };
-        auto observe_rows=[&](int drafted){head.observe(next,drafted);};
+        auto observe_rows=[&](int drafted){head.observe(next,drafted,!weights.adapters.empty());};
         auto record_acceptance=[&](int drafted,int accepted){
             stats.drafted+=drafted;
             stats.accepted+=accepted;

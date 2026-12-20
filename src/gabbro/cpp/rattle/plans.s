@@ -2036,6 +2036,146 @@ L_draft_chain_return:
 
 .text
 .p2align 2
+.globl _rattle_draft_vocab
+_rattle_draft_vocab:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #160
+    str w0, [sp, #0]
+    str w1, [sp, #8]
+    str w2, [sp, #16]
+    str w3, [sp, #24]
+    str w4, [sp, #32]
+    movz w9, #16384
+    movk w9, #1, lsl #16
+    str w9, [sp, #40]
+    movz w9, #0
+    movk w9, #1, lsl #16
+    str w9, [sp, #48]
+    ldr w9, [sp, #0]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #56]
+    ldr w9, [sp, #56]
+    cbz w9, L_draft_vocab_3_else
+    ldr w9, [sp, #16]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #64]
+    ldr w9, [sp, #64]
+    cbz w9, L_draft_vocab_11_else
+    b L_draft_vocab_11
+L_draft_vocab_11_else:
+    b L_draft_vocab_9
+L_draft_vocab_11:
+    b L_draft_vocab_8
+L_draft_vocab_9:
+    ldr w9, [sp, #24]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #72]
+    ldr w9, [sp, #72]
+    cbz w9, L_draft_vocab_18_else
+    b L_draft_vocab_18
+L_draft_vocab_18_else:
+    b L_draft_vocab_7
+L_draft_vocab_18:
+L_draft_vocab_8:
+    b L_draft_vocab_6
+L_draft_vocab_7:
+    ldr w9, [sp, #32]
+    ldr w10, [sp, #40]
+    cmp x9, x10
+    cset w9, hs
+    str w9, [sp, #80]
+    ldr w9, [sp, #80]
+    cbz w9, L_draft_vocab_26_else
+    b L_draft_vocab_26
+L_draft_vocab_26_else:
+    b L_draft_vocab_5
+L_draft_vocab_26:
+L_draft_vocab_6:
+    movz w0, #51712
+    movk w0, #3, lsl #16
+    b L_draft_vocab_return
+L_draft_vocab_5:
+L_draft_vocab_4:
+    ldr w9, [sp, #40]
+    str w9, [sp, #88]
+    ldr w0, [sp, #88]
+    b L_draft_vocab_return
+    b L_draft_vocab_3
+L_draft_vocab_3_else:
+L_draft_vocab_3:
+    ldr w9, [sp, #8]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #96]
+    ldr w9, [sp, #96]
+    cbz w9, L_draft_vocab_39_else
+    ldr w9, [sp, #16]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #104]
+    ldr w9, [sp, #104]
+    cbz w9, L_draft_vocab_43_else
+    b L_draft_vocab_43
+L_draft_vocab_43_else:
+    b L_draft_vocab_41
+L_draft_vocab_43:
+    ldr w9, [sp, #24]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #112]
+    ldr w9, [sp, #112]
+    cbz w9, L_draft_vocab_48_else
+    b L_draft_vocab_48
+L_draft_vocab_48_else:
+    b L_draft_vocab_41
+L_draft_vocab_48:
+    ldr w9, [sp, #32]
+    ldr w10, [sp, #48]
+    cmp x9, x10
+    cset w9, hs
+    str w9, [sp, #120]
+    ldr w9, [sp, #120]
+    cbz w9, L_draft_vocab_53_else
+    b L_draft_vocab_53
+L_draft_vocab_53_else:
+    b L_draft_vocab_41
+L_draft_vocab_53:
+    ldr w9, [sp, #40]
+    str w9, [sp, #128]
+    ldr w0, [sp, #128]
+    b L_draft_vocab_return
+L_draft_vocab_41:
+L_draft_vocab_40:
+    ldr w9, [sp, #48]
+    str w9, [sp, #136]
+    ldr w0, [sp, #136]
+    b L_draft_vocab_return
+    b L_draft_vocab_39
+L_draft_vocab_39_else:
+L_draft_vocab_39:
+    ldr w9, [sp, #40]
+    str w9, [sp, #144]
+    ldr w0, [sp, #144]
+    b L_draft_vocab_return
+L_draft_vocab_trap:
+    brk #1
+L_draft_vocab_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
 .globl _rattle_experts
 _rattle_experts:
     stp x29, x30, [sp, #-16]!
