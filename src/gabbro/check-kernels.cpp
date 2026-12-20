@@ -49,8 +49,37 @@ static int fingerprint(const char* model){
         options.depth=depth;
         options.limit=32;
         options.adaptive=false;
-        generate(w,prompt,options,[](int token){printf("%d ",token);return true;});
+        Prefix prefix;
+        vector<int> expected;
+        auto cold=generate(w,prompt,options,[&](int token){
+            expected.push_back(token);
+            printf("%d ",token);
+            return true;
+        },nullptr,depth?&prefix:nullptr);
         puts("");
+        if(!depth) continue;
+        if(cold.drafted==0 || prefix.probe(prompt,true)!=prompt.size() || prefix.probe(prompt,false))
+            throw runtime_error("Missing or misplaced speculative checkpoint");
+        vector<int> interrupted;
+        try{
+            generate(w,prompt,options,[&](int token){
+                interrupted.push_back(token);
+                if(interrupted.size()==2) throw Cancelled{};
+                return true;
+            },nullptr,&prefix);
+            throw runtime_error("Speculative generation did not cancel");
+        }catch(const Cancelled&){
+            if(interrupted.size()!=2 || expected.size()<2 || !equal(interrupted.begin(),interrupted.end(),expected.begin()))
+                throw runtime_error("Wrong speculative output before cancellation");
+        }
+        vector<int> actual;
+        auto resumed=generate(w,prompt,options,[&](int token){
+            actual.push_back(token);
+            return true;
+        },nullptr,&prefix);
+        if(resumed.cached!=int(prompt.size()) || actual!=expected ||
+           resumed.drafted!=cold.drafted || resumed.accepted!=cold.accepted)
+            throw runtime_error("Cancellation changed speculative checkpoint replay");
     }
     Vision vision(w);
     for(auto [h,b]:vector<pair<int,int>>{{32,32},{64,96},{128,128},{224,256},{256,256},{320,480},{512,512},{1024,1024}}){
