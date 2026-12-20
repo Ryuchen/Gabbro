@@ -67,7 +67,7 @@ kernel void gqa_finish(device const half* q,device const half* k,device const ha
 )msl";
 
 struct Attention final:gbr::Primitive {
-    int blocks;
+    unsigned blocks;
     explicit Attention(int parts):Primitive(gbr::default_stream(gbr::Device::gpu)),blocks(parts){}
     const char* name() const override{return "DecodeAttention";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Attention requires Metal");}
@@ -90,27 +90,35 @@ struct Attention final:gbr::Primitive {
             e.set_input_array(x[3],8);
             e.set_bytes(layout,4);
         };
-        if(blocks){
-            bind(scan.get());
-            size_t count=16*n*blocks;
-            size_t stats=count*256*sizeof(uint16_t);
-            auto scratch=Workspace::acquire(stream(),scan->device(),stats+count*2*sizeof(float));
+        unsigned rows=n;
+        bool indexed=layout[3]==2;
+        NS::SharedPtr<MTL::Buffer> scratch;
+        size_t stats;
+        auto bind_partials=[&](auto kernel){
+            bind(kernel);
             e.set_buffer(scratch.get(),5,0);
             e.set_buffer(scratch.get(),6,stats);
-            if(layout[3]==2) e.dispatch_threadgroups({8,size_t(n),size_t(blocks/4)},{32,8,1});
-            else e.dispatch_threadgroups({2,1,size_t(blocks)},{32,8,size_t(n)});
-            e.barrier();
-            bind(finish.get());
-            e.set_buffer(scratch.get(),5,0);
-            e.set_buffer(scratch.get(),6,stats);
-        }else{
+        };
+        auto bind_scan=[&](size_t bytes,size_t offset){
+            scratch=Workspace::acquire(stream(),scan->device(),bytes);
+            stats=offset;
+            bind_partials(scan.get());
+        };
+        auto scan_grid=[&](size_t x,size_t y,size_t z,size_t groups){
+            e.dispatch_threadgroups({x,y,z},{32,8,groups});
+        };
+        auto synchronize=[&]{e.barrier();};
+        auto bind_finish=[&]{bind_partials(finish.get());};
+        auto bind_direct=[&]{
             bind(finish.get());
             e.set_input_array(x[0],5);
             e.set_input_array(x[0],6);
-        }
-        e.set_output_array(y[0],7);
-        e.dispatch_threadgroups({16,size_t(n),1},{1024,1,1});
-        if(blocks) e.barrier();
+        };
+        auto finish_grid=[&](size_t heads,size_t rows,size_t threads){
+            e.set_output_array(y[0],7);
+            e.dispatch_threadgroups({heads,rows,1},{threads,1,1});
+        };
+#include "rattle/attention_dispatch.inc"
     }
 };
 inline int partitions(unsigned len){

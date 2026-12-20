@@ -1,4 +1,5 @@
 #pragma once
+#include "rattle/decode.h"
 #include "gdn_activation.h"
 #include "gdn_gate.h"
 #include "gdn_update.h"
@@ -7,54 +8,24 @@
 
 // FP16 Qwen4 GDN. Each SIMD group owns one head and four channels per lane.
 // Adjacent groups share convolution rows (r8) or gated norm heads (h16).
-inline const string gdn_conv_body=R"metal(
-        uint row=thread_position_in_grid.y;
-        uint head=thread_position_in_grid.z;
-        uint lane=thread_position_in_threadgroup.x;
-        uint column=head*128+lane*4;
-        half x[4];
-        half partial=0;
-        for(uint i=0;i<4;i++){
-            uint c=column+i;
-            float acc=0;
-            for(uint j=0;j<4;j++){
-                uint t=row+j;
-                half input=t<3?previous[t*8192+c]:qkv[(t-3)*8192+c];
-                acc+=float(input)*float(conv[c*4+j]);
-            }
-            half val=half(acc);
-            float e=1.f/(1.f+metal::precise::exp(abs(float(val))));
-            x[i]=val*half(val<0?e:1.f-e);
-            half square=half(float(x[i])*float(x[i]));
-            partial=half(float(partial)+float(square));
-            if(row==0 && length<3){
-                for(int t=0;t<3-length;t++) history[t*8192+c]=previous[(t+length)*8192+c];
-            }
-            if(row+3>=uint(length)) history[(row+3-length)*8192+c]=qkv[row*8192+c];
-        }
-        if(head<32){
-            half inv=half(metal::precise::rsqrt(float(half(simd_sum(partial)+half(1.e-6f)))));
-            for(uint i=0;i<4;i++){
-                uint index=row*2048+(column%2048)+i;
-                half normalized=x[i]*inv;
-                if(head<16) q[index]=normalized*half(0.08838834764831845f);
-                else k[index]=normalized;
-            }
-        }else{
-            for(uint i=0;i<4;i++) v[row*4096+column-4096+i]=x[i];
-        }
-    )metal";
+inline const string gdn_math=R"msl(
+    inline half gdn_silu(half x){
+        float e=1.f/(1.f+metal::precise::exp(abs(float(x))));
+        return x*half(x<0?e:1.f-e);
+    }
+)msl";
 inline vector<A> gdn_inputs(const A& qkv,const A& previous,const A& conv){
     using namespace native;
     static auto kernel=Library(R"msl(
     #include <metal_stdlib>
     using namespace metal;
+    )msl"+gdn_math+R"msl(
     kernel void prepare_prompt(device const half* qkv,device const half* previous,device const half* conv,
         device const int& length,device half* q,device half* k,device half* v,device half* history,
         uint3 thread_position_in_grid [[thread_position_in_grid]],
         uint3 thread_position_in_threadgroup [[thread_position_in_threadgroup]]){
         if(thread_position_in_grid.y>=uint(length)) return;
-    )msl"+gdn_conv_body+"}").pipeline("prepare_prompt");
+    )msl"+string(rattle::gdn_prepare)+"}").pipeline("prepare_prompt");
     int n=qkv.shape(0);
     auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{1,size_t((n+7)/8),64},{32,8,1},{in(0),in(1),in(2),in(3),out(0),out(1),out(2),out(3)}}
@@ -122,12 +93,13 @@ inline vector<A> recurrent(const A& qkv,const A& previous,const A& conv,const A&
     auto& plan=plans[n-1];
     if(!plan){
         Library lib("#include <metal_stdlib>\nusing namespace metal;\nconstant constexpr int n="+to_string(n)+R"msl(;
+        )msl"+gdn_math+R"msl(
         kernel void prepare(device const half* qkv,device const half* previous,device const half* conv,
             device half* q,device half* k,device half* v,device half* history,
             uint3 thread_position_in_grid [[thread_position_in_grid]],
             uint3 thread_position_in_threadgroup [[thread_position_in_threadgroup]]){
             constexpr int length=n;
-        )msl"+gdn_conv_body+R"msl(
+        )msl"+string(rattle::gdn_prepare)+R"msl(
         }
         #define GDN_WINDOW n
         )msl"+gdn_update_source+gdn_gate_source);

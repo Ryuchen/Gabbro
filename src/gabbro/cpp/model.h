@@ -481,43 +481,42 @@ struct Session {
         };
         auto action=graph_action();
         bool record=action!=Action::Eager;
-        if(record){
+        bool reuse=action==Action::Reuse;
+        unsigned width=n;
+        auto bind_graph=[&]{
             slots.reserve(1+size(layers)*2+size(layers)/4);
-            slots.push_back(&ple_state);
-            for(unsigned i=0;i<depth;i++){
-                auto& cache=layers[i];
-                if(w.blocks[i].linear) slots.insert(slots.end(),{&cache.conv,&cache.state});
-                else slots.insert(slots.end(),{&cache.keys,&cache.values,&cache.index});
-            }
+            auto bind_ple=[&]{slots.push_back(&ple_state);};
+            auto bind_recurrent=[&](unsigned i){
+                slots.insert(slots.end(),{&layers[i].conv,&layers[i].state});
+            };
+            auto bind_kv=[&](unsigned i){
+                slots.insert(slots.end(),{&layers[i].keys,&layers[i].values,&layers[i].index});
+            };
+#include "rattle/graph_slots.inc"
             inputs.reserve(3+slots.size());
             inputs.insert(inputs.end(),{tokens,*position,prepare_ple(w.read_rows(ids,prev,older))});
             for(auto slot:slots) inputs.push_back(slot->value());
-            if(action==Action::Reuse){
-                auto out=plan.program->run(inputs);
-                size_t next=1;
-                for(auto slot:slots) *slot=out.at(next++);
-                if(verifying){
-                    windows.assign(out.begin()+next,out.begin()+next+plan.window_count);
-                    next+=plan.window_count;
-                    while(next<out.size()){
-                        history.emplace_back(out.begin()+next,out.begin()+next+n-1);
-                        next+=n-1;
-                    }
-                }
-                offset=end;
-                model_replays++;
-                replays+=depth;
-                fused+=depth;
-                return out.front();
-            }
-        }
+        };
+        auto replay_graph=[&]{
+            auto out=plan.program->run(inputs);
+            auto publish_slot=[&](size_t i,size_t output){*slots[i]=out.at(output);};
+            auto publish_windows=[&](size_t begin,size_t end){windows.assign(out.begin()+begin,out.begin()+end);};
+            auto publish_history=[&](size_t begin,size_t end){history.emplace_back(out.begin()+begin,out.begin()+end);};
+            auto graph_unpack=[&](size_t slots,size_t windows,size_t outputs){
+#include "rattle/graph_unpack.inc"
+            };
+            graph_unpack(slots.size(),plan.window_count,out.size());
+            model_replays++;
+            replays+=depth;
+            fused+=depth;
+            return out.front();
+        };
         future<Weights::Packed> pending;
-        if(n>=32){
+        auto overlap_ple=[&]{
             pending=async(launch::async,[this,&ids,p=prev,o=older]{return w.read_rows(ids,p,o);});
             overlaps++;
-        }
+        };
         auto stack=[&](const A& input){
-            unsigned width=n;
             auto inject_ple=[&](unsigned i,const A& h){
                 if(pending.valid()) gbr::async_eval({h});
                 auto emb=record?inputs[2]:prepare_ple(pending.valid()?pending.get():w.read_rows(ids,prev,older));
@@ -531,17 +530,19 @@ struct Session {
             auto submit=[](const A& h){gbr::async_eval({h});};
 #include "rattle/stack.inc"
         };
-        auto h=stack(vision?vision->streams(native::token_streams<1>(w,tokens),offset):native::token_streams(w,tokens));
-        if(n<=4) fused+=depth;
-        if(record){
+        auto run_stack=[&]{
+            return stack(vision?vision->streams(native::token_streams<1>(w,tokens),offset):native::token_streams(w,tokens));
+        };
+        auto count_fused=[&]{fused+=depth;};
+        auto save_graph=[&](const A& h){
             vector<A> outputs{h};
             for(auto slot:slots) outputs.push_back(slot->value());
             outputs.insert(outputs.end(),windows.begin(),windows.end());
             for(auto& checkpoints:history) outputs.insert(outputs.end(),checkpoints.begin(),checkpoints.end());
             plan.window_count=windows.size();
             plan.program=make_unique<replay::Graph>(inputs,outputs);
-        }
-        offset=end;
-        return h;
+        };
+        auto advance_offset=[&]{offset=end;};
+#include "rattle/model_pass.inc"
     }
 };

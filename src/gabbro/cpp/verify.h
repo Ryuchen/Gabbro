@@ -83,22 +83,25 @@ inline A router(const A& x,const A& weight){
 // The single-row GEMV uses a different reduction tree.
 inline A prompt_router(const A& x,const A& weight){
     int n=x.shape(0);
-    if(n==1) return router(x,weight);
-    // MLX 0.32.5 changes the FP32 reduction tree at these row counts for 2048 x 256.
-    if(n>32) return tiled_gemm(x,weight,n<=96?8:n<=160?4:n<=2048?2:1,16,0);
-    static auto kernel=Library(string()+R"msl(
-    #include <metal_stdlib>
-    #include <metal_simdgroup_matrix>
-    using namespace metal;
-    kernel void prompt_router(device const half* x,device const half* w,device const uint& n,
-        device half* y,uint3 tile [[threadgroup_position_in_grid]],
-        uint lane [[thread_index_in_simdgroup]],uint p [[simdgroup_index_in_threadgroup]]){
-)msl"+rattle::prompt_router+R"msl(
-    })msl").pipeline("prompt_router");
-    auto plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{32,size_t(n+7)/8,1},{512,1,1},{in(0),in(1),in(2),out(0)}}
-    },initializer_list<size_t>{});
-    return A({n,256},gbr::float16,plan,{gbr::contiguous(x),weight,A(n)});
+    unsigned rows=n;
+    auto route_one=[&]{return router(x,weight);};
+    auto route_tiles=[&](int parts){return tiled_gemm(x,weight,parts,16,0);};
+    auto route_prompt=[&](size_t gx,size_t gy,size_t threads){
+        static auto kernel=Library(string()+R"msl(
+        #include <metal_stdlib>
+        #include <metal_simdgroup_matrix>
+        using namespace metal;
+        kernel void prompt_router(device const half* x,device const half* w,device const uint& n,
+            device half* y,uint3 tile [[threadgroup_position_in_grid]],
+            uint lane [[thread_index_in_simdgroup]],uint p [[simdgroup_index_in_threadgroup]]){
+        )msl"+rattle::prompt_router+R"msl(
+        })msl").pipeline("prompt_router");
+        auto plan=make_shared<Plan>(vector<Dispatch>{
+            {kernel,{gx,gy,1},{threads,1,1},{in(0),in(1),in(2),out(0)}}
+        },initializer_list<size_t>{});
+        return A({n,256},gbr::float16,plan,{gbr::contiguous(x),weight,A(n)});
+    };
+#include "rattle/router_layout.inc"
 }
 
 inline A experts(const Weights& w,const string& prefix,const A& x,const A& logits){

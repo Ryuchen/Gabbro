@@ -245,14 +245,14 @@ inline void configure_mlx(){
         throw std::runtime_error("Unable to configure MLX command buffers");
 }
 
-// MLX launch reference for the original oMLX HC kernels.
+#include "reference/hc_projection.h"
 namespace hc {
 inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject){
     static auto down=mx::fast::metal_kernel("m1_hc_norm_down",
         {"x","w","eps","down_w","down_s","down_b","inject_w","inject_s","inject_b"},
-        {"xn","parts"},norm_down,projection_math);
+        {"xn","parts"},reference::norm_down,reference::projection_math);
     static auto up=mx::fast::metal_kernel("m1_hc_up_mix",
-        {"xn","parts","up_w","up_s","up_b"},{"mixed","inj"},up_mix,projection_math);
+        {"xn","parts","up_w","up_s","up_b"},{"mixed","inj"},up_mix,reference::projection_math);
     auto d=p+"input_mix_weight_down",u=p+"input_mix_weight_up",b=inject?p+"block_inject_weight":d;
     auto [dg,db]=w.formats.at(d);
     auto [ig,ib]=w.formats.at(b);

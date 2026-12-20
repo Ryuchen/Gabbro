@@ -87,13 +87,16 @@ struct Graph {
       auto &op = ops[node];
       auto &plan = static_cast<Plan &>(*op.primitive);
       size_t base = slots.size();
-      // A removed fence leaves the preceding reads in flight.
-      if (plan.workspace) independent = base + op.shapes.size();
-      else {
-        for (auto id : op.inputs)
-          if (id >= independent && id < base) independent = base;
-        if (independent < base) steps.back().fence = false;
-      }
+      auto graph_fence = [&] {
+        size_t outputs = op.shapes.size(), inputs = op.inputs.size();
+        bool workspace = bool(plan.workspace);
+        auto depends_on = [&](size_t i, size_t first, size_t end) {
+          return op.inputs[i] >= first && op.inputs[i] < end;
+        };
+        auto drop_fence = [&] { steps.back().fence = false; };
+#include "rattle/graph_fence.inc"
+      };
+      independent = graph_fence();
       if (!steps.empty() && steps.back().fence) completed = node;
       for (size_t i = 0; i < op.shapes.size(); ++i) {
         auto it = find(result.begin(), result.end(), slots.size());

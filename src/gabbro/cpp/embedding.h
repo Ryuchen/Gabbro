@@ -1,4 +1,5 @@
 #pragma once
+#include "rattle/decode.h"
 #include "weights.h"
 #include "metal_plan.h"
 
@@ -8,19 +9,7 @@ inline A normalized_embedding(const A& x){
     #include <metal_stdlib>
     using namespace metal;
     kernel void normalized_embedding(device const half* x,device float* y,uint t [[thread_index_in_threadgroup]]){
-        threadgroup float partial[16];
-        float4 v=float4(*(device const half4*)(x+4*t));
-        float sum=0;
-        for(uint i=0;i<4;i++) sum+=v[i]*v[i];
-        sum=simd_sum(sum);
-        if(t%32==0) partial[t/32]=sum;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        if(t<32){
-            float total=simd_sum(t<16?partial[t]:0.f);
-            if(!t) partial[0]=precise::rsqrt(total+1.e-12f);
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        *(device float4*)(y+4*t)=v*partial[0];
+    )msl"+string(rattle::normalized_embedding)+R"msl(
     })msl").pipeline("normalized_embedding");
     static thread_local auto plan=make_shared<Plan>(vector<Dispatch>{
         {kernel,{1,1,1},{512,1,1},{in(0),out(0)}}
@@ -34,14 +23,7 @@ inline A label_probabilities(const A& logits,const vector<int>& ids){
     using namespace metal;
     kernel void label_probabilities(device const half* logits,device const uint* ids,
         device const uint& count,device float* out,uint t [[thread_index_in_threadgroup]]){
-        float4 values=-INFINITY;
-        for(uint j=0;j<4;j++) if(t*4+j<count) values[j]=float(logits[ids[t*4+j]]);
-        float high=simd_max(max(max(values.x,values.y),max(values.z,values.w)));
-        float4 weights=fast::exp(values-high);
-        float sum=0;
-        for(uint j=0;j<4;j++) sum+=weights[j];
-        float scale=1.f/simd_sum(sum);
-        for(uint j=0;j<4;j++) if(t*4+j<count) out[t*4+j]=weights[j]*scale;
+    )msl"+string(rattle::label_probabilities)+R"msl(
     })msl").pipeline("label_probabilities");
     int n=int(ids.size());
     if(n<2 || n>26 || any_of(ids.begin(),ids.end(),[&](int i){return i<0 || size_t(i)>=logits.size();}))
@@ -87,17 +69,11 @@ inline A embedding_rows(const A& ids,const A& weight,int group=0,int bits=0,
             device const Value* dense,
         #endif
             device Value* streams,uint2 pos [[thread_position_in_grid]]){
-            uint i=uint(ids[pos.y])*2048+pos.x;
         #if BITS
-            uint byte=i/8*BITS+(i%8)*BITS/8,shift=(i*BITS)%8;
-            uint word=packed[byte];
-            if(shift+BITS>8) word|=uint(packed[byte+1])<<8;
-            uint code=(word>>shift)&((1u<<BITS)-1);
-            Value value=fma(scales[i/GROUP],Value(code),biases[i/GROUP]);
+        )msl"+string(rattle::token_streams)+R"msl(
         #else
-            Value value=dense[i];
+        )msl"+rattle::dense_streams+R"msl(
         #endif
-            for(uint s=0;s<STREAMS;s++) streams[(STREAMS*pos.y+s)*2048+pos.x]=value;
         })msl").pipeline("token_streams");
     }
     int n=ids.shape(0);
@@ -130,10 +106,7 @@ inline A ple_rows(const Weights& w,const Weights::Packed& packed){
     kernel void expand_ple(device const uchar* data,device const bfloat* scales,
         device const bfloat* biases,device const half* multiplier,device half* y,
         uint i [[thread_position_in_grid]]){
-        uint g=i/32;
-        uchar code=(data[i/2]>>((i%2)*4))&15;
-        bfloat value=scales[g]*code+biases[g];
-        y[i]=half(value)*multiplier[0];
+    )msl"+string(rattle::expand_ple)+R"msl(
     })msl").pipeline("expand_ple");
     int n=int(packed.w.size()/256);
     auto plan=make_shared<Plan>(vector<Dispatch>{

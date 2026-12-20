@@ -1,4 +1,5 @@
 #pragma once
+#include "rattle/decode.h"
 #include "hc.h"
 #include "metal_projection.h"
 
@@ -7,48 +8,16 @@ inline A ple_gate(const A& h,const A& keys,const A& values,const A& query_scale,
     static auto gate=Library(R"msl(
     #include <metal_stdlib>
     using namespace metal;
+    inline half ple_activation(half dot,half divisor){
+        half g=dot/divisor;
+        g=sign(g)*precise::sqrt(max(abs(g),half(1e-6f)));
+        auto s=1/(1+precise::exp(abs(g)));
+        return g<0?s:1-s;
+    }
     kernel void ple_gate(device const half* hidden,device const half* keys,
         device const half* values,device const float* query_scale,device const float* key_scale,
         device const half& divisor,device half* gated,uint tid [[thread_index_in_threadgroup]],uint3 group [[threadgroup_position_in_grid]]){
-        uint column=group.x*2048+tid*4;
-        uint base=group.y*8192+column;
-        float2 ss=0;
-        for(uint i=0;i<4;i++){
-            float2 x=float2(hidden[base+i],keys[base+i]);
-            ss+=x*x;
-        }
-        threadgroup float2 squares[16];
-        threadgroup half sums[16];
-        ss=simd_sum(ss);
-        if(tid%32==0) squares[tid/32]=ss;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        if(tid<32){
-            float2 total=simd_sum(tid<16?squares[tid]:float2(0));
-            if(!tid) squares[0]=precise::rsqrt(total/2048.f+1e-6f);
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        float2 inv=squares[0];
-        half partial=0;
-        for(uint i=0;i<4;i++){
-            half q=half(float(hidden[base+i])*inv.x*query_scale[column+i]);
-            half k=half(float(keys[base+i])*inv.y*key_scale[column+i]);
-            half product=half(float(q)*float(k));
-            partial=half(float(partial)+float(product));
-        }
-        partial=simd_sum(partial);
-        if(tid%32==0) sums[tid/32]=partial;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        if(tid<32){
-            half dot=simd_sum(tid<16?sums[tid]:half(0));
-            if(!tid){
-                half g=dot/divisor;
-                g=sign(g)*precise::sqrt(max(abs(g),half(1e-6f)));
-                auto s=1/(1+precise::exp(abs(g)));
-                sums[0]=g<0?s:1-s;
-            }
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for(uint i=0;i<4;i++) gated[base+i]=sums[0]*values[group.y*2048+tid*4+i];
+    )msl"+string(rattle::ple_gate)+R"msl(
     })msl").pipeline("ple_gate");
     static thread_local array<shared_ptr<Plan>,4> plans;
     int n=h.shape(0);
@@ -69,28 +38,16 @@ inline vector<A> ple_convolution(const A& h,const A& gated,const A& scale,const 
     kernel void ple_norm(device const half* x,device const float* scale,device half* out,
         uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
         uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
-        constexpr uint STEP=4,N=512;
     )msl"+hc::grouped_body+R"msl(
+    }
+    inline half ple_silu(half z){
+        auto s=1/(1+precise::exp(abs(z)));
+        return half(z<0?s:1-s)*z;
     }
     kernel void ple_temporal(device const half* h,device const half* gated,device const half* x,
         device const half* previous,device const half* weights,device half* y,device half* window,
         uint2 gid [[thread_position_in_grid]],uint2 grid [[threads_per_grid]]){
-        uint row=gid.y,c=gid.x,i=row*8192+c;
-        // Only verification can roll back. A prompt retains just the final nine rows.
-        uint first=grid.y>4?grid.y:0;
-        if(!row) for(uint t=first;t<9;t++) window[(t-first)*8192+c]=previous[t*8192+c];
-        if(row+9>=first) window[(row+9-first)*8192+c]=x[i];
-        float sum=0;
-        for(uint j=0;j<4;j++){
-            uint t=row+j*3;
-            half v=t<9?previous[t*8192+c]:x[(t-9)*8192+c];
-            sum+=float(v)*float(weights[c*4+j]);
-        }
-        half z=half(sum);
-        auto s=1/(1+precise::exp(abs(z)));
-        half delta=half(z<0?s:1-s)*z;
-        half update=gated[i]+delta;
-        y[i]=h[i]+update;
+    )msl"+string(rattle::ple_temporal)+R"msl(
     })msl");
     static thread_local array<shared_ptr<Plan>,4> plans;
     int n=h.shape(0);

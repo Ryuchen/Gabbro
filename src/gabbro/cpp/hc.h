@@ -1,4 +1,5 @@
 #pragma once
+#include "rattle/decode.h"
 #include "weights.h"
 #include "metal_plan.h"
 
@@ -11,74 +12,34 @@ inline half hc_gate(half x){
 )msl";
 
 // Match MLX's 2048-wide FP32 reduction tree before rounding once to half.
-inline const string grouped_body=R"metal(
+inline const string grouped_body=R"msl(
         uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
-        uint start=row*2048,base=lane*STEP;
-        float sum=0.f;
-        for(uint j=0;j<STEP;j++){
-            float a=float(x[start+base+j]);
-            sum+=a*a;
-        }
-        threadgroup float tmp[32];
-        sum=simd_sum(sum);
-        if(lane%32==0) tmp[lane/32]=sum;
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        if(lane<32){
-            float total=simd_sum(lane<N/32?tmp[lane]:0.f);
-            if(!lane) tmp[0]=metal::precise::rsqrt(total/2048.f+1e-6f);
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for(uint j=0;j<STEP;j++){
-            uint col=base+j;
-            out[start+col]=half((float(x[start+col])*tmp[0])*scale[(row%4)*2048+col]);
-        }
-    )metal";
-inline const string activate_body=R"msl(
-        uint i=thread_position_in_grid.x;
-        half x=down[i]*half(.25f);
-        activated[i]=x*hc_gate(x);
-    )msl";
-inline const string combine_body=R"msl(
-        uint col=thread_position_in_grid.x,row=thread_position_in_grid.y;
-        half sum=0;
-        for(uint s=0;s<4;s++){
-            uint pos=row*8192+s*2048+col;
-            half product=half(float(hc_gate(up[pos]))*float(x[pos]));
-            sum=half(float(sum)+float(product));
-        }
-        mixed[row*2048+col]=sum*half(.25f);
-    )msl";
-inline const string injection_body=R"msl(
-        if(col<4){
-            uint i=row*4+col;
-            scale[i]=half(2)*hc_gate(injection[i]*half(.25f));
-        }
-    )msl";
+        constexpr uint width=2048,threads=512;
+        uint scale_base=row%4*width,output_row=row;
+    )msl"+string(rattle::rms_rows);
 inline native::Library& kernels(){
     static native::Library lib("#include <metal_stdlib>\nusing namespace metal;\n"+hc::math+R"msl(
     kernel void hc_group(device const half* x,device const float* scale,device half* out,
         uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
         uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
-        constexpr uint STEP=4,N=512;
     )msl"+hc::grouped_body+R"msl(
     }
     kernel void hc_group_float(device const float* x,device const float* scale,device half* out,
         uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
         uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
-        constexpr uint STEP=4,N=512;
     )msl"+hc::grouped_body+R"msl(
     }
     kernel void hc_activate(device const half* down,device half* activated,
         uint3 thread_position_in_grid [[thread_position_in_grid]]){
-    )msl"+hc::activate_body+R"msl(
+    )msl"+string(rattle::hc_activate)+R"msl(
     }
     kernel void hc_mix(device const half* x,device const half* up,device const half* injection,
         device half* mixed,device half* scale,uint3 thread_position_in_grid [[thread_position_in_grid]]){
-    )msl"+hc::combine_body+hc::injection_body+R"msl(
+    )msl"+string(rattle::hc_combine)+"{"+rattle::hc_injection+"}"+R"msl(
     }
     kernel void hc_final(device const half* x,device const half* up,device half* mixed,
         uint3 thread_position_in_grid [[thread_position_in_grid]]){
-    )msl"+hc::combine_body+"}");
+    )msl"+string(rattle::hc_combine)+"}");
     return lib;
 }
 
@@ -120,12 +81,6 @@ inline pair<A,A> combine(const A& x,const A& up,const A& inject){
     return {result[0],result[1]};
 }
 
-inline const string residual_body=R"msl(
-        uint i=thread_position_in_grid.x;
-        uint b=(i/8192)*2048+i%2048;
-        half delta=half(float(branch[b])*float(scale[i/2048]));
-        out[i]=half(float(h[i])+float(delta));
-    )msl";
 }
 
 namespace native {
@@ -139,7 +94,7 @@ inline A chunk_residual(const A& h,const vector<A>& parts,const A& scale){
             h+=start*8192;
             scale+=start*4;
             out+=start*8192;
-    )msl"+hc::residual_body+"}").pipeline("hc_chunk");
+    )msl"+string(rattle::hc_residual)+"}").pipeline("hc_chunk");
     vector<A> inputs{gbr::contiguous(h),scale};
     vector<Dispatch> steps;
     int start=0;
@@ -161,7 +116,7 @@ inline A residual(const A& h,const A& branch,const A& scale){
         using namespace metal;
         kernel void hc_residual(device const half* h,device const half* branch,
             device const half* scale,device half* out,uint3 thread_position_in_grid [[thread_position_in_grid]]){
-    )msl"+hc::residual_body+"}").pipeline("hc_residual");
+    )msl"+string(rattle::hc_residual)+"}").pipeline("hc_residual");
     static thread_local array<shared_ptr<Plan>,4> plans;
     shared_ptr<Plan> prompt;
     auto& plan=h.shape(0)<=4?plans.at(h.shape(0)-1):prompt;

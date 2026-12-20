@@ -1,5 +1,148 @@
 #pragma once
 namespace rattle {
+// Generated from affine_dot.rt, SHA-256 592fbc7e9d6ce1d9af006b015064d447f762d5b6b90ed801d9ffa7e97c0e1cb6
+inline constexpr char affine_dot[] = R"msl(
+
+    auto v2 = as_type<float>(0u);
+    auto v5 = (1u << uint(bits));
+    auto v3 = (v5 - 1u);
+    auto v4 = 0u;
+    while (v4 < uint(N)) {
+        auto v7 = (uint(bits) == 4u);
+        if (v7) {
+            auto v13 = (v4 / 4u);
+            auto v8 = uint(((device const ushort*)w)[v13]);
+            auto v14 = xt[v4];
+            auto v16 = (v8 & 15u);
+            auto v15 = float(v16);
+            auto v9 = (v14 * v15);
+            auto v18 = (v4 + 1u);
+            auto v17 = xt[v18];
+            auto v20 = (v8 & 240u);
+            auto v19 = float(v20);
+            auto v10 = (v17 * v19);
+            auto v22 = (v4 + 2u);
+            auto v21 = xt[v22];
+            auto v24 = (v8 & 3840u);
+            auto v23 = float(v24);
+            auto v11 = (v21 * v23);
+            auto v26 = (v4 + 3u);
+            auto v25 = xt[v26];
+            auto v28 = (v8 & 61440u);
+            auto v27 = float(v28);
+            auto v12 = (v25 * v27);
+            auto v29 = v2;
+            auto v32 = (v9 + v10);
+            auto v31 = (v32 + v11);
+            auto v30 = (v31 + v12);
+            v2 = (v29 + v30);
+            v4 = (v4 + 4u);
+        } else {
+            auto v33 = (uint(bits) == 2u);
+            if (v33) {
+                auto v39 = (v4 / 4u);
+                auto v34 = uint(w[v39]);
+                auto v40 = xt[v4];
+                auto v42 = (v34 & 3u);
+                auto v41 = float(v42);
+                auto v35 = (v40 * v41);
+                auto v44 = (v4 + 1u);
+                auto v43 = xt[v44];
+                auto v46 = (v34 & 12u);
+                auto v45 = float(v46);
+                auto v36 = (v43 * v45);
+                auto v48 = (v4 + 2u);
+                auto v47 = xt[v48];
+                auto v50 = (v34 & 48u);
+                auto v49 = float(v50);
+                auto v37 = (v47 * v49);
+                auto v52 = (v4 + 3u);
+                auto v51 = xt[v52];
+                auto v54 = (v34 & 192u);
+                auto v53 = float(v54);
+                auto v38 = (v51 * v53);
+                auto v55 = v2;
+                auto v58 = (v35 + v36);
+                auto v57 = (v58 + v37);
+                auto v56 = (v57 + v38);
+                v2 = (v55 + v56);
+                v4 = (v4 + 4u);
+            } else {
+                auto v62 = (v4 * uint(bits));
+                auto v59 = (v62 / 8u);
+                auto v63 = (v4 * uint(bits));
+                auto v60 = (v63 % 8u);
+                auto v61 = xt[v4];
+                auto v64 = v2;
+                auto v68 = uint(w[v59]);
+                auto v69 = (v3 << v60);
+                auto v67 = (v68 & v69);
+                auto v66 = float(v67);
+                auto v65 = (v61 * v66);
+                v2 = (v64 + v65);
+                auto v71 = (v60 + uint(bits));
+                auto v70 = (v71 > 8u);
+                if (v70) {
+                    auto v74 = (v59 + 1u);
+                    auto v73 = uint(w[v74]);
+                    auto v76 = (8u - v60);
+                    auto v75 = (v3 >> v76);
+                    auto v72 = (v73 & v75);
+                    auto v77 = v2;
+                    auto v79 = (v61 * as_type<float>(1132462080u));
+                    auto v80 = float(v72);
+                    auto v78 = (v79 * v80);
+                    v2 = (v77 + v78);
+                }
+                v4 = (v4 + 1u);
+            }
+        }
+    }
+    return scale*v2+sum*bias;
+)msl";
+// Generated from affine_load.rt, SHA-256 c2e9ed3a1c1cf9bd0e677e24a2bcb58056455aa6557ca82f86a8c61d56593c4d
+inline constexpr char affine_load[] = R"msl(
+
+    auto v2 = 4u;
+    auto v6 = (uint(bits) == 3u);
+    if (v6) {
+        v2 = 8u;
+    }
+    auto v7 = (uint(bits) == 5u);
+    if (v7) {
+        v2 = 8u;
+    }
+    auto v8 = (uint(bits) == 8u);
+    if (v8) {
+        v2 = 1u;
+    }
+    auto v3 = 8u;
+    auto v9 = (uint(bits) == 4u);
+    if (v9) {
+        v3 = 16u;
+    }
+    auto v4 = as_type<float>(0u);
+    auto v5 = 0u;
+    while (v5 < uint(N)) {
+        auto v11 = as_type<float>(0u);
+        auto v12 = 0u;
+        for (; v12 < v2; v12 += 1u) {
+            auto v15 = (v5 + v12);
+            auto v14 = float(x[v15]);
+            v11 = (v11 + v14);
+            auto v16 = (v5 + v12);
+            auto v21 = (v12 * uint(bits));
+            auto v20 = (v21 % v3);
+            auto v19 = (1u << v20);
+            auto v18 = float(v19);
+            auto v17 = (v14 / v18);
+            xt[v16]=v17;
+        }
+        v4 = (v4 + v11);
+        v5 = (v5 + v2);
+    }
+    return v4;
+)msl";
 // Generated from affine_projection.rt, SHA-256 749824eb3634eb3a5f48386c0b0aa9fc0578d19242e818742655bbc74e8fc257
 inline constexpr char affine_projection[] = R"msl(
 float acc[TILE][columns]={}, v[TILE][width], sum[TILE];
@@ -83,6 +226,518 @@ float acc[TILE][columns]={}, v[TILE][width], sum[TILE];
         }
     }
 )msl";
+// Generated from append_index.rt, SHA-256 0dfb8f92eddddd32f93f6a57c389a6cb7c9c03bbf7f62778af7307cf6bb4dfa6
+inline constexpr char append_index[] = R"msl(
+threadgroup half pooled[128]; half values[4];
+    auto v8 = (start / 4u);
+    auto v9 = (start + count);
+    auto v10 = group;
+    auto v12 = (reuse != 0u);
+    if (v12) {
+        v10 = (v10 + v8);
+    }
+    auto v14 = (8u + v10);
+    auto v13 = (v14 * 128u);
+    auto v11 = (v13 + col);
+    auto v15 = (v10 < v8);
+    if (v15) {
+        auto v16 = float(old[v11]);
+        dst[v11]=half(v16);
+        return;
+    }
+    auto v19 = v10;
+    auto v20 = (v9 / 4u);
+    auto v18 = (v19 < v20);
+    if (v18) {
+        auto v21 = as_type<float>(0u);
+        auto v22 = (v10 * 4u);
+        while (true) {
+            auto v25 = v22;
+            auto v27 = (v10 * 4u);
+            auto v26 = (v27 + 4u);
+            auto v24 = (v25 < v26);
+            if (v24) {
+                auto v28 = (v22 < start);
+                if (v28) {
+                    auto v29 = v21;
+                    auto v33 = (v22 % 8u);
+                    auto v32 = (v33 * 128u);
+                    auto v31 = (v32 + col);
+                    auto v30 = float(old[v31]);
+                    v21 = (v29 + v30);
+                } else {
+                    auto v34 = v21;
+                    auto v38 = (v22 - start);
+                    auto v37 = (v38 * stride);
+                    auto v36 = (v37 + col);
+                    auto v35 = float(rows[v36]);
+                    v21 = (v34 + v35);
+                }
+                v22 = (v22 + 1u);
+            } else {
+                break;
+            }
+        }
+        auto v39 = (v21 * as_type<float>(1048576000u));
+        auto v23 = float(half(v39));
+        auto v40 = (transform != 0u);
+        if (v40) {
+            pooled[col]=half(v23);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v43 = (col < 32u);
+            if (v43) {
+                auto v44 = as_type<float>(0u);
+                auto v45 = 0u;
+                #pragma clang loop unroll(full)
+                for (; v45 < 4u; v45 += 1u) {
+                    auto v50 = (4u * col);
+                    auto v49 = (v50 + v45);
+                    auto v48 = float(pooled[v49]);
+                    values[v45]=half(v48);
+                    auto v52 = v44;
+                    auto v53 = (v48 * v48);
+                    v44 = (v52 + v53);
+                }
+                auto v56 = simd_sum(v44);
+                auto v55 = (v56 / as_type<float>(1124073472u));
+                auto v54 = (v55 + as_type<float>(897988541u));
+                auto v46 = precise::rsqrt(v54);
+                v45 = 0u;
+                #pragma clang loop unroll(full)
+                for (; v45 < 4u; v45 += 1u) {
+                    auto v59 = (4u * col);
+                    auto v58 = (v59 + v45);
+                    auto v62 = float(values[v45]);
+                    auto v61 = (v62 * v46);
+                    auto v63 = float(scale[v58]);
+                    auto v60 = (v61 * v63);
+                    pooled[v58]=half(v60);
+                }
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v66 = float(pooled[col]);
+            v23 = v66;
+            auto v67 = (col < 64u);
+            if (v67) {
+                auto v68 = (col % 32u);
+                auto v75 = (4u * v10);
+                auto v74 = float(v75);
+                auto v76 = freq[v68];
+                auto v69 = (v74 * v76);
+                auto v70 = metal::fast::cos(v69);
+                auto v71 = metal::fast::sin(v69);
+                auto v72 = float(pooled[v68]);
+                auto v77 = (v68 + 32u);
+                auto v73 = float(pooled[v77]);
+                auto v78 = (col < 32u);
+                if (v78) {
+                    auto v81 = (v73 * v71);
+                    auto v80 = (as_type<float>(0u) - v81);
+                    auto v79 = metal::fma(v72, v70, v80);
+                    v23 = v79;
+                } else {
+                    auto v83 = (v72 * v71);
+                    auto v82 = metal::fma(v73, v70, v83);
+                    v23 = v82;
+                }
+            }
+        }
+        dst[v11]=half(v23);
+    } else {
+        auto v85 = (reuse == 0u);
+        if (v85) {
+            auto v86 = (v10 < capacity);
+            if (v86) {
+                dst[v11]=half(as_type<float>(0u));
+            }
+        }
+    }
+    auto v88 = (v10 == v8);
+    if (v88) {
+        auto v89 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v89 < 8u; v89 += 1u) {
+            auto v94 = (v9 - 1u);
+            auto v97 = (v9 - 1u);
+            auto v96 = (v97 - v89);
+            auto v95 = (v96 % 8u);
+            auto v91 = (v94 - v95);
+            auto v98 = (v89 * 128u);
+            auto v92 = (v98 + col);
+            auto v93 = as_type<float>(0u);
+            auto v99 = (v91 < v9);
+            if (v99) {
+                auto v100 = (v91 < start);
+                if (v100) {
+                    auto v101 = float(old[v92]);
+                    v93 = v101;
+                } else {
+                    auto v105 = (v91 - start);
+                    auto v104 = (v105 * stride);
+                    auto v103 = (v104 + col);
+                    auto v102 = float(rows[v103]);
+                    v93 = v102;
+                }
+            }
+            dst[v92]=half(v93);
+        }
+    }
+)msl";
+// Generated from attention_rms.rt, SHA-256 4f100eece441ddb2e30950fee87c808b5df47e8f628d459f16310ef66d3fcec1
+inline constexpr char attention_rms[] = R"msl(
+threadgroup float partial[2];
+    auto v7 = (size.x * 4u);
+    auto v15 = (group.x * v7);
+    auto v16 = (lane * 4u);
+    auto v8 = (v15 + v16);
+    auto v9 = v8;
+    auto v17 = (uint(ROW) > 0u);
+    if (v17) {
+        auto v19 = (group.x * uint(ROW));
+        auto v20 = (group.y * uint(PITCH));
+        auto v18 = (v19 + v20);
+        auto v21 = (lane * 4u);
+        v9 = (v18 + v21);
+        auto v22 = v8;
+        auto v24 = (group.y * groups.x);
+        auto v23 = (v24 * v7);
+        v8 = (v22 + v23);
+    }
+    auto v10 = as_type<float>(0u);
+    auto v11 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v11 < 4u; v11 += 1u) {
+        auto v27 = (v9 + v11);
+        auto v26 = float(x[v27]);
+        auto v28 = v10;
+        auto v29 = (v26 * v26);
+        v10 = (v28 + v29);
+    }
+    auto v12 = simd_sum(v10);
+    auto v31 = (lane % 32u);
+    auto v30 = (v31 == 0u);
+    if (v30) {
+        auto v32 = (lane / 32u);
+        partial[v32]=float(v12);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v13 = float(partial[0u]);
+    auto v35 = (v7 == 256u);
+    if (v35) {
+        auto v36 = v13;
+        auto v37 = float(partial[1u]);
+        v13 = (v36 + v37);
+    }
+    auto v40 = v13;
+    auto v41 = float(v7);
+    auto v39 = (v40 / v41);
+    auto v38 = (v39 + as_type<float>(897988541u));
+    auto v14 = precise::rsqrt(v38);
+    v11 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v11 < 4u; v11 += 1u) {
+        auto v43 = (v8 + v11);
+        auto v47 = (v9 + v11);
+        auto v46 = float(x[v47]);
+        auto v45 = (v46 * v14);
+        auto v50 = (lane * 4u);
+        auto v49 = (v50 + v11);
+        auto v48 = float(scale[v49]);
+        auto v44 = (v45 * v48);
+        y[v43]=half(v44);
+    }
+)msl";
+// Generated from block_scores.rt, SHA-256 c57c1743abb7c4942c20f1d1fd527db62a544c7080d9db8d9947e722df1ff8e6
+inline constexpr char block_scores[] = R"msl(
+simdgroup_float8x8 a,b,acc;
+    threadgroup float dot[128];
+    float sum[2]={};
+    auto v13 = (lane & 16u);
+    auto v12 = (v13 / 4u);
+    auto v15 = (lane / 2u);
+    auto v14 = (v15 & 3u);
+    auto v6 = (v12 + v14);
+    auto v17 = (lane / 2u);
+    auto v16 = (v17 & 4u);
+    auto v19 = (lane & 1u);
+    auto v18 = (2u * v19);
+    auto v7 = (v16 + v18);
+    auto v20 = (group.y * 8u);
+    auto v8 = (v20 + v6);
+    auto v21 = (group.x * 8u);
+    auto v9 = (v21 + v7);
+    auto v10 = 0u;
+    auto v11 = 8u;
+    auto v22 = (prompt != 0u);
+    if (v22) {
+        v11 = uint(rows);
+    }
+    while (true) {
+        auto v24 = v10;
+        auto v25 = (4u * uint(rows));
+        auto v23 = (v24 < v25);
+        if (v23) {
+            auto v26 = (v10 + v8);
+            auto v28 = (prompt != 0u);
+            if (v28) {
+                auto v29 = (v8 >= uint(rows));
+                if (v29) {
+                    v26 = (4u * uint(rows));
+                }
+            }
+            acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
+            auto v27 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v27 < 128u; v27 += 8u) {
+                auto v32 = 0u;
+                #pragma clang loop unroll(full)
+                for (; v32 < 2u; v32 += 1u) {
+                    auto v34 = v32;
+                    auto v35 = v26;
+                    auto v37 = (v27 + v7);
+                    auto v36 = (v37 + v32);
+                    a.thread_elements()[v34]=v35<uint(rows)*4?float(q[v35*128+v36]):0.f;
+                    auto v39 = v32;
+                    auto v40 = (v9 + v32);
+                    auto v41 = (v27 + v6);
+                    b.thread_elements()[v39]=v40<uint(blocks)?float(keys[v40*128+v41]):0.f;
+                }
+                simdgroup_multiply_accumulate(acc,a,b,acc);
+            }
+            auto v44 = (prompt != 0u);
+            if (v44) {
+                sum[0u]+=max(0.f,acc.thread_elements()[0u]);
+                sum[1u]+=max(0.f,acc.thread_elements()[1u]);
+            } else {
+                auto v47 = (v10 * 8u);
+                simdgroup_store(acc,dot+v47,8);
+            }
+            v10 = (v10 + v11);
+        } else {
+            break;
+        }
+    }
+    auto v49 = (prompt != 0u);
+    if (v49) {
+        auto v50 = (v8 < uint(rows));
+        if (v50) {
+            auto v51 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v51 < 2u; v51 += 1u) {
+                auto v54 = (v9 + v51);
+                auto v53 = (v54 < uint(blocks));
+                if (v53) {
+                    auto v57 = (v8 * uint(blocks));
+                    auto v56 = (v57 + v9);
+                    auto v55 = (v56 + v51);
+                    auto v58 = float(sum[v51]);
+                    scores[v55]=v58/sqrt(128.f);
+                }
+            }
+        }
+    } else {
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        auto v60 = (lane / 8u);
+        auto v63 = (group.x * 8u);
+        auto v64 = (lane % 8u);
+        auto v61 = (v63 + v64);
+        auto v65 = (v60 < uint(rows));
+        if (v65) {
+            auto v66 = (v61 < uint(blocks));
+            if (v66) {
+                auto v67 = as_type<float>(0u);
+                auto v68 = 0u;
+                #pragma clang loop unroll(full)
+                for (; v68 < 4u; v68 += 1u) {
+                    auto v70 = v67;
+                    auto v76 = (v68 * uint(rows));
+                    auto v75 = (v76 + v60);
+                    auto v74 = (v75 * 8u);
+                    auto v77 = (lane % 8u);
+                    auto v73 = (v74 + v77);
+                    auto v72 = float(dot[v73]);
+                    auto v71 = max(v72, 0.f);
+                    v67 = (v70 + v71);
+                }
+                auto v79 = (v60 * uint(blocks));
+                auto v78 = (v79 + v61);
+                scores[v78]=v67/sqrt(128.f);
+            }
+        }
+    }
+)msl";
+// Generated from causal_mask.rt, SHA-256 8815e610dd9d8a9da85fffcdf04eb4182b9876e33dd013a7816ec1328d55bd11
+inline constexpr char causal_mask[] = R"msl(
+
+    auto v8 = (uint(start) + threadgroup_position_in_grid.y);
+    auto v4 = (v8 + 1u);
+    auto v5 = (threadgroup_position_in_grid.y * stride);
+    auto v6 = thread_index_in_threadgroup;
+    for (; v6 < stride; v6 += 512u) {
+        auto v10 = 0u;
+        auto v11 = (v4 < 2048u);
+        if (v11) {
+            auto v12 = (v6 < v4);
+            if (v12) {
+                v10 = 1u;
+            }
+        }
+        auto v13 = (v5 + v6);
+        mask[v13]=bool(v10);
+    }
+    auto v15 = (v4 < 2048u);
+    if (v15) {
+        return;
+    }
+    threadgroup_barrier(mem_flags::mem_device);
+    auto v19 = (threadgroup_position_in_grid.y * 512u);
+    auto v18 = (v19 + thread_index_in_threadgroup);
+    auto v17 = indices[v18];
+    auto v7 = (v17 * 4u);
+    v6 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v6 < 4u; v6 += 1u) {
+        auto v22 = (v5 + v7);
+        auto v21 = (v22 + v6);
+        mask[v21]=bool(1u);
+    }
+    auto v25 = (v4 % 4u);
+    auto v24 = (thread_index_in_threadgroup < v25);
+    if (v24) {
+        auto v28 = (v5 + v4);
+        auto v27 = (v28 - 1u);
+        auto v26 = (v27 - thread_index_in_threadgroup);
+        mask[v26]=bool(1u);
+    }
+)msl";
+// Generated from column_dot.rt, SHA-256 18510c7aa4180006d4edc7db0add15f89f9605514c4c12a41cc40c9e4b289078
+inline constexpr char column_dot[] = R"msl(
+float4 acc;
+    auto v5 = as_type<float>(0u);
+    auto v6 = (m == 1u);
+    if (v6) {
+        auto v7 = 0u;
+        for (; v7 < k; v7 += 16384u) {
+            acc=0.f;
+            auto v9 = (lane * count);
+            while (v9 < 1024u) {
+                auto v16 = v7;
+                auto v17 = (warp * 1024u);
+                auto v15 = (v16 + v17);
+                auto v13 = (v15 + v9);
+                auto v14 = 0u;
+                for (; v14 < count; v14 += 1u) {
+                    auto v19 = (v13 + v14);
+                    auto v20 = (v19 < k);
+                    if (v20) {
+                        auto v21 = (v14 % 4u);
+                        auto v23 = float(x[v19]);
+                        auto v24 = float(w[v19]);
+                        auto v26 = (v14 % 4u);
+                        auto v25 = float(acc[v26]);
+                        auto v22 = metal::fma(v23, v24, v25);
+                        acc[v21]=float(v22);
+                    }
+                }
+                auto v28 = v9;
+                auto v29 = (32u * count);
+                v9 = (v28 + v29);
+            }
+            auto v33 = float(acc[0u]);
+            auto v34 = float(acc[1u]);
+            auto v32 = (v33 + v34);
+            auto v35 = float(acc[2u]);
+            auto v31 = (v32 + v35);
+            auto v36 = float(acc[3u]);
+            auto v30 = (v31 + v36);
+            auto v10 = simd_sum(v30);
+            auto v37 = (lane == 0u);
+            if (v37) {
+                partial[warp]=float(v10);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v40 = (warp == 0u);
+            if (v40) {
+                auto v41 = as_type<float>(0u);
+                auto v42 = (lane < 16u);
+                if (v42) {
+                    auto v43 = float(partial[lane]);
+                    v41 = v43;
+                }
+                auto v44 = v5;
+                auto v45 = simd_sum(v41);
+                v5 = (v44 + v45);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    } else {
+        auto v47 = 32u;
+        auto v48 = 1u;
+        auto v51 = (m == 0u);
+        if (v51) {
+            v47 = 8u;
+        } else {
+            auto v52 = (k <= 64u);
+            if (v52) {
+                v47 = 4u;
+            } else {
+                auto v54 = (16u * m);
+                auto v53 = (k >= v54);
+                if (v53) {
+                    v48 = 8u;
+                }
+            }
+        }
+        auto v56 = (warp * 32u);
+        auto v55 = (v56 + lane);
+        auto v49 = (v55 * 4u);
+        while (v49 < k) {
+            auto v58 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v58 < 4u; v58 += 1u) {
+                auto v61 = (v49 + v58);
+                auto v60 = (v61 < k);
+                if (v60) {
+                    auto v64 = (v49 + v58);
+                    auto v63 = float(x[v64]);
+                    auto v66 = (v49 + v58);
+                    auto v65 = float(w[v66]);
+                    auto v62 = metal::fma(v63, v65, v5);
+                    v5 = v62;
+                }
+            }
+            auto v67 = v49;
+            auto v69 = (v47 * v48);
+            auto v68 = (v69 * 4u);
+            v49 = (v67 + v68);
+        }
+        auto v50 = (v47 / 2u);
+        for (; v50 > 0u; v50 /= 2u) {
+            auto v71 = v5;
+            auto v72 = simd_shuffle_down(v5,ushort(v50));
+            v5 = (v71 + v72);
+        }
+        auto v73 = (v48 > 1u);
+        if (v73) {
+            auto v74 = (lane == 0u);
+            if (v74) {
+                partial[warp]=float(v5);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v78 = (warp + lane);
+            auto v77 = (v78 == 0u);
+            if (v77) {
+                v49 = 1u;
+                for (; v49 < 8u; v49 += 1u) {
+                    auto v80 = v5;
+                    auto v81 = float(partial[v49]);
+                    v5 = (v80 + v81);
+                }
+            }
+        }
+    }
+    result=v5;
+)msl";
 // Generated from combine_routes.rt, SHA-256 4d8d7a1442f5fe5cf893d3746fe44ed13ad9d3ab86c6b55ff2ec82b7e75291ad
 inline constexpr char combine_routes[] = R"msl(
 float sums[4]={};
@@ -125,6 +780,144 @@ float sums[4]={};
         auto v27 = sums[v2];
         result[v23]=half(v27);
     }
+)msl";
+// Generated from dense_streams.rt, SHA-256 dbb5e694934a289feea58d0868316e96626f8bacba7ce2b64c3659b0dcaf03c3
+inline constexpr char dense_streams[] = R"msl(
+
+    auto v6 = uint(ids[pos.y]);
+    auto v5 = (v6 * 2048u);
+    auto v3 = (v5 + pos.x);
+    auto v4 = 0u;
+    for (; v4 < uint(STREAMS); v4 += 1u) {
+        auto v11 = (pos.y * uint(STREAMS));
+        auto v10 = (v11 + v4);
+        auto v9 = (v10 * 2048u);
+        auto v8 = (v9 + pos.x);
+        streams[v8]=dense[v3];
+    }
+)msl";
+// Generated from dense_tile.rt, SHA-256 6ae4226f2c5536a6a001dad675e5fb55e607492169a741033c775baa447c919d
+inline constexpr char dense_tile[] = R"msl(
+float2 total=0;
+    simdgroup_float8x8 left,right,acc;
+    auto v14 = (lane & 16u);
+    auto v13 = (v14 / 4u);
+    auto v16 = (lane / 2u);
+    auto v15 = (v16 & 3u);
+    auto v7 = (v13 + v15);
+    auto v18 = (lane / 2u);
+    auto v17 = (v18 & 4u);
+    auto v20 = (lane & 1u);
+    auto v19 = (2u * v20);
+    auto v8 = (v17 + v19);
+    auto v21 = (tile.y * 8u);
+    auto v9 = (v21 + v7);
+    auto v22 = (tile.x * 8u);
+    auto v10 = (v22 + v8);
+    auto v24 = (d.z / d.w);
+    auto v23 = (v24 / 16u);
+    auto v11 = (v23 * 16u);
+    auto v12 = 0u;
+    for (; v12 < d.w; v12 += 1u) {
+        acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
+        auto v26 = v11;
+        auto v31 = (v12 + 1u);
+        auto v30 = (v31 == d.w);
+        if (v30) {
+            auto v32 = (v12 * v11);
+            v26 = (d.z - v32);
+        }
+        auto v27 = 0u;
+        auto v33 = (d.w == 1u);
+        if (v33) {
+            v27 = (v26 % 16u);
+        }
+        auto v28 = 0u;
+        for (; v28 < v26; v28 += 8u) {
+            auto v37 = (v12 * v11);
+            auto v35 = (v37 + v28);
+            auto v38 = (v28 < v27);
+            if (v38) {
+                auto v39 = (v35 + v26);
+                v35 = (v39 - v27);
+            } else {
+                auto v40 = v35;
+                auto v43 = (v27 + 7u);
+                auto v42 = (v43 / 8u);
+                auto v41 = (v42 * 8u);
+                v35 = (v40 - v41);
+            }
+            auto v36 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v36 < 2u; v36 += 1u) {
+                auto v45 = v36;
+                auto v47 = (v35 + v8);
+                auto v46 = (v47 + v36);
+                left.thread_elements()[v45]=(v9<d.x && v46<d.z)?float(x[v9*d.z+v46]):0.f;
+                auto v49 = v36;
+                auto v50 = (v10 + v36);
+                auto v51 = (v35 + v7);
+                right.thread_elements()[v49]=(v50<d.y && v51<d.z)?float(w[v50*d.z+v51]):0.f;
+            }
+            simdgroup_multiply_accumulate(acc,left,right,acc);
+        }
+        total+=reinterpret_cast<thread float2&>(acc.thread_elements());
+    }
+    auto v55 = (v9 < d.x);
+    if (v55) {
+        auto v56 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v56 < 2u; v56 += 1u) {
+            auto v59 = (v10 + v56);
+            auto v58 = (v59 < d.y);
+            if (v58) {
+                auto v62 = (v9 * d.y);
+                auto v61 = (v62 + v10);
+                auto v60 = (v61 + v56);
+                out[v60]=Result(total[v56]);
+            }
+        }
+    }
+)msl";
+// Generated from dense_vector.rt, SHA-256 5deb7fa1d5f8386260b75fac55c0dcd809a386a7bd8055091200563a2bd92a88
+inline constexpr char dense_vector[] = R"msl(
+threadgroup float partial[16];
+    auto v7 = (pos.y * d.z);
+    auto v8 = (pos.x * d.z);
+    auto v6 = column_dot(x+v7,w+v8,d.z,d.w,lane,warp,partial);
+    auto v10 = (lane + warp);
+    auto v9 = (v10 == 0u);
+    if (v9) {
+        auto v12 = (pos.y * d.y);
+        auto v11 = (v12 + pos.x);
+        out[v11]=Result(v6);
+    }
+)msl";
+// Generated from draft_add.rt, SHA-256 05eb6a612a07dea1be6285c2e9b621dd212e61a56adedd2a3e093d6733eba327
+inline constexpr char draft_add[] = R"msl(
+
+    auto v2 = float(projected[i]);
+    auto v6 = (i / 8192u);
+    auto v5 = (v6 * 2048u);
+    auto v7 = (i % 2048u);
+    auto v4 = (v5 + v7);
+    auto v3 = float(embedding[v4]);
+    auto v1 = (v2 + v3);
+    h[i]=half(v1);
+)msl";
+// Generated from expand_ple.rt, SHA-256 f6f89c45a92bb5889d5b1b9b31b96b5d794ba88695edad676d77d8a7e1c1130c
+inline constexpr char expand_ple[] = R"msl(
+
+    auto v4 = (i / 2u);
+    auto v3 = uint(data[v4]);
+    auto v6 = (i % 2u);
+    auto v5 = (v6 * 4u);
+    auto v2 = (v3 >> v5);
+    auto v1 = (v2 & 15u);
+    auto v9 = (i / 32u);
+    auto v8 = float(bfloat(scales[v9]*uchar(v1)+biases[v9]));
+    auto v7 = float(half(v8)*multiplier[0]);
+    y[i]=half(v7);
 )msl";
 // Generated from expert_down.rt, SHA-256 40e0ac8b7ef40e32ec7166b31b860bf605463cc89734dde26d43454fac443c58
 inline constexpr char expert_down[] = R"msl(
@@ -425,6 +1218,328 @@ inline constexpr char expert_swiglu[] = R"msl(
         auto v8 = float(u[v0]);
         auto v7 = (v3 * v8);
         result[v6]=half(v7);
+    }
+)msl";
+// Generated from fused_prompt.rt, SHA-256 99e2247b86f64c27127130289019f82d3199ca36ec1e29be36ac2b63531e4d46
+inline constexpr char fused_prompt[] = R"msl(
+half2 query[16];
+    float2 result[16];
+    threadgroup half cache[24*256];
+    threadgroup float4 sums[256];
+    simdgroup_float8x8 lo,hi,acc;
+    simdgroup_half8x8 left,right0,right1,v0,v1;
+    float4 a;
+    auto v4 = (warp % 2u);
+    auto v5 = (warp / 2u);
+    auto v17 = (warp * 32u);
+    auto v6 = (v17 + lane);
+    auto v19 = (lane & 16u);
+    auto v18 = (v19 / 4u);
+    auto v21 = (lane / 2u);
+    auto v20 = (v21 & 3u);
+    auto v7 = (v18 + v20);
+    auto v23 = (lane / 2u);
+    auto v22 = (v23 & 4u);
+    auto v25 = (lane & 1u);
+    auto v24 = (2u * v25);
+    auto v8 = (v22 + v24);
+    auto v27 = (tile.x * 32u);
+    auto v28 = (v5 * 8u);
+    auto v26 = (v27 + v28);
+    auto v9 = (v26 + v7);
+    auto v32 = (tile.y * 2048u);
+    auto v31 = (v32 + v9);
+    auto v30 = (v31 * 256u);
+    auto v33 = (v4 * 128u);
+    auto v29 = (v30 + v33);
+    auto v10 = (v29 + v8);
+    auto v35 = (tile.y / 8u);
+    auto v34 = (v35 * 2048u);
+    auto v11 = (v34 * 256u);
+    auto v36 = (tile.y / 8u);
+    auto v12 = (v36 * 256u);
+    auto v13 = -FLT_MAX;
+    auto v14 = as_type<float>(0u);
+    auto v15 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v15 < 16u; v15 += 1u) {
+        result[v15]=0.f;
+        auto v39 = v15;
+        auto v41 = (v15 * 8u);
+        auto v40 = (v10 + v41);
+        query[v39]=*(device const half2*)(q+v40);
+    }
+    auto v16 = 0u;
+    while (true) {
+        auto v44 = v16;
+        auto v46 = (tile.x * 32u);
+        auto v45 = (v46 + 32u);
+        auto v43 = (v44 < v45);
+        if (v43) {
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v47 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v47 < 16u; v47 += 4u) {
+                auto v60 = (v6 % 64u);
+                auto v57 = (v60 * 4u);
+                auto v61 = (v6 / 64u);
+                auto v58 = (v61 + v47);
+                auto v59 = 0u;
+                #pragma clang loop unroll(full)
+                for (; v59 < 4u; v59 += 1u) {
+                    auto v65 = (v57 + v59);
+                    auto v64 = (v65 * 24u);
+                    auto v63 = (v64 + v58);
+                    auto v70 = (v16 + v58);
+                    auto v69 = (v70 * 256u);
+                    auto v68 = (v11 + v69);
+                    auto v67 = (v68 + v57);
+                    auto v66 = (v67 + v59);
+                    cache[v63]=k[v66];
+                }
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            lo=make_filled_simdgroup_matrix<float,8,8>(0.f),hi=lo;
+            v15 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v15 < 16u; v15 += 1u) {
+                reinterpret_cast<thread half2&>(left.thread_elements())=query[v15];
+                auto v80 = (v4 * 128u);
+                auto v81 = (v15 * 8u);
+                auto v79 = (v80 + v81);
+                auto v78 = (v79 + v7);
+                auto v77 = (v78 * 24u);
+                auto v76 = (v77 + v8);
+                reinterpret_cast<thread half2&>(right0.thread_elements())=*(threadgroup half2*)(cache+v76),reinterpret_cast<thread half2&>(right1.thread_elements())=*(threadgroup half2*)(cache+v76+8);
+                simdgroup_barrier(mem_flags::mem_none);
+                simdgroup_multiply_accumulate(lo,left,right0,lo),simdgroup_multiply_accumulate(hi,left,right1,hi);
+            }
+            sums[v6]=float4(reinterpret_cast<thread float2&>(lo.thread_elements()),reinterpret_cast<thread float2&>(hi.thread_elements()));
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v89 = (v5 * 64u);
+            auto v91 = (1u - v4);
+            auto v90 = (v91 * 32u);
+            auto v88 = (v89 + v90);
+            auto v87 = (v88 + lane);
+            a=(sums[v6]+sums[v87])*(M_LOG2E_F/16.f);
+            auto v94 = v16;
+            auto v95 = (tile.x * 32u);
+            auto v93 = (v94 >= v95);
+            if (v93) {
+                v15 = 0u;
+                #pragma clang loop unroll(full)
+                for (; v15 < 4u; v15 += 1u) {
+                    auto v101 = v16;
+                    auto v103 = (v15 / 2u);
+                    auto v102 = (v103 * 8u);
+                    auto v100 = (v101 + v102);
+                    auto v99 = (v100 + v8);
+                    auto v104 = (v15 % 2u);
+                    auto v98 = (v99 + v104);
+                    auto v97 = (v98 > v9);
+                    if (v97) {
+                        a[v15]=-INFINITY;
+                    }
+                }
+            }
+            auto v48 = (v6 / 16u);
+            auto v106 = (v6 % 16u);
+            auto v49 = (v106 * 8u);
+            auto v50 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v50 < 2u; v50 += 1u) {
+                auto v110 = (v50 * 128u);
+                auto v108 = (v49 + v110);
+                auto v113 = (v16 + v48);
+                auto v112 = (v113 * 512u);
+                auto v111 = (v12 + v112);
+                auto v109 = (v111 + v108);
+                auto v115 = (v48 * 264u);
+                auto v114 = (v115 + v108);
+                *(threadgroup half4*)(cache+v114)=*(device const half4*)(v+v109);
+                auto v119 = (v48 * 264u);
+                auto v118 = (v119 + v108);
+                auto v117 = (v118 + 4u);
+                auto v120 = (v109 + 4u);
+                *(threadgroup half4*)(cache+v117)=*(device const half4*)(v+v120);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v123 = v13;
+            auto v126 = float(a[0u]);
+            auto v127 = float(a[1u]);
+            auto v125 = max(v126,v127);
+            auto v129 = float(a[2u]);
+            auto v130 = float(a[3u]);
+            auto v128 = max(v129,v130);
+            auto v124 = max(v125,v128);
+            auto v51 = max(v123,v124);
+            auto v132 = v51;
+            auto v133 = simd_shuffle_xor(v51,ushort(1u));
+            auto v131 = max(v132,v133);
+            v51 = v131;
+            auto v135 = v51;
+            auto v136 = simd_shuffle_xor(v51,ushort(8u));
+            auto v134 = max(v135,v136);
+            v51 = v134;
+            auto v137 = (v13 - v51);
+            auto v52 = fast::exp2(v137);
+            a=fast::exp2(a-v51),reinterpret_cast<thread float2&>(lo.thread_elements())=a.xy,reinterpret_cast<thread float2&>(hi.thread_elements())=a.zw;
+            auto v139 = float(a[0u]);
+            auto v140 = float(a[1u]);
+            auto v53 = (v139 + v140);
+            auto v141 = float(a[2u]);
+            auto v142 = float(a[3u]);
+            auto v54 = (v141 + v142);
+            auto v143 = v53;
+            auto v144 = simd_shuffle_xor(v53,ushort(1u));
+            v53 = (v143 + v144);
+            auto v145 = v54;
+            auto v146 = simd_shuffle_xor(v54,ushort(1u));
+            v54 = (v145 + v146);
+            auto v147 = v53;
+            auto v148 = simd_shuffle_xor(v53,ushort(8u));
+            v53 = (v147 + v148);
+            auto v149 = v54;
+            auto v150 = simd_shuffle_xor(v54,ushort(8u));
+            v54 = (v149 + v150);
+            auto v152 = v14;
+            auto v153 = (v53 + v54);
+            auto v151 = metal::fma(v152, v52, v153);
+            v14 = v151;
+            auto v154 = v51;
+            v13 = v154;
+            v15 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v15 < 16u; v15 += 1u) {
+                reinterpret_cast<thread float2&>(acc.thread_elements())=result[v15]*v52;
+                auto v160 = (v7 * 264u);
+                auto v161 = (v4 * 128u);
+                auto v159 = (v160 + v161);
+                auto v162 = (v15 * 8u);
+                auto v158 = (v159 + v162);
+                auto v157 = (v158 + v8);
+                reinterpret_cast<thread half2&>(v0.thread_elements())=*(threadgroup half2*)(cache+v157),reinterpret_cast<thread half2&>(v1.thread_elements())=*(threadgroup half2*)(cache+v157+8*264);
+                simdgroup_barrier(mem_flags::mem_none);
+                simdgroup_multiply_accumulate(acc,lo,v0,acc),simdgroup_multiply_accumulate(acc,hi,v1,acc);
+                result[v15]=reinterpret_cast<thread float2&>(acc.thread_elements());
+            }
+            v16 = (v16 + 16u);
+        } else {
+            break;
+        }
+    }
+    v15 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v15 < 16u; v15 += 1u) {
+        auto v169 = (v15 * 8u);
+        auto v168 = (v10 + v169);
+        *(device half2*)(out+v168)=half2(result[v15]/v14);
+    }
+)msl";
+// Generated from gdn_prepare.rt, SHA-256 c9e96416ef8880b92d1e236f72d512c2b9dd8e93ba9c0f344c84e3c7ae2410e2
+inline constexpr char gdn_prepare[] = R"msl(
+half channels[4];
+    auto v7 = (thread_position_in_grid.z * 128u);
+    auto v8 = (thread_position_in_threadgroup.x * 4u);
+    auto v4 = (v7 + v8);
+    auto v5 = as_type<float>(0u);
+    auto v6 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v6 < 4u; v6 += 1u) {
+        auto v10 = (v4 + v6);
+        auto v11 = as_type<float>(0u);
+        auto v12 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v12 < 4u; v12 += 1u) {
+            auto v15 = (thread_position_in_grid.y + v12);
+            auto v16 = as_type<float>(0u);
+            auto v17 = (v15 < 3u);
+            if (v17) {
+                auto v20 = (v15 * 8192u);
+                auto v19 = (v20 + v10);
+                auto v18 = float(previous[v19]);
+                v16 = v18;
+            } else {
+                auto v24 = (v15 - 3u);
+                auto v23 = (v24 * 8192u);
+                auto v22 = (v23 + v10);
+                auto v21 = float(qkv[v22]);
+                v16 = v21;
+            }
+            auto v25 = v11;
+            auto v27 = v16;
+            auto v30 = (v10 * 4u);
+            auto v29 = (v30 + v12);
+            auto v28 = float(conv[v29]);
+            auto v26 = (v27 * v28);
+            v11 = (v25 + v26);
+        }
+        auto v13 = float(gdn_silu(half(v11)));
+        channels[v6]=half(v13);
+        auto v33 = v5;
+        auto v35 = (v13 * v13);
+        auto v34 = float(half(v35));
+        auto v32 = float(half(v33) + half(v34));
+        v5 = v32;
+        auto v36 = (thread_position_in_grid.y == 0u);
+        if (v36) {
+            auto v37 = uint(length);
+            for (; v37 < 3u; v37 += 1u) {
+                auto v41 = (v37 - uint(length));
+                auto v40 = (v41 * 8192u);
+                auto v39 = (v40 + v10);
+                auto v44 = (v37 * 8192u);
+                auto v43 = (v44 + v10);
+                auto v42 = float(previous[v43]);
+                history[v39]=half(v42);
+            }
+        }
+        auto v47 = (thread_position_in_grid.y + 3u);
+        auto v46 = (v47 >= uint(length));
+        if (v46) {
+            auto v51 = (thread_position_in_grid.y + 3u);
+            auto v50 = (v51 - uint(length));
+            auto v49 = (v50 * 8192u);
+            auto v48 = (v49 + v10);
+            auto v54 = (thread_position_in_grid.y * 8192u);
+            auto v53 = (v54 + v10);
+            auto v52 = float(qkv[v53]);
+            history[v48]=half(v52);
+        }
+    }
+    v6 = 0u;
+    auto v56 = (thread_position_in_grid.z < 32u);
+    if (v56) {
+        auto v60 = float(simd_sum(half(v5)));
+        auto v59 = float(half(v60) + half(as_type<float>(897988541u)));
+        auto v58 = precise::rsqrt(v59);
+        auto v57 = float(half(v58));
+        for (; v6 < 4u; v6 += 1u) {
+            auto v65 = (thread_position_in_grid.y * 2048u);
+            auto v66 = (v4 % 2048u);
+            auto v64 = (v65 + v66);
+            auto v62 = (v64 + v6);
+            auto v68 = float(channels[v6]);
+            auto v67 = (v68 * v57);
+            auto v63 = float(half(v67));
+            auto v69 = (thread_position_in_grid.z < 16u);
+            if (v69) {
+                auto v71 = float(half(as_type<float>(1035273459u)));
+                auto v70 = (v63 * v71);
+                q[v62]=half(v70);
+            } else {
+                k[v62]=half(v63);
+            }
+        }
+    } else {
+        for (; v6 < 4u; v6 += 1u) {
+            auto v78 = (thread_position_in_grid.y * 4096u);
+            auto v77 = (v78 + v4);
+            auto v76 = (v77 - 4096u);
+            auto v75 = (v76 + v6);
+            auto v79 = float(channels[v6]);
+            v[v75]=half(v79);
+        }
     }
 )msl";
 // Generated from gdn_projection.rt, SHA-256 70380db53db9b2b137fff1bcd63bfb43812359f4e8506d409b92938b330d28ff
@@ -754,6 +1869,92 @@ inline constexpr char gqa_visit[] = R"msl(
         values[v29]=v30;
     }
 )msl";
+// Generated from hc_activate.rt, SHA-256 954f1dca3c0fb61be428711f464d022868feb79ed1cb18373d070be30cbb5f1f
+inline constexpr char hc_activate[] = R"msl(
+
+    auto v3 = float(down[thread_position_in_grid.x]);
+    auto v2 = (v3 * as_type<float>(1048576000u));
+    auto v1 = float(half(v2));
+    auto v5 = float(hc_gate(half(v1)));
+    auto v4 = (v1 * v5);
+    activated[thread_position_in_grid.x]=half(v4);
+)msl";
+// Generated from hc_combine.rt, SHA-256 03cc140db55315c37e41d80d8cd2e487c91227c45537a0039ccdffc619995d40
+inline constexpr char hc_combine[] = R"msl(
+
+    auto v2 = as_type<float>(0u);
+    auto v3 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v3 < 4u; v3 += 1u) {
+        auto v7 = (thread_position_in_grid.y * 8192u);
+        auto v8 = (v3 * 2048u);
+        auto v6 = (v7 + v8);
+        auto v5 = (v6 + thread_position_in_grid.x);
+        auto v10 = v2;
+        auto v14 = float(up[v5]);
+        auto v13 = float(hc_gate(half(v14)));
+        auto v15 = float(x[v5]);
+        auto v12 = (v13 * v15);
+        auto v11 = float(half(v12));
+        auto v9 = float(half(v10) + half(v11));
+        v2 = v9;
+    }
+    auto v17 = (thread_position_in_grid.y * 2048u);
+    auto v16 = (v17 + thread_position_in_grid.x);
+    auto v18 = (v2 * as_type<float>(1048576000u));
+    mixed[v16]=half(v18);
+)msl";
+// Generated from hc_down.rt, SHA-256 d41a592319d039a5eddb37deab1443d3efb2364eb8c226ebc012e29361a692de
+inline constexpr char hc_down[] = R"msl(
+float result[OUT]={0.0f}; float xv[VPT];
+    auto v8 = (lane * uint(VPT));
+    while (v8 < 2048u) {
+        auto v11 = hc_load_vector_tg<T,VPT,BITS>(xs+v8,xv);
+        auto v12 = 0u;
+        for (; v12 < uint(OUT); v12 += 1u) {
+            auto v17 = (first + v12);
+            auto v16 = (v17 * 8192u);
+            auto v18 = (s * 2048u);
+            auto v15 = (v16 + v18);
+            auto v14 = (v15 + v8);
+            auto v19 = v12;
+            auto v22 = (v14 * uint(BITS));
+            auto v21 = (v22 / 8u);
+            auto v23 = (v14 / uint(GS));
+            auto v20 = hc_qdot<VPT,BITS>(wq+v21,xv,float(sp[v23]),float(bp[v23]),v11);
+            result[v19]+=v20;
+        }
+        auto v25 = v8;
+        auto v26 = (uint(VPT) * 32u);
+        v8 = (v25 + v26);
+    }
+    auto v9 = 0u;
+    for (; v9 < uint(OUT); v9 += 1u) {
+        auto v29 = result[v9];
+        auto v28 = simd_sum(v29);
+        auto v30 = (lane == 0u);
+        if (v30) {
+            auto v32 = (destination + first);
+            auto v31 = (v32 + v9);
+            pp[v31]=v28;
+        }
+    }
+)msl";
+// Generated from hc_injection.rt, SHA-256 ac4242b781522bb16cdb9f02acb0020743c03146f9fba3a50e30e5d6eaa2b3e7
+inline constexpr char hc_injection[] = R"msl(
+
+    auto v2 = (thread_position_in_grid.x < 4u);
+    if (v2) {
+        auto v4 = (thread_position_in_grid.y * 4u);
+        auto v3 = (v4 + thread_position_in_grid.x);
+        auto v9 = float(injection[v3]);
+        auto v8 = (v9 * as_type<float>(1048576000u));
+        auto v7 = float(half(v8));
+        auto v6 = float(hc_gate(half(v7)));
+        auto v5 = (as_type<float>(1073741824u) * v6);
+        scale[v3]=half(v5);
+    }
+)msl";
 // Generated from hc_mix.rt, SHA-256 f3552088b55a4cb144eb1e5b904e5b63e7356b98630b7860e622dad80eac4807
 inline constexpr char hc_mix[] = R"msl(
 threadgroup T acts[R]; threadgroup float q[NO * (NC + 1)]; float xv[CH];
@@ -880,6 +2081,255 @@ threadgroup T acts[R]; threadgroup float q[NO * (NC + 1)]; float xv[CH];
         }
     }
 )msl";
+// Generated from hc_norm.rt, SHA-256 62f5d6ac4d3c07a3e6a02edf9ef8abfba4e4fc0a1f93eb668ea5af770f2af4ed
+inline constexpr char hc_norm[] = R"msl(
+threadgroup T xs[H]; threadgroup float npart[8]; float hidden[8], weights[8]; T mine=T(0);
+    auto v12 = (s * 2048u);
+    auto v6 = (v12 + t);
+    auto v7 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v7 < 8u; v7 += 1u) {
+        auto v14 = v7;
+        auto v17 = (v7 * 256u);
+        auto v16 = (v6 + v17);
+        auto v15 = float(w[v16]);
+        weights[v14]=v15;
+    }
+    auto v8 = as_type<float>(0u);
+    v7 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v7 < 8u; v7 += 1u) {
+        auto v23 = (row * 8192u);
+        auto v22 = (v23 + v6);
+        auto v24 = (v7 * 256u);
+        auto v21 = (v22 + v24);
+        auto v20 = float(x[v21]);
+        hidden[v7]=v20;
+        auto v26 = v8;
+        auto v27 = (v20 * v20);
+        v8 = (v26 + v27);
+    }
+    auto v9 = simd_sum(v8);
+    auto v28 = (lane == 0u);
+    if (v28) {
+        npart[sg]=v9;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v10 = as_type<float>(0u);
+    v7 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v7 < 8u; v7 += 1u) {
+        auto v32 = v10;
+        auto v33 = npart[v7];
+        v10 = (v32 + v33);
+    }
+    auto v34 = (v10 / as_type<float>(1157627904u));
+    auto v11 = metal::rsqrt(v34+eps);
+    v7 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v7 < 8u; v7 += 1u) {
+        auto v37 = (v7 * 256u);
+        auto v36 = (t + v37);
+        auto v40 = hidden[v7];
+        auto v39 = (v40 * v11);
+        auto v42 = weights[v7];
+        auto v41 = (as_type<float>(1065353216u) + v42);
+        auto v38 = (v39 * v41);
+        xs[v36]=T(v38);
+        auto v44 = (v7 == g);
+        if (v44) {
+            mine=xs[v36];
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+)msl";
+// Generated from hc_residual.rt, SHA-256 2f586243e3abff48efd56f8be89c518abaed855673436b9910ced7e645c1586c
+inline constexpr char hc_residual[] = R"msl(
+
+    auto v4 = (thread_position_in_grid.x / 8192u);
+    auto v3 = (v4 * 2048u);
+    auto v5 = (thread_position_in_grid.x % 2048u);
+    auto v1 = (v3 + v5);
+    auto v7 = float(branch[v1]);
+    auto v9 = (thread_position_in_grid.x / 2048u);
+    auto v8 = float(scale[v9]);
+    auto v6 = (v7 * v8);
+    auto v2 = float(half(v6));
+    auto v11 = float(h[thread_position_in_grid.x]);
+    auto v10 = (v11 + v2);
+    out[thread_position_in_grid.x]=half(v10);
+)msl";
+// Generated from label_probabilities.rt, SHA-256 fb4dfb43c663b0d0246159970da183cce30f4d99cec3e179448c09b81626b0dc
+inline constexpr char label_probabilities[] = R"msl(
+float4 values=-INFINITY; float4 masses;
+    auto v2 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v2 < 4u; v2 += 1u) {
+        auto v8 = (t * 4u);
+        auto v7 = (v8 + v2);
+        auto v9 = (v7 < uint(count));
+        if (v9) {
+            auto v10 = v2;
+            auto v11 = float(logits[ids[v7]]);
+            values[v10]=float(v11);
+        }
+    }
+    auto v15 = float(values[0u]);
+    auto v16 = float(values[1u]);
+    auto v14 = max(v15,v16);
+    auto v18 = float(values[2u]);
+    auto v19 = float(values[3u]);
+    auto v17 = max(v18,v19);
+    auto v13 = max(v14,v17);
+    auto v3 = simd_max(v13);
+    auto v4 = as_type<float>(0u);
+    v2 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v2 < 4u; v2 += 1u) {
+        auto v23 = float(values[v2]);
+        auto v22 = (v23 - v3);
+        auto v21 = fast::exp(v22);
+        masses[v2]=float(v21);
+        v4 = (v4 + v21);
+    }
+    auto v25 = simd_sum(v4);
+    auto v5 = (as_type<float>(1065353216u) / v25);
+    v2 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v2 < 4u; v2 += 1u) {
+        auto v28 = (t * 4u);
+        auto v27 = (v28 + v2);
+        auto v29 = (v27 < uint(count));
+        if (v29) {
+            auto v31 = float(masses[v2]);
+            auto v30 = (v31 * v5);
+            out[v27]=float(v30);
+        }
+    }
+)msl";
+// Generated from long_prob.rt, SHA-256 7984df8c529bb622ba713f54f9b5fb4edf94af4f306e76dd100d428bb3b5de70
+inline constexpr char long_prob[] = R"msl(
+threadgroup float2 sums[32]; float values[4];
+    auto v5 = (row * d.length);
+    auto v6 = -FLT_MAX;
+    auto v7 = as_type<float>(0u);
+    auto v8 = (tid * 4u);
+    for (; v8 < d.length; v8 += 4096u) {
+        auto v13 = v6;
+        auto v14 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v14 < 4u; v14 += 1u) {
+            auto v16 = -INFINITY;
+            auto v18 = (v8 + v14);
+            auto v17 = (v18 < d.length);
+            if (v17) {
+                auto v21 = (v5 + v8);
+                auto v20 = (v21 + v14);
+                auto v19 = float(scores[v20]);
+                v16 = v19;
+            }
+            values[v14]=float(v16);
+            auto v23 = max(v13,v16);
+            v13 = v23;
+        }
+        auto v24 = v7;
+        auto v26 = (v6 - v13);
+        auto v25 = fast::exp(v26);
+        v7 = (v24 * v25);
+        v14 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v14 < 4u; v14 += 1u) {
+            auto v28 = v7;
+            auto v31 = float(values[v14]);
+            auto v30 = (v31 - v13);
+            auto v29 = fast::exp(v30);
+            v7 = (v28 + v29);
+        }
+        auto v32 = v13;
+        v6 = v32;
+    }
+    auto v9 = simd_max(v6);
+    auto v34 = v7;
+    auto v36 = (v6 - v9);
+    auto v35 = fast::exp(v36);
+    auto v33 = (v34 * v35);
+    auto v10 = simd_sum(v33);
+    auto v37 = (lane == 0u);
+    if (v37) {
+        sums[warp]=float2(v9,v10);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v41 = sums[lane].x;
+    auto v40 = simd_max(v41);
+    v6 = v40;
+    auto v44 = sums[lane].y;
+    auto v47 = sums[lane].x;
+    auto v46 = (v47 - v6);
+    auto v45 = fast::exp(v46);
+    auto v43 = (v44 * v45);
+    auto v42 = simd_sum(v43);
+    auto v11 = (as_type<float>(1065353216u) / v42);
+    v8 = (tid * 4u);
+    for (; v8 < d.length; v8 += 4096u) {
+        auto v49 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v49 < 4u; v49 += 1u) {
+            auto v52 = (v8 + v49);
+            auto v51 = (v52 < d.length);
+            if (v51) {
+                auto v54 = (v5 + v8);
+                auto v53 = (v54 + v49);
+                auto v58 = float(scores[v53]);
+                auto v57 = (v58 - v6);
+                auto v56 = fast::exp(v57);
+                auto v55 = (v56 * v11);
+                prob[v53]=half(v55);
+            }
+        }
+    }
+)msl";
+// Generated from merge_qkv.rt, SHA-256 e6725f2befcf87413d29dd39f628f1562b34995bf7db24cd275d833edbf8ff39
+inline constexpr char merge_qkv[] = R"msl(
+float4 a=0,b=0;
+    auto v3 = (row * d.parts);
+    auto v4 = (v3 + d.parts);
+    auto v5 = -FLT_MAX;
+    auto v6 = (v3 + lane);
+    for (; v6 < v4; v6 += 32u) {
+        auto v11 = v5;
+        auto v12 = stats[v6].x;
+        auto v10 = max(v11,v12);
+        v5 = v10;
+    }
+    auto v13 = simd_max(v5);
+    v5 = v13;
+    auto v7 = as_type<float>(0u);
+    v6 = (v3 + lane);
+    for (; v6 < v4; v6 += 32u) {
+        auto v18 = stats[v6].x;
+        auto v17 = (v18 - v5);
+        auto v16 = fast::exp(v17);
+        auto v19 = stats[v6].y;
+        auto v15 = metal::fma(v16, v19, v7);
+        v7 = v15;
+    }
+    auto v20 = simd_sum(v7);
+    auto v8 = (as_type<float>(1065353216u) / v20);
+    v6 = v3;
+    for (; v6 < v4; v6 += 1u) {
+        auto v23 = (v6 * 256u);
+        auto v24 = (lane * 8u);
+        auto v22 = (v23 + v24);
+        auto v27 = stats[v6].x;
+        auto v26 = (v27 - v5);
+        auto v25 = fast::exp(v26);
+        a+=v25*(*(device const float4*)(partials+v22)),b+=v25*(*(device const float4*)(partials+v22+4));
+    }
+    auto v30 = (row * 256u);
+    auto v31 = (lane * 8u);
+    auto v29 = (v30 + v31);
+    *(device half4*)(out+v29)=half4(a*v8),*(device half4*)(out+v29+4)=half4(b*v8);
+)msl";
 // Generated from mix_experts.rt, SHA-256 e66049e224eae42e48787d0fc826c8ec626ba598c0a911a3086ad4517058a84a
 inline constexpr char mix_experts[] = R"msl(
 
@@ -896,6 +2346,692 @@ inline constexpr char mix_experts[] = R"msl(
         auto v11 = float(routed[i][v2]);
         auto v10 = (v11 + v6);
         result[i][v9]=half(v10);
+    }
+)msl";
+// Generated from normalized_embedding.rt, SHA-256 3bd3f7e878fde982d2e03f1d58583cee34e9d6c33527bc0d13bfe7c8e49a4bfa
+inline constexpr char normalized_embedding[] = R"msl(
+threadgroup float partial[16]; float4 values=float4(*(device const half4*)(x+4*t));
+    auto v1 = as_type<float>(0u);
+    auto v2 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v2 < 4u; v2 += 1u) {
+        auto v5 = float(values[v2]);
+        auto v6 = v1;
+        auto v7 = (v5 * v5);
+        v1 = (v6 + v7);
+    }
+    auto v3 = simd_sum(v1);
+    auto v9 = (t % 32u);
+    auto v8 = (v9 == 0u);
+    if (v8) {
+        auto v10 = (t / 32u);
+        partial[v10]=float(v3);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v13 = (t < 32u);
+    if (v13) {
+        auto v14 = as_type<float>(0u);
+        auto v16 = (t < 16u);
+        if (v16) {
+            auto v17 = float(partial[t]);
+            v14 = v17;
+        }
+        auto v15 = simd_sum(v14);
+        auto v18 = (t == 0u);
+        if (v18) {
+            auto v20 = (v15 + as_type<float>(730643660u));
+            auto v19 = precise::rsqrt(v20);
+            partial[0u]=float(v19);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v23 = (t * 4u);
+    auto v24 = float(partial[0u]);
+    *(device float4*)(y+v23)=values*v24;
+)msl";
+// Generated from order_blocks.rt, SHA-256 dfb494adf507b97a28a6619376ac78b8020ac4c5d8c3ccf3ccd527a78774ac98
+inline constexpr char order_blocks[] = R"msl(
+threadgroup uint2 items[512];
+    auto v3 = lane;
+    for (; v3 < 512u; v3 += 256u) {
+        auto v8 = (row * 512u);
+        auto v7 = (v8 + v3);
+        auto v6 = selected[v7];
+        auto v9 = v3;
+        auto v12 = (row * stride);
+        auto v11 = (v12 + v6);
+        auto v10 = as_type<uint>(abs(score[v11]));
+        items[v9]=uint2(v10,v6);
+    }
+    auto v4 = 2u;
+    while (true) {
+        auto v14 = (v4 <= 512u);
+        if (v14) {
+            auto v15 = (v4 / 2u);
+            for (; v15 > 0u; v15 /= 2u) {
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                auto v25 = (2u * lane);
+                auto v27 = (v15 - 1u);
+                auto v26 = (lane & v27);
+                auto v17 = (v25 - v26);
+                auto v18 = (v17 + v15);
+                auto v19 = items[v17].x;
+                auto v20 = items[v18].x;
+                auto v21 = items[v17].y;
+                auto v22 = items[v18].y;
+                auto v23 = (v19 > v20);
+                auto v28 = (v19 == v20);
+                if (v28) {
+                    v23 = (v21 > v22);
+                }
+                auto v30 = v23;
+                auto v32 = (v17 & v4);
+                auto v31 = (v32 != 0u);
+                auto v29 = (v30 != v31);
+                if (v29) {
+                    items[v17]=uint2(v20,v22);
+                    items[v18]=uint2(v19,v21);
+                }
+            }
+            v4 = (v4 * 2u);
+        } else {
+            break;
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    v3 = lane;
+    for (; v3 < 512u; v3 += 256u) {
+        auto v38 = (row * 512u);
+        auto v37 = (v38 + v3);
+        auto v39 = items[v3].y;
+        ordered[v37]=v39;
+    }
+)msl";
+// Generated from packed_swiglu.rt, SHA-256 85cbb9f8b2dc685b83f759f5d0716358b1b8878ad81ecc6a52ed88f72ec0ebab
+inline constexpr char packed_swiglu[] = R"msl(
+
+    auto v3 = (i / 128u);
+    auto v2 = (v3 * 128u);
+    auto v1 = (i + v2);
+    auto v4 = (v1 + 128u);
+    result[i]=activate(pair[v1],pair[v4]);
+)msl";
+// Generated from partition_index.rt, SHA-256 4c5c9bfa834b374d3b015000b1bee72b44031ec0a2befe2130953132ae449a07
+inline constexpr char partition_index[] = R"msl(
+threadgroup atomic_uint bits[2048],counts[4];
+    auto v11 = (lane < 4u);
+    if (v11) {
+        atomic_store_explicit(counts+lane,0u,memory_order_relaxed);
+    }
+    auto v13 = (start + row);
+    auto v5 = (v13 + 1u);
+    auto v6 = lane;
+    while (true) {
+        auto v15 = v6;
+        auto v16 = (buckets * words);
+        auto v14 = (v15 < v16);
+        if (v14) {
+            atomic_store_explicit(bits+v6,0u,memory_order_relaxed);
+            v6 = (v6 + 256u);
+        } else {
+            break;
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v7 = 512u;
+    auto v20 = (v5 % 4u);
+    auto v19 = (v20 != 0u);
+    if (v19) {
+        v7 = 513u;
+    }
+    v6 = lane;
+    for (; v6 < v7; v6 += 256u) {
+        auto v22 = (v5 / 4u);
+        auto v24 = (v6 < 512u);
+        if (v24) {
+            auto v27 = (row * 512u);
+            auto v26 = (v27 + v6);
+            auto v25 = selected[v26];
+            v22 = v25;
+        }
+        auto v23 = (v22 / buckets);
+        auto v30 = (v22 % buckets);
+        auto v29 = (v30 * words);
+        auto v31 = (v23 / 32u);
+        auto v28 = (v29 + v31);
+        auto v33 = (v23 % 32u);
+        auto v32 = (1u << v33);
+        atomic_fetch_or_explicit(bits+v28,v32,memory_order_relaxed);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v8 = 0u;
+    auto v9 = 0u;
+    auto v10 = 0u;
+    auto v36 = (lane < buckets);
+    if (v36) {
+        v6 = (lane * words);
+        while (true) {
+            auto v38 = v6;
+            auto v40 = (lane + 1u);
+            auto v39 = (v40 * words);
+            auto v37 = (v38 < v39);
+            if (v37) {
+                auto v41 = v8;
+                auto v43 = atomic_load_explicit(bits+v6,memory_order_relaxed);
+                auto v42 = popcount(v43);
+                v8 = (v41 + v42);
+                v6 = (v6 + 1u);
+            } else {
+                break;
+            }
+        }
+        auto v45 = (v8 * buckets);
+        auto v44 = (v45 <= 512u);
+        if (v44) {
+            v9 = 1u;
+            auto v46 = (v8 == 0u);
+            if (v46) {
+                v9 = 2u;
+            }
+        }
+        auto v47 = atomic_fetch_add_explicit(counts+v9,1u,memory_order_relaxed);
+        v10 = v47;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v49 = (lane < buckets);
+    if (v49) {
+        v6 = 0u;
+        for (; v6 < v9; v6 += 1u) {
+            auto v55 = v10;
+            auto v56 = atomic_load_explicit(counts+v6,memory_order_relaxed);
+            v10 = (v55 + v56);
+        }
+        auto v50 = atomic_fetch_add_explicit(counts+3u,v8,memory_order_relaxed);
+        auto v57 = (buckets + 257u);
+        auto v51 = (row * v57);
+        auto v58 = (v51 + v10);
+        auto v61 = (v50 << 8u);
+        auto v60 = (lane | v61);
+        auto v62 = (v8 << 18u);
+        auto v59 = (v60 | v62);
+        index[v58]=v59;
+        auto v65 = (v51 + buckets);
+        auto v64 = (v65 * 2u);
+        auto v52 = (v64 + v50);
+        auto v53 = 0u;
+        for (; v53 < words; v53 += 1u) {
+            auto v69 = (lane * words);
+            auto v68 = (v69 + v53);
+            auto v67 = atomic_load_explicit(bits+v68,memory_order_relaxed);
+            while (true) {
+                auto v70 = (v67 != 0u);
+                if (v70) {
+                    auto v71 = v52;
+                    auto v75 = (32u * v53);
+                    auto v76 = ctz(v67);
+                    auto v74 = (v75 + v76);
+                    auto v73 = (buckets * v74);
+                    auto v72 = (lane + v73);
+                    reinterpret_cast<device ushort*>(index)[v71]=ushort(v72);
+                    v52 = (v52 + 1u);
+                    auto v78 = v67;
+                    auto v79 = (v67 - 1u);
+                    v67 = (v78 & v79);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+)msl";
+// Generated from ple_gate.rt, SHA-256 43d6981a32fc076c5674362a215a37a155d24edca1db921632ed1ab9fed187bc
+inline constexpr char ple_gate[] = R"msl(
+threadgroup float2 squares[16]; threadgroup half sums[16];
+    auto v12 = (group.x * 2048u);
+    auto v13 = (tid * 4u);
+    auto v3 = (v12 + v13);
+    auto v14 = (group.y * 8192u);
+    auto v4 = (v14 + v3);
+    auto v5 = as_type<float>(0u);
+    auto v6 = as_type<float>(0u);
+    auto v7 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v7 < 4u; v7 += 1u) {
+        auto v18 = (v4 + v7);
+        auto v16 = float(hidden[v18]);
+        auto v19 = (v4 + v7);
+        auto v17 = float(keys[v19]);
+        auto v20 = v5;
+        auto v21 = (v16 * v16);
+        v5 = (v20 + v21);
+        auto v22 = v6;
+        auto v23 = (v17 * v17);
+        v6 = (v22 + v23);
+    }
+    auto v8 = simd_sum(v5);
+    auto v9 = simd_sum(v6);
+    auto v25 = (tid % 32u);
+    auto v24 = (v25 == 0u);
+    if (v24) {
+        auto v26 = (tid / 32u);
+        squares[v26]=float2(v8,v9);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v29 = (tid < 32u);
+    if (v29) {
+        auto v30 = as_type<float>(0u);
+        auto v31 = as_type<float>(0u);
+        auto v34 = (tid < 16u);
+        if (v34) {
+            auto v35 = squares[tid].x;
+            v30 = v35;
+            auto v36 = squares[tid].y;
+            v31 = v36;
+        }
+        auto v32 = simd_sum(v30);
+        auto v33 = simd_sum(v31);
+        auto v37 = (tid == 0u);
+        if (v37) {
+            auto v40 = (v32 / as_type<float>(1157627904u));
+            auto v39 = (v40 + as_type<float>(897988541u));
+            auto v38 = precise::rsqrt(v39);
+            auto v43 = (v33 / as_type<float>(1157627904u));
+            auto v42 = (v43 + as_type<float>(897988541u));
+            auto v41 = precise::rsqrt(v42);
+            squares[0u]=float2(v38,v41);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v10 = as_type<float>(0u);
+    v7 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v7 < 4u; v7 += 1u) {
+        auto v52 = (v4 + v7);
+        auto v51 = float(hidden[v52]);
+        auto v53 = squares[0u].x;
+        auto v50 = (v51 * v53);
+        auto v55 = (v3 + v7);
+        auto v54 = float(query_scale[v55]);
+        auto v49 = (v50 * v54);
+        auto v47 = float(half(v49));
+        auto v59 = (v4 + v7);
+        auto v58 = float(keys[v59]);
+        auto v60 = squares[0u].y;
+        auto v57 = (v58 * v60);
+        auto v62 = (v3 + v7);
+        auto v61 = float(key_scale[v62]);
+        auto v56 = (v57 * v61);
+        auto v48 = float(half(v56));
+        auto v64 = v10;
+        auto v66 = (v47 * v48);
+        auto v65 = float(half(v66));
+        auto v63 = float(half(v64) + half(v65));
+        v10 = v63;
+    }
+    auto v11 = float(simd_sum(half(v10)));
+    auto v68 = (tid % 32u);
+    auto v67 = (v68 == 0u);
+    if (v67) {
+        auto v69 = (tid / 32u);
+        sums[v69]=half(v11);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v72 = (tid < 32u);
+    if (v72) {
+        auto v73 = as_type<float>(0u);
+        auto v75 = (tid < 16u);
+        if (v75) {
+            auto v76 = float(sums[tid]);
+            v73 = v76;
+        }
+        auto v74 = float(simd_sum(half(v73)));
+        auto v77 = (tid == 0u);
+        if (v77) {
+            auto v78 = float(ple_activation(half(v74),divisor));
+            sums[0u]=half(v78);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    v7 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v7 < 4u; v7 += 1u) {
+        auto v82 = (v4 + v7);
+        auto v84 = float(sums[0u]);
+        auto v88 = (group.y * 2048u);
+        auto v89 = (tid * 4u);
+        auto v87 = (v88 + v89);
+        auto v86 = (v87 + v7);
+        auto v85 = float(values[v86]);
+        auto v83 = (v84 * v85);
+        gated[v82]=half(v83);
+    }
+)msl";
+// Generated from ple_temporal.rt, SHA-256 98190626e50c62d4c39db78d2637f74dd76e3152fd1a3b872d885c22dd6e6672
+inline constexpr char ple_temporal[] = R"msl(
+
+    auto v8 = (gid.y * 8192u);
+    auto v3 = (v8 + gid.x);
+    auto v4 = 0u;
+    auto v9 = (grid.y > 4u);
+    if (v9) {
+        v4 = grid.y;
+    }
+    auto v10 = (gid.y == 0u);
+    if (v10) {
+        auto v11 = v4;
+        for (; v11 < 9u; v11 += 1u) {
+            auto v15 = (v11 - v4);
+            auto v14 = (v15 * 8192u);
+            auto v13 = (v14 + gid.x);
+            auto v18 = (v11 * 8192u);
+            auto v17 = (v18 + gid.x);
+            auto v16 = float(previous[v17]);
+            window[v13]=half(v16);
+        }
+    }
+    auto v21 = (gid.y + 9u);
+    auto v20 = (v21 >= v4);
+    if (v20) {
+        auto v25 = (gid.y + 9u);
+        auto v24 = (v25 - v4);
+        auto v23 = (v24 * 8192u);
+        auto v22 = (v23 + gid.x);
+        auto v26 = float(x[v3]);
+        window[v22]=half(v26);
+    }
+    auto v5 = as_type<float>(0u);
+    auto v6 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v6 < 4u; v6 += 1u) {
+        auto v31 = (v6 * 3u);
+        auto v29 = (gid.y + v31);
+        auto v30 = as_type<float>(0u);
+        auto v32 = (v29 < 9u);
+        if (v32) {
+            auto v35 = (v29 * 8192u);
+            auto v34 = (v35 + gid.x);
+            auto v33 = float(previous[v34]);
+            v30 = v33;
+        } else {
+            auto v39 = (v29 - 9u);
+            auto v38 = (v39 * 8192u);
+            auto v37 = (v38 + gid.x);
+            auto v36 = float(x[v37]);
+            v30 = v36;
+        }
+        auto v40 = v5;
+        auto v42 = v30;
+        auto v45 = (gid.x * 4u);
+        auto v44 = (v45 + v6);
+        auto v43 = float(weights[v44]);
+        auto v41 = (v42 * v43);
+        v5 = (v40 + v41);
+    }
+    auto v46 = float(gated[v3]);
+    auto v47 = float(ple_silu(half(v5)));
+    auto v7 = float(half(v46) + half(v47));
+    auto v49 = float(h[v3]);
+    auto v48 = (v49 + v7);
+    y[v3]=half(v48);
+)msl";
+// Generated from pool_keys.rt, SHA-256 d580bca8da99b888b933a89d69cc9faed2ca225d8c6b99c1b55cb88f16665ac3
+inline constexpr char pool_keys[] = R"msl(
+
+    auto v2 = as_type<float>(0u);
+    auto v3 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v3 < 4u; v3 += 1u) {
+        auto v5 = v2;
+        auto v10 = (block * 4u);
+        auto v9 = (v10 + v3);
+        auto v8 = (v9 * 128u);
+        auto v7 = (v8 + column);
+        auto v6 = float(x[v7]);
+        v2 = (v5 + v6);
+    }
+    auto v12 = (block * 128u);
+    auto v11 = (v12 + column);
+    auto v13 = (v2 * as_type<float>(1048576000u));
+    keys[v11]=half(v13);
+)msl";
+// Generated from prompt_prob.rt, SHA-256 fec27e530a9f8deca74ef0dfac930bb0a0f950647bf5c0e0b909d25d63ceb78a
+inline constexpr char prompt_prob[] = R"msl(
+threadgroup float scratch[32]; float values[4];
+    auto v12 = (row * d.length);
+    auto v13 = (tid * 4u);
+    auto v6 = (v12 + v13);
+    auto v7 = -FLT_MAX;
+    auto v8 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v8 < 4u; v8 += 1u) {
+        auto v15 = -INFINITY;
+        auto v18 = (tid * 4u);
+        auto v17 = (v18 + v8);
+        auto v16 = (v17 < d.length);
+        if (v16) {
+            auto v20 = (v6 + v8);
+            auto v19 = float(scores[v20]);
+            v15 = v19;
+        }
+        values[v8]=float(v15);
+        auto v22 = max(v7,v15);
+        v7 = v22;
+    }
+    auto v23 = simd_max(v7);
+    v7 = v23;
+    auto v24 = (lane == 0u);
+    if (v24) {
+        scratch[warp]=float(v7);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v9 = -FLT_MAX;
+    auto v27 = (lane < count);
+    if (v27) {
+        auto v28 = float(scratch[lane]);
+        v9 = v28;
+    }
+    auto v29 = simd_max(v9);
+    v7 = v29;
+    auto v10 = as_type<float>(0u);
+    v8 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v8 < 4u; v8 += 1u) {
+        auto v33 = float(values[v8]);
+        auto v32 = (v33 - v7);
+        auto v31 = fast::exp(v32);
+        values[v8]=float(v31);
+        v10 = (v10 + v31);
+    }
+    auto v35 = simd_sum(v10);
+    v10 = v35;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v37 = (lane == 0u);
+    if (v37) {
+        scratch[warp]=float(v10);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    v9 = as_type<float>(0u);
+    auto v40 = (lane < count);
+    if (v40) {
+        auto v41 = float(scratch[lane]);
+        v9 = v41;
+    }
+    auto v42 = simd_sum(v9);
+    auto v11 = (as_type<float>(1065353216u) / v42);
+    v8 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v8 < 4u; v8 += 1u) {
+        auto v46 = (tid * 4u);
+        auto v45 = (v46 + v8);
+        auto v44 = (v45 < d.length);
+        if (v44) {
+            auto v47 = (v6 + v8);
+            auto v49 = float(values[v8]);
+            auto v48 = (v49 * v11);
+            prob[v47]=half(v48);
+        }
+    }
+)msl";
+// Generated from prompt_product.rt, SHA-256 bcd1b244b09b6729556f6b431a3e4c29ca92a8dfb5b0d6c271509549730652eb
+inline constexpr char prompt_product[] = R"msl(
+auto a=make_filled_simdgroup_matrix<float,8,8>(0.f);
+    auto b=a,c=a,e=a;
+    simdgroup_half8x8 l0,l1,r0,r1;
+    auto v21 = (tile.y * 16u);
+    auto v23 = (lane & 16u);
+    auto v22 = (v23 / 4u);
+    auto v20 = (v21 + v22);
+    auto v25 = (lane / 2u);
+    auto v24 = (v25 & 3u);
+    auto v10 = (v20 + v24);
+    auto v27 = (tile.x * 16u);
+    auto v29 = (lane / 2u);
+    auto v28 = (v29 & 4u);
+    auto v26 = (v27 + v28);
+    auto v31 = (lane & 1u);
+    auto v30 = (2u * v31);
+    auto v11 = (v26 + v30);
+    auto v12 = d.length;
+    auto v13 = 256u;
+    auto v14 = d.value_head;
+    auto v15 = d.value_row;
+    auto v32 = (uint(scores) != 0u);
+    if (v32) {
+        v12 = 256u;
+        v13 = d.length;
+        v15 = 256u;
+        auto v33 = (uint(KV8) != 0u);
+        if (v33) {
+            v15 = 136u;
+        }
+        v14 = (d.length * v15);
+    }
+    auto v34 = (tile.z / 8u);
+    auto v16 = (v34 * v14);
+    auto v35 = (v12 / 16u);
+    auto v17 = (v35 * 16u);
+    auto v18 = 0u;
+    auto v36 = (v17 != v12);
+    if (v36) {
+        v18 = 16u;
+    }
+    auto v19 = 0u;
+    while (true) {
+        auto v38 = v19;
+        auto v39 = (v17 + v18);
+        auto v37 = (v38 < v39);
+        if (v37) {
+            auto v40 = (v19 - v18);
+            auto v42 = (v19 < v18);
+            if (v42) {
+                v40 = (v17 + v19);
+            }
+            auto v41 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v41 < 2u; v41 += 1u) {
+                auto v48 = v40;
+                auto v49 = (v11 % 8u);
+                auto v47 = (v48 + v49);
+                auto v44 = (v47 + v41);
+                auto v50 = v40;
+                auto v51 = (v10 % 8u);
+                auto v45 = (v50 + v51);
+                auto v46 = 0u;
+                #pragma clang loop unroll(full)
+                for (; v46 < 2u; v46 += 1u) {
+                    auto v55 = (8u * v46);
+                    auto v53 = (v10 + v55);
+                    auto v57 = (8u * v46);
+                    auto v56 = (v11 + v57);
+                    auto v54 = (v56 + v41);
+                    if (v46) l1.thread_elements()[v41]=0.h; else l0.thread_elements()[v41]=0.h;
+                    auto v59 = (v44 < v12);
+                    if (v59) {
+                        auto v60 = (v53 < d.rows);
+                        if (v60) {
+                            auto v61 = v46;
+                            auto v62 = v41;
+                            auto v66 = (tile.z * d.rows);
+                            auto v65 = (v66 + v53);
+                            auto v64 = (v65 * v12);
+                            auto v63 = (v64 + v44);
+                            if (v61) l1.thread_elements()[v62]=scores?x[v63]*0.0625h:x[v63]; else l0.thread_elements()[v62]=scores?x[v63]*0.0625h:x[v63];
+                        }
+                    }
+                    if (v46) r1.thread_elements()[v41]=0.h; else r0.thread_elements()[v41]=0.h;
+                    auto v69 = (uint(scores) != 0u);
+                    if (v69) {
+                        auto v70 = (v54 < v13);
+                        if (v70) {
+                            auto v71 = v46;
+                            auto v72 = v41;
+                            auto v74 = (v54 * v15);
+                            auto v73 = (v16 + v74);
+                            if (v71) r1.thread_elements()[v72]=kv_read(weights+v73,v45); else r0.thread_elements()[v72]=kv_read(weights+v73,v45);
+                        }
+                    } else {
+                        auto v76 = (v45 < v12);
+                        if (v76) {
+                            auto v77 = v46;
+                            auto v78 = v41;
+                            auto v80 = (v45 * v15);
+                            auto v79 = (v16 + v80);
+                            if (v77) r1.thread_elements()[v78]=kv_read(weights+v79,v54); else r0.thread_elements()[v78]=kv_read(weights+v79,v54);
+                        }
+                    }
+                }
+            }
+            simdgroup_multiply_accumulate(a,l0,r0,a),simdgroup_multiply_accumulate(b,l0,r1,b),simdgroup_multiply_accumulate(c,l1,r0,c),simdgroup_multiply_accumulate(e,l1,r1,e);
+            v19 = (v19 + 8u);
+        } else {
+            break;
+        }
+    }
+    v19 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v19 < 2u; v19 += 1u) {
+        auto v85 = (v19 * 8u);
+        auto v84 = (v10 + v85);
+        auto v86 = (v84 < d.rows);
+        if (v86) {
+            auto v87 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v87 < 2u; v87 += 1u) {
+                auto v89 = 0u;
+                #pragma clang loop unroll(full)
+                for (; v89 < 2u; v89 += 1u) {
+                    auto v92 = (v11 + v87);
+                    auto v93 = (v89 * 8u);
+                    auto v91 = (v92 + v93);
+                    auto v94 = (v91 < v13);
+                    if (v94) {
+                        auto v97 = (v84 * v13);
+                        auto v95 = (v97 + v91);
+                        auto v96 = (v19?(v89?e.thread_elements()[v87]:c.thread_elements()[v87]):(v89?b.thread_elements()[v87]:a.thread_elements()[v87]));
+                        auto v98 = (uint(scores) != 0u);
+                        if (v98) {
+                            auto v99 = 0u;
+                            auto v102 = (d.length - d.rows);
+                            auto v101 = (v102 + v84);
+                            auto v100 = (v91 <= v101);
+                            if (v100) {
+                                v99 = 1u;
+                            }
+                            auto v104 = uint(mask?mask[v95]:bool(v99));
+                            auto v103 = (v104 == 0u);
+                            if (v103) {
+                                auto v105 = -INFINITY;
+                                v96 = v105;
+                            }
+                        }
+                        auto v108 = (tile.z * d.rows);
+                        auto v107 = (v108 * v13);
+                        auto v106 = (v107 + v95);
+                        y[v106]=half(v96);
+                    }
+                }
+            }
+        }
     }
 )msl";
 // Generated from prompt_router.rt, SHA-256 a5e17cad5d5f5ea3c73c41b6cbc4bcdef6e337da0ca633a281c5b4be92120ec2
@@ -981,6 +3117,302 @@ auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
                 y[v57] = half(v50);
             }
         }
+    }
+)msl";
+// Generated from prompt_sum.rt, SHA-256 7119c081abf31053a762c3bf45af901422d68d601369add5d3b22285888bc4ac
+inline constexpr char prompt_sum[] = R"msl(
+
+    auto v4 = (d.m * d.n);
+    auto v7 = (i >= v4);
+    if (v7) {
+        return;
+    }
+    auto v5 = as_type<float>(0u);
+    auto v6 = 0u;
+    for (; v6 < d.parts; v6 += 1u) {
+        auto v9 = v5;
+        auto v12 = (v6 * v4);
+        auto v11 = (v12 + i);
+        auto v10 = float(partials[v11]);
+        v5 = (v9 + v10);
+    }
+    y[i]=half(v5);
+)msl";
+// Generated from radix_select.rt, SHA-256 29c3bb66da4d4b5ea83042eb3e81792570ea51bf9d8684a74eed78ef44fd0838
+inline constexpr char radix_select[] = R"msl(
+threadgroup atomic_uint histogram[256];
+    threadgroup uint cutoff,needed;
+    threadgroup uint2 counts[8];
+    uint dst,first;
+    auto v20 = (uint(start) + row);
+    auto v19 = (v20 + 1u);
+    auto v9 = (v19 / 4u);
+    auto v10 = v9;
+    auto v21 = (capacity / 4u);
+    auto v11 = (row * v21);
+    auto v12 = (row * 512u);
+    auto v13 = 0u;
+    auto v22 = (local_pass != 0u);
+    if (v22) {
+        v13 = (tx * tile);
+        auto v23 = (v13 >= v9);
+        if (v23) {
+            return;
+        }
+        v10 = (v9 - v13);
+        auto v24 = (v10 > tile);
+        if (v24) {
+            v10 = tile;
+        }
+        auto v26 = (row * tiles);
+        auto v25 = (v26 + tx);
+        v12 = (v25 * 512u);
+        v11 = (v11 + v13);
+    }
+    auto v27 = (merge_pass != 0u);
+    if (v27) {
+        auto v28 = (v9 % tile);
+        auto v29 = (v28 > 512u);
+        if (v29) {
+            v28 = 512u;
+        }
+        auto v31 = (v9 / tile);
+        auto v30 = (v31 * 512u);
+        v10 = (v30 + v28);
+        auto v36 = (capacity / 4u);
+        auto v35 = (v36 + tile);
+        auto v34 = (v35 - 1u);
+        auto v33 = (v34 / tile);
+        auto v32 = (row * v33);
+        v11 = (v32 * 512u);
+        auto v37 = v11;
+        v13 = v37;
+    }
+    base+=v11,dst=v12,first=v13;
+    auto v40 = v10;
+    auto v41 = (512u + local_pass);
+    auto v39 = (v40 < v41);
+    if (v39) {
+        auto v42 = 512u;
+        auto v44 = (local_pass != 0u);
+        if (v44) {
+            auto v45 = v10;
+            v42 = v45;
+        }
+        auto v43 = lane;
+        for (; v43 < v42; v43 += 256u) {
+            EMIT(v43,v43);
+        }
+        return;
+    }
+    auto v48 = (lane == 0u);
+    if (v48) {
+        cutoff=0u,needed=512u;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v14 = 0u;
+    auto v15 = 32u;
+    while (v15 > 0u) {
+        v15 = (v15 - 8u);
+        atomic_store_explicit(histogram+lane,0u,memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v52 = lane;
+        for (; v52 < v10; v52 += 256u) {
+            auto v60 = as_type<uint>(abs(base[v52]));
+            auto v62 = (v60 & v14);
+            auto v63 = uint(cutoff);
+            auto v61 = (v62 == v63);
+            if (v61) {
+                auto v65 = (v60 >> v15);
+                auto v64 = (v65 & 255u);
+                atomic_fetch_add_explicit(histogram+v64,1u,memory_order_relaxed);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v68 = (255u - lane);
+        auto v53 = atomic_load_explicit(histogram+v68,memory_order_relaxed);
+        auto v54 = simd_prefix_exclusive_sum(v53);
+        auto v70 = (lane % 32u);
+        auto v69 = (v70 == 31u);
+        if (v69) {
+            auto v71 = (lane / 32u);
+            auto v72 = (v54 + v53);
+            counts[v71]=uint2(v72,0u);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v55 = 0u;
+        while (true) {
+            auto v76 = v55;
+            auto v77 = (lane / 32u);
+            auto v75 = (v76 < v77);
+            if (v75) {
+                auto v78 = v54;
+                auto v79 = counts[v55].x;
+                v54 = (v78 + v79);
+                v55 = (v55 + 1u);
+            } else {
+                break;
+            }
+        }
+        auto v56 = uint(needed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v81 = (v54 < v56);
+        if (v81) {
+            auto v83 = (v54 + v53);
+            auto v82 = (v56 <= v83);
+            if (v82) {
+                auto v85 = uint(cutoff);
+                auto v87 = (255u - lane);
+                auto v86 = (v87 << v15);
+                auto v84 = (v85 | v86);
+                auto v88 = (v56 - v54);
+                cutoff=v84,needed=v88;
+            }
+        }
+        auto v90 = v14;
+        auto v91 = (255u << v15);
+        v14 = (v90 | v91);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    auto v16 = 0u;
+    auto v17 = 0u;
+    auto v18 = 0u;
+    for (; v18 < v10; v18 += 256u) {
+        auto v101 = (v10 - 1u);
+        auto v100 = (v101 - v18);
+        auto v94 = (v100 - lane);
+        auto v95 = 0u;
+        auto v96 = 0u;
+        auto v102 = (v94 < v10);
+        if (v102) {
+            auto v103 = as_type<uint>(abs(base[v94]));
+            auto v105 = uint(cutoff);
+            auto v104 = (v103 > v105);
+            if (v104) {
+                v95 = 1u;
+            }
+            auto v107 = uint(cutoff);
+            auto v106 = (v103 == v107);
+            if (v106) {
+                v96 = 1u;
+            }
+        }
+        auto v97 = simd_prefix_exclusive_sum(v95);
+        auto v98 = simd_prefix_exclusive_sum(v96);
+        auto v109 = (lane % 32u);
+        auto v108 = (v109 == 31u);
+        if (v108) {
+            auto v110 = (lane / 32u);
+            auto v111 = (v97 + v95);
+            auto v112 = (v98 + v96);
+            counts[v110]=uint2(v111,v112);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        v97 = (v97 + v16);
+        v98 = (v98 + v17);
+        auto v99 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v99 < 8u; v99 += 1u) {
+            auto v117 = v99;
+            auto v118 = (lane / 32u);
+            auto v116 = (v117 < v118);
+            if (v116) {
+                auto v119 = v97;
+                auto v120 = counts[v99].x;
+                v97 = (v119 + v120);
+                auto v121 = v98;
+                auto v122 = counts[v99].y;
+                v98 = (v121 + v122);
+            }
+            auto v123 = v16;
+            auto v124 = counts[v99].x;
+            v16 = (v123 + v124);
+            auto v125 = v17;
+            auto v126 = counts[v99].y;
+            v17 = (v125 + v126);
+        }
+        auto v127 = (v95 != 0u);
+        if (v127) {
+            auto v128 = (511u - v97);
+            EMIT(v128,v94);
+        }
+        auto v130 = (v96 != 0u);
+        if (v130) {
+            auto v132 = v98;
+            auto v133 = uint(needed);
+            auto v131 = (v132 < v133);
+            if (v131) {
+                auto v136 = uint(needed);
+                auto v135 = (v136 - 1u);
+                auto v134 = (v135 - v98);
+                EMIT(v134,v94);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+)msl";
+// Generated from rms_rows.rt, SHA-256 feb57b78052a75342ea80373961647adae2890de9ef50b29eb485e87e05abdd7
+inline constexpr char rms_rows[] = R"msl(
+threadgroup float partial[32];
+    auto v6 = as_type<float>(0u);
+    auto v7 = (lane * 4u);
+    while (v7 < width) {
+        auto v12 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v12 < 4u; v12 += 1u) {
+            auto v17 = (row * width);
+            auto v16 = (v17 + v7);
+            auto v15 = (v16 + v12);
+            auto v14 = float(x[v15]);
+            auto v18 = metal::fma(v14, v14, v6);
+            v6 = v18;
+        }
+        auto v19 = v7;
+        auto v20 = (threads * 4u);
+        v7 = (v19 + v20);
+    }
+    auto v8 = simd_sum(v6);
+    auto v22 = (lane % 32u);
+    auto v21 = (v22 == 0u);
+    if (v21) {
+        auto v23 = (lane / 32u);
+        partial[v23]=float(v8);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v26 = (lane < 32u);
+    if (v26) {
+        auto v27 = as_type<float>(0u);
+        auto v30 = (threads / 32u);
+        auto v29 = (lane < v30);
+        if (v29) {
+            auto v31 = float(partial[lane]);
+            v27 = v31;
+        }
+        auto v28 = simd_sum(v27);
+        auto v32 = (lane == 0u);
+        if (v32) {
+            auto v36 = float(width);
+            auto v35 = (v28 / v36);
+            auto v34 = (v35 + as_type<float>(897988541u));
+            auto v33 = precise::rsqrt(v34);
+            partial[0u]=float(v33);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v9 = float(partial[0u]);
+    auto v10 = lane;
+    while (v10 < width) {
+        auto v41 = (output_row * width);
+        auto v40 = (v41 + v10);
+        auto v46 = (row * width);
+        auto v45 = (v46 + v10);
+        auto v44 = float(x[v45]);
+        auto v43 = (v44 * v9);
+        auto v48 = (scale_base + v10);
+        auto v47 = float(scale[v48]);
+        auto v42 = (v43 * v47);
+        out[v40]=half(v42);
+        v10 = (v10 + threads);
     }
 )msl";
 // Generated from route_blocks.rt, SHA-256 5fb68b894003efcfb272d9ba283e7df8b9f62a6b6cf3c413ccec9f46407ec836
@@ -1132,6 +3564,325 @@ float acc[4]={};
             auto v34 = (v35 + v6);
             y[v34] = half(v28);
         }
+    }
+)msl";
+// Generated from split_qkv.rt, SHA-256 afa0d26aece644103059c3fc3195127be106471937caba1174703fdc0f6413c2
+inline constexpr char split_qkv[] = R"msl(
+threadgroup half cache[BLOCK*264];
+    threadgroup float2 exchange[256*BLOCK/8];
+    float2 result[16],score[BLOCK/8];
+    simdgroup_float8x8 dot,acc,a;
+    simdgroup_half8x8 left,right,b;
+    auto v13 = (warp % 2u);
+    auto v14 = (warp / 2u);
+    auto v31 = (warp * 32u);
+    auto v15 = (v31 + lane);
+    auto v33 = (lane & 16u);
+    auto v32 = (v33 / 4u);
+    auto v35 = (lane / 2u);
+    auto v34 = (v35 & 3u);
+    auto v16 = (v32 + v34);
+    auto v37 = (lane / 2u);
+    auto v36 = (v37 & 4u);
+    auto v39 = (lane & 1u);
+    auto v38 = (2u * v39);
+    auto v17 = (v36 + v38);
+    auto v40 = (tile.y * 4u);
+    auto v18 = (v40 + v14);
+    auto v19 = (tile.x * d.span);
+    auto v41 = (d.len - d.n);
+    auto v20 = (v41 + v16);
+    auto v21 = v16;
+    auto v42 = (v21 >= d.n);
+    if (v42) {
+        v21 = (d.n - 1u);
+    }
+    auto v43 = (v13 * 128u);
+    auto v22 = (v17 + v43);
+    auto v46 = (v18 * d.n);
+    auto v45 = (v46 + v21);
+    auto v44 = (v45 * 256u);
+    auto v23 = (v44 + v22);
+    auto v24 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v24 < 16u; v24 += 1u) {
+        result[v24]=0.f;
+    }
+    auto v25 = -FLT_MAX;
+    auto v26 = as_type<float>(0u);
+    auto v27 = v19;
+    auto v28 = (v19 + d.span);
+    auto v49 = (v28 > d.len);
+    if (v49) {
+        v28 = d.len;
+    }
+    while (v27 < v28) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v51 = warp;
+        for (; v51 < uint(BLOCK); v51 += 8u) {
+            v24 = (lane * 8u);
+            while (true) {
+                auto v59 = v24;
+                auto v61 = (lane * 8u);
+                auto v60 = (v61 + 8u);
+                auto v58 = (v59 < v60);
+                if (v58) {
+                    auto v63 = (v51 * 264u);
+                    auto v62 = (v63 + v24);
+                    auto v64 = (v27 + v51);
+                    auto v68 = (v18 / 8u);
+                    auto v67 = (v68 * d.kh);
+                    auto v70 = (v27 + v51);
+                    auto v69 = (v70 * d.ks);
+                    auto v66 = (v67 + v69);
+                    auto v65 = (v66 + v24);
+                    *(threadgroup half4*)(cache+v62)=v64<d.len?*(device const half4*)(k+v65):half4(0);
+                    v24 = (v24 + 4u);
+                } else {
+                    break;
+                }
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v52 = 0u;
+        while (true) {
+            auto v74 = v52;
+            auto v75 = (uint(BLOCK) / 8u);
+            auto v73 = (v74 < v75);
+            if (v73) {
+                dot=make_filled_simdgroup_matrix<float,8,8>(0.f);
+                v24 = 0u;
+                #pragma clang loop unroll(full)
+                for (; v24 < 128u; v24 += 8u) {
+                    auto v79 = (v23 + v24);
+                    reinterpret_cast<thread half2&>(left.thread_elements())=*(device const half2*)(q+v79);
+                    auto v78 = 0u;
+                    #pragma clang loop unroll(full)
+                    for (; v78 < 2u; v78 += 1u) {
+                        auto v82 = v78;
+                        auto v89 = (8u * v52);
+                        auto v88 = (v89 + v17);
+                        auto v87 = (v88 + v78);
+                        auto v86 = (v87 * 264u);
+                        auto v85 = (v86 + v24);
+                        auto v84 = (v85 + v16);
+                        auto v90 = (v13 * 128u);
+                        auto v83 = (v84 + v90);
+                        right.thread_elements()[v82]=cache[v83];
+                    }
+                    simdgroup_barrier(mem_flags::mem_none);
+                    simdgroup_multiply_accumulate(dot,left,right,dot);
+                }
+                auto v95 = (v52 * 256u);
+                auto v94 = (v95 + v15);
+                exchange[v94]=reinterpret_cast<thread float2&>(dot.thread_elements());
+                v52 = (v52 + 1u);
+            } else {
+                break;
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v53 = v25;
+        v52 = 0u;
+        while (true) {
+            auto v99 = v52;
+            auto v100 = (uint(BLOCK) / 8u);
+            auto v98 = (v99 < v100);
+            if (v98) {
+                auto v101 = 0u;
+                #pragma clang loop unroll(full)
+                for (; v101 < 2u; v101 += 1u) {
+                    auto v106 = (v52 * 256u);
+                    auto v107 = (v14 * 64u);
+                    auto v105 = (v106 + v107);
+                    auto v104 = (v105 + lane);
+                    auto v103 = ((exchange[v104][v101]+exchange[v104+32][v101])*(M_LOG2E_F/16.f));
+                    auto v112 = v27;
+                    auto v113 = (8u * v52);
+                    auto v111 = (v112 + v113);
+                    auto v110 = (v111 + v17);
+                    auto v109 = (v110 + v101);
+                    auto v108 = (v109 > v20);
+                    if (v108) {
+                        auto v114 = -FLT_MAX;
+                        v103 = v114;
+                    }
+                    score[v52][v101]=v103;
+                }
+                auto v117 = v53;
+                auto v119 = score[v52][0u];
+                auto v120 = score[v52][1u];
+                auto v118 = max(v119,v120);
+                auto v116 = max(v117,v118);
+                v53 = v116;
+                v52 = (v52 + 1u);
+            } else {
+                break;
+            }
+        }
+        v51 = warp;
+        for (; v51 < uint(BLOCK); v51 += 8u) {
+            v24 = (lane * 8u);
+            while (true) {
+                auto v123 = v24;
+                auto v125 = (lane * 8u);
+                auto v124 = (v125 + 8u);
+                auto v122 = (v123 < v124);
+                if (v122) {
+                    auto v127 = (v51 * 264u);
+                    auto v126 = (v127 + v24);
+                    auto v128 = (v27 + v51);
+                    auto v132 = (v18 / 8u);
+                    auto v131 = (v132 * d.vh);
+                    auto v134 = (v27 + v51);
+                    auto v133 = (v134 * d.vs);
+                    auto v130 = (v131 + v133);
+                    auto v129 = (v130 + v24);
+                    *(threadgroup half4*)(cache+v126)=v128<d.len?*(device const half4*)(v+v129):half4(0);
+                    v24 = (v24 + 4u);
+                } else {
+                    break;
+                }
+            }
+        }
+        auto v137 = v53;
+        auto v138 = simd_shuffle_xor(v53,ushort(1u));
+        auto v136 = max(v137,v138);
+        v53 = v136;
+        auto v140 = v53;
+        auto v141 = simd_shuffle_xor(v53,ushort(8u));
+        auto v139 = max(v140,v141);
+        v53 = v139;
+        auto v142 = (v25 - v53);
+        auto v54 = fast::exp2(v142);
+        auto v55 = as_type<float>(0u);
+        v52 = 0u;
+        while (true) {
+            auto v144 = v52;
+            auto v145 = (uint(BLOCK) / 8u);
+            auto v143 = (v144 < v145);
+            if (v143) {
+                auto v151 = score[v52][0u];
+                auto v150 = (v151 - v53);
+                auto v146 = fast::exp2(v150);
+                auto v153 = score[v52][1u];
+                auto v152 = (v153 - v53);
+                auto v147 = fast::exp2(v152);
+                score[v52][0u]=v146;
+                score[v52][1u]=v147;
+                auto v148 = (v146 + v147);
+                auto v156 = simd_shuffle_xor(v148,ushort(1u));
+                auto v149 = (v148 + v156);
+                auto v157 = v55;
+                auto v159 = simd_shuffle_xor(v149,ushort(8u));
+                auto v158 = (v149 + v159);
+                v55 = (v157 + v158);
+                v52 = (v52 + 1u);
+            } else {
+                break;
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v161 = metal::fma(v26, v54, v55);
+        v26 = v161;
+        auto v162 = v53;
+        v25 = v162;
+        v24 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v24 < 16u; v24 += 1u) {
+            reinterpret_cast<thread float2&>(acc.thread_elements())=result[v24]*v54;
+            v52 = 0u;
+            while (true) {
+                auto v166 = v52;
+                auto v167 = (uint(BLOCK) / 8u);
+                auto v165 = (v166 < v167);
+                if (v165) {
+                    reinterpret_cast<thread float2&>(a.thread_elements())=score[v52];
+                    auto v173 = (v52 * 8u);
+                    auto v172 = (v173 + v16);
+                    auto v171 = (v172 * 264u);
+                    auto v174 = (v24 * 8u);
+                    auto v170 = (v171 + v174);
+                    auto v169 = (v170 + v22);
+                    reinterpret_cast<thread half2&>(b.thread_elements())=*(threadgroup half2*)(cache+v169);
+                    simdgroup_barrier(mem_flags::mem_none);
+                    simdgroup_multiply_accumulate(acc,a,b,acc);
+                    v52 = (v52 + 1u);
+                } else {
+                    break;
+                }
+            }
+            result[v24]=reinterpret_cast<thread float2&>(acc.thread_elements());
+        }
+        v27 = (v27 + uint(BLOCK));
+    }
+    auto v179 = (v16 >= d.n);
+    if (v179) {
+        return;
+    }
+    auto v182 = (v18 * d.n);
+    auto v181 = (v182 + v16);
+    auto v180 = (v181 * d.parts);
+    auto v29 = (v180 + tile.x);
+    auto v30 = 1u;
+    auto v183 = (v19 > v20);
+    if (v183) {
+        v30 = 0u;
+        v26 = as_type<float>(0u);
+    }
+    auto v185 = (v17 + v13);
+    auto v184 = (v185 == 0u);
+    if (v184) {
+        stats[v29]=float2(v25*M_LN2_F,v26);
+    }
+    v24 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v24 < 16u; v24 += 1u) {
+        auto v190 = (v29 * 256u);
+        auto v189 = (v190 + v22);
+        auto v191 = (v24 * 8u);
+        auto v188 = (v189 + v191);
+        *(device float2*)(partials+v188)=v30?result[v24]:float2(0);
+    }
+)msl";
+// Generated from token_streams.rt, SHA-256 6ef758c8dfdec3017666e8315fc05be2ebf49457fe22b41d9e6b3bcff6fee1f5
+inline constexpr char token_streams[] = R"msl(
+
+    auto v13 = uint(ids[pos.y]);
+    auto v12 = (v13 * 2048u);
+    auto v5 = (v12 + pos.x);
+    auto v15 = (v5 / 8u);
+    auto v14 = (v15 * uint(BITS));
+    auto v18 = (v5 % 8u);
+    auto v17 = (v18 * uint(BITS));
+    auto v16 = (v17 / 8u);
+    auto v6 = (v14 + v16);
+    auto v20 = (v5 % 8u);
+    auto v19 = (v20 * uint(BITS));
+    auto v7 = (v19 % 8u);
+    auto v8 = uint(packed[v6]);
+    auto v22 = (v7 + uint(BITS));
+    auto v21 = (v22 > 8u);
+    if (v21) {
+        auto v23 = v8;
+        auto v26 = (v6 + 1u);
+        auto v25 = uint(packed[v26]);
+        auto v24 = (v25 << 8u);
+        v8 = (v23 | v24);
+    }
+    auto v27 = (v8 >> v7);
+    auto v29 = (1u << uint(BITS));
+    auto v28 = (v29 - 1u);
+    auto v9 = (v27 & v28);
+    auto v30 = (v5 / uint(GROUP));
+    auto v10 = float(fma(scales[v30],Value(v9),biases[v30]));
+    auto v11 = 0u;
+    for (; v11 < uint(STREAMS); v11 += 1u) {
+        auto v35 = (pos.y * uint(STREAMS));
+        auto v34 = (v35 + v11);
+        auto v33 = (v34 * 2048u);
+        auto v32 = (v33 + pos.x);
+        streams[v32]=Value(v10);
     }
 )msl";
 }

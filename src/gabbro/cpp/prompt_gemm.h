@@ -1,4 +1,5 @@
 #pragma once
+#include "rattle/decode.h"
 #include "affine_rows.h"
 #include "quant_tile.h"
 #include "prompt_matrix.h"
@@ -18,11 +19,7 @@ inline constexpr GemmLayout gemm_layout(unsigned m,unsigned n,unsigned bits,unsi
 inline const string prompt_source=string(quant_tile_source)+R"msl(
 kernel void prompt_sum(device const float* partials,constant Dims& d,
     device half* y,uint i [[thread_position_in_grid]]){
-    uint stride=d.m*d.n;
-    if(i>=stride) return;
-    float sum=0;
-    for(uint j=0;j<d.parts;j++) sum+=partials[j*stride+i];
-    y[i]=half(sum);
+)msl"+string(rattle::prompt_sum)+R"msl(
 }
 )msl";
 
@@ -95,36 +92,10 @@ using namespace metal;
 template<typename X,typename W>
 inline float column_dot(device const X* x,device const W* w,uint k,uint m,
                         uint lane,uint warp,threadgroup float* partial){
-    if(m==1){
-        // A scalar dot groups 16-byte reads into four FP32 accumulators.
-        constexpr uint count=sizeof(X)==2 && metal::is_same<W,half>::value?8:4;
-        float result=0;
-        for(uint base=0;base<k;base+=16384){
-            float4 acc=0;
-            for(uint offset=lane*count;offset<1024;offset+=32*count){
-                uint first=base+warp*1024+offset;
-                for(uint j=0;j<count && first+j<k;j++)
-                    acc[j%4]=fma(float(x[first+j]),float(w[first+j]),acc[j%4]);
-            }
-            float sum=simd_sum(acc.x+acc.y+acc.z+acc.w);
-            if(!lane) partial[warp]=sum;
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            if(!warp) result+=simd_sum(lane<16?partial[lane]:0.f);
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-        }
-        return result;
-    }
-    uint width=m==0?8:k<=64?4:32,groups=m && k>64 && k>=16*m?8:1;
-    float sum=0;
-    for(uint i=(warp*32+lane)*4;i<k;i+=width*groups*4){
-        for(uint j=0;j<4 && i+j<k;j++) sum=fma(float(x[i+j]),float(w[i+j]),sum);
-    }
-    for(ushort step=width/2;step>0;step/=2) sum+=simd_shuffle_down(sum,step);
-    if(groups==1) return sum;
-    if(!lane) partial[warp]=sum;
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    if(!warp && !lane) for(uint i=1;i<8;i++) sum+=partial[i];
-    return sum;
+    constexpr uint count=sizeof(X)==2 && metal::is_same<W,half>::value?8:4;
+    float result;
+)msl"+string(rattle::column_dot)+R"msl(
+    return result;
 }
 )msl";
 
@@ -150,33 +121,11 @@ inline A dense_projection(const A& x,const A& weight,bool verify=false){
         kernel void dense_vector(device const Input* x,device const Weight* w,constant uint4& d,
             device Result* out,uint2 pos [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
             uint warp [[simdgroup_index_in_threadgroup]]){
-            threadgroup float partial[16];
-            uint row=pos.y,col=pos.x;
-            float acc=column_dot(x+row*d.z,w+col*d.z,d.z,d.w,lane,warp,partial);
-            if(!lane && !warp) out[row*d.y+col]=Result(acc);
+        )msl"+string(rattle::dense_vector)+R"msl(
         }
         kernel void dense_tile(device const Input* x,device const Weight* w,constant uint4& d,
             device Result* out,uint2 tile [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
-            uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
-            uint row=tile.y*8+r,col=tile.x*8+c;
-            uint span=d.z/d.w/16*16;
-            float2 total=0;
-            for(uint p=0;p<d.w;p++){
-                auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
-                uint length=p+1==d.w?d.z-p*span:span;
-                uint tail=d.w==1?length%16:0;
-                for(uint block=0;block<length;block+=8){
-                    uint i=p*span+(block<tail?length-tail+block:block-((tail+7)/8)*8);
-                    simdgroup_float8x8 left,right;
-                    for(uint j=0;j<2;j++){
-                        left.thread_elements()[j]=row<d.x && i+c+j<d.z?float(x[row*d.z+i+c+j]):0;
-                        right.thread_elements()[j]=col+j<d.y && i+r<d.z?float(w[(col+j)*d.z+i+r]):0;
-                    }
-                    simdgroup_multiply_accumulate(acc,left,right,acc);
-                }
-                total+=reinterpret_cast<thread float2&>(acc.thread_elements());
-            }
-            if(row<d.x) for(uint j=0;j<2;j++) if(col+j<d.y) out[row*d.y+col+j]=Result(total[j]);
+        )msl"+string(rattle::dense_tile)+R"msl(
         })msl");
         pipes={lib.pipeline("dense_vector"),lib.pipeline("dense_tile")};
     }

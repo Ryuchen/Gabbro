@@ -158,51 +158,36 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     optional<A> hidden;
     vector<int> next;
     if(prefix && !vision) hidden=prefix->restore(s,prompt,depth>0);
-    if(hidden){
-        stats.cached=s.offset;
-        rattle::Range range;
-        bool exact=rattle::resume(size,s.offset,s.draft_offset,range);
-        if(exact){
+    stats.cached=s.offset;
+    auto prefill=[&](unsigned size,unsigned chunk,unsigned cached){
+        bool store=prefix && options.store_prefix && !vision,mtp=depth && !flash,external=bool(flash);
+        auto forward_prompt=[&](unsigned begin,unsigned end){
+            if(options.poll) options.poll();
+            MemoryBudget::current().check("Prefill");
+            hidden=s.forward({prompt.begin()+begin,prompt.begin()+end});
+            gbr::eval(*hidden);
+        };
+        auto commit_prompt=[&](int n){flash->commit(s.flash_layers,n);};
+        using rattle::checkpoint;
+        auto save_prompt=[&]{prefix->save(s,prompt,*hidden,depth>0);};
+        auto first_token=[&]{
             int n=hidden->shape(0);
             current=options.confirm(options.thinking_budget==0 && !options.report?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
-            if(!send_token(current)){stats.total=seconds(start);return stats;}
-        }
-        if(depth && !flash){
+            return send_token(current);
+        };
+        auto seed_draft=[&](unsigned end){
+            rattle::Range range;
+            bool exact=rattle::resume(size,end,s.draft_offset,range);
             next.assign(prompt.begin()+range.begin,prompt.begin()+range.end);
             if(exact) next.push_back(current);
             else{
                 gbr::eval(s.draft(next,*hidden,s.draft_cache,s.draft_offset));
-                s.draft_offset=s.offset;
+                s.draft_offset=end;
             }
-        }
-    }
-    // Match the single-row projection used for the final prompt token.
-    for(int i=s.offset;i<size;){
-
-        if(options.poll) options.poll();
-        int end=i==size-1?size:min(i+options.chunk,size-1),n=end-i;
-        MemoryBudget::current().check("Prefill");
-        hidden=s.forward({prompt.begin()+i,prompt.begin()+end});
-        gbr::eval(*hidden);
-        if(flash) flash->commit(s.flash_layers,n);
-        if(prefix && options.store_prefix && !vision && rattle::checkpoint(end,size,options.chunk)) prefix->save(s,prompt,*hidden,depth>0);
-        if(end==size){
-            current=options.confirm(options.thinking_budget==0 && !options.report?248069:options.sample(s.predict(rows(*hidden,n-1,n),weights.root)));
-            if(!send_token(current)){stats.total=seconds(start);return stats;}
-        }
-        if(depth && !flash){
-            rattle::Range range;
-            bool exact=rattle::resume(size,end,i,range);
-            next.assign(prompt.begin()+range.begin,prompt.begin()+range.end);
-            if(exact) next.push_back(current);
-            else{
-                auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset);
-                gbr::eval(d);
-                s.draft_offset+=n;
-            }
-        }
-        i=end;
-    }
+        };
+#include "rattle/prefill.inc"
+    };
+    if(!prefill(size,options.chunk,stats.cached)){stats.total=seconds(start);return stats;}
     // The buffer pool is shared across requests. Leave room for recycled decode
     // buffers after prefill and restore the caller's limit even on cancellation.
     struct DecodeCache {
@@ -224,87 +209,113 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         }
         steps++;
         auto cycle=Clock::now();
-        int count=use_cost?budget.choose(options.limit-stats.generated):min(options.adaptive?policy.choose():depth,options.limit-stats.generated-1);
-
-        int available=native::verification_depth(s.offset,min(depth,options.limit-stats.generated-1));
-        count=min(count,available);
-        if(flash && use_cost && budget.pause){
-            s.capture_flash=false;
-            flash.reset();
-            depth=0;
-            use_cost=false;
-            policy=DepthPolicy(0);
-        }
+        auto cost_depth=[&](int left){return budget.choose(left);};
+        auto adaptive_depth=[&]{return policy.choose();};
+        auto available_depth=[&](int limit){return native::verification_depth(s.offset,limit);};
         vector<int> input{current};
-        int proposed=!flash && depth && !vision && (!use_cost || count)?lookup.propose(input,use_cost?count:available):0;
-        if(flash && count) flash->propose(weights,input,count);
-        bool defer=!flash && use_cost && !count;
-        if(defer){
-            delayed.insert(delayed.end(),next.begin(),next.end());states.push_back(*hidden);
-        }else if(!states.empty()){
-            delayed.insert(delayed.end(),next.begin(),next.end());next.swap(delayed);delayed.clear();
-            if(s.draft_offset+int(next.size())!=s.offset)throw runtime_error("draft alignment");
-        }
-        if(!flash && depth && !defer){
-            // draft_offset bounds the confirmed prefix. Speculative rows beyond
-            // it are overwritten before attention or QSA can read them again.
-            auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset,states);
-            states.clear();
-            s.draft_offset+=int(next.size());
-            if(proposed){
-                gbr::async_eval({d});
-                count=0;
-            }
-            for(int j=0;j<count;j++){
-                auto tail=rows(d,d.shape(0)-1,d.shape(0));
-                int guess=head.predict(s,tail);
-                input.push_back(guess);
-                if(guess==248046 || guess==248044) break;
-                if(j+1<count) d=s.draft({guess},tail,s.draft_cache,s.draft_offset+j);
-            }
-        }
-        double draft_time=seconds(cycle);
-        stats.rounds[input.size()-1]++;
-        int prev=s.prev;
-        auto target=s.forward(input,input.size()>1);
-        next.clear();
+        auto proposal_window=[&](unsigned requested,unsigned available,bool vision){
+            bool cost=use_cost,external=bool(flash),paused=budget.pause!=0,pending=!states.empty();
+            auto stop_flash=[&]{
+                s.capture_flash=false;
+                flash.reset();
+                depth=0;
+                use_cost=false;
+                policy=DepthPolicy(0);
+            };
+            auto propose_flash=[&](int count){flash->propose(weights,input,count);};
+            auto lookup_prompt=[&](int limit){return unsigned(lookup.propose(input,limit));};
+            auto defer_draft=[&]{
+                delayed.insert(delayed.end(),next.begin(),next.end());
+                states.push_back(*hidden);
+            };
+            auto merge_draft=[&]{
+                delayed.insert(delayed.end(),next.begin(),next.end());
+                next.swap(delayed);
+                delayed.clear();
+                if(s.draft_offset+int(next.size())!=s.offset)throw runtime_error("draft alignment");
+            };
+            auto run_mtp=[&](unsigned count,unsigned proposed){
+                // Speculative rows beyond draft_offset are overwritten before attention reads them.
+                auto d=s.draft(next,*hidden,s.draft_cache,s.draft_offset,states);
+                states.clear();
+                s.draft_offset+=int(next.size());
+                auto publish_draft=[&]{gbr::async_eval({d});};
+                auto predict_draft=[&]{
+                    d=rows(d,d.shape(0)-1,d.shape(0));
+                    int guess=head.predict(s,d);
+                    input.push_back(guess);
+                    return guess;
+                };
+                auto extend_draft=[&](int guess,unsigned index){
+                    d=s.draft({guess},d,s.draft_cache,s.draft_offset+index);
+                };
+#include "rattle/draft_chain.inc"
+            };
+#include "rattle/proposal_window.inc"
+        };
+        auto propose_tokens=[&](unsigned requested,unsigned available){
+            return proposal_window(requested,available,vision!=nullptr);
+        };
+        double draft_time;
+        int prev;
+        optional<A> target;
         vector<float> scores;
-        if(weights.adapters.empty()){
+        auto target_rows=[&]{
+            draft_time=seconds(cycle);
+            stats.rounds[input.size()-1]++;
+            prev=s.prev;
+            target=s.forward(input,input.size()>1);
+            next.clear();
+            return unsigned(input.size());
+        };
+        auto project_head=[&](bool greedy){
             auto& projection=native::Head::get(weights);
-            auto ids=projection.run(weights,target);
-            if(!options.greedy()) scores=native::token_scores(*projection.logits);
-            else next.assign(ids,ids+input.size());
-        }else{
-            auto logits=s.predict(target,weights.root);
-            if(options.greedy()){
+            auto ids=projection.run(weights,*target);
+            if(greedy) next.assign(ids,ids+input.size());
+            else scores=native::token_scores(*projection.logits);
+        };
+        auto project_adapter=[&](bool greedy){
+            auto logits=s.predict(*target,weights.root);
+            if(greedy){
                 auto ids=native::top_tokens(logits);
                 gbr::eval(ids);
                 next.assign(ids.data<uint32_t>(),ids.data<uint32_t>()+input.size());
             }else scores=native::token_scores(logits);
-        }
-        // A deterministic proposal has unit mass on one ID. A target draw
-        // conditioned on disagreement is exactly the rejection residual.
-        next.resize(options.generation_window(input,scores,next));
-        if(input.size()>1){
-            int accepted=s.settle(input,int(next.size()),prev);
-            if(proposed){
-                stats.lookup_drafted+=proposed;
-                stats.lookup_accepted+=accepted;
-            }else head.observe(next,int(input.size())-1);
-            stats.drafted+=input.size()-1;
+        };
+        auto confirm_window=[&]{
+            unsigned keep=options.generation_window(input,scores,next);
+            next.resize(keep);
+            return keep;
+        };
+        auto settle_rows=[&](int keep){return s.settle(input,keep,prev);};
+        auto record_lookup=[&](int proposed,int accepted){
+            stats.lookup_drafted+=proposed;
+            stats.lookup_accepted+=accepted;
+        };
+        auto observe_rows=[&](int drafted){head.observe(next,drafted);};
+        auto record_acceptance=[&](int drafted,int accepted){
+            stats.drafted+=drafted;
             stats.accepted+=accepted;
-        }
-        if(flash) flash->commit(s.flash_layers,int(next.size()));
-        double elapsed=seconds(cycle);
-        stats.draft_s+=draft_time;
-        stats.verify_s+=elapsed-draft_time;
-        if(use_cost) budget.record(int(input.size())-1,int(next.size())-1,elapsed,proposed!=0);
-        else if(!proposed) policy.record(int(input.size())-1,int(next.size())-1,elapsed);
-        hidden=rows(target,0,int(next.size()));
-        for(int id:next){
-            current=id;
-            if(!send_token(id)){stats.total=seconds(start);return stats;}
-        }
+        };
+        auto external_active=[&]{return bool(flash);};
+        auto commit_external=[&](int keep){flash->commit(s.flash_layers,keep);};
+        auto finish_round=[&](int drafted,int keep,int proposed){
+            double elapsed=seconds(cycle);
+            stats.draft_s+=draft_time;
+            stats.verify_s+=elapsed-draft_time;
+            if(use_cost) budget.record(drafted,keep-1,elapsed,proposed!=0);
+            else if(!proposed) policy.record(drafted,keep-1,elapsed);
+            hidden=rows(*target,0,keep);
+        };
+        auto deliver_row=[&](unsigned row){
+            current=next[row];
+            return send_token(current);
+        };
+        auto decode_round=[&](unsigned left,unsigned depth){
+            bool cost=use_cost,adaptive=options.adaptive,adapted=!weights.adapters.empty(),greedy=options.greedy();
+#include "rattle/decode_round.inc"
+        };
+        if(!decode_round(options.limit-stats.generated,depth)) break;
     }
     stats.total=seconds(start);
     return stats;

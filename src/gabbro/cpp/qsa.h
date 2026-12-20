@@ -1,76 +1,8 @@
 #pragma once
+#include "rattle/decode.h"
 #include "attention_ops.h"
 #include "top_mask.h"
 
-// FP32 QSA scores are nonnegative. Walk four bytes from high to low to
-// find the cutoff, then order just the selected 512 entries.
-inline const string radix_body=R"metal(
-        threadgroup atomic_uint histogram[256];
-        threadgroup uint cutoff,needed;
-        threadgroup uint2 counts[8];
-        if(lane==0){cutoff=0;needed=512;}
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        uint mask=0;
-        for(int shift=24;shift>=0;shift-=8){
-            atomic_store_explicit(&histogram[lane],0u,memory_order_relaxed);
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            for(uint j=lane;j<valid;j+=256){
-                uint bits=as_type<uint>(abs(base[j]));
-                if((bits&mask)==cutoff)
-                    atomic_fetch_add_explicit(&histogram[(bits>>shift)&255],1u,memory_order_relaxed);
-            }
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            uint n=atomic_load_explicit(&histogram[255-lane],memory_order_relaxed);
-            uint before=simd_prefix_exclusive_sum(n);
-            if(lane%32==31) counts[lane/32]=uint2(before+n,0);
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            for(uint i=0;i<lane/32;i++) before+=counts[i].x;
-            uint rank=needed;
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            if(before<rank && rank<=before+n){
-                cutoff|=(255-lane)<<shift;
-                needed=rank-before;
-            }
-            mask|=255u<<shift;
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-        }
-        // Later equal-score blocks win ties. Compact in reverse and write
-        // backwards so stable sorting retains increasing index within ties.
-        uint2 scanned=0;
-        for(uint step=0;step<valid;step+=256){
-            uint j=valid-1-step-lane;
-            uint bits=j<valid?as_type<uint>(abs(base[j])):0;
-            uint2 hit=uint2(j<valid && bits>cutoff,j<valid && bits==cutoff);
-            uint2 pos=uint2(simd_prefix_exclusive_sum(hit.x),simd_prefix_exclusive_sum(hit.y));
-            if(lane%32==31) counts[lane/32]=pos+hit;
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            uint2 next=scanned;
-            for(uint i=0;i<8;i++){
-                if(i<lane/32) pos+=counts[i];
-                next+=counts[i];
-            }
-            pos+=scanned;
-            if(hit.x) EMIT(511-pos.x,j);
-            if(hit.y && pos.y<needed) EMIT(needed-1-pos.y,j);
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            scanned=next;
-        }
-    )metal";
-// Top entries are distinct complete blocks. The causal tail is disjoint.
-inline const string mask_body=R"metal(
-        uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
-        uint end=uint(start)+row+1;
-        auto out=mask+row*uint(stride);
-        if(end<2048){
-            for(uint i=lane;i<uint(stride);i+=512) out[i]=i<end;
-            return;
-        }
-        for(uint i=lane;i<uint(stride);i+=512) out[i]=false;
-        threadgroup_barrier(mem_flags::mem_device);
-        uint base=indices[row*512+lane]*4;
-        for(uint i=0;i<4;i++) out[base+i]=true;
-        if(lane<end%4) out[end-1-lane]=true;
-    )metal";
 namespace native {
 inline Library& qsa_library(){
     static Library lib(R"msl(
@@ -79,114 +11,47 @@ inline Library& qsa_library(){
         kernel void choose_blocks(device const float* scores,device const int& start,
             device const uint& capacity,device uint* selected,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
             uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
-            uint stride=capacity/4;
-        uint row=threadgroup_position_in_grid.y, lane=thread_index_in_threadgroup;
-        uint valid=(uint(start)+row+1)/4;
-        if(valid<512){
-            selected[row*512+lane]=lane;
-            selected[row*512+lane+256]=lane+256;
-            return;
-        }
-        auto base=scores+row*uint(stride);
-        #define EMIT(slot,id) selected[row*512+(slot)]=(id)
-        )msl"+radix_body+R"msl(
+            uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
+            constexpr uint tx=0,tiles=1,tile=1,local_pass=0,merge_pass=0;
+            auto base=scores;
+            #define EMIT(slot,id) selected[dst+(slot)]=(id)
+        )msl"+string(rattle::radix_select)+R"msl(
         #undef EMIT
         }
         kernel void local_topk(device const float* scores,device const uint& start,device const uint& capacity,
             device const uint& tile,device float* candidates,device uint* ids,
             uint2 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]],
             uint2 grid [[threadgroups_per_grid]]){
-            uint first=group.x*tile,end=(start+group.y+1)/4;
-            if(first>=end) return;
-            uint valid=min(end-first,tile),dst=(group.y*grid.x+group.x)*512;
-            auto base=scores+group.y*(capacity/4)+first;
-            // Equal scores retain their index order within and across tiles.
+            uint row=group.y,tx=group.x,tiles=grid.x;
+            constexpr uint local_pass=1,merge_pass=0;
+            auto base=scores;
             #define EMIT(slot,id) {candidates[dst+(slot)]=base[id];ids[dst+(slot)]=first+(id);}
-            if(valid<=512){
-                for(uint i=lane;i<valid;i+=256) EMIT(i,i);
-                return;
-            }
-        )msl"+radix_body+R"msl(
+        )msl"+string(rattle::radix_select)+R"msl(
         #undef EMIT
         }
         kernel void merge_topk(device const float* candidates,device const uint* ids,
             device const uint& start,device const uint& capacity,device const uint& tile,
             device uint* selected,uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
-            uint end=(start+row+1)/4;
-            uint valid=end/tile*512+min(end%tile,512u);
-            uint offset=row*((capacity/4+tile-1)/tile)*512;
-            auto base=candidates+offset;
-            #define EMIT(slot,id) selected[row*512+(slot)]=ids[offset+(id)]
-        )msl"+radix_body+R"msl(
+            constexpr uint tx=0,tiles=1,local_pass=0,merge_pass=1;
+            auto base=candidates;
+            #define EMIT(slot,id) selected[dst+(slot)]=ids[first+(id)]
+        )msl"+string(rattle::radix_select)+R"msl(
         #undef EMIT
         }
         kernel void causal_mask(device const uint* indices,device const int& start,
             device const uint& stride,device bool* mask,uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
             uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
-        )msl"+mask_body+R"msl(
+        )msl"+string(rattle::causal_mask)+R"msl(
         }
         kernel void partition_index(device const uint* selected,device const uint& start,
             device const uint& buckets,device const uint& words,device uint* index,
             uint row [[threadgroup_position_in_grid]],uint lane [[thread_index_in_threadgroup]]){
-            threadgroup atomic_uint bits[2048],counts[4];
-            if(lane<4) atomic_store_explicit(counts+lane,0u,memory_order_relaxed);
-            uint size=buckets*words,end=start+row+1;
-            for(uint i=lane;i<size;i+=256) atomic_store_explicit(bits+i,0u,memory_order_relaxed);
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            for(uint i=lane;i<512+uint(end%4!=0);i+=256){
-                uint block=i==512?end/4:selected[row*512+i];
-                uint rank=block/buckets;
-                uint at=(block%buckets)*words+rank/32;
-                atomic_fetch_or_explicit(bits+at,1u<<(rank%32),memory_order_relaxed);
-            }
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            auto dst=index+row*(buckets+257);
-            uint load=0,queue=0,slot=0;
-            if(lane<buckets){
-                for(uint i=lane*words;i<(lane+1)*words;i++){
-                    uint value=atomic_load_explicit(bits+i,memory_order_relaxed);
-                    load+=popcount(value);
-                }
-                queue=load*buckets>512?0:(load?1:2);
-                slot=atomic_fetch_add_explicit(counts+queue,1u,memory_order_relaxed);
-            }
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            if(lane<buckets){
-                for(uint i=0;i<queue;i++) slot+=atomic_load_explicit(counts+i,memory_order_relaxed);
-                uint first=atomic_fetch_add_explicit(counts+3,load,memory_order_relaxed);
-                // One 16-bit block addresses four consecutive KV rows, up to 256K.
-                dst[slot]=lane|(first<<8)|(load<<18);
-                auto ids=reinterpret_cast<device ushort*>(dst+buckets)+first;
-                for(uint w=0;w<words;w++){
-                    uint active=atomic_load_explicit(bits+lane*words+w,memory_order_relaxed);
-                    for(;active;active&=active-1)
-                        *ids++=ushort(lane+buckets*(32*w+ctz(active)));
-                }
-            }
+        )msl"+string(rattle::partition_index)+R"msl(
         }
         kernel void order_blocks(device const float* score,device const uint& stride,
             device const uint* selected,device uint* ordered,
             uint lane [[thread_index_in_threadgroup]],uint row [[threadgroup_position_in_grid]]){
-            threadgroup uint2 items[512];
-
-            for(uint i=lane;i<512;i+=256){
-                uint id=selected[row*512+i];
-                items[i]=uint2(as_type<uint>(abs(score[row*stride+id])),id);
-            }
-            for(uint width=2;width<=512;width*=2){
-                for(uint gap=width/2;gap;gap/=2){
-                    threadgroup_barrier(mem_flags::mem_threadgroup);
-                    uint i=2*lane-(lane&(gap-1)),j=i+gap;
-                    uint2 a=items[i],b=items[j];
-                    bool greater=a.x>b.x || (a.x==b.x && a.y>b.y);
-                    if(greater!=bool(i&width)){
-                        items[i]=b;
-                        items[j]=a;
-                    }
-                }
-            }
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-            for(uint i=lane;i<512;i+=256) ordered[row*512+i]=items[i].y;
+        )msl"+string(rattle::order_blocks)+R"msl(
         }
     )msl"+top_mask_source);
     return lib;
@@ -227,54 +92,7 @@ struct IndexWrite final:gbr::Primitive {
             device const uint& start,constant uint& count,constant uint& stride,constant uint& reuse,constant uint& capacity,
             device const float* scale,device const float* freq,constant uint& transform,
             uint group [[threadgroup_position_in_grid]],uint col [[thread_index_in_threadgroup]]){
-            threadgroup half pooled[128];
-            uint first=start/4,end=start+count;
-            uint block=reuse?first+group:group;
-            if(block<first){
-                dst[(8+block)*128+col]=old[(8+block)*128+col];
-                return;
-            }
-            if(block<end/4){
-                float total=0;
-                for(uint t=4*block;t<4*block+4;t++)
-                    total+=float(t<start?old[(t%8)*128+col]:rows[(t-start)*stride+col]);
-                half mean=half(total*0.25f);
-                if(transform){
-                    pooled[col]=mean;
-                    threadgroup_barrier(mem_flags::mem_threadgroup);
-                    if(col<32){
-                        float sum=0;
-                        half values[4];
-                        for(uint i=0;i<4;i++){
-                            values[i]=pooled[4*col+i];
-                            float v=values[i];
-                            sum+=v*v;
-                        }
-                        float inv=precise::rsqrt(simd_sum(sum)/128.f+1e-6f);
-                        for(uint i=0;i<4;i++)
-                            pooled[4*col+i]=half((float(values[i])*inv)*scale[4*col+i]);
-                    }
-                    threadgroup_barrier(mem_flags::mem_threadgroup);
-                    mean=pooled[col];
-                    if(col<64){
-                        uint j=col%32;
-                        float angle=float(4*block)*freq[j],c=metal::cos(angle),s=metal::sin(angle);
-                        float l=pooled[j],r=pooled[j+32];
-                        mean=half(col<32?l*c-r*s:r*c+l*s);
-                    }
-                }
-                dst[(8+block)*128+col]=mean;
-            }else if(!reuse && block<capacity){
-                dst[(8+block)*128+col]=0;
-            }
-            // Only the first new block needs the previous tail. Its owner
-            // also updates the ring, after consuming any rejected rows.
-            if(block==first){
-                for(uint i=0;i<8;i++){
-                    uint t=end-1-((end-1-i)%8);
-                    dst[i*128+col]=t>=end?half(0):(t<start?old[i*128+col]:rows[(t-start)*stride+col]);
-                }
-            }
+        )msl"+string(rattle::append_index)+R"msl(
         })msl").pipeline("append_index");
         auto& dst=y[0];
         auto& old=x[0];
@@ -313,9 +131,7 @@ inline A pool_keys(const A& rows){
     using namespace metal;
     kernel void pool_keys(device const half* x,device half* keys,
         uint block [[threadgroup_position_in_grid]],uint column [[thread_index_in_threadgroup]]){
-        float total=0;
-        for(uint i=0;i<4;i++) total+=float(x[(block*4+i)*128+column]);
-        keys[block*128+column]=half(total*0.25f);
+    )msl"+string(rattle::pool_keys)+R"msl(
     })msl").pipeline("pool_keys");
     int blocks=rows.shape(0)/4;
     auto plan=make_shared<Plan>(vector<Dispatch>{
@@ -332,23 +148,8 @@ inline A prompt_score(const A& query,const A& keys){
     kernel void prompt_score(device const half* q,device const half* keys,
         device const int& blocks,device const int& rows,device float* scores,
         uint3 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
-        uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
-        uint row=group.y*8+r,col=group.x*8+c;
-        float sum[2]={};
-        for(uint h=0;h<4;h++){
-            auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
-            for(uint k=0;k<128;k+=8){
-                simdgroup_float8x8 a,b;
-                for(uint i=0;i<2;i++){
-                    a.thread_elements()[i]=row<rows?float(q[(h*rows+row)*128+k+c+i]):0.f;
-                    b.thread_elements()[i]=col+i<blocks?float(keys[(col+i)*128+k+r]):0.f;
-                }
-                simdgroup_multiply_accumulate(acc,a,b,acc);
-            }
-            for(uint i=0;i<2;i++) sum[i]+=max(0.f,acc.thread_elements()[i]);
-        }
-        for(uint i=0;i<2;i++) if(row<rows && col+i<blocks)
-            scores[row*blocks+col+i]=sum[i]/sqrt(128.f);
+        constexpr uint prompt=1;
+    )msl"+string(rattle::block_scores)+R"msl(
     })msl").pipeline("prompt_score");
     int n=query.shape(2),blocks=keys.shape(2);
     auto plan=make_shared<Plan>(vector<Dispatch>{
@@ -366,29 +167,8 @@ inline A score(const A& query,const A& keys){
     kernel void index_score(device const half* q,device const half* keys,
         device const int& blocks,device const int& rows,device float* scores,
         uint3 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
-        threadgroup float dot[128];
-        uint r=(lane&16)/4+((lane>>1)&3),c=((lane>>1)&4)+2*(lane&1);
-        uint start=group.x*8;
-        for(uint base=0;base<4*rows;base+=8){
-            auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
-            for(uint k=0;k<128;k+=8){
-                simdgroup_float8x8 a,b;
-                for(uint i=0;i<2;i++){
-                    a.thread_elements()[i]=base+r<4*rows?float(q[(base+r)*128+k+c+i]):0.f;
-                    uint col=start+c+i;
-                    b.thread_elements()[i]=col<blocks?float(keys[col*128+k+r]):0.f;
-                }
-                simdgroup_multiply_accumulate(acc,a,b,acc);
-            }
-            simdgroup_store(acc,dot+base*8,8);
-        }
-        simdgroup_barrier(mem_flags::mem_threadgroup);
-        uint row=lane/8,col=start+lane%8;
-        if(row<rows && col<blocks){
-            float sum=0;
-            for(uint h=0;h<4;h++) sum+=max(0.f,dot[(h*rows+row)*8+lane%8]);
-            scores[row*blocks+col]=sum/sqrt(128.f);
-        }
+        constexpr uint prompt=0;
+    )msl"+string(rattle::block_scores)+R"msl(
     })msl").pipeline("index_score");
     int n=query.shape(2),blocks=keys.shape(2);
     auto plan=make_shared<Plan>(vector<Dispatch>{

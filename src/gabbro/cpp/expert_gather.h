@@ -24,8 +24,7 @@ inline A expert_swiglu(const A& gate,const optional<A>& up=nullopt){
     }
     kernel void packed_swiglu(device const half4* pair,device half4* result,
                               uint i [[thread_position_in_grid]]){
-        uint base=i+(i/128)*128;
-        result[i]=activate(pair[base],pair[base+128]);
+)msl"+string(rattle::packed_swiglu)+R"msl(
     }
     kernel void shared_swiglu(device const half4* g,device const half4* u,device half4* result,
                               uint i [[thread_position_in_grid]]){

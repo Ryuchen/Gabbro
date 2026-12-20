@@ -17,9 +17,15 @@
 
 ### GDN 和 Attention 层
 
-Rattle 正式编译器导出的二进制 MIR 生成二十份执行计划（`src/gabbro/cpp/rattle/*.inc`）、一份函数体头文件（`src/gabbro/cpp/rattle/decode.h`）和九个 Metal 内核头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h` 以及下表四项）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+Rattle 正式编译器导出的二进制 MIR 生成三十份执行计划（`src/gabbro/cpp/rattle/*.inc`）、一份函数体头文件（`src/gabbro/cpp/rattle/decode.h`）和九个 Metal 内核头文件（`gdn_activation.h`、`gdn_gate.h`、`gdn_update.h`、`gate_heads.h`、`rotate_heads.h` 以及下表四项）。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+
+`prefill.inc` 负责恢复前缀、分块、保存检查点和发出首词元。部分命中时从缓存末端继续，最后一个提示词元单独投影。完整命中时直接使用缓存中的隐藏状态。首词元回调要求停止时，立即结束生成。
+
+`proposal_window.inc` 在验证深度限制内调度提示词查找、MTP 和外部草稿。成本策略暂缓草稿时保留待处理的隐藏状态，恢复后先合并，再检查草稿偏移。`draft_chain.inc` 在提示词查找命中时异步提交草稿状态，预测到结束标记时停止追加。ARM64 回调测试检查执行顺序，`make check-all` 用真实模型对照串行采样及前缀恢复结果。
 
 采样计划决定强制结束思考、约束采样、贪心和随机采样的顺序。概率计算和随机数仍由 Gabbro 负责。固定种子用例检查连续 14 个词元和下一次随机数。生成窗口遇到首个不匹配时保留该行的目标词元，后续草稿行不触发回调，也不影响思考预算和惩罚计数。
+
+`decode_round.inc` 在交付词元前结算已接受的草稿。回调停止后不得继续交付。检查 `model_pass.inc` 的直接执行、录制和回放三条路径，确保偏移只推进一次。`graph_slots.inc` 和 `graph_unpack.inc` 分别决定输入顺序和输出区间。`graph_fence.inc` 在读写依赖和工作区复用时保留屏障。`attention_dispatch.inc` 和 `router_layout.inc` 的 ARM64 用例覆盖临时区大小、调度顺序和分区阈值。
 
 图回放只在最后一次读取已越过 Metal 屏障后复用临时空间。分支图用例检查四个中间结果最多占用三个临时块，连续两次回放的输出分别为 14 和 21。
 
@@ -32,9 +38,9 @@ Rattle 正式编译器导出的二进制 MIR 生成二十份执行计划（`src/
 
 生成器会将可识别的循环条件和步长放到 Metal 循环头，展开小型固定分块。量化投影的每个分区必须包含完整的权重组（32、64 或 128 个元素），FP16 投影保留尾块检查。GDN 的完整八行与尾块由同一段 MIR 生成，Rattle-Metal 的 `make verify-layers` 对照 7、8、9、23 行的输出和最终状态。
 
-`rattle/decode.h` 中的 17 个函数体覆盖单词元和验证窗口的量化投影、GDN 输入投影、分区 Attention、HC 上投影与混合，以及 MoE 路由、专家投影调度、SwiGLU 和加权合并。Gabbro 提供缓冲区绑定、权重解包和向量点积。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
+`rattle/decode.h` 中的 54 个函数体覆盖嵌入、标签概率、PLE、HC、量化和稠密投影、GDN 卷积、QSA、提示词和分区 Attention、MoE 路由与专家计算。Gabbro 负责内核签名、缓冲区绑定与命令提交。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
 
-`rattle/gemm_layout.inc` 决定量化预填充、FP16 和分组专家的分块大小、网格和线程数。`rattle/mix_layout.inc` 决定 HC 混合层的分组。Gabbro 保留归一化与下投影，生成的上投影函数体负责激活、门控、注入和合并。下投影的每个 SIMD 组复用归一化输入，单词元算 2 行，验证窗口算 4 行，上投影的每个线程组复用激活计算 128 个输出。层内和词表头的调度都要对照检查，覆盖带注入和不带注入的情况。
+`rattle/gemm_layout.inc` 决定量化预填充、FP16 和分组专家的分块大小、网格和线程数。`rattle/mix_layout.inc` 决定 HC 混合层的分组。生成的归一化与下投影共用线程组内存，上投影函数体负责激活、门控、注入和合并。下投影的每个 SIMD 组复用归一化输入，单词元算 2 行，验证窗口算 4 行，上投影的每个线程组复用激活计算 128 个输出。层内和词表头的调度都要对照检查，覆盖带注入和不带注入的情况。
 
 `draft.inc` 决定 MTP 草稿层的输入投影、Attention、专家和残差路径。覆盖提示词末尾、单词元、延迟补算、多模态、适配器和共享专家分支。草稿 Attention 直接接收草稿位置，目标模型的位置在执行期间保持不变。
 
