@@ -1,0 +1,25 @@
+unsafe extern "Rattle" {
+    safe fn input_count(node: u32) -> u32;
+    safe fn read_slot(node: u32, arg: u32) -> u32;
+    safe fn set_last(slot: u32, node: u32);
+    safe fn mark_result(index: u32, end: u32);
+}
+
+pub fn graph_schedule(nodes: u32, slots: u32, outputs: u32) {
+    let mut i = 0;
+    while i < nodes {
+        let count = input_count(i);
+        let mut j = 0;
+        while j < count {
+            let id = read_slot(i, j);
+            if id < slots { set_last(id, i); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < outputs {
+        mark_result(i, nodes);
+        i = i + 1;
+    }
+}

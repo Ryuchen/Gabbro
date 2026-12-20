@@ -209,6 +209,14 @@ static void check_graph_lifetimes(){
     auto& plan=dynamic_cast<const Plan&>(*graph.ops.at(0).primitive);
     if(plan.workspace->length()>Workspace::capacity+512+sizeof(float))
         throw runtime_error("Graph retained a fourth temporary after its last read");
+    replay::Graph branch({x},{a,add(b,b)});
+    auto outputs=branch.run({A({3.f})});
+    if(outputs[0].item<float>()!=6 || outputs[1].item<float>()!=18)
+        throw runtime_error("Replay lost a branch or repeated input");
+    try{
+        branch.run({A({2.f,4.f})});
+        throw runtime_error("Replay accepted a different input shape");
+    }catch(const invalid_argument&){}
     auto first=graph.run({x}).front();
     auto second=graph.run({A({3.f})}).front();
     gbr::eval({first,second});
@@ -278,6 +286,15 @@ inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject)
 // Independent MLX launches for shared and unshared expert projections.
 namespace verify {
 // Adapted from oMLX qwen35_moe_routed_decode and the local D30 vec/prevec kernels.
+inline string code(string src,int bits){
+    for(auto name:{"rt","rd","st","sd","gt"}){
+        string key=string(name)+"::qmv_rows<";
+        string variant=name[0]=='r'?to_string(bits)+",64,":name[0]=='s'?"8,128,":"8,64,";
+        for(auto pos=src.find(key);pos!=string::npos;pos=src.find(key))
+            src.replace(pos,key.size(),"project<"+variant);
+    }
+    return src;
+}
 inline const string up_body=R"msl(
     const uint simd_gid = simdgroup_index_in_threadgroup;
     const uint simd_lid = thread_index_in_simdgroup;
@@ -465,10 +482,10 @@ struct Kernels {
         string suffix=(pre?"prevec":"vec")+to_string(bits);
         up=mx::fast::metal_kernel("m1_gate_"+suffix,
             {"x","w","scales","biases","rhs","sg_w","sg_s","sg_b","su_w","su_s","su_b",
-             "g_w","g_s","g_b"},{"y"},code(up_body,pre,bits),header);
+             "g_w","g_s","g_b"},{"y"},code(up_body,bits),header);
         down=mx::fast::metal_kernel("m1_down_"+suffix,
             {"x","w","scales","biases","sd_w","sd_s","sd_b","rhs","scores"},
-            {"y"},code(down_body,pre,bits),header);
+            {"y"},code(down_body,bits),header);
     }
 };
 inline A window(const Weights& weights,const string& p,const A& x,const A& idx,const A& scores,bool share){
@@ -530,6 +547,11 @@ static A reference_projection(const Weights& w,const string& name,const A& x,boo
     for(int i=0;i<x.shape(0);i++) out.push_back(project(rows(x,i,i+1)));
     return mx::concatenate(out,0);
 }
+static vector<A> grouped_blocks(const A& ids){
+    auto layout=route_permutation<true>(ids);
+    return {layout[3],layout[4]};
+}
+
 static void check_expert_projections(const Weights& w){
     for(auto prefix:{w.root+"layers.0.",string("mtp.layers.0.")}){
         for(int n:{1,5,15,16,127,128,129,513,1024}){
@@ -552,7 +574,11 @@ static void check_expert_projections(const Weights& w){
                     mx::reshape(input,{n,k==2048?1:8,1,k});
                 auto expected=mx::gather_qmm(x,packed,scale,bias,nullopt,ids,true,64,bits,"affine",nullopt,sorted);
                 auto actual=n<128?native::expert_rows(input,ids,tokens,packed,scale,bias,bits):
-                    native::expert_matrix(input,tokens,route_blocks(ids),packed,scale,bias,bits);
+                    native::expert_matrix(input,tokens,grouped_blocks(ids),packed,scale,bias,bits);
+                if(k==2048 && n>=128){
+                    auto gated=native::expert_matrix<true>(input,tokens,grouped_blocks(ids),packed,scale,bias,bits);
+                    check("grouped SwiGLU "+name+" n="+to_string(n),gated,native::expert_swiglu(expected));
+                }
                 if(actual.shape()!=expected.shape()) throw runtime_error("Expert projection layout mismatch");
                 check(name+" n="+to_string(n),actual,expected);
             }
@@ -724,6 +750,22 @@ int main(int argc,char** argv){
     check_json_lifetime();
     check_safetensors();
     check_verification_depth();
+    {
+        CompletionPolicy cost(3);
+        if(cost.choose(2)!=1) throw runtime_error("Proposal exceeded remaining output");
+        cost.record(1,0,.04,false);
+        if(cost.choose(32)!=0) throw runtime_error("Missing serial cost sample");
+        cost.record(0,0,.01,false);
+        for(int d=1;d<=3;d++){
+            if(cost.choose(32)!=d) throw runtime_error("Missing depth sample");
+            cost.record(d,0,.06,false);
+        }
+        if(cost.choose(32)!=0 || !cost.pause) throw runtime_error("Chose an expensive window");
+        DepthPolicy adaptive(3);
+        adaptive.cost[0]=.01;
+        adaptive.record(3,0,.06);
+        if(adaptive.choose()!=0) throw runtime_error("Failed to select serial generation");
+    }
     {
         DraftHead draft({});
         draft.observe({81919},3,false);
@@ -1029,7 +1071,11 @@ int main(int argc,char** argv){
         for(int keep=1;keep<=n;keep++)
             check("accepted GDN rows",native::accepted_history(prev,qkv,keep),rows(sequence,keep,keep+3));
         check("planned convolution",actual[0],parts[3]);
-        check("planned states",actual[1],mx::concatenate(snapshots,0));
+        vector<A> recovered;
+        for(int keep=1;keep<n;keep++)
+            recovered.push_back(native::recover_state(state,actual[3],decay,actual[4],keep));
+        recovered.push_back(actual[1]);
+        check("planned states",mx::concatenate(recovered,0),mx::concatenate(snapshots,0));
         check("planned gate",actual[2],gdn_output(ref[0],z,weight));
     }
     for(int n:{1,2,3,4,5,16,129,2048}){
@@ -1046,7 +1092,7 @@ int main(int argc,char** argv){
     for(int count:{31,32,33,8192}){
         vector<uint32_t> ids;
         for(int expert:{0,1,128,255}) ids.insert(ids.end(),count+expert%3,expert);
-        auto blocks=route_blocks(A(ids.begin(),{int(ids.size())},mx::uint32));
+        auto blocks=grouped_blocks(A(ids.begin(),{int(ids.size())},mx::uint32));
         mx::eval(blocks);
         int size=blocks[1].item<int>();
         if(size<1 || size>blocks[0].shape(0)) throw runtime_error("Invalid expert block count");
@@ -1226,6 +1272,9 @@ int main(int argc,char** argv){
         auto scale_q=fp32(rnd({256}));
         auto unpacked=mx::transpose(mx::split(mx::reshape(query,{1,n,16,512}),2,3)[0],{0,2,1,3});
         check("packed query rms",native::rms<16,8192,512>(query,scale_q),fp16(mx::fast::rms_norm(unpacked,scale_q,1e-6)));
+        A offset(2051);
+        check("fused query rms rope",native::rms<16,8192,512>(query,scale_q,offset),
+              native::rope(native::rms<16,8192,512>(query,scale_q),native::rope_frequencies(),offset,1));
         auto gate=mx::split(mx::reshape(query,{n,16,512}),2,2)[1];
         check("attention gate",native::attention_gate(query,attended),
               mx::reshape(mx::swapaxes(attended,1,2),{n,4096})*mx::sigmoid(mx::reshape(gate,{n,4096})));
@@ -1662,14 +1711,14 @@ int main(int argc,char** argv){
             }
         }
         for(int i=0;i<40;i++) if(i%4!=3){
-            if(w.gdn8){
+            if(w.gdn8) for(int n:{1,2,3,4}){
                 auto prefix=w.root+"layers."+to_string(i)+".linear_attn.";
-                auto input=rows(mx::reshape(streams,{-1,2048}),0,1);
+                auto input=rows(mx::reshape(streams,{-1,2048}),0,n);
                 auto fused=native::gdn_inputs8(w,prefix,input);
                 size_t j=0;
                 for(string key:{"qkv","z","a","b"}){
                     auto name=prefix+"in_proj_"+key;
-                    check("fused "+name,fused.at(j++),reference_projection(w,name,input,false));
+                    check("fused "+name+" n="+to_string(n),fused.at(j++),reference_projection(w,name,input,n>1 && (key=="qkv" || key=="z")));
                 }
             }
             for(string key:{"in_proj_qkv","in_proj_z","in_proj_a","in_proj_b","out_proj"}){
@@ -1736,6 +1785,9 @@ int main(int argc,char** argv){
             if(memcmp(logits.data<uint16_t>(),projection.logits->data<uint16_t>(),logits.nbytes()) ||
                memcmp(ids.data<uint32_t>(),actual,ids.nbytes()))
                 throw runtime_error("Native target head mismatch for "+to_string(hidden.shape(0))+" rows");
+            if(projection.run(w,hidden,false) || projection.ids ||
+               memcmp(logits.data<uint16_t>(),projection.logits->data<uint16_t>(),logits.nbytes()))
+                throw runtime_error("Sampling projection changed logits");
             auto scores=native::token_scores(*projection.logits);
             auto expected=mx::contiguous(fp32(logits));
             mx::eval(expected);

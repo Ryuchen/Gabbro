@@ -1,0 +1,48 @@
+unsafe extern "Rattle" {
+    safe fn measured(depth: u32) -> u32;
+    safe fn start_probe();
+    safe fn consume_pause();
+    safe fn pause_proposals();
+    safe fn serial(remaining: u32);
+    safe fn cheaper(remaining: u32, depth: u32) -> u32;
+    safe fn save_cost(remaining: u32);
+}
+
+pub fn completion_depth(left: u32, limit: u32, round: u32, paused: u32, off: u32) -> u32 {
+    if left <= 1 || limit == 0 { return 0; }
+    if paused == 1 { consume_pause(); return 0; }
+    let mut probe = 2;
+    if limit < probe { probe = limit; }
+    if off != 0 {
+        if left < 12 { return 0; }
+        start_probe();
+        return probe;
+    }
+    if round == 0 {
+        if probe >= left { return left - 1; }
+        return probe;
+    }
+    if measured(0) == 0 { return 0; }
+    let mut d = 1;
+    while d <= limit && d < left {
+        if measured(d) == 0 { return d; }
+        d = d + 1;
+    }
+    let mut horizon = left;
+    if horizon > 32 { horizon = 32; }
+    let mut choice = 0;
+    let mut remaining = 1;
+    while remaining <= horizon {
+        serial(remaining);
+        choice = 0;
+        d = 1;
+        while d <= limit && d < remaining {
+            if cheaper(remaining, d) == 1 { choice = d; }
+            d = d + 1;
+        }
+        save_cost(remaining);
+        remaining = remaining + 1;
+    }
+    if choice == 0 && left > 3 { pause_proposals(); }
+    choice
+}

@@ -1,8 +1,7 @@
 unsafe extern "Rattle" {
     safe fn append_index(qk: u32) -> u32;
     safe fn no_mask() -> u32;
-    safe fn query_norm(qk: u32) -> u32;
-    safe fn rotate_query(q: u32) -> u32;
+    safe fn index_query(qk: u32) -> u32;
     safe fn key_rows(index: u32) -> u32;
     safe fn key_norm(k: u32) -> u32;
     safe fn key_heads(k: u32) -> u32;
@@ -17,7 +16,7 @@ unsafe extern "Rattle" {
 pub fn selection(qk: u32, start: u32, n: u32, multimodal: u32) -> u32 {
     let index = append_index(qk);
     if (start + n) / 4 <= 512 { return no_mask(); }
-    let q = rotate_query(query_norm(qk));
+    let q = index_query(qk);
     let mut keys = key_rows(index);
     if multimodal == 1 { keys = key_norm(keys); }
     keys = key_heads(keys);

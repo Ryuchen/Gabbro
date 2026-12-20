@@ -88,7 +88,11 @@ inline simdgroup_half8x8 half_tile(threadgroup const half* p, uint stride) {
     return tile;
 }
 static_assert(GEMM_TILE==32 || GEMM_TILE==64);
+#ifdef EXPERT_GATE
+constant constexpr uint panels=2;
+#else
 constant constexpr uint panels=GEMM_TILE/32;
+#endif
 struct WeightTiles {simdgroup_half8x8 v[panels];};
 struct Products {Tile v[panels];};
 inline Products zero_products() {
@@ -107,7 +111,13 @@ inline Products tile_mma(simdgroup_half8x8 a, WeightTiles b, Products acc) {
     return acc;
 }
 inline void store_product(device Result* output, uint index, uint column, uint cols, Products acc, uint lane) {
+    #ifdef EXPERT_GATE
+    half gate=half(acc.v[0].thread_elements()[lane]);
+    half up=half(acc.v[1].thread_elements()[lane]);
+    output[index]=(gate*gabbro_mlx_sigmoid(gate))*up;
+    #else
     output[index]=Result(acc.v[0].thread_elements()[lane]);
+    #endif
     #if GEMM_TILE==64
     if (column+32<cols) output[index+32]=Result(acc.v[1].thread_elements()[lane]);
     #endif
@@ -123,7 +133,7 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     device Result* output,uint3 tile [[threadgroup_position_in_grid]],
     uint tid [[thread_index_in_threadgroup]],uint warp [[simdgroup_index_in_threadgroup]],
     uint lane [[thread_index_in_simdgroup]]){
-    threadgroup half lhs[GEMM_TILE*40],rhs[GEMM_TILE*40];
+    threadgroup half lhs[GEMM_TILE*40],rhs[panels*32*40];
     uint first=tile.y*GEMM_TILE,limit=d.m;
 #ifdef EXPERTS
     if(tile.y>=uint(count[0])) return;
@@ -131,6 +141,9 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     uint expert=blocks[3*tile.y+1];
     limit=first+blocks[3*tile.y+2];
     uint start=expert*d.n*d.k;
+    #ifdef EXPERT_GATE
+    start*=2;
+    #endif
     packed+=start/8*BITS;
     scales+=start/GROUP;
     biases+=start/GROUP;
@@ -140,7 +153,17 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     if(tile.z+1==d.parts) length=d.k-tile.z*d.span;
     #define READ8(i,valid) read_eight(packed,i,valid)
 #else
+    #ifdef EXPERT_GATE
+    struct Pair { Eight gate,up; };
+    #define READ8(i,valid) Pair{read_eight(packed,i,valid,scales,biases),read_eight(packed,i+d.n*d.k,valid,scales,biases)}
+    #else
     #define READ8(i,valid) read_eight(packed,i,valid,scales,biases)
+    #endif
+#endif
+#ifdef EXPERT_GATE
+    #define STAGE(p,v) stage_pair(p,(v).gate); stage_pair(p+32*40,(v).up)
+#else
+    #define STAGE(p,v) stage_pair(p,v)
 #endif
 #ifdef EXPERTS
     #define INPUT_ROW(i) (d.k==2048 ? tokens[i] : (i))
@@ -166,7 +189,7 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
     auto v40 = (warp % 2u);
     auto v39 = (v40 * 16u);
     auto v18 = (v39 + v15);
-    auto v19 = ((tile.x * panels) * 32u);
+    auto v19 = ((tile.x * (GEMM_TILE/32)) * 32u);
     auto v42 = (first + v12);
     auto v43 = (limit - 1u);
     auto v41 = min(v42, v43);
@@ -194,7 +217,7 @@ kernel void prompt_gemm(device const half* x,device const uchar* packed,
         threadgroup_barrier(mem_flags::mem_threadgroup);
         auto v60 = (v12 * 40u);
         auto v59 = (v60 + v13);
-        stage_pair(rhs+v59, v50);
+        STAGE(rhs+v59, v50);
         auto v63 = (v12 * 40u);
         auto v62 = (v63 + v13);
         stage_pair(lhs+v62, v49);

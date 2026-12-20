@@ -4,6 +4,7 @@ namespace replay {
 using V = std::vector<A>;
 struct Node {
   std::vector<size_t> inputs;
+  std::vector<bool> consume;
   std::vector<gbr::Shape> shapes;
   std::vector<gbr::Dtype> types;
   std::shared_ptr<gbr::Primitive> primitive;
@@ -15,6 +16,7 @@ struct Graph {
   std::vector<gbr::Shape> shapes;
   std::vector<gbr::Dtype> types;
   std::vector<bool> used;
+  bool lowered = false;
   size_t count = 0;
   Graph(const V &args, const V &out) {
     std::unordered_map<uintptr_t, size_t> ids;
@@ -57,29 +59,44 @@ struct Graph {
       if (!used[i])
         throw std::invalid_argument("unconnected dynamic input " +
                                     std::to_string(i));
-    lower(out);
+    std::vector<size_t> last(count);
+    auto schedule = [&](size_t nodes, size_t slots, size_t outputs) {
+      auto input_count = [&](size_t i) { return ops[i].inputs.size(); };
+      auto read_slot = [&](size_t i, size_t j) { return std::min(slots, ops[i].inputs[j]); };
+      auto set_last = [&](size_t id, size_t node) { last[id] = node; };
+      auto mark_result = [&](size_t i, size_t end) {
+        if (result[i] < count) last[result[i]] = end;
+      };
+#include "rattle/graph_schedule.inc"
+    };
+    schedule(ops.size(), count, result.size());
+    lower(out, last);
+    if (lowered) return;
+    for (size_t i = 0; i < ops.size(); ++i) {
+      auto& op = ops[i];
+      for (auto it = op.inputs.begin(); it != op.inputs.end(); ++it) {
+        bool consume = *it < count && last[*it] == i && find(it + 1, op.inputs.end(), *it) == op.inputs.end();
+        op.consume.push_back(consume);
+      }
+    }
   }
-  void lower(const V &outputs) {
+  void lower(const V &outputs, const std::vector<size_t>& last) {
     using namespace native;
-    for (auto &op : ops)
-      if (!dynamic_cast<Plan *>(op.primitive.get())) return;
+    size_t bytes = Workspace::capacity;
+    for (auto &op : ops) {
+      auto* plan = dynamic_cast<Plan *>(op.primitive.get());
+      if (!plan) return;
+      if (plan->workspace) bytes = std::max(bytes, size_t(plan->workspace->length()));
+    }
     Node layer;
     vector<Binding> slots;
     for (size_t i = 0; i < shapes.size(); ++i) {
-      layer.inputs.push_back(i);
       slots.push_back(in(i));
     }
-    for (size_t i = 0; i < constants.size(); ++i)
-      layer.inputs.push_back(~i);
 
     vector<Dispatch> steps;
     vector<size_t> offsets;
-    size_t bytes = Workspace::capacity;
     size_t independent = shapes.size();
-    vector<size_t> last(count);
-    for (size_t i = 0; i < ops.size(); ++i)
-      for (auto id : ops[i].inputs)
-        if (id < count) last[id] = i;
     struct Block { size_t offset, size, last; };
     vector<Block> blocks;
     size_t completed = 0;
@@ -144,28 +161,41 @@ struct Graph {
       layer.types.push_back(value.dtype());
     }
     layer.primitive = make_shared<Plan>(std::move(steps),std::move(offsets),bytes);
-    count = shapes.size();
-    for (auto &id : result) id = count++;
     ops = {std::move(layer)};
+    lowered = true;
   }
   V run(const V &args) const {
     if (args.size() != shapes.size())
       throw std::invalid_argument("arity mismatch");
-    V v;
-    v.reserve(count);
-    for (size_t i = 0; i < args.size(); i++) {
+    for (size_t i = 0; i < args.size(); ++i)
       if (args[i].shape() != shapes[i] || args[i].dtype() != types[i])
         throw std::invalid_argument("shape or dtype mismatch");
-      v.push_back(args[i]);
+    if (lowered) {
+      V in;
+      in.reserve(args.size() + constants.size());
+      in.insert(in.end(), args.begin(), args.end());
+      in.insert(in.end(), constants.begin(), constants.end());
+      auto& op = ops.front();
+      if (op.shapes.size() == 1)
+        return {A(op.shapes[0], op.types[0], op.primitive, std::move(in))};
+      return A::make_arrays(op.shapes, op.types, op.primitive, in);
     }
+    V v;
+    v.reserve(count);
+    for (auto& arg : args) v.push_back(arg);
     auto get = [&](size_t i) -> const A & {
       return i < count ? v[i] : constants[~i];
     };
-    for (auto &op : ops) {
+    for (auto& op : ops) {
       V in;
       in.reserve(op.inputs.size());
-      for (auto i : op.inputs)
-        in.push_back(get(i));
+      for (size_t j = 0; j < op.inputs.size(); ++j) {
+        auto i = op.inputs[j];
+        if (op.consume[j])
+          in.push_back(std::move(v[i]));
+        else
+          in.push_back(get(i));
+      }
       if (op.shapes.size() == 1)
         v.emplace_back(op.shapes[0], op.types[0], op.primitive, std::move(in));
       else {

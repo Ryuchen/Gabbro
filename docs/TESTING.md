@@ -11,7 +11,7 @@
 
 ## Rattle 生成代码
 
-[engine/layers](../engine/layers) 包含 Qwen4 MoE 的 37 个执行计划，[engine/kernels](../engine/kernels) 包含模型算子。Rattle-Metal 提供编译后端、5 个共享状态计划和通用算子。`make build` 用 Python 3 核对 `engine/artifacts.json`，将随仓库分发的 `src/gabbro/cpp/rattle/plans.s` 汇编为 Darwin ARM64 目标文件，链接进服务。构建未改动的源码无需相邻仓库和 Linux 环境。
+[engine/layers](../engine/layers) 包含 Qwen4 MoE 的 44 个执行计划，[engine/kernels](../engine/kernels) 包含模型算子。Rattle-Metal 提供编译后端、5 个共享状态计划和通用算子。`make build` 用 Python 3 核对 `engine/artifacts.json`，将随仓库分发的 `src/gabbro/cpp/rattle/plans.s` 汇编为 Darwin ARM64 目标文件，链接进服务。构建未改动的源码无需相邻仓库和 Linux 环境。
 
 修改 `.rt` 后，使用同级 Rattle-Metal（或指定 `RATTLE_METAL`）和已构建的 Linux Stage 5 编译器。以下示例使用正在运行的容器，`RATTLE_ROOT` 指向容器内含 `build/rattle` 的目录。也可以[在 Linux 导出](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans)并指定 `MIR_DIR`，默认目录为 `.dev/engine/mir`。
 
@@ -37,7 +37,13 @@ make check-all MODEL=/path/to/model
 
 `decode_round.rt` 在交付词元前结算已接受的草稿。回调停止后不得继续交付。检查 `model_pass.rt` 的直接执行、录制和回放三条路径，确保偏移只推进一次。`graph_slots.rt` 和 `graph_unpack.rt` 分别决定输入顺序和输出区间。`graph_fence.rt` 在读写依赖和工作区复用时保留屏障。`attention_dispatch.rt` 和 `router_layout.rt` 的 ARM64 用例覆盖临时区大小、调度顺序和分区阈值。
 
-图回放只在最后一次读取已越过 Metal 屏障后复用临时空间。分支图用例检查四个中间结果最多占用三个临时块，连续两次回放的输出分别为 14 和 21。
+`completion_depth.rt` 预热后先测串行成本，再测可用深度。`adaptive_depth.rt` 按条件接受率及每轮时间选择深度。`prompt_match.rt` 逐个核实候选词元，成本策略暂停神经网络草稿时仍可命中提示词。非贪心生成只投影分数，采样测试同时核对分数和随机数序列。
+
+解码用例将一至四行的 GDN 打包投影分别与四个独立投影对照。多行验证只写最终 FP32 状态，另存键、衰减和更新因子。部分接受时，`recover_state.rt` 从原始状态顺序重放已接受的更新。检查每一个前缀和恢复后的下一步输出。文本 Attention 在归一化后保留 FP16 舍入点，再计算旋转位置编码。
+
+分组专家直接从路由直方图生成分块。将融合 Gate、Up 和 SwiGLU 的输出与独立量化乘法及激活对照。短输入使用 FP32 点积，分组矩阵路径按 FP16 权重规则计算。
+
+`graph_schedule.rt` 记录每个槽的最后读取，并保留所有返回值。图回放只在最后一次读取已越过 Metal 屏障后复用临时空间。分支图用例检查四个中间结果最多占用三个临时块，连续两次回放的输出分别为 14 和 21。
 
 | 分块内核 | 实际调用 | 对照内容 |
 | --- | --- | --- |
@@ -48,7 +54,7 @@ make check-all MODEL=/path/to/model
 
 生成器会将可识别的循环条件和步长放到 Metal 循环头，展开小型固定分块。量化投影的每个分区必须包含完整的权重组（32、64 或 128 个元素），FP16 投影保留尾块检查。分块预取输入和权重，越过行尾的 SIMD 组仍参与屏障，跳过无效的矩阵乘加。8 位解码投影直接读取权重字节，按原顺序累加。GDN 的完整八行与尾块由同一段 MIR 生成，Rattle-Metal 的 `make verify-layers` 对照 7、8、9、23 行的输出和最终状态。
 
-`rattle/decode.h` 中的 54 个函数体覆盖嵌入、标签概率、PLE、HC、量化和稠密投影、GDN 卷积、QSA、提示词和分区 Attention、MoE 路由与专家计算。Gabbro 负责内核签名、缓冲区绑定与命令提交。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
+`rattle/decode.h` 中的 57 个函数体覆盖嵌入、标签概率、PLE、HC、量化和稠密投影、GDN 卷积、QSA、提示词和分区 Attention、MoE 路由与专家计算。Gabbro 负责内核签名、缓冲区绑定与命令提交。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
 
 `gemm_layout.rt` 决定量化预填充、FP16 和分组专家的分块大小、网格和线程数。`mix_layout.rt` 决定 HC 混合层的分组。生成的归一化与下投影共用线程组内存，上投影函数体负责激活、门控、注入和合并。下投影的每个 SIMD 组复用归一化输入，单词元算 2 行，验证窗口算 4 行，上投影的每个线程组复用激活计算 128 个输出。层内和词表头的调度都要对照检查，覆盖带注入和不带注入的情况。
 

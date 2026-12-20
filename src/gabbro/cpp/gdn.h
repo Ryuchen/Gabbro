@@ -86,6 +86,21 @@ inline A accepted_history(const A& previous,const A& qkv,int keep){
     return A({3,8192},gbr::float16,plan,{previous,qkv,A(keep)});
 }
 
+inline A recover_state(const A& initial,const A& k,const A& decay,const A& factors,int keep){
+    static thread_local shared_ptr<Plan> plans[3];
+    auto& plan=plans[keep-1];
+    if(!plan){
+        Library lib("#include <metal_stdlib>\nusing namespace metal;\nconstant constexpr uint keep="+to_string(keep)+R"msl(;
+        kernel void recover_state(device const float* initial,device const half* k,device const float* decay,
+            device const float* factors,device float* states,uint index [[thread_position_in_grid]]){
+        )msl"+rattle::recover_state+"}");
+        plan=make_shared<Plan>(vector<Dispatch>{
+            {lib.pipeline("recover_state"),{2048,1,1},{256,1,1},{in(0),in(1),in(2),in(3),out(0)}}
+        },initializer_list<size_t>{});
+    }
+    return A(initial.shape(),gbr::float32,plan,{initial,k,decay,factors});
+}
+
 inline vector<A> recurrent(const A& qkv,const A& previous,const A& conv,const A& decay,
                            const A& beta,const A& initial,const A& z,const A& weight){
     int n=qkv.shape(0);
@@ -102,15 +117,24 @@ inline vector<A> recurrent(const A& qkv,const A& previous,const A& conv,const A&
         )msl"+string(rattle::gdn_prepare)+R"msl(
         }
         #define GDN_WINDOW n
+        )msl"+(n>1?"#define GDN_FACTORS\n":"")+R"msl(
         )msl"+gdn_update_source+gdn_gate_source);
         size_t rows=n;
+        auto key=n>1?out(3):tmp(1);
+        vector<Binding> update{tmp(0),key,tmp(2),in(3),in(4),in(5),tmp(3),out(1)};
+        if(n>1) update.push_back(out(4));
         plan=make_shared<Plan>(vector<Dispatch>{
-            {lib.pipeline("prepare"),{1,1,64},{32,rows,1},{in(0),in(1),in(2),tmp(0),tmp(1),tmp(2),out(0)}},
-            {lib.pipeline("gdn_update"),{1,32,32},{32,4,1},{tmp(0),tmp(1),tmp(2),in(3),in(4),in(5),tmp(3),out(1)}},
+            {lib.pipeline("prepare"),{1,1,64},{32,rows,1},{in(0),in(1),in(2),tmp(0),key,tmp(2),out(0)}},
+            {lib.pipeline("gdn_update"),{1,32,32},{32,4,1},std::move(update)},
             {lib.pipeline("gdn_gate"),{1,2,rows},{32,16,1},{tmp(3),in(6),in(7),out(2)}}
-        },initializer_list<size_t>{rows*4096,rows*4096,rows*8192,rows*8192});
+        },initializer_list<size_t>{rows*4096,n>1?0ul:4096ul,rows*8192,rows*8192});
     }
-    return A::make_arrays({{3,8192},{n,32,128,128},z.shape()},
-        {gbr::float16,gbr::float32,gbr::float16},plan,{qkv,previous,conv,decay,beta,initial,z,weight});
+    vector<gbr::Shape> shapes{{3,8192},{1,32,128,128},z.shape()};
+    vector<gbr::Dtype> types{gbr::float16,gbr::float32,gbr::float16};
+    if(n>1){
+        shapes.insert(shapes.end(),{{n,16,128},{n-1,4096}});
+        types.insert(types.end(),{gbr::float16,gbr::float32});
+    }
+    return A::make_arrays(shapes,types,plan,{qkv,previous,conv,decay,beta,initial,z,weight});
 }
 }

@@ -61,10 +61,10 @@ struct Workspace {
         }
         dst.set_data(gbr::allocator::malloc(dst.nbytes()));
     }
-    static auto acquire(gbr::Stream stream,MTL::Device* device,size_t size=capacity){
+    static auto acquire(gbr::Stream stream,MTL::Device* device,size_t size=capacity,bool grow=false){
         static thread_local map<pair<gbr::Stream,size_t>,Workspace> pools;
-        auto& pool=pools[{stream,size}];
-        if(!pool.buffer){
+        auto& pool=pools[{stream,grow?0:size}];
+        if(!pool.buffer || pool.buffer->length()<size){
             pool.buffer=NS::TransferPtr(device->newBuffer(size,MTL::ResourceStorageModePrivate));
             if(!pool.buffer) throw runtime_error("Metal workspace allocation failed");
         }
@@ -87,9 +87,9 @@ struct Plan final:gbr::Primitive {
         }
         if(used) workspace=Workspace::acquire(stream(),steps.front().kernel->device());
     }
-    Plan(vector<Dispatch> program,vector<size_t> layout,size_t bytes):
+    Plan(vector<Dispatch> program,vector<size_t> layout,size_t bytes,bool grow=false):
         Primitive(gbr::default_stream(gbr::Device::gpu)),steps(std::move(program)),offsets(std::move(layout)){
-        workspace=Workspace::acquire(stream(),steps.front().kernel->device(),bytes);
+        workspace=Workspace::acquire(stream(),steps.front().kernel->device(),bytes,grow);
     }
     const char* name() const override { return "MetalDecode"; }
     void eval_cpu(const vector<A>&,vector<A>&) override {

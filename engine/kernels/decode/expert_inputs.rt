@@ -1,0 +1,56 @@
+unsafe extern "Rattle" {
+    safe fn subtotal(index: u32, width: u32);
+    safe fn scale(index: u32, divisor: u32);
+    safe fn coefficient(index: u32, input: u32, numerator: u32, denominator: u32);
+}
+
+pub fn expert_inputs(bits: u32) {
+    let mut i = 0;
+    if bits == 3 {
+        while i < 16 {
+            subtotal(i, 8);
+            let mut j = 0;
+            while j < 8 {
+                scale(i + j, 1u32 << ((3 * j) % 8));
+                j = j + 1;
+            }
+            i = i + 8;
+        }
+        coefficient(0, 0, 1, 1);
+        coefficient(1, 1, 1, 1);
+        coefficient(2, 2, 1, 1);
+        coefficient(3, 2, 1, 1);
+        coefficient(4, 3, 1, 256);
+        coefficient(5, 4, 1, 256);
+        coefficient(6, 5, 1, 256);
+        coefficient(7, 5, 256, 1);
+        coefficient(8, 6, 1, 1);
+        coefficient(9, 7, 1, 1);
+        coefficient(10, 8, 1, 256);
+        coefficient(11, 9, 1, 256);
+        coefficient(12, 10, 1, 256);
+        coefficient(13, 10, 256, 1);
+        coefficient(14, 11, 1, 1);
+        coefficient(15, 12, 1, 1);
+        coefficient(16, 13, 1, 1);
+        coefficient(17, 13, 1, 1);
+        coefficient(18, 14, 1, 256);
+        coefficient(19, 15, 1, 256);
+    } else if bits == 4 {
+        while i < 16 {
+            subtotal(i, 4);
+            let mut j = 0;
+            while j < 4 {
+                scale(i + j, 1u32 << (4 * j));
+                j = j + 1;
+            }
+            i = i + 4;
+        }
+    } else {
+        while i < 8 {
+            subtotal(i, 1);
+            scale(i, 1);
+            i = i + 1;
+        }
+    }
+}

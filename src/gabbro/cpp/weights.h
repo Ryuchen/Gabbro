@@ -433,24 +433,29 @@ struct Weights {
     }
     A routed(const string& p,const A& x,const A& idx,const A& scores) const {
         int n=x.shape(0);
-        bool ordered=n>=16;
+        // Grouped MMA rounds each dequantized weight to half, unlike the short FP32 dot.
+        auto mode=rattle::rattle_expert_layout(n);
+        bool ordered=mode!=0,grouped=mode==2;
         auto flat=gbr::reshape(idx,{-1});
-        auto layout=ordered?route_permutation(flat):vector<A>{};
+        auto layout=grouped?route_permutation<true>(flat):ordered?route_permutation(flat):vector<A>{};
         auto experts=ordered?layout[0]:idx;
         const auto& tokens=ordered?layout[1]:idx;
         vector<A> blocks;
-        if(n>=128) blocks=route_blocks(experts);
-        auto project=[&](const string& name,const A& activation){
+        if(grouped) blocks={layout[3],layout[4]};
+        auto project=[&](const string& name,const A& activation,bool gate){
             auto& w=at(name+".weight");
             auto& s=at(name+".scales");
             auto& b=at(name+".biases");
-            // The grouped MMA rounds dequantized weights to half. Below 128
-            // tokens MLX 0.32.5 instead applies the scale to the FP32 dot.
-            if(n<128) return native::expert_rows(activation,experts,tokens,w,s,b,formats.at(name).second);
-            return native::expert_matrix(activation,tokens,blocks,w,s,b,formats.at(name).second);
+            int bits=formats.at(name).second;
+            if(!grouped){
+                auto result=native::expert_rows(activation,experts,tokens,w,s,b,bits);
+                return gate?native::expert_swiglu(result):result;
+            }
+            return gate?native::expert_matrix<true>(activation,tokens,blocks,w,s,b,bits):
+                        native::expert_matrix(activation,tokens,blocks,w,s,b,bits);
         };
-        auto pair=project(p+"gate_up",x);
-        auto out=project(p+"down_proj",native::expert_swiglu(pair));
+        auto gated=project(p+"gate_up",x,true);
+        auto out=project(p+"down_proj",gated,false);
         return ordered?combine_routes<true>(out,scores,layout):combine_routes<false>(out,scores,layout);
     }
     Packed read_rows(const vector<int>& ids,int prev,int older) const {

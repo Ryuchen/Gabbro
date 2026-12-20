@@ -5,29 +5,6 @@
 #include "metal_plan.h"
 
 namespace native {
-template<int Heads=0,int Row=0,int Pitch=0>
-inline A rms(const A& x,const A& weight){
-    static auto kernel=Library("#define ROW "+to_string(Row)+"\n#define PITCH "+to_string(Pitch)+"\n"+R"msl(
-    #include <metal_stdlib>
-    using namespace metal;
-    kernel void attention_rms(device const half* x,device const float* scale,device half* y,
-        uint lane [[thread_index_in_threadgroup]],uint3 group [[threadgroup_position_in_grid]],
-        uint3 groups [[threadgroups_per_grid]],uint3 size [[threads_per_threadgroup]]){
-    )msl"+string(rattle::attention_rms)+R"msl(
-    })msl").pipeline("attention_rms");
-    size_t width=weight.size();
-    if constexpr(Heads){
-        static_assert(Row>=Heads*Pitch);
-        if(x.ndim()!=2 || x.shape(1)!=Row || width>Pitch || x.dtype()!=gbr::float16)
-            throw invalid_argument("Unexpected head projection shape");
-    }
-    auto shape=Heads?gbr::Shape{1,Heads,x.shape(0),int(width)}:x.shape();
-    auto plan=make_shared<Plan>(vector<Dispatch>{
-        {kernel,{Heads?size_t(x.shape(0)):x.size()/width,Heads?size_t(Heads):1u,1},{width/4,1,1},{in(0),in(1),out(0)}}
-    },initializer_list<size_t>{});
-    return A(shape,gbr::float16,plan,{gbr::contiguous(x),weight});
-}
-
 // Qwen4 uses FP32 reciprocal(pow(1e7, j/32)). CPU powf rounds six entries differently.
 inline const A& rope_frequencies(){
     static const A freq({
@@ -41,6 +18,45 @@ inline const A& rope_frequencies(){
         0x1.9298aep-21f,0x1.e69336p-22f,0x1.26091cp-22f,0x1.635e88p-23f
     },{32},gbr::float32);
     return freq;
+}
+
+template<int Heads=0,int Row=0,int Pitch=0,class... Position>
+inline A rms(const A& x,const A& weight,const Position&... start){
+    constexpr bool Rotate=sizeof...(start)==1;
+    static_assert(sizeof...(start)<=1);
+    static_assert(!Rotate || Heads>0);
+    static auto kernel=Library("#define ROTATE "+to_string(Rotate)+"\n#define ROW "+to_string(Row)+"\n#define PITCH "+to_string(Pitch)+"\n"+R"msl(
+    #include <metal_stdlib>
+    using namespace metal;
+    kernel void attention_rms(device const half* x,device const float* scale,device half* y,
+        #if ROTATE
+        device const float* freq,device const uint& offset,
+        #endif
+        uint lane [[thread_index_in_threadgroup]],uint3 group [[threadgroup_position_in_grid]],
+        uint3 groups [[threadgroups_per_grid]],uint3 size [[threads_per_threadgroup]]){
+        #if !ROTATE
+        constexpr uint offset=0;
+        constexpr float freq[32]={};
+        #endif
+    )msl"+string(rattle::attention_rms)+R"msl(
+    })msl").pipeline("attention_rms");
+    size_t width=weight.size();
+    if constexpr(Heads){
+        static_assert(Row>=Heads*Pitch);
+        if(x.ndim()!=2 || x.shape(1)!=Row || width>Pitch || x.dtype()!=gbr::float16)
+            throw invalid_argument("Unexpected head projection shape");
+    }
+    auto shape=Heads?gbr::Shape{1,Heads,x.shape(0),int(width)}:x.shape();
+    vector<A> inputs{gbr::contiguous(x),weight};
+    vector<Binding> bindings{in(0),in(1),out(0)};
+    if constexpr(Rotate){
+        inputs.insert(inputs.end(),{rope_frequencies(),start...});
+        bindings.insert(bindings.end(),{in(2),in(3)});
+    }
+    auto plan=make_shared<Plan>(vector<Dispatch>{
+        {kernel,{Heads?size_t(x.shape(0)):x.size()/width,Heads?size_t(Heads):1u,1},{width/4,1,1},std::move(bindings)}
+    },initializer_list<size_t>{});
+    return A(shape,gbr::float16,plan,std::move(inputs));
 }
 
 inline A rope(const A& x,const A& freq,const A& offset,int stride){

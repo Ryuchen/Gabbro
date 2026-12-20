@@ -8,15 +8,19 @@
     "block": "Block",
     "mix": "MixLayout",
     "gemm": "GemmLayout",
+    "affine": "AffineLayout",
     "split": "SplitLayout",
     "action": "Action"
   },
   "plans": {
+    "affine_layout": {
+      "affine_layout": "affine",
+      "schedule": "affine"
+    },
     "attention": {
       "attention": "tensor tensor tensor tensor tensor",
-      "norm_query": "tensor tensor",
-      "norm_key": "tensor tensor",
-      "rope": "tensor tensor",
+      "rotary_query": "tensor tensor",
+      "rotary_key": "tensor tensor",
       "value_heads": "tensor tensor",
       "append_keys": "tensor tensor",
       "append_values": "tensor tensor",
@@ -97,7 +101,7 @@
       "bound_scale": "tensor",
       "residual": "tensor tensor tensor tensor",
       "mix_mlp": "pair tensor",
-      "run_experts": "tensor pair",
+      "expert_output": "tensor tensor pair",
       "capture_body": "- tensor"
     },
     "layout": {"layout": "block", "gdn_layout": "block", "attention_layout": "block"},
@@ -132,8 +136,7 @@
       "selection": "mask tensor",
       "append_index": "tensor tensor",
       "no_mask": "mask",
-      "query_norm": "tensor tensor",
-      "rotate_query": "tensor tensor",
+      "index_query": "tensor tensor",
       "key_rows": "tensor tensor",
       "key_norm": "tensor tensor",
       "key_heads": "tensor tensor",

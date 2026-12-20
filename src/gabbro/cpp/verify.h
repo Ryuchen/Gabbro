@@ -35,16 +35,6 @@ METAL_FUNC void swiglu_store(thread const float* result, device T* yp, uint simd
 }
 
 )msl"+native::expert_dot;
-inline string code(string src,bool pre,int bits){
-    for(auto name:{"rt","rd","st","sd","gt"}){
-        string key=string(name)+"::qmv_rows<";
-        string variant=name[0]=='r'?(bits==4?"4,64,false,":pre?"3,64,true,":"3,64,false,"):
-                       name[0]=='s'?"8,128,false,":"8,64,false,";
-        for(auto pos=src.find(key);pos!=string::npos;pos=src.find(key))
-            src.replace(pos,key.size(),"project<"+variant);
-    }
-    return src;
-}
 inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x){
     vector<A> args{x};
     for(auto prefix:{"switch_mlp.gate_up","shared_expert.gate_proj","shared_expert.up_proj",
@@ -104,14 +94,15 @@ inline A prompt_router(const A& x,const A& weight){
 #include "rattle/router_layout.inc"
 }
 
-inline A experts(const Weights& w,const string& prefix,const A& x,const A& logits){
+inline A experts(const Weights& w,const string& prefix,const A& x,const A& logits,
+                 const optional<pair<A,A>>& residual=nullopt){
     int n=x.shape(0);
     int bits=w.formats.at(prefix+"switch_mlp.gate_up").second;
-    static thread_local array<array<shared_ptr<Plan>,4>,2> plans;
-    auto& plan=plans.at(bits-3).at(n-1);
+    static thread_local array<array<shared_ptr<Plan>,4>,2> plans[2];
+    auto& plan=plans[bool(residual)].at(bits-3).at(n-1);
     if(!plan){
         Library lib("#include <metal_stdlib>\n"+verify::header+
-            "constant constexpr int M="+to_string(n)+R"msl(;
+            "#define INJECT "+to_string(bool(residual))+"\n#define BITS "+to_string(bits)+"\nconstant constexpr int M="+to_string(n)+R"msl(;
             using T=half;
             )msl"+select_eight_source+R"msl(
             kernel void expert_gate(device const half* x,device const uint* w,
@@ -123,28 +114,38 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
                 uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
                 uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
                 constexpr int K=2048,NI=512,RPS=2;
-            )msl"+verify::code(rattle::expert_gate,n==4,bits)+R"msl(
+            )msl"+rattle::expert_gate+R"msl(
             }
             kernel void expert_down(device const half* x,device const uint* w,
                 device const half* scales,device const half* biases,device const uint* sd_w,
                 device const half* sd_s,device const half* sd_b,device const uint* rhs,
                 device const half* scores,device half* y,
+                #if INJECT
+                device const half* hidden,device const half* injection,
+                #endif
                 uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
                 uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
                 uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
                 constexpr int K=512,KS=512,NPART=9,RPS=M==1?2:4;
-            )msl"+verify::code(rattle::expert_down,n==4,bits)+"}");
+                #if !INJECT
+                auto hidden=x;
+                auto injection=x;
+                #endif
+            )msl"+rattle::expert_down+"}");
+        vector<Binding> down{tmp(2),in(13),in(14),in(15),in(16),in(17),in(18),tmp(0),tmp(1),out(0)};
+        if(residual) down.insert(down.end(),{in(20),in(21)});
         size_t rows=n,blocks=verify::gate_blocks(n,n>1);
         plan=make_shared<Plan>(vector<Dispatch>{
             {lib.pipeline("select_eight"),{1,rows,1},{32,1,1},{in(19),tmp(0),tmp(1)}},
             {lib.pipeline("expert_gate"),{1,blocks,1},{32,2,1},
                 {in(0),in(1),in(2),in(3),tmp(0),in(4),in(5),in(6),in(7),in(8),in(9),in(10),in(11),in(12),tmp(2)}},
             {lib.pipeline("expert_down"),{1,2048*rows/(n==1?2:4),1},{32,9,1},
-                {tmp(2),in(13),in(14),in(15),in(16),in(17),in(18),tmp(0),tmp(1),out(0)}}
+                std::move(down)}
         },initializer_list<size_t>{rows*8*4,rows*8*2,rows*4609*2});
     }
     auto inputs=verify::expert_inputs(w,prefix,x);
     inputs.push_back(logits);
-    return A({n,2048},gbr::float16,plan,std::move(inputs));
+    if(residual) inputs.insert(inputs.end(),{residual->first,residual->second});
+    return A({n,residual?8192:2048},gbr::float16,plan,std::move(inputs));
 }
 }

@@ -28,8 +28,7 @@ struct Cache {
         }
         auto shape=slot->shape(),end=x.shape();
         end[axis]+=offset;
-        if(!reserve && shape[axis]==offset) shape[axis]=end[axis];
-        else shape[axis]=max(shape[axis],((end[axis]+127)/128)*128);
+        shape[axis]=rattle::rattle_cache_capacity(shape[axis],offset,end[axis],reserve);
         slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(),{*slot,x,position?*position:A(offset)});
         if(position || shape==end) return *slot;
         return gbr::slice(*slot,gbr::Shape(end.size(),0),end);
@@ -154,7 +153,10 @@ struct Session {
             else windows.insert(windows.end(),{old,in[0]});
         };
         auto recurrent_step=[&](const Inputs& in,const A& old,const vector<A>& gates,const A& st){
-            return native::recurrent(in[0],old,w.at(p+"conv1d.weight"),gates[0],gates[1],st,in[1],w.at(p+"norm.weight"));
+            auto out=native::recurrent(in[0],old,w.at(p+"conv1d.weight"),gates[0],gates[1],st,in[1],w.at(p+"norm.weight"));
+            if(verify && decode && in[0].shape(0)>1)
+                checkpoints.insert(checkpoints.end(),{st,out[3],gates[0],out[4]});
+            return out;
         };
         auto convolution=[&](const Inputs& in,const A& old){return gdn_inputs(in[0],old,w.at(p+"conv1d.weight"));};
         auto prompt_delta=[](const vector<A>& parts,const vector<A>& gates,const A& st){
@@ -180,6 +182,11 @@ struct Session {
         if(vision) return vision->rotate(x,offset,stride);
         return native::rope(pos?x:gbr::contiguous(x),native::rope_frequencies(),pos?*pos:A(offset),stride);
     }
+    template<int Heads,int Row,int Pitch>
+    A rotary_norm(const A& x,const A& weight,int offset,const A& start) const {
+        if(vision) return vision->rotate(native::rms<Heads,Row,Pitch>(x,weight),offset,1);
+        return native::rms<Heads,Row,Pitch>(x,weight,start);
+    }
     optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,int capacity,const optional<A>& pos){
         bool multimodal=vision!=nullptr;
         unsigned start=offset,n=qk.shape(0);
@@ -191,8 +198,9 @@ struct Session {
             return *cache.index;
         };
         auto no_mask=[]{return optional<A>{};};
-        auto query_norm=[&](const A& input){return native::rms<4,640,128>(input,w.prepared.at(p+"q_layernorm.weight"));};
-        auto rotate_query=[&](const A& q){return rotate(q,offset,1,pos?*pos:A(offset));};
+        auto index_query=[&](const A& input){
+            return rotary_norm<4,640,128>(input,w.prepared.at(p+"q_layernorm.weight"),offset,pos?*pos:A(offset));
+        };
         auto key_rows=[&](const A& index){return rows(index,8,8+capacity/4);};
         auto key_norm=[&](const A& k){return native::rms(k,scale);};
         auto key_heads=[](const A& k){return gbr::reshape(k,{1,1,k.shape(0),128});};
@@ -231,9 +239,8 @@ struct Session {
         auto start=pos?*pos:A(offset);
         bool reserve=pos.has_value() || (verifying && offset>=16384),packed=packed_kv;
         unsigned n=query.shape(0);
-        auto norm_query=[&](const A& x){return native::rms<16,8192,512>(x,w.prepared.at(p+"q_norm.weight"));};
-        auto norm_key=[&](const A& x){return native::rms<2,512,256>(x,w.prepared.at(p+"k_norm.weight"));};
-        auto rope=[&](const A& x){return rotate(x,offset,1,start);};
+        auto rotary_query=[&](const A& x){return rotary_norm<16,8192,512>(x,w.prepared.at(p+"q_norm.weight"),offset,start);};
+        auto rotary_key=[&](const A& x){return rotary_norm<2,512,256>(x,w.prepared.at(p+"k_norm.weight"),offset,start);};
         auto value_heads=[&](const A& x){return heads(x,2,256);};
         auto append=[&](optional<A>& slot,const A& x){
             return Cache::extend(slot,packed?native::pack_kv(x):x,2,offset,reserve,pos);
@@ -255,7 +262,7 @@ struct Session {
         auto gate_heads=native::attention_gate;
 #include "rattle/attention.inc"
     }
-    A moe(const string& p,const A& x,bool offload=false) const {
+    A moe(const string& p,const A& x,bool offload=false,const optional<pair<A,A>>& residual=nullopt) const {
         unsigned n=x.shape(0);
         bool target=p.starts_with(w.root),planned=decode_window(n) && w.adapters.empty() && target;
         auto route_logits=[&](const A& input,bool fast){
@@ -264,7 +271,7 @@ struct Session {
             return fast?native::router(input,weight):native::prompt_router(input,weight);
         };
         auto fused_experts=[&](const A& input,const A& logits,bool fast){
-            return native::experts(w,p,fast?input:gbr::contiguous(input),logits);
+            return native::experts(w,p,fast?input:gbr::contiguous(input),logits,residual);
         };
         auto top_experts=verify::route;
         auto routed_experts=[&](const A& input,const pair<A,A>& routes){
@@ -366,10 +373,11 @@ struct Session {
         vector<A> checkpoints;
         auto finish=[&]{
             if(checkpoints.empty()) return;
-            windows.insert(windows.end(),checkpoints.begin(),checkpoints.end());
-            auto states=gbr::split(*cache.state,h.shape(0),0);
-            history.emplace_back(states.begin(),states.end()-1);
-            cache.state=states.back();
+            windows.insert(windows.end(),checkpoints.begin(),checkpoints.begin()+2);
+            auto& states=history.emplace_back();
+            // Lazy prefix states are evaluated only when a proposal is rejected.
+            for(int keep=1;keep<h.shape(0);keep++)
+                states.push_back(native::recover_state(checkpoints[2],checkpoints[3],checkpoints[4],checkpoints[5],keep));
         };
         auto mix_attention=[&](const A& input){return mix(p+"attn_hyper_connection.",input);};
         auto mix_mlp=[&](const A& input){return mix(p+"mlp_hyper_connection.",input);};
@@ -378,7 +386,11 @@ struct Session {
         auto run_attention=[&](const A& input,const pair<A,A>& mixed){
             return attention_residual(p+"self_attn.",mixed.first,cache,input,mixed.second,offset);
         };
-        auto run_experts=[&](const pair<A,A>& mixed){return moe(p+"mlp.",mixed.first);};
+        auto expert_output=[&](const A& hidden,const pair<A,A>& mixed){
+            if(decode_window(hidden.shape(0)) && w.adapters.empty())
+                return moe(p+"mlp.",mixed.first,false,pair{hidden,mixed.second});
+            return residual(hidden,moe(p+"mlp.",mixed.first),mixed.second);
+        };
         int n=h.shape(0);
         // The last prompt row and the first decode step have the same shape
         // but use different GDN primitives. Only record generation graphs.
@@ -412,6 +424,7 @@ struct Session {
             cache.state=out[2];
             if(verifying){
                 checkpoints={args[1],out[3]};
+                if(n>1) checkpoints.insert(checkpoints.end(),{args[2],out[4],out[5],out[6]});
                 finish();
             }
         };
@@ -422,7 +435,10 @@ struct Session {
             vector<A> out{result};
             if(recurrent){
                 out.insert(out.end(),{*cache.conv,*cache.state});
-                if(verifying) out.push_back(checkpoints[1]);
+                if(verifying){
+                    out.push_back(checkpoints[1]);
+                    if(n>1) out.insert(out.end(),checkpoints.begin()+3,checkpoints.end());
+                }
             }
             program=make_unique<replay::Graph>(args,out);
             captures++;

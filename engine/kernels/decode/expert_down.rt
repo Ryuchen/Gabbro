@@ -10,10 +10,12 @@ unsafe extern "Rattle" {
     safe fn score(x0: u32) -> f32;
     safe fn sigmoid(x0: f32) -> f32;
     safe fn read_component(x0: u32) -> f32;
+    safe fn hidden(i: u32) -> f32;
+    safe fn injection(i: u32) -> f32;
     safe fn write_component(x0: u32, x1: f32);
 }
 
-pub fn expert_down(block: u32, warp: u32, lane: u32, rows: u32, width: u32) {
+pub fn expert_down(block: u32, warp: u32, lane: u32, rows: u32, width: u32, inject: u32) {
     let t = block % rows;
     let base = block / rows * width;
     let input = t * 4609;
@@ -42,7 +44,19 @@ pub fn expert_down(block: u32, warp: u32, lane: u32, rows: u32, width: u32) {
             }
             let scale = sigmoid(read_component(input + 4608));
             let shared = round_half(scale * part(8 * width + lane));
-            write_component(t * 2048 + base + lane, sum + shared);
+            let branch = round_half(sum + shared);
+            if inject == 0 {
+                write_component(t * 2048 + base + lane, branch);
+            } else {
+                let mut stream = 0;
+                while stream < 4 {
+                    let group = t * 4 + stream;
+                    let index = group * 2048 + base + lane;
+                    let delta = round_half(branch * injection(group));
+                    write_component(index, hidden(index) + delta);
+                    stream = stream + 1;
+                }
+            }
         }
     }
 }

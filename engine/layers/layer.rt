@@ -14,7 +14,7 @@ unsafe extern "Rattle" {
     safe fn bound_scale() -> u32;
     safe fn residual(h: u32, branch: u32, scale: u32) -> u32;
     safe fn mix_mlp(h: u32) -> u32;
-    safe fn run_experts(mixed: u32) -> u32;
+    safe fn expert_output(hidden: u32, mixed: u32) -> u32;
     safe fn capture_body(h: u32, linear: u32);
     safe fn finish();
 }
@@ -43,7 +43,7 @@ pub fn layer(h: u32, linear: u32, trace: u32, split: u32, recorded: u32) -> u32 
     }
     if split == 1 { hidden = residual(h, project_output(), bound_scale()); }
     let mlp = mix_mlp(hidden);
-    let y = residual(hidden, run_experts(mlp), mixed_scale(mlp));
+    let y = expert_output(hidden, mlp);
     if trace == 1 { capture_body(y, linear); }
     if linear == 1 { finish(); }
     y

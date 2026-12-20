@@ -1,5 +1,6 @@
 #pragma once
 #include "kv_pack.h"
+#include "rattle/decode.h"
 #include "metal_plan.h"
 
 namespace native {
@@ -18,20 +19,14 @@ inline string kv_source(bool packed){
     return string(packed?"#define KV8 1\n":"#define KV8 0\n")+R"msl(
     #include <metal_stdlib>
     using namespace metal;
-    inline half kv_read(device const half* row,uint i){
-        #if KV8
-        return half(reinterpret_cast<device const char*>(row)[i])*row[128+i/32];
-        #else
-        return row[i];
-        #endif
+    template<typename Value,typename Code,uint width>
+    inline Value load_kv(device const half* row,uint i){
+        Value value;
+    )msl"+string(rattle::kv_read)+R"msl(
+        return value;
     }
-    inline half2 kv_pair(device const half* row,uint i){
-        #if KV8
-        return half2(reinterpret_cast<device const char2*>(row)[i/2])*row[128+i/32];
-        #else
-        return *reinterpret_cast<device const half2*>(row+i);
-        #endif
-    }
+    inline half kv_read(device const half* row,uint i){return load_kv<half,char,1>(row,i);}
+    inline half2 kv_pair(device const half* row,uint i){return load_kv<half2,char2,2>(row,i);}
     )msl";
 }
 }

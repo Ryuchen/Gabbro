@@ -1,0 +1,22 @@
+unsafe extern "Rattle" {
+    safe fn initial_state(i: u32) -> f32;
+    safe fn read_key(i: u32) -> f32;
+    safe fn read_decay(h: u32) -> f32;
+    safe fn factor(i: u32) -> f32;
+    safe fn fused_multiply_add(a: f32, b: f32, c: f32) -> f32;
+    safe fn write_state(i: u32, x: f32);
+}
+
+pub fn recover_state(index: u32, keep: u32) {
+    let row = index / 128;
+    let head = row / 128;
+    let mut x = initial_state(index);
+    let mut t = 0;
+    while t < keep {
+        let h = t * 32 + head;
+        let key = (h / 2) * 128 + index % 128;
+        x = fused_multiply_add(factor(t * 4096 + row), read_key(key), x * read_decay(h));
+        t = t + 1;
+    }
+    write_state(index, x);
+}

@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn faster(depth: u32) -> u32;
+}
+
+pub fn adaptive_depth(maximum: u32, rounds: u32) -> u32 {
+    if maximum == 0 || rounds == 0 { return maximum; }
+    if rounds % 16 == 0 { return 1; }
+    let mut choice = 0;
+    let mut d = 1;
+    while d <= maximum {
+        if faster(d) == 1 { choice = d; }
+        d = d + 1;
+    }
+    choice
+}

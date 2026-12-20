@@ -1,7 +1,6 @@
 unsafe extern "Rattle" {
-    safe fn norm_query(x: u32) -> u32;
-    safe fn norm_key(x: u32) -> u32;
-    safe fn rope(x: u32) -> u32;
+    safe fn rotary_query(x: u32) -> u32;
+    safe fn rotary_key(x: u32) -> u32;
     safe fn value_heads(x: u32) -> u32;
     safe fn append_keys(k: u32) -> u32;
     safe fn append_values(v: u32) -> u32;
@@ -17,8 +16,8 @@ unsafe extern "Rattle" {
 }
 
 pub fn attention(query: u32, key: u32, value: u32, index: u32, n: u32, offset: u32, packed: u32) -> u32 {
-    let q = rope(norm_query(query));
-    let fresh = rope(norm_key(key));
+    let q = rotary_query(query);
+    let fresh = rotary_key(key);
     let k = append_keys(fresh);
     let v = append_values(value_heads(value));
     let mask = select_mask(index, k);

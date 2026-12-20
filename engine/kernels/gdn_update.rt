@@ -10,6 +10,7 @@ unsafe extern "Rattle" {
     safe fn read_query(i: u32) -> f32;
     safe fn sum_float(x: f32) -> f32;
     safe fn write_state(i: u32, x: f32);
+    safe fn save_factor(i: u32, x: f32);
     safe fn write_delta(i: u32, x: f32);
 }
 
@@ -34,6 +35,11 @@ pub fn gdn_update(head: u32, channel: u32, lane: u32, count: u32, save: u32) {
             j = j + 1;
         }
         let delta = (read_value(value) - sum_float(dot)) * read_beta(h);
+        if save == 2 {
+            if lane == 0 {
+                if t + 1 < count { save_factor(value, delta); }
+            }
+        }
         let mut output = 0.0f32;
         j = 0;
         while j < 4 {
@@ -47,7 +53,7 @@ pub fn gdn_update(head: u32, channel: u32, lane: u32, count: u32, save: u32) {
         if lane == 0 { write_delta(value, total); }
         t = t + 1;
     }
-    if save == 0 {
+    if save != 1 {
         j = 0;
         while j < 4 {
             write_state(base + j, state(j));

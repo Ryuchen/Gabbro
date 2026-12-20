@@ -23,15 +23,10 @@ pub fn proposal_window(depth: u32, requested: u32, available: u32, cost: u32,
     }
     if depth == 0 { return 0; }
     let mut limit = available;
-    if cost == 1 {
-        if count == 0 {
-            defer_draft();
-            return 0;
-        }
-        limit = count;
-    }
+    if cost == 1 && count > 0 { limit = count; }
     let mut proposed = 0;
     if vision == 0 { proposed = lookup_prompt(limit); }
+    if count == 0 && proposed == 0 { defer_draft(); return 0; }
     if pending == 1 { merge_draft(); }
     run_mtp(count, proposed);
     proposed

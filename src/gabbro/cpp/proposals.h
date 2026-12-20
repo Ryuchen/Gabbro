@@ -52,36 +52,24 @@ struct CompletionPolicy {
     explicit CompletionPolicy(int maximum):limit(maximum){}
     int choose(int left){
         probing=false;
-        if(left<=1||!limit)return 0;
-        if(pause>0){--pause;return 0;}
-        if(off){
-            if(left<12)return 0;
-            probing=true;
-            return std::min(limit,2);
-        }
-        if(!round)return std::min({limit,2,left-1});
-        // The first window includes graph setup. Time each legal depth
-        // before comparing its expected completion cost.
-        for(int d=1;d<=limit && d<left;d++) if(!cost[d]) return d;
-        if(!cost[0]) return 0;
-        // Expected completion time. A rejection at position j advances j+1 tokens.
-        int n=std::min(left,32);
-        double value[33]={};
-        int choice=0;
-        for(int r=1;r<=n;r++){
-            int best=0;
-            double v=cost[0]+value[r-1],survive=1,failed=0;
-            for(int d=1;d<=limit&&d<r;d++){
-                double p=hit[d-1]/seen[d-1];
-                failed+=survive*(1-p)*value[r-d];
-                survive*=p;
-                double t=cost[d]+failed+survive*value[r-d-1];
-                if(t<v){best=d;v=t;}
-            }
-            value[r]=v;choice=best;
-        }
-        if(!choice&&left>3)pause=backoff-1;
-        return choice;
+        bool paused=pause>0;
+        auto measured=[&](unsigned d){return cost[d]!=0;};
+        auto start_probe=[&]{probing=true;};
+        auto consume_pause=[&]{--pause;};
+        auto pause_proposals=[&]{pause=backoff-1;};
+        double value[33]={},best=0,survive=0,failed=0;
+        auto serial=[&](unsigned r){best=cost[0]+value[r-1];survive=1;failed=0;};
+        auto cheaper=[&](unsigned r,unsigned d){
+            double p=hit[d-1]/seen[d-1];
+            failed+=survive*(1-p)*value[r-d];
+            survive*=p;
+            double t=cost[d]+failed+survive*value[r-d-1];
+            if(t>=best) return false;
+            best=t;
+            return true;
+        };
+        auto save_cost=[&](unsigned r){value[r]=best;};
+#include "rattle/completion_depth.inc"
     }
     void record(int d,int accepted,double elapsed,bool lookup){
         if(lookup)return;
@@ -117,19 +105,15 @@ struct DepthPolicy {
 
     explicit DepthPolicy(int limit):maximum(limit){}
     int choose() const {
-        if(!maximum || rounds==0) return maximum;
-        if(rounds%16==0) return 1;
         double best=1/cost[0],tokens=1,prob=1;
-        int choice=0;
-        for(int i=1;i<=maximum;i++){
+        auto faster=[&](unsigned i){
             prob*=hit[i-1]/seen[i-1];
             tokens+=prob;
-            if(tokens/cost[i]>best){
-                best=tokens/cost[i];
-                choice=i;
-            }
-        }
-        return choice;
+            if(tokens/cost[i]<=best) return false;
+            best=tokens/cost[i];
+            return true;
+        };
+#include "rattle/adaptive_depth.inc"
     }
     void record(int tried,int accepted,double elapsed){
         if(rounds++>0) cost[tried]=.8*cost[tried]+.2*clamp(elapsed,.01,.10);
@@ -143,7 +127,7 @@ struct DepthPolicy {
 // Hashes only narrow the search. Check every token before proposing a
 // continuation, then let the target decide how much of it to commit.
 class PromptLookup {
-    static constexpr int minimum=16,maximum=64;
+    static constexpr int minimum=16;
     const vector<int>& source;
     unordered_map<uint64_t,vector<int>> ends;
     vector<int> emitted;
@@ -162,19 +146,11 @@ public:
             for(int i=minimum;i<int(source.size());i++) ends[key(source,i)].push_back(i);
         auto it=ends.find(key(emitted,n));
         if(it==ends.end()) return 0;
-        int best=minimum-1,end=0;
-        for(auto pos=it->second.rbegin();pos!=it->second.rend();++pos){
-            int length=0;
-            while(length<min({maximum,n,*pos}) && emitted[n-1-length]==source[*pos-1-length]) length++;
-            if(length>best){best=length;end=*pos;}
-            if(best==min(n,maximum)) break;
-        }
-        if(!end) return 0;
-        for(int i=0;i<limit && end+i<int(source.size());i++){
-            int candidate=source[end+i];
-            if(candidate==248046 || candidate==248044) break;
-            window.push_back(candidate);
-        }
-        return int(window.size())-1;
+        auto size=source.size(),count=it->second.size();
+        auto candidate=[&](unsigned i){return it->second[i];};
+        auto same=[&](unsigned a,unsigned b){return emitted[a]==source[b];};
+        auto source_token=[&](unsigned i){return source[i];};
+        auto append_token=[&](int id){window.push_back(id);};
+#include "rattle/prompt_match.inc"
     }
 };

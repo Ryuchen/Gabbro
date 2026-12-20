@@ -1,6 +1,6 @@
-// Rattle-Metal layer.rt SHA-256 a262c56187dc6b38827adf3b32a5b675082b19c65b5447825af1b23be2fe5d00
+// Rattle-Metal layer.rt SHA-256 6404290e033aa88cf979b4ff0cf2de507121a259ac1ee97ebbccbf1c6a83e0d9
 {
-    rattle::Slots<A, 12> rt_tensor;
+    rattle::Slots<A, 10> rt_tensor;
     rattle::Slots<std::vector<A>, 2> rt_list;
     rattle::Slots<std::pair<A,A>, 3> rt_pair;
     rt_tensor.put(0, h);
@@ -24,11 +24,9 @@
         case 14: return rt_tensor.put(7, bound_scale());
         case 15: return rt_tensor.put(8, residual(rt_tensor.get(rt0), rt_tensor.get(rt1), rt_tensor.get(rt2)));
         case 16: return rt_pair.put(2, mix_mlp(rt_tensor.get(rt0)));
-        case 17: return rt_tensor.put(9, run_experts(rt_pair.get(rt0)));
-        case 18: return rt_tensor.put(10, mixed_scale(rt_pair.get(rt0)));
-        case 19: return rt_tensor.put(11, residual(rt_tensor.get(rt0), rt_tensor.get(rt1), rt_tensor.get(rt2)));
-        case 20: capture_body(rt_tensor.get(rt0), rt1); return 0;
-        case 21: finish(); return 0;
+        case 17: return rt_tensor.put(9, expert_output(rt_tensor.get(rt0), rt_pair.get(rt1)));
+        case 18: capture_body(rt_tensor.get(rt0), rt1); return 0;
+        case 19: finish(); return 0;
         default: throw std::logic_error("Unknown Rattle callback");
         }
     };

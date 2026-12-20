@@ -1,9 +1,13 @@
 #pragma once
 #include "host.h"
 namespace rattle {
+extern "C" unsigned rattle_adaptive_depth(void*, const unsigned*, Dispatch);
+extern "C" unsigned rattle_affine_layout(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_attention(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_attention_chunks(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_attention_dispatch(void*, const unsigned*, Dispatch);
+extern "C" unsigned rattle_cache_capacity(unsigned, unsigned, unsigned, unsigned);
+extern "C" unsigned rattle_completion_depth(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_confirm_token(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_decode_round(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_decode_window(unsigned, unsigned, unsigned, unsigned);
@@ -12,12 +16,14 @@ extern "C" unsigned rattle_dense_parts(unsigned, unsigned, unsigned);
 extern "C" unsigned rattle_draft(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_draft_chain(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_draft_vocab(unsigned, unsigned, unsigned, unsigned, unsigned);
+extern "C" unsigned rattle_expert_layout(unsigned);
 extern "C" unsigned rattle_experts(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_gdn(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_gemm_layout(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_generation_window(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_graph_action(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_graph_fence(void*, const unsigned*, Dispatch);
+extern "C" unsigned rattle_graph_schedule(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_graph_slot(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_graph_slots(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_graph_unpack(void*, const unsigned*, Dispatch);
@@ -29,6 +35,7 @@ extern "C" unsigned rattle_partitions(unsigned);
 extern "C" unsigned rattle_ple(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_prefill(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_projections(void*, const unsigned*, Dispatch);
+extern "C" unsigned rattle_prompt_match(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_proposal_window(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_quant_projection(void*, const unsigned*, Dispatch);
 extern "C" unsigned rattle_restore(void*, const unsigned*, Dispatch);

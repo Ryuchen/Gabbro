@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn schedule(tile: u32, cols: u32, groups: u32, rows: u32) -> u32;
+}
+
+pub fn affine_layout(inputs: u32, outputs: u32, bits: u32, group: u32, n: u32) -> u32 {
+    let mut tile = 1;
+    if inputs >= 2048 && outputs >= 2048 && group == 64 && n <= 4 {
+        if bits == 5 || bits == 6 || bits == 8 { tile = n; }
+    }
+    let mut cols = 4;
+    if tile > 1 { cols = 2; }
+    let span = cols * 2;
+    schedule(tile, cols, (outputs + span - 1) / span, n / tile)
+}

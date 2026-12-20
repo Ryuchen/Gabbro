@@ -59,16 +59,13 @@ inline A tiled_gemm(const A& x,const A& weights,int parts,int bits,int group,
     inputs.push_back(dims);
     vector<Binding> bindings;
     for(size_t i=0;i<inputs.size();i++) bindings.push_back(in(i));
-    bindings.push_back(out(0));
-    auto plan=make_shared<Plan>(vector<Dispatch>{
-        {pipe,{grid.columns,grid.rows,size_t(parts)},{grid.threads,1,1},bindings}
-    },initializer_list<size_t>{});
-    if(parts==1) return A(shape,gbr::float16,plan,inputs);
-    A partials({parts,m,n},gbr::float32,plan,inputs);
-    auto reduce=make_shared<Plan>(vector<Dispatch>{
-        {sum,{(size_t(m)*n+255)/256,1,1},{256,1,1},{in(0),in(1),out(0)}}
-    },initializer_list<size_t>{});
-    return A(shape,gbr::float16,reduce,{partials,dims});
+    bindings.push_back(parts==1?out(0):tmp(0));
+    vector<Dispatch> program{{pipe,{grid.columns,grid.rows,size_t(parts)},{grid.threads,1,1},std::move(bindings)}};
+    if(parts==1) return A(shape,gbr::float16,make_shared<Plan>(std::move(program),initializer_list<size_t>{}),inputs);
+    size_t count=size_t(m)*n;
+    program.push_back({sum,{(count+255)/256,1,1},{256,1,1},{tmp(0),in(inputs.size()-1),out(0)}});
+    auto plan=make_shared<Plan>(std::move(program),vector<size_t>{0},count*parts*sizeof(float),true);
+    return A(shape,gbr::float16,plan,std::move(inputs));
 }
 
 inline int dense_parts(unsigned m,unsigned n,unsigned k){

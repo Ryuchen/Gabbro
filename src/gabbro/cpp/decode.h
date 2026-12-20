@@ -269,7 +269,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         };
         auto project_head=[&](bool greedy){
             auto& projection=native::Head::get(weights);
-            auto ids=projection.run(weights,*target);
+            auto ids=projection.run(weights,*target,greedy);
             if(greedy) next.assign(ids,ids+input.size());
             else scores=native::token_scores(*projection.logits);
         };

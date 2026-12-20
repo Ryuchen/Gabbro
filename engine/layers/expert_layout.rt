@@ -1,0 +1,5 @@
+pub fn expert_layout(rows: u32) -> u32 {
+    if rows < 16 { return 0; }
+    if rows < 128 { return 1; }
+    2
+}

@@ -51,25 +51,32 @@ kernel void affine_rows(device const half* x,device const uchar* weights,
                      uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
     constexpr int pack=hc_pack_factor<BITS>();
     constexpr int width=(BITS==2 || INPUTS%(64*pack)?1:2)*pack;
+#define store_projection(i,v) logits[i]=half(v)
 )msl"+rattle::affine_projection+R"msl(
+#undef store_projection
 #undef select_row
 }
 )msl";
 }
 
+struct AffineLayout {
+    int tile,columns;
+    size_t groups,rows;
+};
+inline AffineLayout affine_layout(int inputs,int outputs,int bits,int group,int n){
+    auto schedule=[](int tile,int cols,size_t groups,size_t rows){return AffineLayout{tile,cols,groups,rows};};
+#include "rattle/affine_layout.inc"
+}
+
 inline Dispatch affine_dispatch(int inputs,int outputs,int bits,int group,int n,vector<Binding> bindings){
-    // Shared blocks retain each row's single-token reduction order.
-    bool wide=inputs>=2048 && outputs>=2048 && group==64 && (bits==5 || bits==6 || bits==8);
-    int tile=wide && n<=4?n:1;
-    int columns=tile>1?2:4;
+    auto [tile,columns,groups,rows]=affine_layout(inputs,outputs,bits,group,n);
     static thread_local map<array<int,5>,NS::SharedPtr<MTL::ComputePipelineState>> kernels;
     auto& kernel=kernels[{inputs,outputs,bits,group,tile}];
     if(!kernel){
         Library lib("#include <metal_stdlib>\n"+hc::projection_math+affine_source(inputs,outputs,bits,group,tile,columns));
         kernel=lib.pipeline("affine_rows");
     }
-    size_t groups=(outputs+2*columns-1)/(2*columns);
-    return {kernel,{groups,size_t(n/tile),1},{64,1,1},std::move(bindings)};
+    return {kernel,{groups,rows,1},{64,1,1},std::move(bindings)};
 }
 
 inline A affine_rows(const A& x,const A& packed,const A& scales,const A& biases,int group,int bits){

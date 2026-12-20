@@ -1,0 +1,6 @@
+pub fn cache_capacity(current: u32, offset: u32, end: u32, reserve: u32) -> u32 {
+    if reserve == 0 && current == offset { return end; }
+    let rounded = ((end + 127) / 128) * 128;
+    if current >= rounded { return current; }
+    rounded
+}
