@@ -243,12 +243,37 @@ struct Weights {
                    w.shape()!=weights || s.shape()!=scales || b.shape()!=scales)
                     throw runtime_error("Unexpected projection layout "+name);
             };
-            if(gdn8 && i<40 && i%4!=3){
+            auto layout=[&](unsigned layer_id,bool eight_bit)->bool {
+                auto layer=root+"layers."+to_string(layer_id)+".";
+                auto affine=[&](const string& key,int input,int output){
+                    auto [group,bits]=formats.at(key);
+                    validate(key,input,output,group,bits,false);
+                };
+                auto gdn_layout=[&](int input,int qkv,int z,int gates){
+                    auto prefix=layer+"linear_attn.";
+                    auto check=[&](const string& name,int width){
+                        auto key=prefix+"in_proj_"+name;
+                        if(eight_bit) validate(key,input,width,64,8,false);
+                        else affine(key,input,width);
+                    };
+                    check("qkv",qkv);
+                    check("z",z);
+                    check("a",gates);
+                    check("b",gates);
+                    affine(prefix+"out_proj",z,input);
+                };
+                auto attention_layout=[&](int input,int query,int kv,int index,int output){
+                    auto prefix=layer+"self_attn.";
+                    affine(prefix+"q_proj",input,query);
+                    affine(prefix+"k_proj",input,kv);
+                    affine(prefix+"v_proj",input,kv);
+                    affine(prefix+"indexer.index_qk_proj",input,index);
+                    affine(prefix+"o_proj",output,input);
+                };
+#include "rattle/layout.inc"
+            };
+            if(i<40 && layout(i,gdn8)){
                 auto prefix=root+"layers."+to_string(i)+".linear_attn.in_proj_";
-                validate(prefix+"qkv",2048,8192,64,8,false);
-                validate(prefix+"z",2048,4096,64,8,false);
-                validate(prefix+"a",2048,32,64,8,false);
-                validate(prefix+"b",2048,32,64,8,false);
                 for(string suffix:{".weight",".scales",".biases"}){
                     auto& q=arrays.at(prefix+"qkv"+suffix);
                     auto& z=arrays.at(prefix+"z"+suffix);

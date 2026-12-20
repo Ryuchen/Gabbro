@@ -15,6 +15,12 @@
 
 更新在 Rattle-Metal 中进行。运行 `make check offline headers`，将对应的头文件从 `.build/` 复制到上述目录，再运行 `make verify-header`。回到 Gabbro 执行 `make check-all MODEL=/path/to/model`。回归覆盖提交和拒绝后的状态、回调停止、抛出取消异常后重用快照、分支命中和 SSD 重启恢复。设备缓冲区和快照读写仍由 Gabbro 负责。
 
+### GDN 和 Attention 层
+
+`src/gabbro/cpp/rattle/*.inc`、`gdn_activation.h` 和 `gate_heads.h` 来自 Rattle 正式编译器的二进制 MIR。按 [Rattle-Metal 的生成说明](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans) 在 Linux 导出源码与 MIR，在 Mac 上运行 `make formal-layers MIR_DIR=/path/to/qwen4-mir`。从 `.build/layers/` 复制对应的八份执行计划和两个头文件，再运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 做逐字节比较。
+
+推理时 Gabbro 直接编译这些 C++ 计划，负责张量和缓冲区管理、原生算子与 Metal 调度。ARM64 目标文件用于独立的回调测试。运行 `make check-all MODEL=/path/to/model` 对照原生运行时和 MLX。第 0 层 GDN 和第 3 层 Attention 分别处理 128 个提示词元和 3 次单词元解码，检查一次建图和两次回放。预填充时单独计算 HC、主分支、残差和 MoE，重建层输出并逐字节比较。指纹覆盖 PLE 窗口、GDN 卷积和递归状态、有效 KV 行及 QSA 索引。
+
 ## QSA 融合掩码
 
 `Session::selection` 需要稠密掩码时，`native::sparse_mask` 在一次 Metal 调度中完成 Top-512 和因果掩码。分区索引与有序块列表保留独立路径。`make check-kernels` 把融合输出与 MLX 参考及原来的分步选择比较，覆盖同分、跨 2048 边界和长上下文。

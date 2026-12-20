@@ -16,6 +16,57 @@ static int fingerprint(const char* model){
         for(auto byte:hash) printf("%02x",byte);
         puts("");
     };
+    for(int i:{0,3}){
+        Session s(w);
+        s.prompt_length=128;
+        auto prefix=w.root+"layers."+to_string(i)+".";
+        auto& cache=s.layers[i];
+        for(int n:{128,1,1,1}){
+            vector<int> ids(n);
+            iota(ids.begin(),ids.end(),1000+s.offset);
+            s.position.emplace(s.offset);
+            auto input=native::token_streams(w,A(ids.begin(),{n},gbr::int32));
+            auto label="layer "+to_string(i)+" at "+to_string(s.offset);
+            auto hidden=s.layer(prefix,i,input);
+            digest(label,hidden);
+            if(n==s.prompt_length){
+                Cache isolated;
+                vector<A> checkpoints;
+                auto [x,scale]=s.mix(prefix+"attn_hyper_connection.",input);
+                digest(label+" HC",x);
+                auto branch=i==0?s.recurrent(prefix+"linear_attn.",x,isolated,checkpoints):
+                    s.attend_range(prefix+"self_attn.",x,isolated,0);
+                digest(label+" branch",branch);
+                auto residual=Session::write(input,branch,scale);
+                digest(label+" residual",residual);
+                auto [in,gate]=s.mix(prefix+"mlp_hyper_connection.",residual);
+                auto experts=s.moe(prefix+"mlp.",in);
+                digest(label+" experts",experts);
+                auto expected=Session::write(residual,experts,gate);
+                gbr::eval(expected);
+                if(hidden.shape()!=expected.shape() || hidden.dtype()!=expected.dtype() ||
+                   memcmp(hidden.data<uint16_t>(),expected.data<uint16_t>(),expected.nbytes()))
+                    throw runtime_error("Layer output differs from its individual operators");
+            }
+            if(i==0){
+                auto emb=s.prepare_ple(w.read_rows(ids,s.prev,s.older));
+                digest(label+" PLE",s.ple(w.root+"layers.1.ple.",hidden,emb));
+                digest(label+" PLE window",s.ple_state.value());
+            }
+            s.offset+=n;
+            if(i==0){
+                digest(label+" convolution",cache.conv.value());
+                digest(label+" state",cache.state.value());
+            }else{
+                auto end=cache.keys.value().shape();
+                end[2]=s.offset;
+                digest(label+" keys",gbr::slice(cache.keys.value(),{0,0,0,0},end));
+                digest(label+" values",gbr::slice(cache.values.value(),{0,0,0,0},end));
+                digest(label+" index",rows(cache.index.value(),0,8+s.offset/4));
+            }
+        }
+        if(s.captures!=1 || s.replays!=2) throw runtime_error("Missing layer graph replay");
+    }
     vector<int> prompt(256);
     iota(prompt.begin(),prompt.end(),1000);
     {

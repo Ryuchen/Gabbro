@@ -1,4 +1,5 @@
 #pragma once
+#include "gate_heads.h"
 #include "metal_plan.h"
 
 namespace native {
@@ -83,18 +84,7 @@ inline A rope(const A& x,const A& freq,const A& offset,int stride){
 }
 
 inline A attention_gate(const A& query,const A& attended){
-    static auto kernel=Library(R"msl(
-    #include <metal_stdlib>
-    using namespace metal;
-    kernel void gate_heads(device const half* query,device const half* attended,device half* y,
-        uint3 group [[threadgroup_position_in_grid]],uint3 groups [[threadgroups_per_grid]],
-        uint lane [[thread_index_in_threadgroup]]){
-        uint row=group.y*16+group.x;
-        half gate=query[row*512+256+lane];
-        auto t=1/(1+precise::exp(abs(gate)));
-        half scale=gate<0?t:1-t;
-        y[row*256+lane]=scale*attended[(group.x*groups.y+group.y)*256+lane];
-    })msl").pipeline("gate_heads");
+    static auto kernel=Library(gate_heads_source).pipeline("gate_heads");
     static thread_local array<shared_ptr<Plan>,4> plans;
     int n=query.shape(0);
     shared_ptr<Plan> prompt;

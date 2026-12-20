@@ -94,59 +94,83 @@ struct Session {
         return native::residual(gbr::contiguous(h),gbr::contiguous(branch),scale);
     }
     A ple(const string& p,const A& h,const A& emb){
-
-        int n=h.shape(0);
-        auto project=[&](const string& key){
-            if(decode_window(n) && w.adapters.empty()) return native::project(w,p+key,emb);
-            return w.linear(p+key,emb,verifying);
-        };
-        auto gated=native::ple_gate(h,project("key_proj"),project("value_proj"),
-            w.prepared.at(p+"norm_query.weight"),w.prepared.at(p+"norm_key.weight"));
+        unsigned n=h.shape(0);
+        bool verify=verifying;
         static const A empty_prefix(vector<gbr::float16_t>(9*8192).begin(),{9,8192},gbr::float16);
         auto prefix=ple_state?*ple_state:empty_prefix;
-        auto out=native::ple_convolution(h,gated,w.prepared.at(p+"norm_conv.weight"),prefix,w.at(p+"conv1d.weight"));
-        if(verifying) windows.push_back(out[1]);
-        ple_state=n>4?out[1]:rows(out[1],n,n+9);
-        return out[0];
+        auto project=[&](const string& key,const A& input){
+            if(decode_window(n) && w.adapters.empty()) return native::project(w,p+key,input);
+            return w.linear(p+key,input,verify);
+        };
+        auto key_projection=[&](const A& input){return project("key_proj",input);};
+        auto value_projection=[&](const A& input){return project("value_proj",input);};
+        auto gate=[&](const A& x,const A& k,const A& v){
+            return native::ple_gate(x,k,v,w.prepared.at(p+"norm_query.weight"),w.prepared.at(p+"norm_key.weight"));
+        };
+        auto temporal=[&](const A& x,const A& gated,const A& old){
+            return native::ple_convolution(x,gated,w.prepared.at(p+"norm_conv.weight"),old,w.at(p+"conv1d.weight"));
+        };
+        auto checkpoint=[&](const vector<A>& out){windows.push_back(out[1]);};
+        auto save_window=[&](const vector<A>& out,int first,int count){
+            ple_state=first?rows(out[1],first,first+count):out[1];
+        };
+        auto output=[](const vector<A>& out){return out[0];};
+#include "rattle/ple.inc"
     }
-    A recurrent(const string& p,const A& x,Cache& cache,vector<A>& checkpoints){
-        auto project=[&](const string& name,const A& input,bool verify){
-            if(decode_window(input.shape(0)) && w.adapters.empty())
-                return native::project(w,p+name,input);
+    array<A,4> projections(const string& p,const A& x,bool linear,bool planned) const {
+        unsigned width=x.shape(0);
+        bool eight_bit=w.gdn8;
+        auto project=[&](const string& name,const A& input,bool verify=false){
+            if(planned) return native::project(w,p+name,input);
             return w.linear(p+name,input,verify);
         };
-        auto [qkv,z,a,b]=w.gdn8 && x.shape(0)==1 && decode_window(1) && w.adapters.empty()
-            ? native::gdn_inputs8(w,p,x)
-            : array<A,4>{project("in_proj_qkv",x,verifying),project("in_proj_z",x,verifying),
-                         project("in_proj_a",x,false),project("in_proj_b",x,false)};
-        // The kernels only read these initial values. Each session owns the outputs.
+        auto packed_inputs=[&](const A& in){return native::gdn_inputs8(w,p,in);};
+        auto project_qkv=[&](const A& in){return project("in_proj_qkv",in,verifying);};
+        auto project_z=[&](const A& in){return project("in_proj_z",in,verifying);};
+        auto project_a=[&](const A& in){return project("in_proj_a",in);};
+        auto project_b=[&](const A& in){return project("in_proj_b",in);};
+        auto project_q=[&](const A& in){return project("q_proj",in,verifying);};
+        auto project_k=[&](const A& in){return project("k_proj",in);};
+        auto project_v=[&](const A& in){return project("v_proj",in);};
+        auto project_index=[&](const A& in){return project("indexer.index_qk_proj",in);};
+        auto bundle=[](const A& a,const A& b,const A& c,const A& d){return array<A,4>{a,b,c,d};};
+#include "rattle/projections.inc"
+    }
+    A recurrent(const string& p,const A& x,Cache& cache,vector<A>& checkpoints){
+        bool decode=decode_window(x.shape(0)),prompt=offset<prompt_length,verify=verifying;
+        bool planned=decode && w.adapters.empty();
         static const A empty_conv(vector<gbr::float16_t>(3*8192).begin(),{3,8192},gbr::float16);
         static const A empty_state(vector<float>(32*128*128).begin(),{1,32,128,128},gbr::float32);
         auto previous=cache.conv?*cache.conv:empty_conv;
-        if(verifying && !decode_window(x.shape(0))) windows.insert(windows.end(),{previous,qkv});
-        auto& log_a=w.at(p+"A_log");
-        auto& bias=w.at(p+"dt_bias");
-        if(!cache.state) cache.state=empty_state;
-        auto gates=native::activations(log_a,a,bias,b);
-        if(decode_window(x.shape(0))){
-            auto result=native::recurrent(qkv,previous,w.at(p+"conv1d.weight"),gates[0],gates[1],
-                                          *cache.state,z,w.at(p+"norm.weight"));
-            cache.conv=result[0];
-            if(verifying) checkpoints={previous,qkv};
-            cache.state=result[1];
-            return project("out_proj",result[2],verifying);
-        }
-        auto& decay=gates[0];
-        auto& beta=gates[1];
-        auto parts=gdn_inputs(qkv,previous,w.at(p+"conv1d.weight"));
-        auto q=parts[0],k=parts[1],v=parts[2];
-        cache.conv=parts[3];
-        auto result=offset<prompt_length
-            ? native::prompt_delta(q,k,v,decay,beta,*cache.state)
-            : gdn_update(q,k,v,decay,beta,*cache.state,verifying?&history.emplace_back():nullptr);
-        cache.state=result[1];
-        auto& y=result[0];
-        return w.linear(p+"out_proj",gdn_output(y,z,w.at(p+"norm.weight")),verifying);
+        auto state=cache.state?*cache.state:empty_state;
+        using Inputs=array<A,4>;
+        auto project_inputs=[&](const A& in){return projections(p,in,true,planned);};
+        auto activate=[&](const Inputs& in){
+            return native::activations(w.at(p+"A_log"),in[2],w.at(p+"dt_bias"),in[3]);
+        };
+        auto remember=[&](const A& old,const Inputs& in,bool step){
+            if(step) checkpoints={old,in[0]};
+            else windows.insert(windows.end(),{old,in[0]});
+        };
+        auto recurrent_step=[&](const Inputs& in,const A& old,const vector<A>& gates,const A& st){
+            return native::recurrent(in[0],old,w.at(p+"conv1d.weight"),gates[0],gates[1],st,in[1],w.at(p+"norm.weight"));
+        };
+        auto convolution=[&](const Inputs& in,const A& old){return gdn_inputs(in[0],old,w.at(p+"conv1d.weight"));};
+        auto prompt_delta=[](const vector<A>& parts,const vector<A>& gates,const A& st){
+            return native::prompt_delta(parts[0],parts[1],parts[2],gates[0],gates[1],st);
+        };
+        auto delta_update=[&](const vector<A>& parts,const vector<A>& gates,const A& st){
+            return gdn_update(parts[0],parts[1],parts[2],gates[0],gates[1],st,verify?&history.emplace_back():nullptr);
+        };
+        auto save_conv=[&](const vector<A>& out,unsigned slot){cache.conv=out.at(slot);};
+        auto save_state=[&](const vector<A>& out){cache.state=out[1];};
+        auto norm_gate=[&](const vector<A>& out,const Inputs& in){return gdn_output(out[0],in[1],w.at(p+"norm.weight"));};
+        auto output_step=[&](const vector<A>& out){
+            if(planned) return native::project(w,p+"out_proj",out[2]);
+            return w.linear(p+"out_proj",out[2],verify);
+        };
+        auto output_prompt=[&](const A& out){return w.linear(p+"out_proj",out,verify);};
+#include "rattle/gdn.inc"
     }
     A heads(const A& x,int count,int width) const {
         return gbr::transpose(gbr::reshape(x,{1,-1,count,width}),{0,2,1,3});
@@ -156,26 +180,34 @@ struct Session {
         return native::rope(pos?x:gbr::contiguous(x),native::rope_frequencies(),pos?*pos:A(offset),stride);
     }
     optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,int capacity,const optional<A>& pos){
-        bool planned=pos.has_value();
-        int n=qk.shape(0),len=offset+n,blocks=len/4;
-        auto proj=gbr::split(qk,gbr::Shape{512},1);
+        bool multimodal=vision!=nullptr;
+        unsigned start=offset,n=qk.shape(0);
+        int len=offset+qk.shape(0);
         auto& scale=w.prepared.at(p+"k_layernorm.weight");
-        cache.index=native::append_index(cache.index,proj[1],pos?*pos:A(offset),capacity,vision?nullptr:&scale);
-        if(blocks<=512) return nullopt;
-        auto qnorm=native::rms<4,640,128>(qk,w.prepared.at(p+"q_layernorm.weight"));
-        auto q=rotate(qnorm,offset,1,pos?*pos:A(offset));
-        auto keys=rows(*cache.index,8,8+capacity/4);
-        // Multimodal positions depend on the image grid, not just the block ID.
-        if(vision) keys=native::rms(keys,scale);
-        keys=gbr::reshape(keys,{1,1,keys.shape(0),128});
-        if(vision) keys=rotate(keys,0,4,A(0));
-        auto score=native::score(q,keys);
-        if(n<=4) return native::partition_index(score,planned?*pos:A(offset),capacity,native::partitions(len));
-        radix_rows+=n;
-        if(offset>=2048 && n>=16){
-            return gbr::reshape(native::top_blocks(score,offset,true),{1,1,n,512});
-        }
-        return native::sparse_mask(score,A(offset),len);
+        auto append_index=[&](const A& input){
+            auto proj=gbr::split(input,gbr::Shape{512},1);
+            cache.index=native::append_index(cache.index,proj[1],pos?*pos:A(offset),capacity,vision?nullptr:&scale);
+            return *cache.index;
+        };
+        auto no_mask=[]{return optional<A>{};};
+        auto query_norm=[&](const A& input){return native::rms<4,640,128>(input,w.prepared.at(p+"q_layernorm.weight"));};
+        auto rotate_query=[&](const A& q){return rotate(q,offset,1,pos?*pos:A(offset));};
+        auto key_rows=[&](const A& index){return rows(index,8,8+capacity/4);};
+        auto key_norm=[&](const A& k){return native::rms(k,scale);};
+        auto key_heads=[](const A& k){return gbr::reshape(k,{1,1,k.shape(0),128});};
+        auto rotate_keys=[&](const A& k){return rotate(k,0,4,A(0));};
+        auto scores=native::score;
+        auto partition=[&](const A& score){
+            return native::partition_index(score,pos?*pos:A(offset),capacity,native::partitions(len));
+        };
+        auto count_rows=[&](int count){radix_rows+=count;};
+        auto top_blocks=[&](const A& score){
+            return gbr::reshape(native::top_blocks(score,offset,true),{1,1,qk.shape(0),512});
+        };
+        auto sparse_mask=[&](const A& score){
+            return native::sparse_mask(score,A(offset),len);
+        };
+#include "rattle/selection.inc"
     }
     A attention_residual(const string& p,const A& x,Cache& cache,const A& h,const A& scale){
         int n=x.shape(0);
@@ -193,56 +225,65 @@ struct Session {
         return native::chunk_residual(h,parts,scale);
     }
     A attend_range(const string& p,const A& x,Cache& cache,int offset){
-        auto gated=attend_projected(p,w.linear(p+"q_proj",x,verifying),
-            w.linear(p+"k_proj",x),w.linear(p+"v_proj",x),w.linear(p+"indexer.index_qk_proj",x),
-            cache,offset,nullopt);
+        auto [q,k,v,index]=projections(p,x,false,false);
+        auto gated=attend_projected(p,q,k,v,index,cache,offset,nullopt);
         return w.linear(p+"o_proj",gated,verifying);
     }
     A attend_projected(const string& p,const A& query,const A& key,const A& value,
                        const A& index,Cache& cache,int offset,const optional<A>& pos){
-        bool planned=pos.has_value();
-        auto normalized=native::rms<16,8192,512>(query,w.prepared.at(p+"q_norm.weight"));
         auto start=pos?*pos:A(offset);
-        auto q=rotate(normalized,offset,1,start);
-        auto knorm=native::rms<2,512,256>(key,w.prepared.at(p+"k_norm.weight"));
-        auto k=rotate(knorm,offset,1,start);
-        auto v=heads(value,2,256);
-        bool reserve=planned || (verifying && offset>=16384);
-        auto fresh=k;
-        k=Cache::extend(cache.keys,packed_kv?native::pack_kv(k):k,2,offset,reserve,pos);
-        v=Cache::extend(cache.values,packed_kv?native::pack_kv(v):v,2,offset,reserve,pos);
-        auto mask=selection(p+"indexer.",index,cache,offset,k.shape(2),pos);
-        int n=query.shape(0);
-        if(n<=4){
-            auto y=native::attention(q,k,v,mask,offset+n,start);
-            return native::attention_gate(query,y);
-        }
-        if(n==2048 && offset==0)
-            return native::attention_gate(query,native::full_prompt_attention(q,fresh,value));
-        if(mask && mask->dtype()==gbr::uint32){
-            auto y=native::indexed_attention(q,k,v,*mask,offset);
-            return native::attention_gate(query,y);
-        }
-        auto y=!packed_kv && !mask && n<=8 && k.shape(2)>=128?native::split_prompt_attention(q,k,v):
-            native::prompt_attention(q,k,offset || packed_kv?v:value,mask);
-        return native::attention_gate(query,y);
+        bool reserve=pos.has_value() || (verifying && offset>=16384),packed=packed_kv;
+        unsigned n=query.shape(0);
+        auto norm_query=[&](const A& x){return native::rms<16,8192,512>(x,w.prepared.at(p+"q_norm.weight"));};
+        auto norm_key=[&](const A& x){return native::rms<2,512,256>(x,w.prepared.at(p+"k_norm.weight"));};
+        auto rope=[&](const A& x){return rotate(x,offset,1,start);};
+        auto value_heads=[&](const A& x){return heads(x,2,256);};
+        auto append=[&](optional<A>& slot,const A& x){
+            return Cache::extend(slot,packed?native::pack_kv(x):x,2,offset,reserve,pos);
+        };
+        auto append_keys=[&](const A& x){return append(cache.keys,x);};
+        auto append_values=[&](const A& x){return append(cache.values,x);};
+        auto select_mask=[&](const A& idx,const A& k){return selection(p+"indexer.",idx,cache,offset,k.shape(2),pos);};
+        auto small=[&](const A& q,const A& k,const A& v,const optional<A>& mask){
+            return native::attention(q,k,v,mask,offset+n,start);
+        };
+        auto full=native::full_prompt_attention;
+        auto indexed=[](const optional<A>& mask){return mask && mask->dtype()==gbr::uint32;};
+        auto sparse=[&](const A& q,const A& k,const A& v,const optional<A>& mask){
+            return native::indexed_attention(q,k,v,mask.value(),offset);
+        };
+        auto can_split=[](const optional<A>& mask,const A& k){return !mask && k.shape(2)>=128;};
+        auto split_heads=native::split_prompt_attention;
+        auto prompt_heads=native::prompt_attention;
+        auto gate_heads=native::attention_gate;
+#include "rattle/attention.inc"
     }
     A moe(const string& p,const A& x,bool offload=false) const {
-        int n=x.shape(0);
-        bool planned=decode_window(n) && w.adapters.empty() && p.starts_with(w.root);
-        auto logits=!w.adapters.empty()?w.linear(p+"gate",x,verifying):
-            planned?native::router(x,w.at(p+"gate.weight")):native::prompt_router(x,w.at(p+"gate.weight"));
-        bool target=n<=4 && p.starts_with(w.root);
-        if(target) return native::experts(w,p,planned?x:gbr::contiguous(x),logits);
-        auto [idx,scores]=verify::route(logits);
-        auto routed=w.routed(p+"switch_mlp.",x,idx,scores);
-        auto name=p+"shared_expert.";
-        auto gated=[&]{
-            if(offload && n>=32) return native::expert_swiglu(accelerator->project_shared(w,x,routed));
-            return native::expert_swiglu(w.linear(name+"gate_proj",x),w.linear(name+"up_proj",x));
+        unsigned n=x.shape(0);
+        bool target=p.starts_with(w.root),planned=decode_window(n) && w.adapters.empty() && target;
+        auto route_logits=[&](const A& input,bool fast){
+            if(!w.adapters.empty()) return w.linear(p+"gate",input,verifying);
+            auto& weight=w.at(p+"gate.weight");
+            return fast?native::router(input,weight):native::prompt_router(input,weight);
         };
-        auto shared=w.linear(name+"down_proj",gated());
-        return native::mix_experts(routed,shared,w.linear(p+"shared_expert_gate",x));
+        auto fused_experts=[&](const A& input,const A& logits,bool fast){
+            return native::experts(w,p,fast?input:gbr::contiguous(input),logits);
+        };
+        auto top_experts=verify::route;
+        auto routed_experts=[&](const A& input,const pair<A,A>& routes){
+            return w.routed(p+"switch_mlp.",input,routes.first,routes.second);
+        };
+        auto shared_ane=[&](const A& input,const A& routed){
+            return native::expert_swiglu(accelerator->project_shared(w,input,routed));
+        };
+        auto shared_gpu=[&](const A& input){
+            auto name=p+"shared_expert.";
+            return native::expert_swiglu(w.linear(name+"gate_proj",input),w.linear(name+"up_proj",input));
+        };
+        auto shared_down=[&](const A& gated){return w.linear(p+"shared_expert.down_proj",gated);};
+        auto shared_gate=[&](const A& input){return w.linear(p+"shared_expert_gate",input);};
+        auto combine_experts=native::mix_experts;
+#include "rattle/experts.inc"
     }
     // Restore every state at the accepted prefix, including the PLE convolution.
     int settle(const vector<int>& input,int keep,int first){
@@ -308,7 +349,7 @@ struct Session {
     A layer(const string& p,int i,A h){
         auto& cache=layers[i];
         bool linear=i%4!=3;
-        auto combine=[&](const A& branch,const A& scale){
+        auto residual=[&](const A& h,const A& branch,const A& scale){
             if(decode_window(h.shape(0)) && w.adapters.empty())
                 return native::residual(h,branch,scale);
             return write(h,branch,scale);
@@ -321,11 +362,14 @@ struct Session {
             history.emplace_back(states.begin(),states.end()-1);
             cache.state=states.back();
         };
-        auto attend=[&]{
-            auto [x,scale]=mix(p+"attn_hyper_connection.",h);
-            h=linear?combine(recurrent(p+"linear_attn.",x,cache,checkpoints),scale):
-                     attention_residual(p+"self_attn.",x,cache,h,scale);
+        auto mix_attention=[&](const A& input){return mix(p+"attn_hyper_connection.",input);};
+        auto mix_mlp=[&](const A& input){return mix(p+"mlp_hyper_connection.",input);};
+        auto mixed_scale=[](const pair<A,A>& mixed){return mixed.second;};
+        auto run_gdn=[&](const pair<A,A>& mixed){return recurrent(p+"linear_attn.",mixed.first,cache,checkpoints);};
+        auto run_attention=[&](const A& input,const pair<A,A>& mixed){
+            return attention_residual(p+"self_attn.",mixed.first,cache,input,mixed.second);
         };
+        auto run_experts=[&](const pair<A,A>& mixed){return moe(p+"mlp.",mixed.first);};
         int n=h.shape(0);
         // The last prompt row and the first decode step have the same shape
         // but use different GDN primitives. Only record generation graphs.
@@ -334,52 +378,47 @@ struct Session {
         auto& program=plan.body;
         vector<A> args;
         bool split=!linear && trace && w.adapters.empty();
-        if(split){
-            vector<A> front;
-            auto prefix=p+"self_attn.";
-            if(plan.projections) front=plan.projections->run({h});
-            else{
-                auto [x,scale]=mix(p+"attn_hyper_connection.",h);
-                front.push_back(scale);
-                for(auto key:{"q_proj","k_proj","v_proj","indexer.index_qk_proj"})
-                    front.push_back(native::project(w,prefix+key,x));
-                plan.projections=make_unique<replay::Graph>(vector<A>{h},front);
-            }
-            auto gated=attend_projected(prefix,front[1],front[2],front[3],front[4],cache,offset,position);
+        bool recorded=bool(program);
+        auto project_heads=[&](const A& input){
+            if(plan.projections) return plan.projections->run({input});
+            auto [x,scale]=mix_attention(input);
+            auto [q,k,v,index]=projections(p+"self_attn.",x,false,true);
+            vector<A> front{scale,q,k,v,index};
+            plan.projections=make_unique<replay::Graph>(vector<A>{input},front);
+            return front;
+        };
+        auto bind_attention=[&](const vector<A>& front){
+            auto gated=attend_projected(p+"self_attn.",front[1],front[2],front[3],front[4],cache,offset,position);
             args={front[0],gated};
-        }else if(!linear) attend();
-        if(trace){
-            args.push_back(h);
-            if(linear) args.insert(args.end(),{*cache.conv,*cache.state});
-            if(program){
-                auto out=program->run(args);
-                if(linear){
-                    cache.conv=out[1];
-                    cache.state=out[2];
-                    if(verifying){
-                        checkpoints={args[1],out[3]};
-                        finish();
-                    }
-                }
-                replays++;
-                return out.front();
+        };
+        auto bind_hidden=[&](const A& input){args.push_back(input);};
+        auto bind_state=[&]{args.insert(args.end(),{*cache.conv,*cache.state});};
+        auto replay_body=[&]{
+            auto out=program->run(args);
+            replays++;
+            return out;
+        };
+        auto restore_state=[&](const vector<A>& out){
+            cache.conv=out[1];
+            cache.state=out[2];
+            if(verifying){
+                checkpoints={args[1],out[3]};
+                finish();
             }
-        }
-        if(linear) attend();
-        if(split) h=combine(native::project(w,p+"self_attn.o_proj",args[1]),args[0]);
-        auto [in,gate]=mix(p+"mlp_hyper_connection.",h);
-        h=combine(moe(p+"mlp.",in),gate);
-        if(trace){
-            vector<A> out{h};
-            if(linear){
+        };
+        auto hidden_output=[](const vector<A>& out){return out.front();};
+        auto project_output=[&]{return native::project(w,p+"self_attn.o_proj",args[1]);};
+        auto bound_scale=[&]{return args[0];};
+        auto capture_body=[&](const A& result,bool recurrent){
+            vector<A> out{result};
+            if(recurrent){
                 out.insert(out.end(),{*cache.conv,*cache.state});
                 if(verifying) out.push_back(checkpoints[1]);
             }
             program=make_unique<replay::Graph>(args,out);
             captures++;
-        }
-        finish();
-        return h;
+        };
+#include "rattle/layer.inc"
     }
     struct ModelPlan {
         int capacity=0,parts=0;

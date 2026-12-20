@@ -1,4 +1,5 @@
 #pragma once
+#include "gdn_activation.h"
 #include "accepted_history.h"
 #include "metal_plan.h"
 
@@ -153,22 +154,7 @@ inline vector<A> activations(const A& log_a,const A& a,const A& bias,const A& b)
     shared_ptr<Plan> prompt;
     auto& plan=n<=4?plans.at(n-1):prompt;
     if(!plan){
-        static auto gate=Library(R"msl(
-        #include <metal_stdlib>
-        using namespace metal;
-        kernel void gdn_activation(device const half* log_a,device const half* a,
-            device const half* bias,device const half* b,device float* decay,
-            device half* beta,uint3 pos [[thread_position_in_grid]]){
-            uint i=pos.y*32+pos.x;
-            uint head=i%32;
-            half x=a[i]+bias[head];
-            float e=exp(-abs(x)),sum=1.f+e;
-            float correction=sum==1.f?e:e*(log(sum)/(sum-1.f));
-            half softplus=float(max(x,half(0)))+correction;
-            decay[i]=precise::exp(-precise::exp(float(log_a[head]))*float(softplus));
-            auto t=1/(1+precise::exp(abs(b[i])));
-            beta[i]=b[i]<0?t:1-t;
-        })msl").pipeline("gdn_activation");
+        static auto gate=Library(gdn_activation_source).pipeline("gdn_activation");
         plan=make_shared<Plan>(vector<Dispatch>{
             {gate,{1,size_t(n),1},{32,1,1},{in(0),in(1),in(2),in(3),out(0),out(1)}}
         },initializer_list<size_t>{});
