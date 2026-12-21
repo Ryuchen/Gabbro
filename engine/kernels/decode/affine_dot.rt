@@ -5,10 +5,12 @@ unsafe extern "Rattle" {
     safe fn weight_word(index: u32) -> u32;
     safe fn scaled_input(index: u32) -> f32;
     safe fn as_float(value: u32) -> f32;
-    safe fn finish_dot(value: f32);
+    safe fn scale_value() -> f32;
+    safe fn bias_value() -> f32;
+    safe fn input_sum() -> f32;
 }
 
-pub fn affine_dot(width: u32, bits: u32) {
+pub fn affine_dot(width: u32, bits: u32) -> f32 {
     let mut acc = 0.0f32;
     let mask = (1u32 << bits) - 1;
     let mut i = 0;
@@ -60,5 +62,5 @@ pub fn affine_dot(width: u32, bits: u32) {
             }
         }
     }
-    finish_dot(acc);
+    scale_value() * acc + input_sum() * bias_value()
 }

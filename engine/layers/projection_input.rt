@@ -1,0 +1,8 @@
+unsafe extern "Rattle" {
+    safe fn dimensions() -> u32;
+}
+
+pub fn projection_input(half_input: u32, contiguous: u32, half_scale: u32, decode: u32) -> u32 {
+    if half_input == 0 || (decode == 1 && contiguous == 0) || half_scale == 0 { return 0; }
+    dimensions()
+}

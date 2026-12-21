@@ -1,0 +1,18 @@
+unsafe extern "Rattle" {
+    safe fn word_at(index: u32) -> u32;
+    safe fn replace_word(index: u32, value: u32);
+    safe fn advance_index(index: u32);
+}
+
+pub fn random_word(index: u32, count: u32) -> u32 {
+    let next = (index + 1) % count;
+    let joined = (word_at(index) & 0x80000000) | (word_at(next) & 0x7fffffff);
+    let mut word = word_at((index + 397) % count) ^ (joined >> 1);
+    if (joined & 1) == 1 { word = word ^ 0x9908b0df; }
+    replace_word(index, word);
+    advance_index(next);
+    word = word ^ (word >> 11);
+    word = word ^ ((word << 7) & 0x9d2c5680);
+    word = word ^ ((word << 15) & 0xefc60000);
+    word ^ (word >> 18)
+}

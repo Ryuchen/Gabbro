@@ -1,0 +1,7 @@
+pub fn pack_factor(bits: u32) -> u32 {
+    let mut count = 32 / bits;
+    if bits == 3 { count = 8; }
+    if bits == 5 { count = 8; }
+    if bits == 6 { count = 4; }
+    count
+}

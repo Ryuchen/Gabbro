@@ -1,0 +1,14 @@
+#define Input @type(input)
+#define Weight @type(weight)
+#define Result @type(result)
+@source(column)
+#include <metal_simdgroup_matrix>
+@kernel dense_vector(in Input* x,in Weight* w,uniform uint4& d,
+    out Result* out,uint2 pos [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
+    uint warp [[simdgroup_index_in_threadgroup]]){
+@body(dense_vector)
+}
+@kernel dense_tile(in Input* x,in Weight* w,uniform uint4& d,
+    out Result* out,uint2 tile [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
+@body(dense_tile)
+}

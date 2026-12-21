@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from oMLX 0.8.6rc2 hc_fused.py and hc_projection.py.
+
+using namespace metal;
+
+template <int bits>
+inline constexpr short hc_pack_factor() {
+@body(pack_factor)
+}
+
+template <int bits>
+inline constexpr short hc_bytes_per_pack() {
+@body(pack_bytes)
+}
+
+template <typename T, int N, int bits>
+inline float hc_load_vector(const device T* x, thread float* xt) {
+@body(affine_load)
+}
+
+template <int N, int bits>
+inline float hc_qdot(const device uint8_t* w, const thread float* xt, float scale, float bias, float sum) {
+@body(affine_dot)
+}
+
+template <typename T, int N, int bits>
+inline float hc_load_vector_tg(const threadgroup T* x, thread float* xt) {
+@body(affine_load)
+}

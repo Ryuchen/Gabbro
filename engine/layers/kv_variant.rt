@@ -1,0 +1,10 @@
+unsafe extern "Rattle" {
+    safe fn kv_storage(width: u32) -> u32;
+    safe fn packed_rows();
+    safe fn plain_rows();
+}
+
+pub fn kv_variant(pitch: u32) {
+    if pitch == kv_storage(256) { packed_rows(); }
+    else { plain_rows(); }
+}

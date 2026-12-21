@@ -4,8 +4,10 @@ unsafe extern "Rattle" {
     safe fn available_depth(limit: u32) -> u32;
     safe fn propose_tokens(requested: u32, available: u32) -> u32;
     safe fn target_rows() -> u32;
-    safe fn project_head(greedy: u32);
-    safe fn project_adapter(greedy: u32);
+    safe fn head_ids();
+    safe fn head_scores();
+    safe fn adapter_ids();
+    safe fn adapter_scores();
     safe fn confirm_window() -> u32;
     safe fn settle_rows(keep: u32) -> u32;
     safe fn record_lookup(proposed: u32, accepted: u32);
@@ -29,7 +31,11 @@ pub fn decode_round(left: u32, depth: u32, cost: u32, adaptive: u32,
     if limit > depth { limit = depth; }
     let proposed = propose_tokens(requested, available_depth(limit));
     let rows = target_rows();
-    if adapted == 1 { project_adapter(greedy); } else { project_head(greedy); }
+    if adapted == 1 {
+        if greedy == 1 { adapter_ids(); } else { adapter_scores(); }
+    } else {
+        if greedy == 1 { head_ids(); } else { head_scores(); }
+    }
     let keep = confirm_window();
     let drafted = rows - 1;
     if drafted > 0 {

@@ -202,7 +202,7 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
         ids[0]=Sampling{}.sample(s.predict(s.forward({prompt.back()}),w.root));
     });
     audit_cache(s);
-    gbr::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
+    gbr::set_cache_limit(rattle::rattle_decode_budget(MemoryBudget::current().remaining()));
     measure("decode",steps-1,[&]{
         if(depth && ids[0]!=reference[0]) throw runtime_error("Oracle prefill mismatch");
         for(int i=1;i<steps;){
@@ -282,7 +282,7 @@ int main(int argc,char** argv){
     for(int i=0;i<length-1;i+=2048)
         gbr::eval(s.forward({prompt.begin()+i,prompt.begin()+min(length-1,i+2048)}));
     int token=sampler.sample(s.predict(s.forward({prompt.back()}),w.root));
-    gbr::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
+    gbr::set_cache_limit(rattle::rattle_decode_budget(MemoryBudget::current().remaining()));
     for(auto& table:{&w.arrays,&w.prepared}) for(auto& [key,v]:*table){
         if(v.has_primitive() || key.find(".packed_hc.")!=string::npos || key.find(".in_proj_packed.")!=string::npos) continue;
         size_t bytes=v.nbytes();

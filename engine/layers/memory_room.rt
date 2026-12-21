@@ -1,0 +1,4 @@
+pub fn memory_room(limit: u64, active: u64) -> u64 {
+    if active >= limit { return 0u64; }
+    limit - active
+}

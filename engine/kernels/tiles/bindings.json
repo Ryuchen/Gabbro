@@ -1,0 +1,266 @@
+{
+  "matrix": true,
+  "kernels": {
+    "quant_tile": {
+      "params": {
+        "start_row": "first",
+        "limit": "limit",
+        "block": "tile.x",
+        "part": "tile.z",
+        "rows": "d.m",
+        "cols": "d.n",
+        "width": "d.k",
+        "span": "d.span",
+        "parts": "d.parts",
+        "bits": "uint(BITS)",
+        "expert": "expert_mode",
+        "tid": "tid",
+        "warp": "warp",
+        "lane": "lane",
+        "tile_size": "uint(GEMM_TILE)"
+      },
+      "operations": {
+        "zero_tile": ["u32", "zero_products()"],
+        "min_index": ["u32 u32 u32", "min({0}, {1})"],
+        "input_row": ["u32 u32", "INPUT_ROW({0})"],
+        "read_eight": ["u32 u32 u32 bool", "READ8({0}, {1}, {2})"],
+        "stage_weights": ["unit u32 u32 u32", "STAGE(rhs+{0}, rhs+{1}, {2})"],
+        "read_input": ["u32 u32 bool", "read_input(x+{0}, {1})"],
+        "stage_input": ["unit u32 u32", "stage_pair(lhs+{0}, {1})"],
+        "left": ["u32 u32", "half_tile(lhs+{0}, 1)"],
+        "right": ["u32 u32", "load_weights(rhs+{0})"],
+        "store_element": ["unit u32 u32 u32 u32", "store_product(output, {0}, {1}, d.n, {2}, {3})"]
+      }
+    },
+    "prompt_matrix": {
+      "params": {
+        "lane": "lane",
+        "stripe": "stripe",
+        "col": "tile.x",
+        "row": "tile.y",
+        "columns": "grid.x",
+        "width": "K",
+        "rows": "rows",
+        "bits": "uint(BITS)",
+        "group": "uint(GROUP)"
+      },
+      "operations": {
+        "read_byte": ["u32 u32", "uint(weights[{0}])"],
+        "scale": ["f32 u32", "float(scales[{0}])"],
+        "bias": ["f32 u32", "float(biases[{0}])"],
+        "put_weight": ["unit u32 f32", "a.thread_elements()[{0}] = {1}"],
+        "put_input": ["unit u32 f32", "b.thread_elements()[{0}] = {1}"],
+        "weights_tile": ["u32", "a"],
+        "input_tile": ["u32", "b"],
+        "read_input": ["f32 u32", "float(x[{0}])"],
+        "store_sum": ["unit u32 u32", "sums[{0}] = float2({1}.thread_elements()[0],{1}.thread_elements()[1])"],
+        "read_sum": ["f32 u32 u32", "sums[{0}][{1}]"],
+        "write_output": ["unit u32 f32", "y[{0}] = half({1})"]
+      }
+    },
+    "prompt_delta": {
+      "params": {
+        "head": "pos.z",
+        "group": "pos.y",
+        "lane": "lane",
+        "count": "count"
+      },
+      "operations": {
+        "multiply": ["u32 u32 u32", "tile_mm({0}, {1})"],
+        "scale_tile": ["u32 u32 f32 f32", "scale_tile({0}, {1}, {2})"],
+        "subtract": ["u32 u32 u32", "subtract({0}, {1})"],
+        "pair": ["u32 f32 f32", "tile_pair({0}, {1})"],
+        "read_q": ["u32 u32 u32 u32 u32 u32 u32", "read_rows(queries+{0}, {1}, {2}, {3}, {4}, {5})"],
+        "read_k": ["u32 u32 u32 u32 u32 u32 u32", "read_rows(keys+{0}, {1}, {2}, {3}, {4}, {5})"],
+        "read_kt": ["u32 u32 u32 u32 u32 u32 u32", "read_rows(keys+{0}, {1}, {2}, {3}, {4}, {5})"],
+        "read_v": ["u32 u32 u32 u32 u32 u32 u32", "read_rows(values+{0}, {1}, {2}, {3}, {4}, {5})"],
+        "load_state": ["unit u32 u32 u32", "simdgroup_load(state[{0}], initial+{1}, {2}, ulong2(0), true)"],
+        "store_state": ["unit u32 u32 u32", "simdgroup_store(state[{0}], final_state+{1}, {2}, ulong2(0), true)"],
+        "state_tile": ["u32 u32", "state[{0}]"],
+        "update_state": ["unit u32 f32 u32", "update_state(state[{0}], {1}, {2})"],
+        "read_decay": ["f32 u32", "decay[{0}]"],
+        "larger": ["f32 f32 f32", "max({0},{1})"],
+        "fast_log": ["f32 f32", "fast::log({0})"],
+        "read_beta": ["f32 u32", "float(beta[{0}])"],
+        "prefix_sum": ["f32 f32", "simd_prefix_inclusive_sum({0})"],
+        "store_prefix": ["unit u32 f32", "cache[{0}] = {1}"],
+        "read_prefix": ["f32 u32", "cache[{0}]"],
+        "sync_simd": ["unit", "simdgroup_barrier(mem_flags::mem_threadgroup)"],
+        "exp_fast": ["f32 f32", "fast::exp({0})"],
+        "write_pair": ["unit u32 u32", "*(device half2*)(output+{0}) = half2({1}.thread_elements()[0],{1}.thread_elements()[1])"]
+      }
+    },
+    "sparse_tiles": {
+      "params": {
+        "row": "tile.x",
+        "group": "tile.y",
+        "count": "d.rows",
+        "start": "d.start",
+        "lane": "lane",
+        "warp": "warp"
+      },
+      "operations": {
+        "selected_id": ["u32 u32", "selected[{0}]"],
+        "set_row": ["unit u32 u32", "rows[{0}] = {1}"],
+        "row_at": ["u32 u32", "rows[{0}]"],
+        "read_query": ["u32 u32", "load_pair(*(device const half2*)(q+{0}))"],
+        "key_head_stride": ["u32", "d.kh"],
+        "value_head_stride": ["u32", "d.vh"],
+        "key_stride": ["u32", "d.ks"],
+        "value_stride": ["u32", "d.vs"],
+        "read_key": ["f32 u32 u32", "float(kv_read(k+{0},{1}))"],
+        "key_element": ["unit u32 f32", "key.thread_elements()[{0}]=half({1})"],
+        "key_tile": ["u32", "key"],
+        "empty_value": ["u32", "load_pair(half2(0))"],
+        "read_value": ["u32 u32 u32", "load_pair(kv_pair(v+{0},{1}))"],
+        "get_score": ["u32 u32", "score[{0}]"],
+        "set_score": ["unit u32 u32", "score[{0}] = {1}"],
+        "publish": ["unit u32 u32", "exchange[{0}] = elements({1})"],
+        "shared_score": ["u32 u32", "tile_pair(exchange[{0}].x,exchange[{0}].y)"],
+        "get_result": ["u32 u32", "result[{0}]"],
+        "set_result": ["unit u32 u32", "result[{0}] = {1}"],
+        "lowest": ["f32", "-FLT_MAX"],
+        "masked": ["f32", "-INFINITY"],
+        "log_scale": ["f32", "M_LOG2E_F"],
+        "max_float": ["f32 f32 f32", "max({0}, {1})"],
+        "shuffle": ["f32 f32 u32", "simd_shuffle_xor({0}, {1})"],
+        "exp_two": ["f32 f32", "fast::exp2({0})"],
+        "get_element": ["f32 u32 u32", "{0}.thread_elements()[{1}]"],
+        "pair": ["u32 f32 f32", "tile_pair({0}, {1})"],
+        "normalized": ["unit u32 f32 f32", "*(device half2*)(out+{0})=half2({1},{2})"]
+      }
+    }
+  },
+  "helpers": {
+    "delta_rows": {
+      "params": {
+        "rows": "rows",
+        "r": "r",
+        "c": "c",
+        "transpose": "transpose",
+        "stride": "stride"
+      },
+      "operations": {
+        "read_input": ["f32 u32", "float(x[{0}])"],
+        "set_element": ["unit u32 f32", "tile.thread_elements()[{0}]={1}"]
+      }
+    },
+    "delta_scale": {
+      "params": {},
+      "operations": {
+        "left": ["f32 u32", "a.thread_elements()[{0}]"],
+        "x_value": ["f32", "x"],
+        "y_value": ["f32", "y"],
+        "write_pair": ["unit f32 f32", "return tile_pair({0}, {1})"]
+      }
+    },
+    "delta_subtract": {
+      "params": {},
+      "operations": {
+        "left": ["f32 u32", "a.thread_elements()[{0}]"],
+        "right": ["f32 u32", "b.thread_elements()[{0}]"],
+        "write_pair": ["unit f32 f32", "return tile_pair({0}, {1})"]
+      }
+    },
+    "delta_state": {
+      "params": {},
+      "operations": {
+        "weight_value": ["f32", "weight"],
+        "state_at": ["f32 u32", "a.thread_elements()[{0}]"],
+        "change_at": ["f32 u32", "change.thread_elements()[{0}]"],
+        "fused_multiply_add": ["f32 f32 f32 f32", "fma({0},{1},{2})"],
+        "set_state": ["unit u32 f32", "a.thread_elements()[{0}]={1}"]
+      }
+    },
+    "tile_expert": {
+      "params": {
+        "row": "tile.y",
+        "n": "d.n",
+        "k": "d.k",
+        "bits": "uint(BITS)",
+        "group": "uint(GROUP)",
+        "gate": "paired"
+      },
+      "operations": {
+        "block_count": ["u32", "uint(count[0])"],
+        "metadata": ["u32 u32", "uint(blocks[{0}])"],
+        "set_range": ["unit u32 u32", "first={0}; limit={1}"],
+        "set_weights": ["unit u32 u32", "packed+={0}; scales+={1}; biases+={1}"]
+      }
+    },
+    "tile_read": {
+      "params": {
+        "valid": "uint(valid)"
+      },
+      "operations": {
+        "read_four": ["unit u32 u32", "out[{0}]=*(device const half4*)(x+{1})"],
+        "zero_four": ["unit u32", "out[{0}]=half4(0)"]
+      }
+    },
+    "quant_unpack": {
+      "params": {
+        "bits": "uint(BITS)",
+        "index": "index",
+        "group": "uint(GROUP)"
+      },
+      "operations": {
+        "locate": ["unit u32 u32", "src=packed+{0}; scale=scales[{1}]; bias=biases[{1}]"],
+        "read_byte": ["u32 u32", "uint(src[{0}])"],
+        "read_word": ["u32", "*(device const uint*)src"],
+        "read_three": ["u32", "as_type<uint>(uchar4(uchar3(*(device const packed_uchar3*)src),0))"],
+        "unpack": ["unit u32 u32 u32 u32", "codes[{0}]=(uint4({1})>>uint4(0,{2},2*{2},3*{2}))&{3}"],
+        "load_four": ["unit u32 u32", "codes[{0}]=uint4(*(device const uchar4*)(src+{1}))"],
+        "half_codes": ["f32 u32", "half4(codes[{0}])"],
+        "half_scale": ["f32", "half4(scale)"],
+        "half_bias": ["f32", "half4(bias)"],
+        "float_codes": ["f32 u32", "float4(codes[{0}])"],
+        "float_scale": ["f32", "float4(scale)"],
+        "float_bias": ["f32", "float4(bias)"],
+        "fused_multiply_add": ["f32 f32 f32 f32", "fma({0},{1},{2})"],
+        "store": ["unit u32 f32", "out[{0}]=half4({1})"]
+      }
+    },
+    "tile_zero": {
+      "params": {
+        "count": "panels"
+      },
+      "operations": {
+        "clear_panel": ["unit u32", "out.v[{0}]=make_filled_simdgroup_matrix<float,8,8>(0.f)"]
+      }
+    },
+    "tile_load": {
+      "params": {
+        "count": "panels"
+      },
+      "operations": {
+        "read_panel": ["unit u32 u32 u32", "out.v[{0}]=half_tile(p+{1},{2})"]
+      }
+    },
+    "tile_accumulate": {
+      "params": {
+        "count": "panels"
+      },
+      "operations": {
+        "multiply_panel": ["unit u32", "acc.v[{0}]=tile_mma(a,b.v[{0}],acc.v[{0}])"]
+      }
+    },
+    "tile_gate": {
+      "params": {},
+      "operations": {
+        "read_panel": ["f32 u32", "half(acc.v[{0}].thread_elements()[lane])"],
+        "sigmoid": ["f32 f32", "gabbro_mlx_sigmoid({0})"],
+        "store_gate": ["unit f32", "output[index]={0}"]
+      }
+    },
+    "tile_write": {
+      "params": {
+        "tile": "uint(GEMM_TILE)",
+        "column": "column",
+        "cols": "cols"
+      },
+      "operations": {
+        "write_panel": ["unit u32 u32", "output[index+{1}]=projection_result(acc.v[{0}].thread_elements()[lane])"]
+      }
+    }
+  }
+}

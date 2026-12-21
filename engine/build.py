@@ -38,13 +38,17 @@ def toolchain_hash():
 def inputs():
     return digest(
         ROOT,
-        [*ENGINE.rglob("*.rt"), ENGINE / "handles.json", ENGINE / "dispatch.json", CPP / "rattle/host.h", PIN],
+        [
+            *ENGINE.rglob("*.rt"), *ENGINE.rglob("*.metal.in"), *ENGINE.rglob("bindings.json"),
+            ENGINE / "metal/library.json", ENGINE / "handles.json", ENGINE / "dispatch.json",
+            CPP / "rattle/host.h", PIN,
+        ],
     )
 
 
 def outputs(base):
     paths = list((base / "rattle").glob("*.inc"))
-    paths += [base / "rattle" / name for name in ("plans.s", "entries.h", "decode.h", "programs.h")]
+    paths += [base / "rattle" / name for name in ("plans.s", "entries.h", "constants.h", "decode.h", "programs.h", "ane_hybrid.metal")]
     paths += [base / (p.stem + ".h") for p in (ENGINE / "kernels").glob("*.rt")]
     paths += [base / (p.stem + ".h") for p in (ENGINE / "kernels/tiles").glob("*.rt")]
     paths += [

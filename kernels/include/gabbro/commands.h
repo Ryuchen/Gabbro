@@ -55,20 +55,25 @@ class Encoder {
     std::deque<Batch> pending;
     size_t dispatches=0;
     void retire(bool wait){
-        while(!pending.empty()){
+        auto outstanding=[&]{return pending.size();};
+        auto await_front=[&]{pending.front().commands->waitUntilCompleted();};
+        auto completed=[&]{
             auto& cmd=pending.front().commands;
-            if(wait || pending.size()>=4) cmd->waitUntilCompleted();
             if(cmd->status()==MTL::CommandBufferStatusError){
                 auto message=std::string(cmd->error()->localizedDescription()->utf8String());
                 pending.pop_front();
                 throw std::runtime_error("Metal command failed: "+message);
             }
-            if(cmd->status()!=MTL::CommandBufferStatusCompleted) break;
+            return cmd->status()==MTL::CommandBufferStatusCompleted;
+        };
+        auto release_front=[&]{
 #ifdef PROFILE_METAL
+            auto& cmd=pending.front().commands;
             if(traceStep) fprintf(stderr,"cb %d %.9f %.9f\n",traceStep,cmd->GPUStartTime(),cmd->GPUEndTime());
 #endif
             pending.pop_front();
-        }
+        };
+#include "rattle/command_retire.inc"
     }
 public:
     MTL::CommandBuffer* get_command_buffer(){
@@ -102,10 +107,7 @@ public:
     }
     ~Encoder(){drain();}
     void checkpoint(bool decode){
-        // Keep the first launch short. With GPU work queued, amortize the next
-        // commit over more of the bounded decode graph without delaying prefill.
-        size_t target=decode ? (size_t(64)<<pending.size()) : 64;
-        if(dispatches>=target) submit(false);
+        if(dispatches>=rattle::rattle_command_limit(decode,pending.size())) submit(false);
     }
     void set_compute_pipeline_state(MTL::ComputePipelineState* kernel){
 #ifdef PROFILE_METAL
@@ -150,28 +152,30 @@ inline Encoder& get_command_encoder(Stream){
 }
 
 namespace gbr {
-inline void execute(const Tensors& roots,bool wait,bool decode=false){
+inline void execute(const Tensors& values,bool wait,bool decode=false){
     auto pool=NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
     auto& commands=metal::get_command_encoder({});
     struct Frame {const Tensor* value;size_t next;};
     std::vector<Frame> stack;
     try{
-        for(auto& root:roots){
-            stack.push_back({&root,0});
-            while(!stack.empty()){
-                auto& frame=stack.back();
-                auto& t=*frame.value;
-                if(!t.has_primitive()){stack.pop_back();continue;}
-                if(frame.next<t.inputs().size()){
-                    auto& input=t.inputs()[frame.next++];
-                    if(input.has_primitive()) stack.push_back({&input,0});
-                    continue;
-                }
-                t.encode();
-                commands.checkpoint(decode);
-                stack.pop_back();
-            }
-        }
+        auto roots=values.size();
+        auto push=[&](const Tensor& t){
+            if(!t.has_primitive()) return false;
+            stack.push_back({&t,0});
+            return true;
+        };
+        auto visit_root=[&](unsigned i){return push(values[i]);};
+        auto pending_inputs=[&]{return stack.back().next<stack.back().value->inputs().size();};
+        auto visit_input=[&]{
+            auto& frame=stack.back();
+            return push(frame.value->inputs()[frame.next++]);
+        };
+        auto publish_node=[&]{
+            stack.back().value->encode();
+            commands.checkpoint(decode);
+            stack.pop_back();
+        };
+#include "rattle/graph_visit.inc"
         commands.submit(wait);
     }catch(...){
         commands.drain();

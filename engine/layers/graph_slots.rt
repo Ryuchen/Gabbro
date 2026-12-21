@@ -1,16 +1,34 @@
 unsafe extern "Rattle" {
     safe fn is_attention(i: u32) -> u32;
+    safe fn reserve_inputs(states: u32, inputs: u32);
+    safe fn bind_tokens();
+    safe fn bind_position();
+    safe fn bind_embedding();
     safe fn bind_ple();
-    safe fn bind_recurrent(i: u32);
-    safe fn bind_kv(i: u32);
+    safe fn bind_conv(i: u32);
+    safe fn bind_recurrent_state(i: u32);
+    safe fn bind_keys(i: u32);
+    safe fn bind_values(i: u32);
+    safe fn bind_index(i: u32);
 }
 
 pub fn graph_slots(depth: u32) {
+    let states = 1 + depth * 2 + depth / 4;
+    reserve_inputs(states, states + 3);
+    bind_tokens();
+    bind_position();
+    bind_embedding();
     bind_ple();
     let mut i = 0;
     while i < depth {
-        if is_attention(i) == 1 { bind_kv(i); }
-        else { bind_recurrent(i); }
+        if is_attention(i) == 1 {
+            bind_keys(i);
+            bind_values(i);
+            bind_index(i);
+        } else {
+            bind_conv(i);
+            bind_recurrent_state(i);
+        }
         i = i + 1;
     }
 }

@@ -2,16 +2,17 @@
 unsafe extern "Rattle" {
     safe fn clear_left(x0: u32, x1: u32);
     safe fn left(x0: u32, x1: u32, x2: u32);
+    safe fn scaled_left(side: u32, slot: u32, index: u32, scale: f32);
     safe fn clear_right(x0: u32, x1: u32);
     safe fn right(x0: u32, x1: u32, x2: u32, x3: u32);
-    safe fn mma();
-    safe fn get_result(x0: u32, x1: u32, x2: u32) -> f32;
-    safe fn visible(x0: u32, x1: u32) -> u32;
+    safe fn mma(dst: u32, lhs: u32, rhs: u32);
+    safe fn get_result(tile: u32, slot: u32) -> f32;
+    safe fn mask_at(index: u32) -> u32;
     safe fn neg_inf() -> f32;
     safe fn put(x0: u32, x1: f32);
 }
 
-pub fn prompt_product(lane: u32, tx: u32, ty: u32, head: u32, rows: u32, length: u32, value_head: u32, value_row: u32, packed: u32, query: u32) {
+pub fn prompt_product(lane: u32, tx: u32, ty: u32, head: u32, rows: u32, length: u32, value_head: u32, value_row: u32, packed: u32, query: u32, masked: u32) {
     let row = ty * 16 + (lane & 16) / 4 + (lane / 2 & 3);
     let col = tx * 16 + (lane / 2 & 4) + 2 * (lane & 1);
     let mut width = length;
@@ -42,7 +43,13 @@ pub fn prompt_product(lane: u32, tx: u32, ty: u32, head: u32, rows: u32, length:
                 let r = row + 8 * side;
                 let z = col + 8 * side + j;
                 clear_left(side, j);
-                if t < width { if r < rows { left(side, j, (head * rows + r) * width + t); } }
+                if t < width {
+                    if r < rows {
+                        let index = (head * rows + r) * width + t;
+                        if query != 0 { scaled_left(side, j, index, 0.0625f32); }
+                        else { left(side, j, index); }
+                    }
+                }
                 clear_right(side, j);
                 if query != 0 {
                     if z < columns { right(side, j, offset + z * stride, s); }
@@ -53,7 +60,10 @@ pub fn prompt_product(lane: u32, tx: u32, ty: u32, head: u32, rows: u32, length:
             }
             j = j + 1;
         }
-        mma();
+        mma(0, 0, 0);
+        mma(1, 0, 1);
+        mma(2, 1, 0);
+        mma(3, 1, 1);
         i = i + 8;
     }
     i = 0;
@@ -67,11 +77,12 @@ pub fn prompt_product(lane: u32, tx: u32, ty: u32, head: u32, rows: u32, length:
                     let z = col + j + side * 8;
                     if z < columns {
                         let at = r * columns + z;
-                        let mut value = get_result(i, side, j);
+                        let mut value = get_result(i * 2 + side, j);
                         if query != 0 {
                             let mut causal = 0u32;
-                            if z <= length - rows + r { causal = 1; }
-                            if visible(at, causal) == 0 { value = neg_inf(); }
+                            if masked == 1 { causal = mask_at(at); }
+                            else if z <= length - rows + r { causal = 1; }
+                            if causal == 0 { value = neg_inf(); }
                         }
                         put(head * rows * columns + at, value);
                     }

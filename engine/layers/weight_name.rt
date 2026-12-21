@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn starts_with(index: u32) -> u32;
+    safe fn prefix_length(index: u32) -> u32;
+    safe fn draft_at(offset: u32) -> u32;
+}
+
+pub fn weight_name(prefixes: u32) -> u32 {
+    let mut i = 0;
+    while i < prefixes {
+        if starts_with(i) == 1 {
+            let offset = prefix_length(i);
+            if draft_at(offset) == 1 { return offset; }
+        }
+        i = i + 1;
+    }
+    0
+}

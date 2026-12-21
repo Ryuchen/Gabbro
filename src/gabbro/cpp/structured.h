@@ -1,6 +1,6 @@
 #pragma once
 #include "tokenizer.h"
-#include <numeric>
+#include "decode.h"
 #include <set>
 
 struct JsonOutput {
@@ -20,63 +20,72 @@ struct JsonOutput {
     }
     static string pattern(J schema){
         if(!json_object_is_type(schema,json_type_object)) throw invalid_argument("Expected schema");
-        json_object_object_foreach(schema,key,value){
-            string k=key;
-            if(k!="type" && k!="properties" && k!="items" && k!="enum" && k!="required" &&
-               k!="additionalProperties" && k!="description" && k!="title" && k!="const")
-                throw invalid_argument("Unsupported schema keyword "+k);
-        }
-        if(auto item=get(schema,"const")) return literal(dump(item));
-        if(auto items=get(schema,"enum")){
-            if(!length(items)) throw invalid_argument("Empty enum");
-            string choices;
-            for(size_t i=0;i<length(items);i++) choices+=(i?"|":"")+literal(dump(element(items,i)));
-            return "(?:"+choices+")";
-        }
-        string type=str(get(schema,"type"));
-        if(type=="string") return "(?&s)";
-        if(type=="integer") return "(?&i)";
-        if(type=="number") return "(?&n)";
-        if(type=="boolean") return "(?:true|false)";
-        if(type=="null") return "null";
-        if(type=="array"){
-            string item=pattern(get(schema,"items"));
-            if(item.size()>10000) throw invalid_argument("Array schema too complex");
-            return "\\[\\s*(?:"+item+"(?:\\s*,\\s*"+item+")*)?\\s*\\]";
-        }
-        if(type!="object") throw invalid_argument("Unsupported schema type");
+        constexpr auto& allowed=rattle::model::schema_keywords;
+        auto keywords=size(allowed);
+        auto cursor=json_object_iter_begin(schema),end=json_object_iter_end(schema);
+        auto has_keyword=[&]{return !json_object_iter_equal(&cursor,&end);};
+        auto recognizes=[&](unsigned i){return string_view(allowed[i])==json_object_iter_peek_name(&cursor);};
+        auto reject_keyword=[&]{throw invalid_argument(string("Unsupported schema keyword ")+json_object_iter_peek_name(&cursor));};
+        auto next_keyword=[&]{json_object_iter_next(&cursor);};
+        auto fixed=get(schema,"const"),items=get(schema,"enum");
+        bool constant=fixed,choices=items;
+        string result,item,field_name;
+        auto constant_value=[&]{result=literal(dump(fixed));};
+        auto choice_count=[&]{return length(items);};
+        auto empty_enum=[]{throw invalid_argument("Empty enum");};
+        auto begin_choices=[&]{result="(?:";};
+        auto separator=[&]{result+="|";};
+        auto choice=[&](unsigned i){result+=literal(dump(element(items,i)));};
+        auto end_choices=[&]{result+=")";};
+        constexpr auto& rules=rattle::model::schema_rules;
+        static_assert(size(rules)==size(rattle::model::schema_names));
+        auto primitives=size(rules);
+        string type;
+        auto read_type=[&]{type=str(get(schema,"type"));};
+        auto primitive=[&](unsigned i){return type==rattle::model::schema_names[i];};
+        auto emit_primitive=[&](unsigned i){result=rules[i];};
+        auto is_array=[&]{return type=="array";};
+        auto read_item=[&]{item=pattern(get(schema,"items"));return item.size();};
+        auto complex_array=[]{throw invalid_argument("Array schema too complex");};
+        auto emit_array=[&]{
+            result=rattle::model::array_begin+item+rattle::model::array_separator+item+rattle::model::array_end;
+        };
+        auto is_object=[&]{return type=="object";};
+        auto unsupported_type=[]{throw invalid_argument("Unsupported schema type");};
         auto props=get(schema,"properties"),required=get(schema,"required");
-        if(!json_object_is_type(props,json_type_object) || !required ||
-           size_t(json_object_object_length(props))!=length(required))
-            throw invalid_argument("Expected a schema with all fields required");
-        string fields;
+        auto has_properties=[&]{return json_object_is_type(props,json_type_object);};
+        auto has_required=[&]{return required!=nullptr;};
+        auto property_count=[&]{return json_object_object_length(props);};
+        auto required_count=[&]{return length(required);};
+        auto missing_fields=[]{throw invalid_argument("Expected a schema with all fields required");};
+        auto begin_object=[&]{result=rattle::model::object_begin;};
         set<string> names;
-        for(size_t i=0;i<length(required);i++){
-            auto key=str(element(required,i));
-            if(!names.insert(key).second) throw invalid_argument("Duplicate property");
-            if(i) fields+="\\s*,\\s*";
-            fields+=literal(json_quote(key))+"\\s*:\\s*"+pattern(get(props,key));
-        }
-        return "\\{\\s*"+fields+"\\s*\\}";
+        auto read_field=[&](unsigned i){
+            field_name=str(element(required,i));
+            return names.insert(field_name).second;
+        };
+        auto duplicate_field=[]{throw invalid_argument("Duplicate property");};
+        auto field_separator=[&]{result+=rattle::model::field_separator;};
+        auto emit_field=[&]{result+=literal(json_quote(field_name))+rattle::model::value_separator+pattern(get(props,field_name));};
+        auto end_object=[&]{result+=rattle::model::object_end;};
+#include "rattle/grammar_schema.inc"
+        return result;
     }
     JsonOutput(const Tokenizer& t,J format):tokenizer(t){
         string type=str(get(format,"type")),root;
-        if(type=="json_object") root="(?&o)";
-        else if(type=="json_schema"){
-            auto schema=get(get(format,"json_schema"),"schema");
-            if(str(get(schema,"type"))!="object" || dump(schema).size()>8192)
-                throw invalid_argument("Expected object schema up to 8192 bytes");
-            root=pattern(schema);
-        }else throw invalid_argument("Unsupported response format");
-        string expr=R"json((?(DEFINE)
-(?<s>"(?:[^\x00-\x1f"\\]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*")
-(?<i>-?(?:0|[1-9][0-9]*))
-(?<n>(?&i)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)
-(?<v>(?&s)|(?&n)|true|false|null|(?&o)|(?&a))
-(?<p>(?&s)\s*:\s*(?&v))
-(?<o>\{\s*(?:(?&p)(?:\s*,\s*(?&p))*)?\s*\})
-(?<a>\[\s*(?:(?&v)(?:\s*,\s*(?&v))*)?\s*\])
-)\A\s*)json"+root+"\\s*\\z";
+        bool generic=type=="json_object",constrained=type=="json_schema";
+        J schema=nullptr;
+        auto generic_object=[&]{root=rattle::model::object_rule;};
+        auto object_type=[&]{
+            schema=get(get(format,"json_schema"),"schema");
+            return str(get(schema,"type"))=="object";
+        };
+        auto schema_size=[&]{return dump(schema).size();};
+        auto invalid_schema=[]{throw invalid_argument("Expected object schema up to 8192 bytes");};
+        auto compile_schema=[&]{root=pattern(schema);};
+        auto unsupported_format=[]{throw invalid_argument("Unsupported response format");};
+#include "rattle/grammar_root.inc"
+        string expr=rattle::model::json_grammar+root+rattle::model::json_end;
         int error;
         size_t pos;
         code.reset(pcre2_compile((PCRE2_SPTR)expr.data(),expr.size(),PCRE2_EXTENDED,&error,&pos,nullptr));
@@ -85,28 +94,29 @@ struct JsonOutput {
         if(!match) throw runtime_error("Cannot allocate JSON matcher");
     }
     int choose(const float* scores,int size){
-        if(complete) return tokenizer.end_id;
-        vector<int> order(size);
-        iota(order.begin(),order.end(),0);
-        // Iterate highest-score tokens first, stopping at the first viable prefix.
-        auto lower=[&](int a,int b){return scores[a]<scores[b];};
-        make_heap(order.begin(),order.end(),lower);
-        while(!order.empty()){
-            int id=order.front();
-            pop_heap(order.begin(),order.end(),lower);
-            order.pop_back();
+        auto end_id=tokenizer.end_id;
+        auto viable=[&](unsigned id){
             auto& piece=tokenizer.tokens.at(id);
-            if(piece.empty() || id>=tokenizer.first_special) continue;
-            prefix+=piece;
-            int rc=pcre2_match(code.get(),(PCRE2_SPTR)prefix.data(),prefix.size(),0,PCRE2_PARTIAL_SOFT,match.get(),nullptr);
-            if(rc>=0 || rc==PCRE2_ERROR_PARTIAL){
-                complete=rc>=0;
-                return id;
-            }
-            if(rc!=PCRE2_ERROR_NOMATCH) throw invalid_argument("JSON grammar limit reached");
-            prefix.resize(prefix.size()-piece.size());
-        }
-        throw runtime_error("No valid JSON continuation");
+            auto first_special=tokenizer.first_special;
+            bool empty=piece.empty();
+            auto append_piece=[&]{prefix+=piece;};
+            auto match_status=[&]{
+                int rc=pcre2_match(code.get(),(PCRE2_SPTR)prefix.data(),prefix.size(),0,PCRE2_PARTIAL_SOFT,match.get(),nullptr);
+                if(rc>=0) return 1;
+                if(rc==PCRE2_ERROR_PARTIAL) return 2;
+                return rc==PCRE2_ERROR_NOMATCH?0:3;
+            };
+            auto mark_complete=[&]{complete=true;};
+            auto undo_piece=[&]{prefix.resize(prefix.size()-piece.size());};
+            auto grammar_error=[]{throw invalid_argument("JSON grammar limit reached");};
+#include "rattle/grammar_token.inc"
+        };
+        auto first_viable=[&]{
+            vector<int> order;
+            return Sampling::rank_tokens(scores,size,size,order,viable);
+        };
+        auto exhausted=[]{throw runtime_error("No valid JSON continuation");};
+#include "rattle/grammar_select.inc"
     }
 };
 
@@ -122,21 +132,24 @@ struct Logprobs {
         return json_quote(text.output);
     }
     void add(const float* scores,int size,int selected){
-        if(selected==tokenizer.end_id || selected==tokenizer.first_special) return;
-        vector<int> order(size);
-        iota(order.begin(),order.end(),0);
-        partial_sort(order.begin(),order.begin()+max(1,count),order.end(),[&](int a,int b){return scores[a]>scores[b];});
-        double sum=0,peak=scores[order.front()];
-        for(int i=0;i<size;i++) sum+=exp(scores[i]-peak);
-        auto logz=log(sum)+peak;
-        auto fields=[&](int id){
+        int first_special=tokenizer.first_special,end_id=tokenizer.end_id;
+        vector<int> order;
+        auto rank_candidates=[&](unsigned k){Sampling::rank_tokens(scores,size,k,order);};
+        auto candidate=[&](unsigned i){return order[i];};
+        auto score=[&](unsigned i){return scores[i];};
+        auto exponential=[](double x){return exp(x);};
+        auto logarithm=[](double x){return log(x);};
+        auto fields=[&](int id,double log_probability){
             auto& raw=tokenizer.tokens.at(id);
             string bytes;
             for(unsigned char c:raw) bytes+=(bytes.empty()?"":",")+to_string(c);
-            return "\"token\":"+token_text(raw)+",\"bytes\":["+bytes+"],\"logprob\":"+to_string(scores[id]-logz);
+            return "\"token\":"+token_text(raw)+",\"bytes\":["+bytes+"],\"logprob\":"+to_string(log_probability);
         };
         string top;
-        for(int i=0;i<count;i++) top+=(i?",{":"{")+fields(order[i])+"}";
-        entries+=(entries.empty()?"{":",{")+fields(selected)+",\"top_logprobs\":["+top+"]}";
+        auto top_entry=[&](int id,double value){top+=(top.empty()?"{":",{")+fields(id,value)+"}";};
+        auto selected_entry=[&](int id,double value){
+            entries+=(entries.empty()?"{":",{")+fields(id,value)+",\"top_logprobs\":["+top+"]}";
+        };
+#include "rattle/sample_logz.inc"
     }
 };

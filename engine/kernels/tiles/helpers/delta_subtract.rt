@@ -1,0 +1,9 @@
+unsafe extern "Rattle" {
+    safe fn left(i: u32) -> f32;
+    safe fn right(i: u32) -> f32;
+    safe fn write_pair(x: f32, y: f32);
+}
+
+pub fn delta_subtract() {
+    write_pair(left(0) - right(0), left(1) - right(1));
+}

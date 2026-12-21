@@ -1,0 +1,5 @@
+pub fn decode_budget(remaining: u64) -> u64 {
+    let limit = 1280u64 * 1024u64 * 1024u64;
+    if remaining < limit { return remaining; }
+    limit
+}

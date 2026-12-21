@@ -1,0 +1,35 @@
+unsafe extern "Rattle" {
+    safe fn affine_parameters() -> u32;
+    safe fn missing_parameters();
+    safe fn select_affine();
+    safe fn index_rank() -> u32;
+    safe fn int_indices() -> u32;
+    safe fn weight_rank() -> u32;
+    safe fn half_type() -> u32;
+    safe fn float_type() -> u32;
+    safe fn invalid_type();
+    safe fn valid_affine(width: u32) -> u32;
+    safe fn dense_width() -> u32;
+    safe fn invalid_dense();
+    safe fn invalid_affine();
+    safe fn bind_affine();
+    safe fn project(columns: u32, quantized: u32) -> u32;
+}
+
+pub fn embedding_dispatch(streams: u32, bits: u32) -> u32 {
+    if bits != 0 {
+        if affine_parameters() == 0 { missing_parameters(); }
+        select_affine();
+    }
+    if index_rank() != 1 || int_indices() == 0 || weight_rank() != 2 ||
+        (half_type() == 0 && float_type() == 0) { invalid_type(); }
+    let mut quantized = 0;
+    if bits == 0 {
+        if dense_width() != 2048 { invalid_dense(); }
+    } else {
+        if valid_affine(2048) == 0 { invalid_affine(); }
+        bind_affine();
+        quantized = 1;
+    }
+    project(2048 * streams, quantized)
+}

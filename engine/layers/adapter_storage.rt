@@ -1,0 +1,11 @@
+unsafe extern "Rattle" {
+    safe fn transpose_shape(first: u32, second: u32);
+    safe fn float_output();
+}
+
+pub fn adapter_storage(scaled: u32, transpose: u32) -> u32 {
+    if scaled == 0 && transpose == 0 { return 0; }
+    if transpose == 1 { transpose_shape(0, 1); }
+    if scaled == 1 { float_output(); }
+    1
+}

@@ -1,0 +1,9 @@
+unsafe extern "Rattle" {
+    safe fn best_token() -> u32;
+    safe fn sample_values() -> u32;
+}
+
+pub fn sample_logits(mode: u32) -> u32 {
+    if mode == 0 { return best_token(); }
+    sample_values()
+}

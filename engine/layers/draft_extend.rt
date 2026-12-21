@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn cost_at(depth: u32) -> f64;
+    safe fn hits(index: u32) -> f64;
+    safe fn trials(index: u32) -> f64;
+    safe fn prefix() -> f64;
+    safe fn expected() -> f64;
+}
+
+pub fn draft_extend(depth: u32) -> u32 {
+    let next = prefix() * hits(depth) / trials(depth);
+    let serial = cost_at(0);
+    let cost = cost_at(depth + 1);
+    if next * serial > cost - cost_at(depth) {
+        if (expected() + next) * serial > cost { return 1; }
+    }
+    0
+}

@@ -1,11 +1,11 @@
-// Rattle-Metal graph_slot.rt SHA-256 7c08654cb1f43958a81975c35f6fe8e7dcdb13bf195784021a80efce1c713df4
+// Rattle-Metal graph_slot.rt SHA-256 0dc6b5629ff66ff95b039925938070283c1ef0b82bc4eed94f10eaae510c9fe2
 {
     const unsigned rt_args[] = {unsigned(count), unsigned(completed)};
-    auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned rt1, unsigned, unsigned, unsigned, unsigned) -> unsigned {
+    auto rt_call = [&](unsigned rt_op, uint64_t rt0, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) -> uint64_t {
         switch (rt_op) {
-        case 0: return last_use(rt0);
-        case 1: return fits(rt0);
-        case 2: return smaller(rt0, rt1);
+        case 0: return required_bytes();
+        case 1: return last_use(unsigned(rt0));
+        case 2: return block_bytes(unsigned(rt0));
         default: throw std::logic_error("Unknown Rattle callback");
         }
     };

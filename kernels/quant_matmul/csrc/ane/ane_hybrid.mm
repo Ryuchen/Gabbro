@@ -1,5 +1,6 @@
 #include "ane/ane_hybrid.h"
 #include "gabbro/binary_dir.h"
+#include "rattle/entries.h"
 
 #import <Accelerate/Accelerate.h>
 #import <dispatch/dispatch.h>
@@ -1073,35 +1074,26 @@ void AneLinearModel::project_rows(const void *src, void *dst, int rows) {
     }
     auto *data = static_cast<uint16_t *>(IOSurfaceGetBaseAddress(surface));
     if (data) {
-      int j = 0;
 #if defined(__ARM_NEON)
-      if (channels % 8 == 0) {
-        for (; j + 8 <= rows; j += 8) {
-          for (int k = 0; k < channels; k += 8) {
-            auto *plane = data + k * width + j;
-            int offset = j * channels + k;
-            if (input) {
-              transpose8(static_cast<const uint16_t *>(src) + offset, channels,
-                         plane, width);
-            } else {
-              transpose8(plane, width, static_cast<uint16_t *>(dst) + offset,
-                         channels);
-            }
-          }
-        }
-      }
+      constexpr bool neon = true;
+#else
+      constexpr bool neon = false;
 #endif
-      for (; j < rows; ++j) {
-        for (int k = 0; k < channels; ++k) {
+      auto transfer_piece = [&](unsigned linear, unsigned planar, bool block) {
+#if defined(__ARM_NEON)
+        if (block) {
           if (input) {
-            data[k * width + j] =
-                static_cast<const uint16_t *>(src)[j * channels + k];
+            transpose8(static_cast<const uint16_t *>(src) + linear, channels, data + planar, width);
           } else {
-            static_cast<uint16_t *>(dst)[j * channels + k] =
-                data[k * width + j];
+            transpose8(data + planar, width, static_cast<uint16_t *>(dst) + linear, channels);
           }
+          return;
         }
-      }
+#endif
+        if (input) data[planar] = static_cast<const uint16_t *>(src)[linear];
+        else static_cast<uint16_t *>(dst)[linear] = data[planar];
+      };
+#include "rattle/ane_surface.inc"
     }
     if (IOSurfaceUnlock(surface, flags, nullptr) != kIOReturnSuccess || !data) {
       throw std::runtime_error("Cannot transfer ANE surface.");
@@ -1196,47 +1188,49 @@ class MtpTiles : public Primitive {
     throw std::runtime_error("MTP tiles require Metal");
   }
 
-  void eval_gpu(const std::vector<array> &inputs, std::vector<array> &outputs) override {
+  void eval_gpu(const std::vector<array> &xs, std::vector<array> &ys) override {
     auto &device = metal::device(stream().device);
     auto &enc = metal::get_command_encoder(stream());
     auto library = device.get_library("gabbro_quant_matmul_kernels", binary_dir());
     auto transpose = device.get_kernel("qwen35_ane_pack_input_tiled_float16_t", library);
-    auto dispatch = [&](int rows, int cols) {
-      enc.set_bytes(rows, 2);
-      enc.set_bytes(cols, 3);
-      enc.dispatch_threadgroups(MTL::Size((cols + 31) / 32, (rows + 31) / 32, 1),
-                                MTL::Size(32, 8, 1));
-      enc.end_encoding();
-    };
     std::array<int, kAneAsyncSlots> slots;
-    const int width = model_->sequence_length();
-    const int count = std::min<int>(kAneAsyncSlots, (inputs[0].shape(0) - first_) / width);
-    auto &out = outputs[0];
-    if (first_) out.copy_shared_buffer(inputs[1]);
-    else out.set_data(allocator::malloc(out.nbytes()));
-    for (int i = 0; i < count; ++i) {
+    const int width = model_->sequence_length(), first = first_, rows = xs[0].shape(0);
+    const int inputs = model_->input_dim(), outputs = model_->output_dim();
+    const auto capacity = slots.size();
+    auto &out = ys[0];
+    auto allocate_output = [&] { out.set_data(allocator::malloc(out.nbytes())); };
+    auto reuse_output = [&] { out.copy_shared_buffer(xs[1]); };
+    auto pack_tile = [&](unsigned i, uint64_t offset) {
       int slot = slots[i] = model_->next_async_slot();
       model_->wait_slot_ready_for_reuse(slot);
       enc.set_compute_pipeline_state(transpose);
-      enc.set_input_array(inputs[0], 0, int64_t(first_ + i * width) * model_->input_dim() * sizeof(_Float16));
+      enc.set_input_array(xs[0], 0, offset);
       enc.set_buffer(model_->input_buffer(slot), 1);
-      dispatch(model_->sequence_length(), model_->input_dim());
+    };
+    auto transpose_grid = [&](int m, int k, unsigned x, unsigned y, unsigned tx, unsigned ty) {
+      enc.set_bytes(m, 2);
+      enc.set_bytes(k, 3);
+      enc.dispatch_threadgroups(MTL::Size(x, y, 1), MTL::Size(tx, ty, 1));
+      enc.end_encoding();
+    };
+    auto submit_tile = [&](unsigned i) {
       auto *cb = enc.get_command_buffer();
       uint64_t value;
       void *event = model_->alloc_ready_signal(value);
       model_->encode_signal_ready(cb, event, value);
       model_->attach_pack_error_guard(cb, event, value);
-      model_->submit_fw_async(slot, event, value);
-    }
-    for (int i = 0; i < count; ++i) {
-      auto *cb = enc.get_command_buffer();
-      model_->encode_wait_done(cb, slots[i]);
+      model_->submit_fw_async(slots[i], event, value);
+    };
+    auto read_tile = [&](unsigned i, uint64_t offset) {
+      model_->encode_wait_done(enc.get_command_buffer(), slots[i]);
       enc.set_compute_pipeline_state(transpose);
       enc.set_buffer(model_->output_buffer(slots[i]), 0);
-      enc.set_output_array(out, 1, int64_t(first_ + i * width) * model_->output_dim() * sizeof(_Float16));
-      dispatch(model_->output_dim(), model_->sequence_length());
-      model_->encode_signal_merge(cb, slots[i]);
-    }
+      enc.set_output_array(out, 1, offset);
+    };
+    auto finish_tile = [&](unsigned i) {
+      model_->encode_signal_merge(enc.get_command_buffer(), slots[i]);
+    };
+#include "rattle/ane_transfers.inc"
     enc.get_command_buffer()->addCompletedHandler(
         MTL::HandlerFunction([model = model_](MTL::CommandBuffer *) {}));
   }
@@ -1260,14 +1254,16 @@ array AneLinearModel::project_tiles(const array &x) {
   }
   std::optional<array> result;
   auto stream = default_stream(Device::gpu);
-  for (int first = 0; first < x.shape(0); first += width * kAneAsyncSlots) {
+  const int rows = x.shape(0), slots = kAneAsyncSlots;
+  auto run_batch = [&](int first) {
     std::vector<array> inputs{x};
     if (result) inputs.push_back(*result);
     result.emplace(Shape{x.shape(0), output_dim()}, float16,
                    std::make_shared<MtpTiles>(stream, shared_from_this(), first), inputs);
     // Complete a group before its IOSurface slots can be reused.
     eval(*result);
-  }
+  };
+#include "rattle/ane_batches.inc"
   return *result;
 }
 
@@ -1285,41 +1281,45 @@ class SharedExpertTile : public Primitive {
     auto &device = metal::device(stream().device);
     auto &enc = metal::get_command_encoder(stream());
     auto lib = device.get_library("gabbro_quant_matmul_kernels", binary_dir());
-    auto kernel = device.get_kernel(launch_ ? "mtp_pack_scaled" : "mtp_unpack_scaled", lib);
     auto &y = ys[0];
-    if (!launch_ && first_) y.copy_shared_buffer(xs[2]);
-    else y.set_data(allocator::malloc(y.nbytes()));
-    uint32_t rows = launch_ ? y.shape(0) : xs[0].shape(0);
-    uint32_t channels = launch_ ? model_->input_dim() : model_->output_dim();
+    const bool launch = launch_;
+    const int first = first_;
+    uint32_t rows = launch ? y.shape(0) : xs[0].shape(0);
+    uint32_t channels = launch ? model_->input_dim() : model_->output_dim();
     uint32_t width = model_->sequence_length();
     const uint32_t shape[4] = {rows, channels, width, 0};
+    auto allocate_output = [&] { y.set_data(allocator::malloc(y.nbytes())); };
+    auto reuse_output = [&] { y.copy_shared_buffer(xs[2]); };
+    auto kernel = device.get_kernel(launch ? "mtp_pack_scaled" : "mtp_unpack_scaled", lib);
     enc.end_encoding();
     auto *cb = enc.get_command_buffer();
-    if (launch_) model_->wait_slot_ready_for_reuse(slot_);
-    else model_->encode_wait_done(cb, slot_);
-    enc.set_compute_pipeline_state(kernel);
-    if (launch_) {
-      enc.set_input_array(xs[0], 0, int64_t(first_) * channels * sizeof(_Float16));
+    auto pack_scaled = [&](uint64_t offset) {
+      model_->wait_slot_ready_for_reuse(slot_);
+      enc.set_compute_pipeline_state(kernel);
+      enc.set_input_array(xs[0], 0, offset);
       enc.set_buffer(model_->input_buffer(slot_), 1);
-    } else {
+    };
+    auto unpack_scaled = [&](uint64_t offset) {
+      model_->encode_wait_done(cb, slot_);
+      enc.set_compute_pipeline_state(kernel);
       enc.set_buffer(model_->output_buffer(slot_), 0);
-      enc.set_output_array(y, 1, int64_t(first_) * channels * sizeof(_Float16));
-    }
-    enc.set_input_array(xs[1], 2, int64_t(first_) * sizeof(float));
-    enc.set_bytes(shape, 4, 3);
-    enc.dispatch_threads(launch_ ? MTL::Size(channels, width, 1)
-                                 : MTL::Size(width, channels, 1),
-                         MTL::Size(16, 16, 1));
-    enc.end_encoding();
-    if (launch_) {
+      enc.set_output_array(y, 1, offset);
+    };
+    auto scaled_grid = [&](uint64_t offset, unsigned x, unsigned y, unsigned tx, unsigned ty) {
+      enc.set_input_array(xs[1], 2, offset);
+      enc.set_bytes(shape, 4, 3);
+      enc.dispatch_threads(MTL::Size(x, y, 1), MTL::Size(tx, ty, 1));
+      enc.end_encoding();
+    };
+    auto submit_scaled = [&] {
       uint64_t value;
       void *event = model_->alloc_ready_signal(value);
       model_->encode_signal_ready(cb, event, value);
       model_->attach_pack_error_guard(cb, event, value);
       model_->submit_fw_async(slot_, event, value, true);
-    } else {
-      model_->encode_signal_merge(cb, slot_);
-    }
+    };
+    auto finish_scaled = [&] { model_->encode_signal_merge(cb, slot_); };
+#include "rattle/ane_scaled_grid.inc"
     cb->addCompletedHandler(MTL::HandlerFunction([model = model_](MTL::CommandBuffer *) {}));
   }
 
@@ -1344,21 +1344,25 @@ array AneLinearModel::project_shared(const array &x, const array &scale,
   }
   std::optional<array> result;
   auto stream = default_stream(Device::gpu);
-  for (int i = 0; i < x.shape(0); i += width) {
-    const int count = std::min(width, x.shape(0) - i);
-    const int slot = next_async_slot();
-    auto launch = array({count, 1}, gbr::uint8,
-        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, true, i),
-        {x, scale});
-    async_eval({launch});
-    if (i == 0) async_eval({routed});
-    std::vector<array> inputs{launch, scale};
+  const int rows = x.shape(0), slots = kAneAsyncSlots;
+  int slot = 0;
+  std::optional<array> launch;
+  auto launch_tile = [&](int first, int count) {
+    slot = next_async_slot();
+    launch.emplace(Shape{count, 1}, gbr::uint8,
+        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, true, first),
+        std::vector<array>{x, scale});
+    async_eval({*launch});
+  };
+  auto submit_routed = [&] { async_eval({routed}); };
+  auto merge_tile = [&](int first) {
+    std::vector<array> inputs{*launch, scale};
     if (result) inputs.push_back(*result);
-    result.emplace(Shape{x.shape(0), output_dim()}, float16,
-        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, false, i), inputs);
-    // Schedule reads before the next write to the same IOSurface.
-    if ((i / width + 1) % kAneAsyncSlots == 0) eval(*result);
-  }
+    result.emplace(Shape{rows, output_dim()}, float16,
+        std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, false, first), inputs);
+  };
+  auto complete_group = [&] { eval(*result); };
+#include "rattle/ane_shared.inc"
   return *result;
 }
 

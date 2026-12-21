@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn reuse_buffer();
+    safe fn new_buffer();
+    safe fn activate_buffer() -> u64;
+    safe fn peak_bytes() -> u64;
+    safe fn update_peak(bytes: u64);
+}
+
+pub fn buffer_acquire(available: u32) {
+    if available == 1 { reuse_buffer(); }
+    else { new_buffer(); }
+    let active = activate_buffer();
+    if active > peak_bytes() { update_peak(active); }
+}

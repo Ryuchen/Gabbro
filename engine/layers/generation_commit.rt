@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn update_history();
+    safe fn restore_states();
+    safe fn clear_checkpoints();
+    safe fn end_verification();
+}
+
+pub fn generation_commit(restore: u32, accepted: u32) -> u32 {
+    update_history();
+    if restore == 1 { restore_states(); }
+    clear_checkpoints();
+    end_verification();
+    accepted
+}

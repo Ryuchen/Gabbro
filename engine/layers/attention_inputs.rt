@@ -1,0 +1,21 @@
+unsafe extern "Rattle" {
+    safe fn partitions(length: u32) -> u32;
+    safe fn bind_query();
+    safe fn bind_keys();
+    safe fn bind_values();
+    safe fn bind_start();
+    safe fn bind_mask();
+    safe fn cached(parts: u32) -> u32;
+    safe fn prepare(parts: u32);
+}
+
+pub fn attention_inputs(len: u32, masked: u32) -> u32 {
+    let parts = partitions(len);
+    if cached(parts) == 0 { prepare(parts); }
+    bind_query();
+    bind_keys();
+    bind_values();
+    bind_start();
+    if masked == 1 { bind_mask(); }
+    parts
+}

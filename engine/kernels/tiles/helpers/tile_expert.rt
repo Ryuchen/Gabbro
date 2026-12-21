@@ -1,0 +1,16 @@
+unsafe extern "Rattle" {
+    safe fn block_count() -> u32;
+    safe fn metadata(index: u32) -> u32;
+    safe fn set_range(first: u32, limit: u32);
+    safe fn set_weights(weights: u32, params: u32);
+}
+
+pub fn tile_expert(row: u32, n: u32, k: u32, bits: u32, group: u32, gate: u32) {
+    if row >= block_count() { return; }
+    let first = metadata(3 * row);
+    let expert = metadata(3 * row + 1);
+    set_range(first, first + metadata(3 * row + 2));
+    let mut start = expert * n * k;
+    if gate == 1 { start = start * 2; }
+    set_weights(start / 8 * bits, start / group);
+}

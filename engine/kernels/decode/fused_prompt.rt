@@ -8,26 +8,30 @@ unsafe extern "Rattle" {
     safe fn cache_key(x0: u32, x1: u32);
     safe fn reset_dot();
     safe fn set_query(x0: u32);
-    safe fn set_keys(x0: u32);
+    safe fn set_keys(first: u32, second: u32);
     safe fn sync_matrix();
     safe fn qk();
     safe fn share(x0: u32);
-    safe fn combine(x0: u32, x1: u32);
+    safe fn log_scale() -> f32;
+    safe fn subtotal(index: u32, element: u32) -> f32;
+    safe fn set_score(element: u32, value: f32);
     safe fn mask(x0: u32);
     safe fn cache_value(x0: u32, x1: u32);
     safe fn larger(x0: f32, x1: f32) -> f32;
     safe fn get(x0: u32) -> f32;
     safe fn shuffle(x0: f32, x1: u32) -> f32;
     safe fn exp_two(x0: f32) -> f32;
-    safe fn set_probs(x0: f32);
+    safe fn set_probs();
     safe fn resume(x0: u32, x1: f32);
-    safe fn set_values(x0: u32);
+    safe fn set_values(first: u32, second: u32);
     safe fn pv();
     safe fn hold_result(x0: u32);
-    safe fn output(x0: u32, x1: u32, x2: f32);
+    safe fn result_at(i: u32, component: u32) -> f32;
+    safe fn output(offset: u32, a: f32, b: f32);
 }
 
 pub fn fused_prompt(lane: u32, warp: u32, tx: u32, head: u32) {
+    let scale = log_scale() / 16.0f32;
     let side = warp % 2;
     let group = warp / 2;
     let tid = warp * 32 + lane;
@@ -64,14 +68,20 @@ pub fn fused_prompt(lane: u32, warp: u32, tx: u32, head: u32) {
         i = 0;
         while i < 16 {
             set_query(i);
-            set_keys((side * 128 + i * 8 + r) * 24 + c);
+            let key = (side * 128 + i * 8 + r) * 24 + c;
+            set_keys(key, key + 8);
             sync_matrix();
             qk();
             i = i + 1;
         }
         share(tid);
         sync_group();
-        combine(tid, group * 64 + (1 - side) * 32 + lane);
+        let peer = group * 64 + (1 - side) * 32 + lane;
+        i = 0;
+        while i < 4 {
+            set_score(i, (subtotal(tid, i) + subtotal(peer, i)) * scale);
+            i = i + 1;
+        }
         if base >= tx * 32 {
             i = 0;
             while i < 4 {
@@ -94,7 +104,12 @@ pub fn fused_prompt(lane: u32, warp: u32, tx: u32, head: u32) {
         next = larger(next, shuffle(next, 1));
         next = larger(next, shuffle(next, 8));
         let factor = exp_two(peak - next);
-        set_probs(next);
+        i = 0;
+        while i < 4 {
+            set_score(i, exp_two(get(i) - next));
+            i = i + 1;
+        }
+        set_probs();
         let mut xsum = get(0) + get(1);
         let mut ysum = get(2) + get(3);
         xsum = xsum + shuffle(xsum, 1);
@@ -106,7 +121,8 @@ pub fn fused_prompt(lane: u32, warp: u32, tx: u32, head: u32) {
         i = 0;
         while i < 16 {
             resume(i, factor);
-            set_values(r * 264 + side * 128 + i * 8 + c);
+            let value = r * 264 + side * 128 + i * 8 + c;
+            set_values(value, value + 8 * 264);
             sync_matrix();
             pv();
             hold_result(i);
@@ -116,7 +132,7 @@ pub fn fused_prompt(lane: u32, warp: u32, tx: u32, head: u32) {
     }
     i = 0;
     while i < 16 {
-        output(offset + i * 8, i, mass);
+        output(offset + i * 8, result_at(i, 0) / mass, result_at(i, 1) / mass);
         i = i + 1;
     }
 }

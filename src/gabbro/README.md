@@ -151,6 +151,7 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 
 ## 原生执行路径
 
+- 内置 MTP 在 GPU 上生成候选，只有目标端抽样、更新请求状态并报告结果。成本调度在取得窗口耗时后，用草稿的最大概率估计继续扩展的收益，同时比较整窗和串行的预期耗时。概率计算排除词表对齐的填充项。固定深度不根据概率提前缩短窗口。
 - 贪心 MTP 请求在输出末尾找到 16 到 64 个与输入相同的 token 后，可从原文提议后续 token。候选数仍受 MTP 深度限制。目标模型逐位验收，响应 metrics 中的 lookup_drafted 和 lookup_accepted 分别记录提议数和接受数。
 - M1 Max 上，MTP 验证窗口包含 2 至 4 个 token 时，GDN 在一次 Metal 调度中依次递推，保留每一步的 FP32 状态供部分接受时回滚。预填充使用原生 Metal 的八行分块 GDN。单步生成和验证采用相同的 FP32 归约顺序，每个 SIMD 通道负责连续四个键分量。共享专家的 8-bit Gate 和 Up 投影在窗口内复用权重，逐个 token 保留原归约顺序。计算图按验证宽度复用。MoE 预填充与 Decode 共用 Metal Top-8 选择，按 FP16 概率和专家编号排序。预填充从 16 行开始按 256 个专家计数分组，逆序映射与 Top-8 归约融合。主模型和草稿模型的路由专家投影均使用原生 Metal。少于 128 行时使用向量点积，从 128 行开始按专家生成至多 32 行的计算块。Gate 和 Up 按路由直接读取原始输入。目标模型未加载 LoRA 时，HC 在 1 至 4 行窗口内融合归一化和投影。更大的输入保留独立投影。
 - 同一窗口内多次命中相同路由专家时，Gate 和 Up 投影将两次命中配对，解包一次 3-bit 权重并分别累加。未配对的命中沿用单行计算，Down 和 top-8 合并顺序不变。
@@ -190,6 +191,20 @@ src/gabbro/build
 
 首次构建用 `make build METAL_CPP=/path/to/metal-cpp`。需要 Xcode 的 C++ 和 Metal 编译器、Node.js、npm、Apple metal-cpp 头文件、CMake、PCRE2、OpenSSL 3 与 yaml-cpp 0.8。构建脚本复用已有依赖，使用项目内的 .dev/cpp 存放头文件、库和编译缓存。QSA、MoE 与 ANE 内核从仓库源码构建。
 
+### Qwen4 MoE 文本推理
+
+[模型配置](../../engine/layers/model_config.rt)和[分片读取](../../engine/layers/weight_read.rt)决定权重格式与布局。[分词器](../../engine/layers/bpe_merge.rt)按词表优先级合并字节，[对话模板](../../engine/layers/chat_tokens.rt)安排特殊词元。[流式解码](../../engine/layers/text_flush.rt)保留不完整的 UTF-8 字符和可能匹配停止字符串的后缀。宿主负责 JSON、文件映射、PCRE2 匹配和输出回调。
+
+模型执行顺序由 [Rattle 计划](../../engine/layers)定义。[weight_schedule.rt](../../engine/layers/weight_schedule.rt) 安排主干和 MTP 权重准备，[model_pass.rt](../../engine/layers/model_pass.rt) 与 [layer.rt](../../engine/layers/layer.rt) 安排整图和逐层执行。[decode_round.rt](../../engine/layers/decode_round.rt) 控制提案、目标模型验证和词元交付。
+
+[图执行计划](../../engine/layers/graph_lower.rt)选择整图执行或逐节点回放，按最后一次读取和 Metal 屏障安排工作区复用。[采样计划](../../engine/layers/sample_token.rt)负责候选排序、截断和随机抽样。[生成状态](../../engine/layers/generation_commit.rt)按已接受的词元恢复缓存并释放检查点。
+
+[weight_pack.rt](../../engine/layers/weight_pack.rt) 决定 GDN、MoE 和 HC 的打包顺序与视图偏移。[expert_arguments.rt](../../engine/layers/expert_arguments.rt) 绑定专家输入，[lora_program.rt](../../engine/layers/lora_program.rt) 安排 LoRA 的两次投影。[row_program.rt](../../engine/layers/row_program.rt) 按行数复用投影、嵌入和门控算子的执行计划。
+
+[graph_visit.rt](../../engine/layers/graph_visit.rt) 在捕获时检查输入别名和连通性，[graph_replay.rt](../../engine/layers/graph_replay.rt) 校验输入形状和类型，并解析张量与常量槽位。[snapshot_slots.rt](../../engine/layers/snapshot_slots.rt) 统一快照计数和读写字段。[bpe_heap.rt](../../engine/layers/bpe_heap.rt) 维护分词候选队列，[grammar_schema.rt](../../engine/layers/grammar_schema.rt) 和 [grammar_token.rt](../../engine/layers/grammar_token.rt) 控制结构化输出。
+
+[GPU 函数体](../../engine/kernels)和[调度函数](../../engine/dispatch.rt)经 Rattle-Metal 生成 Metal 源码和宿主调用。[接口声明](../../engine/dispatch.json)描述参数和入口，[模型常量](../../engine/constants.rt)提供模型规格、权重文件名和分词规则。[encode_plan.rt](../../engine/layers/encode_plan.rt) 决定每步绑定顺序和屏障。C++ 保管张量、模型映射和命令队列，Objective-C++ 对接 ANE 和 IOSurface。修改生成输入后按[构建文档](../../docs/TESTING.md#rattle-生成代码)更新产物。
+
 ### Decode 静态执行计划
 
 目标模型使用单行 Decode 和 2–4 行 MTP 验证。每种窗口首次使用时编译 Metal 管线，后续复用网格、线程组和缓冲区绑定顺序。每个 Metal 子计划通过一个 `gbr::Primitive` 提交到主干所在的 Metal 编码器，输出阶段无需跨队列等待。权重和输入在执行时绑定，切换模型时不会在计划中保留旧权重。
@@ -215,7 +230,7 @@ src/gabbro/build
 
 - `cpp/draft_projection.h` 先分别归一化词嵌入和隐藏状态。草稿宽投影从第 3 行开始使用 4 位 SIMD 矩阵乘法，每个 SIMD 组处理相隔 512 列的 128 列分段，按组号累加 FP32 部分和。窗口内的每个 token 有四路隐藏状态，所以单 token 的隐藏投影也使用矩阵路径。
 - `cpp/draft_hc.h` 保留草稿模型每次投影、激活和四路归约的 FP16 舍入位置。直接套用主模型保留 FP32 中间值的混合层会改变草稿 logits。
-- `cpp/verify.h` 对单行路由使用 GEMV，多行路由沿输入维度分 16 段。Top-8 选择、共享专家和最终归约共用主模型的内核结构。路由专家按草稿的 4 位格式解包，主模型仍使用 3 位。
+- `cpp/verify.h` 对单行路由使用 GEMV，多行路由沿输入维度分 16 段。Top-8 选择、共享专家和最终归约共用主模型的内核结构。路由专家按草稿的 4 位格式解包，主模型按权重格式使用 3 位或 4 位。
 - `cpp/metal_head.h` 按原词表顺序处理前 65,536 或 81,920 行，并直接读取近期出现的额外词表行。低接受率时覆盖全部 248,320 行。主模型验证始终使用完整词表。
 - 主模型和草稿模型的文本预填充都使用原生词嵌入。PLE 在 GPU 解包、归一化、门控和卷积。超过四行时只保留最后九行历史，临时张量随请求释放。主模型和草稿模型的常规量化投影共用 `cpp/affine_rows.h` 和 `cpp/prompt_gemm.h`，支持 2、3、4、5、6、8 位权重。验证窗口保持单行向量乘法的归约顺序。预填充短窗口按输入宽度和行数选择向量或矩阵乘法，长窗口使用 32 × 32 输出块，按固定顺序归约 FP32 分段和。未加载 LoRA 的文本路径中，主模型和草稿模型的路由投影、SwiGLU、Top-8 加权归约与共享专家门控均使用 Metal。1 至 4 行的短预填充复用 Decode 的向量注意力内核。更长的文本预填充按形状和掩码选择原生分段、分块或索引注意力内核。视觉、LoRA 和 ANE 分支也共用原生张量和调度器。
 

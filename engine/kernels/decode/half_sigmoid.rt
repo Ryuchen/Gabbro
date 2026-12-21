@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn input_value() -> f32;
+    safe fn unit_value() -> f32;
+    safe fn absolute(x: f32) -> f32;
+    safe fn precise_exp(x: f32) -> f32;
+}
+
+pub fn half_sigmoid() -> f32 {
+    let x = input_value();
+    let one = unit_value();
+    let tail = one / (one + precise_exp(absolute(x)));
+    let mut y = one - tail;
+    if x < 0.0f32 { y = tail; }
+    y
+}

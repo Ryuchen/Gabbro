@@ -219,6 +219,15 @@ static void check_graph_lifetimes(){
     auto sums=shared.run({A({3.f})});
     if(sums[0].item<float>()!=11 || sums[1].item<float>()!=11 || shared.constants.size()!=1)
         throw runtime_error("Graph lost a shared constant or an output");
+    replay::Graph aliases({x},{constant,a,x,a,add(a,constant)});
+    auto exported=aliases.run({A({4.f})});
+    if(exported.size()!=5 || exported[0].item<float>()!=5 || exported[1].item<float>()!=8 ||
+       exported[2].item<float>()!=4 || exported[3].id()!=exported[1].id() || exported[4].item<float>()!=13)
+        throw runtime_error("Replay changed a constant, direct input or repeated export");
+    replay::Graph identity({x},{x,constant});
+    auto direct=identity.run({A({7.f})});
+    if(direct[0].item<float>()!=7 || direct[1].item<float>()!=5)
+        throw runtime_error("Empty graph lost an input or constant");
     replay::Graph branch({x},{a,add(b,b)});
     auto outputs=branch.run({A({3.f})});
     if(outputs[0].item<float>()!=6 || outputs[1].item<float>()!=18)
@@ -270,7 +279,7 @@ inline pair<A,A> decode(const Weights& w,const string& p,const A& h,bool inject)
         {"x","w","eps","down_w","down_s","down_b","inject_w","inject_s","inject_b"},
         {"xn","parts"},reference::norm_down,reference::projection_math);
     static auto up=mx::fast::metal_kernel("m1_hc_up_mix",
-        {"xn","parts","up_w","up_s","up_b"},{"mixed","inj"},up_mix,reference::projection_math);
+        {"xn","parts","up_w","up_s","up_b"},{"mixed","inj"},rattle::msl::hc_up,reference::projection_math);
     auto d=p+"input_mix_weight_down",u=p+"input_mix_weight_up",b=inject?p+"block_inject_weight":d;
     auto [dg,db]=w.formats.at(d);
     auto [ig,ib]=w.formats.at(b);
@@ -507,7 +516,7 @@ inline A window(const Weights& weights,const string& p,const A& x,const A& idx,c
     vector<A> args(inputs.begin(),inputs.begin()+13);
     args.insert(args.begin()+4,idx);
     // M gate blocks, shared channels, then 8 routed experts per token.
-    int blocks=gate_blocks(m,share);
+    int blocks=rattle::rattle_gate_blocks(m,share);
     auto h=k.up(args,{{m,4609}},{mx::float16},{32,2*blocks,1},{32,2,1},
         {{"T",mx::float16},{"K",2048},{"NI",512},{"NS",512},{"RPS",2},{"NSG",2},{"SHARE",int(share)},{"TOPK",8},{"M",m}},
         nullopt,false,{}).at(0);
@@ -764,20 +773,29 @@ int main(int argc,char** argv){
     check_safetensors();
     check_verification_depth();
     {
+        CompletionPolicy pricing(3);
+        pricing.cost[0]=.02;
+        pricing.cost[1]=.03;
+        pricing.cost[2]=.04;
+        if(!pricing.extend(1,.9,1.9) || pricing.extend(1,.5,1.5))
+            throw runtime_error("Unprofitable draft extension");
+        pricing.cost[1]=.038;
+        if(pricing.extend(1,.25,1.25))
+            throw runtime_error("Marginal draft cost hid an unprofitable window");
         CompletionPolicy cost(3);
         if(cost.choose(2)!=1) throw runtime_error("Proposal exceeded remaining output");
-        cost.record(1,0,.04,false);
+        cost.record(1,0,.04);
         if(cost.choose(32)!=0) throw runtime_error("Missing serial cost sample");
-        cost.record(0,0,.01,false);
+        cost.record(0,0,.01);
         for(int d=1;d<=3;d++){
             if(cost.choose(32)!=d) throw runtime_error("Missing depth sample");
-            cost.record(d,0,.06,false);
+            cost.record(d,0,.06);
         }
         if(cost.choose(32)!=0 || !cost.pause) throw runtime_error("Chose an expensive window");
         CompletionPolicy probe(3);
         probe.off=1;
         if(probe.choose(32)!=2) throw runtime_error("Expected MTP probe");
-        probe.record(2,1,.03,false);
+        probe.record(2,1,.03);
         if(probe.backoff!=48 || probe.pause!=47 || probe.off || probe.hit[0]!=3*.90+1 || probe.hit[1]!=3*.90)
             throw runtime_error("Wrong conditional acceptance after failed probe");
         DepthPolicy adaptive(3);
@@ -786,6 +804,12 @@ int main(int argc,char** argv){
         if(adaptive.choose()!=0) throw runtime_error("Failed to select serial generation");
     }
     {
+        vector<float> logits(1032,-1000.f);
+        logits[1]=logits[1024]=3.f;
+        logits.back()=1000.f;
+        A scores(logits.begin(),{1,1032},mx::float16);
+        check("draft confidence excluding padding",native::draft_confidence(scores,1025),A({.5f}));
+        check("draft confidence full shortlist",native::draft_confidence(scores,1032),A({1.f}));
         DraftHead draft({});
         draft.observe({81919},3,false);
         if(draft.requested!=81920) throw runtime_error("In-range rejection expanded draft vocabulary");

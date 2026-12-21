@@ -1,0 +1,9 @@
+unsafe extern "Rattle" {
+    safe fn position_tensor() -> u32;
+    safe fn scalar_position() -> u32;
+}
+
+pub fn position_input(positioned: u32) -> u32 {
+    if positioned == 1 { return position_tensor(); }
+    scalar_position()
+}

@@ -1,0 +1,61 @@
+unsafe extern "Rattle" {
+    safe fn invalid_arity();
+    safe fn matches(index: u32) -> u32;
+    safe fn invalid_tensor();
+    safe fn output_count(node: u32) -> u32;
+    safe fn bind_arguments();
+    safe fn bind_constants();
+    safe fn export_results();
+    safe fn begin_replay();
+    safe fn begin_node(node: u32) -> u32;
+    safe fn consumes(node: u32, index: u32) -> u32;
+    safe fn take_input(node: u32, index: u32);
+    safe fn input_slot(node: u32, index: u32) -> u64;
+    safe fn result_slot(index: u32) -> u64;
+    safe fn copy_tensor(index: u32, output: u32);
+    safe fn copy_constant(index: u32, output: u32);
+    safe fn run_single(node: u32, slot: u32);
+    safe fn run_many(node: u32);
+}
+
+pub fn graph_replay(nodes: u32, outputs: u32, lowered: u32, provided: u32, expected: u32, count: u32) {
+    if provided != expected { invalid_arity(); return; }
+    let mut arg = 0;
+    while arg < expected {
+        if matches(arg) == 0 { invalid_tensor(); return; }
+        arg = arg + 1;
+    }
+    if lowered == 1 {
+        bind_arguments();
+        bind_constants();
+        if output_count(0) == 1 { run_single(0, 0); }
+        else { run_many(0); }
+        export_results();
+        return;
+    }
+    begin_replay();
+    let mut node = 0;
+    while node < nodes {
+        let width = begin_node(node);
+        let mut i = 0;
+        while i < width {
+            if consumes(node, i) == 1 { take_input(node, i); }
+            else {
+                let id = input_slot(node, i);
+                if id < count as u64 { copy_tensor(id as u32, 0); }
+                else { copy_constant((0xffffffffffffffffu64 - id) as u32, 0); }
+            }
+            i = i + 1;
+        }
+        if output_count(node) == 1 { run_single(node, 0); }
+        else { run_many(node); }
+        node = node + 1;
+    }
+    let mut i = 0;
+    while i < outputs {
+        let id = result_slot(i);
+        if id < count as u64 { copy_tensor(id as u32, 1); }
+        else { copy_constant((0xffffffffffffffffu64 - id) as u32, 1); }
+        i = i + 1;
+    }
+}

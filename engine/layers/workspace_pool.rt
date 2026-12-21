@@ -1,0 +1,13 @@
+unsafe extern "Rattle" {
+    safe fn requested_bytes() -> u64;
+    safe fn select_pool(key: u64) -> u64;
+    safe fn allocate_workspace(size: u64);
+}
+
+pub fn workspace_pool(grow: u32) {
+    let size = requested_bytes();
+    let mut key = size;
+    if grow == 1 { key = 0u64; }
+    let available = select_pool(key);
+    if available == 0u64 || size > available { allocate_workspace(size); }
+}

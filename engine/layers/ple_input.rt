@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn recorded_input(slot: u32) -> u32;
+    safe fn submit_hidden();
+    safe fn pending_input() -> u32;
+    safe fn read_input() -> u32;
+}
+
+pub fn ple_input(record: u32, pending: u32) -> u32 {
+    if record == 1 { return recorded_input(2); }
+    if pending == 1 {
+        submit_hidden();
+        return pending_input();
+    }
+    read_input()
+}

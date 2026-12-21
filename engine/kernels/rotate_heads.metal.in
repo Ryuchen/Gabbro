@@ -1,0 +1,4 @@
+kernel void rotate_heads(device const half* x, device const float* freq,
+    device const uint& offset, device const uint& stride, device half* y,
+    uint lane [[thread_index_in_threadgroup]], uint3 group [[threadgroup_position_in_grid]],
+    uint3 size [[threads_per_threadgroup]], uint3 groups [[threadgroups_per_grid]]) {

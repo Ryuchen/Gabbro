@@ -1,0 +1,5 @@
+pub fn expert_width(bits: u32) -> u32 {
+    let mut width = 16;
+    if bits == 8 { width = 8; }
+    width
+}

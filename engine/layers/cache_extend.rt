@@ -1,0 +1,21 @@
+unsafe extern "Rattle" {
+    safe fn cache_capacity(current: u32, offset: u32, end: u32, reserve: u32) -> u32;
+    safe fn seed();
+    safe fn current() -> u32;
+    safe fn append(capacity: u32);
+    safe fn full_view() -> u32;
+    safe fn prefix_view(end: u32) -> u32;
+}
+
+pub fn cache_extend(present: u32, offset: u32, length: u32,
+                    reserve: u32, positioned: u32) -> u32 {
+    if present == 0 {
+        seed();
+        return full_view();
+    }
+    let end = offset + length;
+    let capacity = cache_capacity(current(), offset, end, reserve);
+    append(capacity);
+    if positioned == 1 || capacity == end { return full_view(); }
+    prefix_view(end)
+}

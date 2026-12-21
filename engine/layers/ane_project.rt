@@ -1,0 +1,21 @@
+unsafe extern "Rattle" {
+    safe fn events_ready() -> u32;
+    safe fn project_tiles(count: u32);
+    safe fn prepare_rows();
+    safe fn project_rows(offset: u32, count: u32, short: u32);
+}
+
+pub fn ane_project(n: u32, tile: u32, short_tile: u32, prompt: u32) {
+    if prompt == 1 && n >= tile && n % tile == 0 && events_ready() == 1 {
+        project_tiles(n / tile);
+        return;
+    }
+    prepare_rows();
+    let mut i = 0;
+    while i < n {
+        let mut count = n - i;
+        if count > tile { count = tile; }
+        project_rows(i, count, (count <= short_tile) as u32);
+        i = i + count;
+    }
+}

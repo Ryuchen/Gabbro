@@ -1,0 +1,27 @@
+unsafe extern "Rattle" {
+    safe fn full_projection() -> u32;
+    safe fn top_draft(logits: u32) -> u32;
+    safe fn rebuild(width: u32);
+    safe fn mix_native() -> u32;
+    safe fn mix_adapted() -> u32;
+    safe fn project_shortlist(x: u32, count: u32) -> u32;
+    safe fn extra_count() -> u32;
+    safe fn distinct_count() -> u32;
+    safe fn shortlist_item(result: u32, slot: u32) -> u32;
+    safe fn measure_confidence(logits: u32, width: u32);
+}
+
+pub fn draft_predict(requested: u32, prefix: u32, length: u32, refresh: u32,
+                     adapted: u32, measure: u32) -> u32 {
+    if requested == 248320 && adapted == 1 {
+        let logits = full_projection();
+        if measure == 1 { measure_confidence(logits, requested); }
+        return top_draft(logits);
+    }
+    if prefix != requested || length >= refresh { rebuild(requested); }
+    let mut mixed = 0;
+    if adapted == 1 { mixed = mix_adapted(); } else { mixed = mix_native(); }
+    let result = project_shortlist(mixed, requested + extra_count());
+    if measure == 1 { measure_confidence(shortlist_item(result, 0), distinct_count()); }
+    shortlist_item(result, 1)
+}

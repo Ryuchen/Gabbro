@@ -1,0 +1,6 @@
+pub fn sample_mode(presence: u32, frequency: u32, repetition: u32, bias: u32,
+                   temperature: u32, constrained: u32, report: u32) -> u32 {
+    if presence == 1 || frequency == 1 || repetition == 1 || bias == 1 { return 2; }
+    if temperature == 1 || constrained == 1 || report == 1 { return 1; }
+    0
+}

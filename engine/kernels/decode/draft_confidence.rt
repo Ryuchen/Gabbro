@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+unsafe extern "Rattle" {
+    safe fn logit_at(i: u32) -> f32;
+    safe fn larger(x: f32, y: f32) -> f32;
+    safe fn max_float(x: f32) -> f32;
+    safe fn fast_exp(x: f32) -> f32;
+    safe fn sum_float(x: f32) -> f32;
+    safe fn partial(i: u32, value: f32);
+    safe fn read_partial(i: u32) -> f32;
+    safe fn sync_group();
+    safe fn publish(value: f32);
+}
+
+pub fn draft_confidence(t: u32, count: u32) {
+    let mut high = logit_at(0);
+    let mut i = t;
+    while i < count {
+        high = larger(high, logit_at(i));
+        i = i + 1024;
+    }
+    let block = max_float(high);
+    if t % 32 == 0 { partial(t / 32, block); }
+    sync_group();
+    let peak = max_float(read_partial(t % 32));
+    sync_group();
+    let mut total = 0.0f32;
+    i = t;
+    while i < count {
+        total = total + fast_exp(logit_at(i) - peak);
+        i = i + 1024;
+    }
+    let mass = sum_float(total);
+    if t % 32 == 0 { partial(t / 32, mass); }
+    sync_group();
+    if t < 32 {
+        let denominator = sum_float(read_partial(t));
+        if t == 0 { publish(1.0f32 / denominator); }
+    }
+}

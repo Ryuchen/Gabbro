@@ -1,24 +1,21 @@
-// Rattle-Metal sample_token.rt SHA-256 e5f3d7ed49a174efe6349ae8a6b61dd4768bc90ec6e3e63ee9fccfb64d9b05ce
+// Rattle-Metal sample_token.rt SHA-256 c76b230f2fba066830270bba8ec153f5237ef28abc7e8213f1144f653382e8cf
 {
     const unsigned rt_args[] = {unsigned(width), unsigned(top_k), unsigned(close), unsigned(constrained), unsigned(deterministic), unsigned(trim)};
-    auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned, unsigned, unsigned, unsigned, unsigned) -> unsigned {
+    auto rt_call = [&](unsigned rt_op, uint64_t rt0, uint64_t rt1, uint64_t, uint64_t, uint64_t, uint64_t) -> uint64_t {
         switch (rt_op) {
-        case 0: apply_bias(); return 0;
-        case 1: apply_penalties(); return 0;
-        case 2: return report_token(rt0);
-        case 3: return constrained_token();
-        case 4: return report_token(rt0);
-        case 5: return maximum();
-        case 6: return report_token(rt0);
-        case 7: rank_candidates(rt0); return 0;
-        case 8: return below_min(rt0);
-        case 9: begin_cutoff(rt0); return 0;
-        case 10: return subtract_mass(rt0);
-        case 11: normalize(rt0); return 0;
-        case 12: draw_uniform(); return 0;
-        case 13: return before_cut(rt0);
-        case 14: return candidate(rt0);
-        case 15: return report_token(rt0);
+        case 0: adjust_scores(); return 0;
+        case 1: return report_token(unsigned(rt0));
+        case 2: return constrained_token();
+        case 3: return report_token(unsigned(rt0));
+        case 4: return maximum();
+        case 5: return report_token(unsigned(rt0));
+        case 6: rank_candidates(unsigned(rt0)); return 0;
+        case 7: return sample_mass(unsigned(rt0), unsigned(rt1));
+        case 8: return std::bit_cast<uint64_t>(double(next_word()));
+        case 9: return std::bit_cast<uint64_t>(double(next_word()));
+        case 10: return std::bit_cast<uint64_t>(double(cumulative(unsigned(rt0))));
+        case 11: return candidate(unsigned(rt0));
+        case 12: return report_token(unsigned(rt0));
         default: throw std::logic_error("Unknown Rattle callback");
         }
     };

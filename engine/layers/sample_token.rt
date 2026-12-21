@@ -1,49 +1,32 @@
 unsafe extern "Rattle" {
-    safe fn apply_bias();
-    safe fn apply_penalties();
+    safe fn adjust_scores();
     safe fn constrained_token() -> u32;
     safe fn maximum() -> u32;
     safe fn rank_candidates(count: u32);
-    safe fn below_min(index: u32) -> u32;
-    safe fn begin_cutoff(count: u32);
-    safe fn subtract_mass(index: u32) -> u32;
-    safe fn normalize(count: u32);
-    safe fn draw_uniform();
-    safe fn before_cut(index: u32) -> u32;
+    safe fn sample_mass(count: u32, trim: u32) -> u32;
+    safe fn next_word() -> f64;
+    safe fn cumulative(index: u32) -> f64;
     safe fn candidate(index: u32) -> u32;
     safe fn report_token(id: u32) -> u32;
 }
 
 pub fn sample_token(width: u32, top_k: u32, close: u32, constrained: u32,
                     deterministic: u32, trim: u32) -> u32 {
-    apply_bias();
-    apply_penalties();
+    adjust_scores();
     if close == 1 { return report_token(248069); }
     if constrained == 1 { return report_token(constrained_token()); }
     if deterministic == 1 { return report_token(maximum()); }
     let mut k = top_k;
     if k == 0 { k = width; }
     rank_candidates(k);
-    if trim == 1 {
-        while k > 1 {
-            if below_min(k - 1) == 0 { break; }
-            k = k - 1;
-        }
-    }
-    begin_cutoff(k);
-    let mut n = 0;
-    while n < k {
-        let more = subtract_mass(n);
-        n = n + 1;
-        if more == 0 { break; }
-    }
-    if n > 1 { normalize(n); }
-    draw_uniform();
+    let n = sample_mass(k, trim);
+    let low_word = next_word();
+    let draw = (low_word + next_word() * 4294967296.0f64) / 18446744073709551616.0f64;
     let mut low = 0;
     let mut high = n - 1;
     while low < high {
         let mid = (low + high) / 2;
-        if before_cut(mid) == 1 {
+        if draw < cumulative(mid) {
             high = mid;
         } else {
             low = mid + 1;

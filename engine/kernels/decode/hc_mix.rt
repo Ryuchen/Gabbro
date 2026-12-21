@@ -5,7 +5,7 @@ unsafe extern "Rattle" {
     safe fn activate(i: u32, x: f32);
     safe fn sync_group();
     safe fn load_channels(offset: u32);
-    safe fn project_channels(row: u32, group: u32, offset: u32) -> f32;
+    safe fn project_channels(offset: u32, params: u32) -> f32;
     safe fn put_dot(index: u32, x: f32);
     safe fn read_dot(index: u32) -> f32;
     safe fn shuffle_down(x: f32, distance: u32) -> f32;
@@ -13,8 +13,10 @@ unsafe extern "Rattle" {
     safe fn write_injection(index: u32, x: f32);
 }
 
-pub fn hc_mix(t: u32, block: u32, row: u32, outputs: u32, channels: u32,
-              chunks: u32, inject: u32, threads: u32) {
+pub fn hc_mix(t: u32, block: u32, row: u32, outputs: u32,
+              inject: u32, threads: u32, rank: u32, pack: u32, bytes: u32, group: u32) {
+    let channels = pack * 2;
+    let chunks = rank / channels;
     let first = block * (outputs / 4);
     let stream = t % 4;
     let h = first + t / 4;
@@ -43,7 +45,9 @@ pub fn hc_mix(t: u32, block: u32, row: u32, outputs: u32, channels: u32,
     while j < outputs {
         let width = outputs / 4;
         let index = j / width * 2048 + first + j % width;
-        let dot = project_channels(index, offset / 64, offset);
+        let weights = index * (rank * bytes / pack) + offset * bytes / pack;
+        let params = index * (rank / group) + offset / group;
+        let dot = project_channels(weights, params);
         put_dot(j * (chunks + 1) + c, dot);
         j = j + threads / chunks;
     }

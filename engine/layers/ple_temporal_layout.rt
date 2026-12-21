@@ -1,0 +1,26 @@
+unsafe extern "Rattle" {
+    safe fn cached(slot: u32) -> u32;
+    safe fn normalize(fused: u32);
+    safe fn materialize_norm();
+    safe fn temporal(fused: u32);
+    safe fn save_window(slot: u32);
+    safe fn prompt_window(height: u32, width: u32) -> u32;
+    safe fn decode_window_result(slot: u32, height: u32, width: u32) -> u32;
+}
+pub fn ple_temporal_layout(n: u32) -> u32 {
+    let history = 9;
+    let width = 8192;
+    if n > 4 {
+        normalize(0);
+        materialize_norm();
+        temporal(0);
+        return prompt_window(history, width);
+    }
+    let slot = n - 1;
+    if cached(slot) == 0 {
+        normalize(1);
+        temporal(1);
+        save_window(slot);
+    }
+    decode_window_result(slot, history + n, width)
+}

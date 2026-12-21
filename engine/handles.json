@@ -1,6 +1,8 @@
 {
   "types": {
+    "plan": "std::shared_ptr<Plan>",
     "tensor": "A",
+    "view": "Tensor",
     "pair": "std::pair<A,A>",
     "projections": "std::array<A,4>",
     "list": "std::vector<A>",
@@ -9,10 +11,163 @@
     "mix": "MixLayout",
     "gemm": "GemmLayout",
     "affine": "AffineLayout",
-    "split": "SplitLayout",
-    "action": "Action"
+    "action": "Action",
+    "dispatch": "Dispatch"
   },
   "plans": {
+    "draft_readout": {
+      "draft_readout": "list",
+      "evaluate": "list"
+    },
+    "attention_rotation": {
+      "attention_rotation": "tensor",
+      "rotate_view": "tensor",
+      "rotate_contiguous": "tensor"
+    },
+    "position_input": {
+      "position_input": "tensor",
+      "position_tensor": "tensor",
+      "scalar_position": "tensor"
+    },
+    "gdn_input_layout": {
+      "gdn_input_layout": "list",
+      "prepare": "list"
+    },
+    "route_permutation_layout": {
+      "route_permutation_layout": "list",
+      "row_order": "list",
+      "block_order": "list"
+    },
+    "tensor_conversion": {
+      "tensor_conversion": "view",
+      "original": "view",
+      "materialize": "view"
+    },
+    "route_output": {
+      "route_output": "tensor",
+      "combine": "tensor"
+    },
+    "row_program": {
+      "row_program": "plan",
+      "create": "plan",
+      "save": "- - plan",
+      "cached": "plan"
+    },
+    "hc_grouping": {
+      "hc_grouping": "tensor",
+      "result": "tensor"
+    },
+    "rms_layout": {
+      "rms_layout": "tensor",
+      "execute": "tensor"
+    },
+    "qsa_index": {
+      "qsa_index": "tensor",
+      "output": "tensor"
+    },
+    "lora_program": {
+      "lora_program": "tensor",
+      "result": "tensor"
+    },
+    "gdn_bundle": {
+      "gdn_bundle": "projections",
+      "project": "projections"
+    },
+    "hc_result": {
+      "hc_result": "pair",
+      "mixed": "pair",
+      "injected": "pair"
+    },
+    "embedding_format": {
+      "embedding_format": "tensor",
+      "dense": "tensor",
+      "affine": "tensor"
+    },
+    "embedding_dispatch": {
+      "embedding_dispatch": "tensor",
+      "project": "tensor"
+    },
+    "qsa_blocks": {
+      "qsa_blocks": "tensor",
+      "choose_blocks": "tensor",
+      "order_blocks": "tensor tensor"
+    },
+    "history_rows": {
+      "history_rows": "tensor",
+      "keep_rows": "tensor",
+      "combine_rows": "tensor"
+    },
+    "qsa_score": {
+      "qsa_score": "tensor",
+      "score_prompt": "tensor",
+      "score_window": "tensor"
+    },
+    "ple_input": {
+      "ple_input": "tensor",
+      "recorded_input": "tensor",
+      "pending_input": "tensor",
+      "read_input": "tensor"
+    },
+    "ple_temporal_layout": {
+      "ple_temporal_layout": "list",
+      "prompt_window": "list",
+      "decode_window_result": "list"
+    },
+    "ane_projection_input": {
+      "ane_projection_input": "tensor",
+      "normalized_token": "tensor",
+      "normalized_hidden": "tensor",
+      "embedding_ane": "tensor tensor",
+      "embedding_gpu": "tensor tensor",
+      "hidden_projection": "tensor tensor",
+      "add_projection": "tensor tensor tensor tensor",
+      "state_rows": "- tensor"
+    },
+    "draft_mix": {
+      "draft_mix": "pair",
+      "packed_pair": "list",
+      "down_active": "tensor",
+      "up_projection": "tensor tensor",
+      "finish_mix": "pair tensor",
+      "inject_mix": "pair tensor",
+      "component": "tensor list",
+      "combine_pair": "pair tensor tensor"
+    },
+    "expert_layout": {
+      "expert_layout": "- tensor tensor",
+      "row_product": "tensor tensor tensor tensor",
+      "swiglu": "tensor tensor",
+      "layout_item": "tensor",
+      "blocks_at": "list",
+      "matrix_gate": "tensor tensor tensor list",
+      "matrix_down": "tensor tensor tensor list",
+      "bind_output": "- tensor"
+    },
+    "draft_predict": {
+      "draft_predict": "tensor",
+      "full_projection": "tensor",
+      "mix_native": "tensor",
+      "mix_adapted": "tensor",
+      "project_shortlist": "list tensor",
+      "top_draft": "tensor tensor",
+      "measure_confidence": "- tensor",
+      "shortlist_item": "tensor list"
+    },
+    "prompt_layout": {
+      "prompt_layout": "tensor",
+      "product_layout": "tensor",
+      "query_product": "tensor tensor",
+      "probabilities": "tensor tensor tensor",
+      "value_product": "tensor tensor tensor"
+    },
+    "expert_dispatch": {
+      "expert_dispatch": "plan",
+      "expert_plan": "plan",
+      "cached_plan": "plan",
+      "save_plan": "- plan"
+    },
+    "cache_extend": {"cache_extend": "tensor", "full_view": "tensor", "prefix_view": "tensor"},
+    "lora_layout": {"lora_layout": "dispatch", "project_tile": "dispatch"},
     "affine_layout": {
       "affine_layout": "affine",
       "schedule": "affine"
@@ -29,10 +184,12 @@
       "full": "tensor tensor tensor tensor",
       "indexed": "- mask",
       "sparse": "tensor tensor tensor tensor mask",
-      "can_split": "- mask tensor",
       "split_heads": "tensor tensor tensor tensor",
       "prompt_heads": "tensor tensor tensor tensor mask",
-      "gate_heads": "tensor tensor tensor"
+      "gate_heads": "tensor tensor tensor",
+      "pack_kv": "tensor tensor",
+      "has_mask": "- mask",
+      "key_size": "- tensor"
     },
     "attention_chunks": {
       "attention_chunks": "tensor",
@@ -42,8 +199,8 @@
     },
     "dense_dispatch": {
       "dense_dispatch": "tensor",
-      "dense_tile": "tensor",
-      "dense_vector": "tensor"
+      "dense_matrix": "tensor",
+      "dispatch": "tensor"
     },
     "draft": {
       "draft": "tensor",
@@ -63,24 +220,38 @@
       "top_experts": "pair tensor",
       "routed_experts": "list tensor pair",
       "shared_ane": "tensor tensor list",
-      "shared_gpu": "tensor tensor",
       "shared_down": "tensor tensor",
       "shared_gate": "tensor tensor",
-      "combine_experts": "tensor list tensor tensor"
+      "combine_experts": "tensor list tensor tensor",
+      "route_adapter": "tensor tensor",
+      "gate_projection": "tensor tensor",
+      "up_projection": "tensor tensor",
+      "shared_activation": "tensor tensor tensor",
+      "route_step": "tensor tensor",
+      "dense_input": "tensor tensor"
     },
     "gdn": {
-      "gdn": "tensor tensor tensor tensor",
+      "gdn": "tensor tensor",
       "project_inputs": "projections tensor",
-      "remember": "- tensor projections",
-      "recurrent_step": "list projections tensor tensor",
-      "convolution": "list projections tensor",
+      "recurrent_step": "list tensor tensor tensor tensor tensor tensor",
+      "remember_delta": "- tensor list",
+      "convolution": "list tensor tensor tensor tensor",
       "prompt_delta": "list list tensor",
       "delta_update": "list list tensor",
       "save_conv": "- list",
       "save_state": "- list",
-      "norm_gate": "tensor list projections",
+      "norm_gate": "tensor list tensor",
       "output_step": "tensor list",
-      "output_prompt": "tensor tensor"
+      "output_prompt": "tensor tensor",
+      "step_value": "tensor list",
+      "append_window": "- tensor tensor",
+      "checkpoint_inputs": "- tensor tensor",
+      "cached_conv": "tensor",
+      "cached_state": "tensor",
+      "empty_conv": "tensor",
+      "empty_state": "tensor",
+      "select_parts": "list list",
+      "projected_input": "tensor projections"
     },
     "gemm_layout": {"gemm_layout": "gemm", "gemm_schedule": "gemm"},
     "graph_action": {"graph_action": "action", "eager": "action", "reuse": "action", "capture": "action"},
@@ -91,10 +262,14 @@
       "down_active": "tensor tensor",
       "up_projection": "tensor tensor",
       "final_mix": "pair tensor tensor",
-      "project_pair": "pair tensor",
-      "project_separate": "pair tensor",
+      "project_pair": "list tensor",
       "low_projection": "tensor pair",
-      "blend": "pair tensor tensor pair"
+      "blend": "pair tensor tensor pair",
+      "dense_input": "tensor tensor",
+      "select_projection": "tensor list",
+      "activate_projection": "tensor tensor",
+      "gate_projection": "tensor tensor",
+      "make_pair": "pair tensor tensor"
     },
     "weight_projection": {
       "weight_projection": "tensor tensor",
@@ -108,7 +283,6 @@
       "mix_attention": "pair tensor",
       "run_gdn": "tensor pair",
       "run_attention": "tensor tensor pair",
-      "project_heads": "list tensor",
       "bind_attention": "- list",
       "bind_hidden": "- tensor",
       "replay_body": "list",
@@ -119,36 +293,45 @@
       "bound_scale": "tensor",
       "residual": "tensor tensor tensor tensor",
       "mix_mlp": "pair tensor",
-      "expert_output": "tensor tensor pair",
-      "capture_body": "- tensor"
+      "capture_body": "- tensor",
+      "capture_heads": "list tensor",
+      "replay_heads": "list tensor",
+      "fused_output": "tensor tensor pair",
+      "expert_branch": "tensor pair",
+      "write_output": "tensor tensor tensor tensor"
     },
     "layout": {"layout": "block", "gdn_layout": "block", "attention_layout": "block"},
     "mix_layout": {"mix_layout": "mix", "mix_schedule": "mix"},
     "model_pass": {"model_pass": "tensor", "replay_graph": "tensor", "run_stack": "tensor", "save_graph": "- tensor"},
     "ple": {
-      "ple": "tensor tensor tensor tensor",
+      "ple": "tensor tensor tensor",
       "key_projection": "tensor tensor",
       "value_projection": "tensor tensor",
       "gate": "tensor tensor tensor tensor",
       "temporal": "list tensor tensor tensor",
       "checkpoint": "- list",
       "save_window": "- list",
-      "output": "tensor list"
+      "output": "tensor list",
+      "key_step": "tensor tensor",
+      "value_step": "tensor tensor",
+      "save_prefix": "- list",
+      "empty_prefix": "tensor",
+      "cached_prefix": "tensor"
     },
     "projections": {
       "projections": "projections tensor",
       "packed_inputs": "projections tensor",
-      "project_qkv": "tensor tensor",
-      "project_z": "tensor tensor",
-      "project_a": "tensor tensor",
-      "project_b": "tensor tensor",
-      "project_q": "tensor tensor",
-      "project_k": "tensor tensor",
-      "project_v": "tensor tensor",
-      "project_index": "tensor tensor",
-      "bundle": "projections tensor tensor tensor tensor"
+      "bundle": "projections tensor tensor tensor tensor",
+      "project_step": "tensor tensor",
+      "project_rows": "tensor tensor"
     },
-    "quant_projection": {"quant_projection": "tensor", "striped": "tensor", "affine": "tensor", "tiled": "tensor"},
+    "quant_projection": {
+      "quant_projection": "tensor",
+      "striped": "tensor",
+      "affine": "tensor",
+      "tiled": "tensor",
+      "activated": "tensor tensor"
+    },
     "router_layout": {"router_layout": "tensor", "route_one": "tensor", "route_tiles": "tensor", "route_prompt": "tensor"},
     "selection": {
       "selection": "mask tensor",
@@ -164,7 +347,6 @@
       "top_blocks": "mask tensor",
       "sparse_mask": "mask tensor"
     },
-    "split_layout": {"split_layout": "split", "split_schedule": "split"},
     "stack": {
       "stack": "tensor tensor",
       "inject_ple": "tensor - tensor",

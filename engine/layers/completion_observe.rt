@@ -1,17 +1,16 @@
 unsafe extern "Rattle" {
-    safe fn update_cost(depth: u32) -> u32;
+    safe fn observe_rates(update: u32) -> u32;
     safe fn record_serial();
-    safe fn defer_probe(delay: u32);
+    safe fn defer_probe(delay: u32, pause: u32);
     safe fn reset_estimates();
     safe fn resume_proposals();
-    safe fn update_rate(index: u32, hit: u32);
 }
 
 pub fn completion_observe(depth: u32, accepted: u32, round: u32, probing: u32, backoff: u32) {
-    if round > 0 && probing == 0 {
-        if update_cost(depth) == 1 && depth == 0 { return; }
-    }
+    let mut update = 0;
+    if round > 0 && probing == 0 { update = 1; }
     if depth == 0 {
+        if observe_rates(update) == 1 { return; }
         record_serial();
         return;
     }
@@ -19,17 +18,11 @@ pub fn completion_observe(depth: u32, accepted: u32, round: u32, probing: u32, b
         if accepted < depth {
             let mut delay = backoff * 2;
             if delay > 96 { delay = 96; }
-            defer_probe(delay);
+            defer_probe(delay, delay - 1);
         } else {
             reset_estimates();
         }
     }
     resume_proposals();
-    let mut i = 0;
-    while i < depth && i <= accepted {
-        let mut hit = 0;
-        if i < accepted { hit = 1; }
-        update_rate(i, hit);
-        i = i + 1;
-    }
+    observe_rates(update);
 }

@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from oMLX 0.8.6rc2 hc_fused.py and hc_projection.py.
+#include <metal_stdlib>
+#if @uint(activate)
+@source(activation)
+#if @uint(pair)
+#define HC_PAIR
+#else
+#define HC_ACTIVATE
+#endif
+#endif
+#if @uint(draft)
+#define DRAFT_ROWS 1
+#endif
+@source(projection)
+constant constexpr int INPUTS=@uint(inputs),OUTPUTS=@uint(outputs),GS=@uint(group_size),BITS=@uint(bits),TILE=@uint(tile),columns=@uint(columns);
+#ifdef HC_PAIR
+inline void store_pair(device half* activated,device half* injection,uint i,float v){
+@body(hc_pair)
+}
+#endif
+template<int bits,int inputs,int pack>
+inline constexpr int affine_width(){
+@body(affine_width)
+}
+@kernel affine_rows(in half* x,in uchar* weights,
+                     in half* scales,in half* biases,
+                     out half* logits,
+#ifdef HC_PAIR
+                     out half* injection,
+#elif defined(DRAFT_ROWS)
+                     in int* selection,
+#endif
+                     uint3 group [[threadgroup_position_in_grid]],
+                     uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
+    constexpr int pack=hc_pack_factor<BITS>();
+    constexpr int width=affine_width<BITS,INPUTS,pack>();
+#ifdef HC_PAIR
+#define store_projection(i,v) store_pair(logits,injection,i,v)
+#elif defined(HC_ACTIVATE)
+#define store_projection(i,v) logits[i]=hc_epilogue(half(v))
+#else
+#define store_projection(i,v) logits[i]=half(v)
+#endif
+@body(affine_projection)
+#undef store_projection
+#undef selection_at
+}

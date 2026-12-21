@@ -1,13 +1,14 @@
 unsafe extern "Rattle" {
     safe fn load_row(x0: u32, x1: u32);
-    safe fn select_row(x0: u32) -> u32;
-    safe fn add_product(x0: u32, x1: u32, x2: u32, x3: u32);
+    safe fn selection_at(index: u32) -> u32;
+    safe fn dot(row: u32, offset: u32, group: u32) -> f32;
+    safe fn save(row: u32, index: u32, value: f32);
     safe fn sum_float(x0: f32) -> f32;
     safe fn accumulated(x0: u32, x1: u32) -> f32;
     safe fn put_logit(x0: u32, x1: f32);
 }
 
-pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: u32, inputs: u32, outputs: u32, bits: u32, group_size: u32, tile: u32, cols: u32) {
+pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: u32, inputs: u32, outputs: u32, bits: u32, group_size: u32, tile: u32, cols: u32, draft: u32) {
     let base = (xgroup * 2 + simd) * cols;
     if base >= outputs { return; }
     let mut k = lane * width;
@@ -21,12 +22,15 @@ pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: 
         while i < cols {
             let mut row = base + i;
             if row >= outputs { row = outputs - 1; }
-            row = select_row(row);
+            if draft == 1 {
+                let prefix = selection_at(0);
+                if row >= prefix { row = selection_at(2 + row - prefix); }
+            }
             let g = row * (inputs / group_size) + k / group_size;
             let offset = row * (inputs * bits / 8) + k * bits / 8;
             r = 0;
             while r < tile {
-                add_product(r, i, offset, g);
+                save(r, i, accumulated(r, i) + dot(r, offset, g));
                 r = r + 1;
             }
             i = i + 1;

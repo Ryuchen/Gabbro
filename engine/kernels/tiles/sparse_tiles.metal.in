@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from Gabbro's prompt and indexed attention Metal kernels.
+inline simdgroup_half8x8 load_pair(half2 x) {
+    simdgroup_half8x8 tile;
+    tile.thread_elements()[0]=x.x;
+    tile.thread_elements()[1]=x.y;
+    return tile;
+}
+inline float2 elements(Tile x) {
+    return float2(x.thread_elements()[0],x.thread_elements()[1]);
+}
+struct Layout {uint rows,start,kh,ks,vh,vs;};
+[[max_total_threads_per_threadgroup(@const(tile_threads))]]
+kernel void indexed_attention(device const half* q, device const half* k, device const half* v,
+    device const uint* selected, constant Layout& d, device half* out,
+    uint3 tile [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
+    uint warp [[simdgroup_index_in_threadgroup]]) {
+    threadgroup uint rows[@const(index_rows)];
+    threadgroup float2 exchange[@const(exchange_slots)];
+    Tile score[@const(score_tiles)], result[@const(score_tiles)];
+    simdgroup_half8x8 key;

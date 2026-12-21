@@ -1,0 +1,5 @@
+pub fn norm_candidate(weight: u32, norm: u32, vision: u32, size: u64, half: u32, single: u32) -> u32 {
+    if weight == 0 || norm == 0 || vision == 1 || size > 8192u64 { return 0; }
+    if half == 1 || single == 1 { return 1; }
+    0
+}

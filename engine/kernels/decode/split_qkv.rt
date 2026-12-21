@@ -4,18 +4,21 @@ unsafe extern "Rattle" {
     safe fn clear_result(x0: u32);
     safe fn lowest() -> f32;
     safe fn sync_group();
-    safe fn cache_key(x0: u32, x1: u32, x2: u32);
+    safe fn cache_key(dst: u32, src: u32);
+    safe fn clear_cache(dst: u32);
     safe fn reset_dot();
     safe fn set_query(x0: u32);
     safe fn set_key(x0: u32, x1: u32);
     safe fn sync_matrix();
     safe fn qk();
     safe fn share(x0: u32);
-    safe fn get_pair(x0: u32, x1: u32) -> f32;
+    safe fn exchange_at(idx: u32, element: u32) -> f32;
+    safe fn log_two() -> f32;
+    safe fn log_scale() -> f32;
     safe fn set_score(x0: u32, x1: u32, x2: f32);
     safe fn larger(x0: f32, x1: f32) -> f32;
     safe fn get_score(x0: u32, x1: u32) -> f32;
-    safe fn cache_value(x0: u32, x1: u32, x2: u32);
+    safe fn cache_value(dst: u32, src: u32);
     safe fn shuffle(x0: f32, x1: u32) -> f32;
     safe fn exp_two(x0: f32) -> f32;
     safe fn resume(x0: u32, x1: f32);
@@ -24,10 +27,12 @@ unsafe extern "Rattle" {
     safe fn pv();
     safe fn hold_result(x0: u32);
     safe fn put_stats(x0: u32, x1: f32, x2: f32);
-    safe fn put_partial(x0: u32, x1: u32, x2: u32);
+    safe fn put_partial(dst: u32, src: u32);
+    safe fn clear_partial(dst: u32);
 }
 
 pub fn split_qkv(lane: u32, warp: u32, tx: u32, ty: u32, rows: u32, length: u32, span: u32, parts: u32, kh: u32, ks: u32, vh: u32, vs: u32, block: u32) {
+    let factor = log_scale() / 16.0f32;
     let side = warp % 2;
     let group = warp / 2;
     let tid = warp * 32 + lane;
@@ -56,7 +61,10 @@ pub fn split_qkv(lane: u32, warp: u32, tx: u32, ty: u32, rows: u32, length: u32,
         while t < block {
             i = lane * 8;
             while i < lane * 8 + 8 {
-                cache_key(t * 264 + i, base + t, (head / 8) * kh + (base + t) * ks + i);
+                let dst = t * 264 + i;
+                if base + t < length {
+                    cache_key(dst, (head / 8) * kh + (base + t) * ks + i);
+                } else { clear_cache(dst); }
                 i = i + 4;
             }
             t = t + 8;
@@ -86,7 +94,8 @@ pub fn split_qkv(lane: u32, warp: u32, tx: u32, ty: u32, rows: u32, length: u32,
         while j < block / 8 {
             let mut u = 0u32;
             while u < 2 {
-                let mut value = get_pair(j * 256 + group * 64 + lane, u);
+                let idx = j * 256 + group * 64 + lane;
+                let mut value = (exchange_at(idx, u) + exchange_at(idx + 32, u)) * factor;
                 if base + 8 * j + col + u > last { value = lowest(); }
                 set_score(j, u, value);
                 u = u + 1;
@@ -98,7 +107,10 @@ pub fn split_qkv(lane: u32, warp: u32, tx: u32, ty: u32, rows: u32, length: u32,
         while t < block {
             i = lane * 8;
             while i < lane * 8 + 8 {
-                cache_value(t * 264 + i, base + t, (head / 8) * vh + (base + t) * vs + i);
+                let dst = t * 264 + i;
+                if base + t < length {
+                    cache_value(dst, (head / 8) * vh + (base + t) * vs + i);
+                } else { clear_cache(dst); }
                 i = i + 4;
             }
             t = t + 8;
@@ -139,15 +151,13 @@ pub fn split_qkv(lane: u32, warp: u32, tx: u32, ty: u32, rows: u32, length: u32,
     }
     if row >= rows { return; }
     let idx = (head * rows + row) * parts + tx;
-    let mut active = 1u32;
-    if first > last {
-        active = 0;
-        mass = 0.0f32;
-    }
-    if col + side == 0 { put_stats(idx, peak, mass); }
+    if first > last { mass = 0.0f32; }
+    if col + side == 0 { put_stats(idx, peak * log_two(), mass); }
     i = 0;
     while i < 16 {
-        put_partial(idx * 256 + channel + i * 8, active, i);
+        let dst = idx * 256 + channel + i * 8;
+        if first > last { clear_partial(dst); }
+        else { put_partial(dst, i); }
         i = i + 1;
     }
 }

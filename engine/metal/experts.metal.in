@@ -1,0 +1,40 @@
+#include <metal_stdlib>
+@source(header)
+#define INJECT @uint(inject)
+#define BITS @uint(bits)
+constant constexpr int M=@uint(rows);
+            using T=half;
+            @source(select)
+
+            @kernel expert_gate(in half* x,in uint* w,
+                in half* scales,in half* biases,in uint* rhs,
+                in uint* sg_w,in half* sg_s,in half* sg_b,
+                in uint* su_w,in half* su_s,in half* su_b,
+                in uint* g_w,in half* g_s,in half* g_b,out half* y,
+                uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
+                uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+                constexpr int K=@model(hidden),RPS=@model(gate_rows);
+            @body(expert_gate)
+            }
+            template<int rows>
+            inline constexpr int expert_rows_per_step(){
+            @body(expert_rows_per_step)
+            }
+            @kernel expert_down(in half* x,in uint* w,
+                in half* scales,in half* biases,in uint* sd_w,
+                in half* sd_s,in half* sd_b,in uint* rhs,
+                in half* scores,out half* y,
+                #if INJECT
+                in half* hidden,in half* injection,
+                #endif
+                uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
+                uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+                constexpr int K=@model(expert_width),KS=K,NPART=@model(expert_parts),RPS=expert_rows_per_step<M>();
+                #if !INJECT
+                auto hidden=x;
+                auto injection=x;
+                #endif
+            @body(expert_down)
+}

@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn key_token(index: u32) -> u32;
+    safe fn finish_key(value: u64);
+}
+
+pub fn prompt_key(end: u32, minimum: u32) {
+    let mut code = 0u64;
+    let mut i = end - minimum;
+    while i < end {
+        code = code.wrapping_mul(1000003).wrapping_add(key_token(i) as u64);
+        i = i + 1;
+    }
+    finish_key(code);
+}

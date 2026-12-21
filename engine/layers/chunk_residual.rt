@@ -1,0 +1,12 @@
+unsafe extern "Rattle" {
+    safe fn write_chunk(index: u32, start: u32) -> u32;
+}
+
+pub fn chunk_residual(count: u32) {
+    let mut i = 0;
+    let mut start = 0;
+    while i < count {
+        start = start + write_chunk(i, start);
+        i = i + 1;
+    }
+}

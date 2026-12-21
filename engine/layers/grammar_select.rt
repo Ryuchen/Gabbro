@@ -1,0 +1,11 @@
+unsafe extern "Rattle" {
+    safe fn first_viable() -> u32;
+    safe fn exhausted();
+}
+
+pub fn grammar_select(complete: u32, end_id: u32, size: u32) -> u32 {
+    if complete == 1 { return end_id; }
+    let id = first_viable();
+    if id == size { exhausted(); }
+    id
+}

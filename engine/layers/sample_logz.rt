@@ -1,0 +1,31 @@
+unsafe extern "Rattle" {
+    safe fn score(index: u32) -> f64;
+    safe fn exponential(x: f64) -> f64;
+    safe fn logarithm(x: f64) -> f64;
+    safe fn rank_candidates(k: u32);
+    safe fn candidate(index: u32) -> u32;
+    safe fn top_entry(id: u32, log_probability: f64);
+    safe fn selected_entry(id: u32, log_probability: f64);
+}
+
+pub fn sample_logz(size: u32, selected: u32, count: u32, first_special: u32, end_id: u32) {
+    if selected == end_id || selected == first_special { return; }
+    let mut k = count;
+    if k == 0 { k = 1; }
+    rank_candidates(k);
+    let peak = score(candidate(0));
+    let mut sum = 0.0f64;
+    let mut i = 0;
+    while i < size {
+        sum = sum + exponential(score(i) - peak);
+        i = i + 1;
+    }
+    let logz = logarithm(sum) + peak;
+    i = 0;
+    while i < count {
+        let id = candidate(i);
+        top_entry(id, score(id) - logz);
+        i = i + 1;
+    }
+    selected_entry(selected, score(selected) - logz);
+}

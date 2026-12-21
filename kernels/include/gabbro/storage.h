@@ -1,4 +1,5 @@
 #pragma once
+#include "rattle/entries.h"
 #include <Foundation/Foundation.hpp>
 #include <Metal/Metal.hpp>
 #include <algorithm>
@@ -29,23 +30,27 @@ struct Pool {
         std::lock_guard guard(lock);
         Handle buffer;
         auto found=bins.find(bytes);
-        if(found!=bins.end() && !found->second.empty()){
+        bool available=found!=bins.end() && !found->second.empty();
+        auto reuse_buffer=[&]{
             buffer=std::move(found->second.back());
             found->second.pop_back();
             cached-=bytes;
-        }else{
+        };
+        auto new_buffer=[&]{
             buffer=NS::TransferPtr(gpu()->newBuffer(bytes,MTL::ResourceStorageModeShared));
             if(!buffer) throw std::bad_alloc();
-        }
-        active+=bytes;
-        peak=std::max(peak.load(),active.load());
+        };
+        auto activate_buffer=[&]{return active+=bytes;};
+        auto peak_bytes=[&]{return peak.load();};
+        auto update_peak=[&](size_t n){peak=n;};
+#include "rattle/buffer_acquire.inc"
         return buffer;
     }
     void recycle(Handle buffer) noexcept{
         std::lock_guard guard(lock);
         size_t bytes=buffer->length();
         active-=bytes;
-        if(bytes>limit || cached>limit-bytes) return;
+        if(!rattle::rattle_buffer_recycle(bytes,cached.load(),limit)) return;
         try{
             bins[bytes].push_back(std::move(buffer));
             cached+=bytes;
@@ -72,7 +77,7 @@ struct Buffer {
 };
 inline Buffer malloc(size_t bytes){
     if(bytes>gpu()->maxBufferLength()) throw std::length_error("Tensor exceeds Metal buffer limit");
-    auto capacity=bytes<=65536?std::bit_ceil(std::max<size_t>(bytes,16)):((bytes+4095)/4096)*4096;
+    auto capacity=rattle::rattle_buffer_capacity(bytes);
     return {std::make_shared<Allocation>(capacity)};
 }
 }

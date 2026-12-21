@@ -1,0 +1,28 @@
+unsafe extern "Rattle" {
+    safe fn gate_blocks(m: u32, share: u32) -> u32;
+    safe fn has_plan(residual: u32, precision: u32, row: u32) -> u32;
+    safe fn cached_plan() -> u32;
+    safe fn save_plan(plan: u32);
+    safe fn prepare_kernels(inject: u32);
+    safe fn select_routes(rows: u32);
+    safe fn evaluate_gate(groups: u32);
+    safe fn evaluate_down(inject: u32, groups: u32);
+    safe fn expert_plan(ids: u32, scores: u32, hidden: u32) -> u32;
+}
+
+pub fn expert_dispatch(rows: u32, residual: u32, bits: u32) -> u32 {
+    if has_plan(residual, bits - 3, rows - 1) == 1 { return cached_plan(); }
+    let mut share = 0;
+    let mut width = 2;
+    if rows > 1 {
+        share = 1;
+        width = 4;
+    }
+    prepare_kernels(residual);
+    select_routes(rows);
+    evaluate_gate(gate_blocks(rows, share));
+    evaluate_down(residual, 2048 * rows / width);
+    let plan = expert_plan(rows * 8 * 4, rows * 8 * 2, rows * 4609 * 2);
+    save_plan(plan);
+    plan
+}

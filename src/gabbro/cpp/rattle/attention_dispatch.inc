@@ -1,11 +1,11 @@
-// Rattle-Metal attention_dispatch.rt SHA-256 8251f86fc8f2554dfda3456e41c4e2b0ce1a0ee180447d04e3e2081d2b8ebf8a
+// Rattle-Metal attention_dispatch.rt SHA-256 c38232efb71d986406fa6c06c34e8ac65668cb5e833d2dee636641b8d0b56f75
 {
     const unsigned rt_args[] = {unsigned(rows), unsigned(blocks), unsigned(indexed)};
-    auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned rt1, unsigned rt2, unsigned rt3, unsigned, unsigned) -> unsigned {
+    auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned rt1, unsigned rt2, unsigned rt3, unsigned rt4, unsigned rt5) -> unsigned {
         switch (rt_op) {
         case 0: bind_scan(rt0, rt1); return 0;
-        case 1: scan_grid(rt0, rt1, rt2, rt3); return 0;
-        case 2: scan_grid(rt0, rt1, rt2, rt3); return 0;
+        case 1: scan_grid(rt0, rt1, rt2, rt3, rt4, rt5); return 0;
+        case 2: scan_grid(rt0, rt1, rt2, rt3, rt4, rt5); return 0;
         case 3: synchronize(); return 0;
         case 4: bind_finish(); return 0;
         case 5: bind_direct(); return 0;

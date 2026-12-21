@@ -1,0 +1,16 @@
+unsafe extern "Rattle" {
+    safe fn outstanding() -> u32;
+    safe fn await_front();
+    safe fn completed() -> u32;
+    safe fn release_front();
+}
+
+pub fn command_retire(wait: u32) {
+    let mut count = outstanding();
+    while count > 0 {
+        if wait == 1 || count >= 4 { await_front(); }
+        if completed() == 0 { return; }
+        release_front();
+        count = count - 1;
+    }
+}

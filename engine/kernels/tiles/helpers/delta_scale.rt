@@ -1,0 +1,10 @@
+unsafe extern "Rattle" {
+    safe fn left(i: u32) -> f32;
+    safe fn x_value() -> f32;
+    safe fn y_value() -> f32;
+    safe fn write_pair(x: f32, y: f32);
+}
+
+pub fn delta_scale() {
+    write_pair(left(0) * x_value(), left(1) * y_value());
+}

@@ -1,3 +1,12 @@
+pub const unroll_bound: u32 = 256;
+pub const unroll_step: u32 = 8;
+pub const unroll_count: u32 = 8;
+
+pub const tile_threads: u32 = 128;
+pub const index_rows: u32 = 64;
+pub const exchange_slots: u32 = 256;
+pub const score_tiles: u32 = 8;
+
 unsafe extern "Rattle" {
     safe fn zero_tile() -> u32;
     safe fn accumulate(a: u32, b: u32, acc: u32) -> u32;
@@ -6,9 +15,15 @@ unsafe extern "Rattle" {
     safe fn set_row(i: u32, pos: u32);
     safe fn row_at(i: u32) -> u32;
     safe fn read_query(i: u32) -> u32;
-    safe fn key_element(i: u32, pos: u32, col: u32, end: u32);
+    safe fn key_head_stride() -> u32;
+    safe fn value_head_stride() -> u32;
+    safe fn key_stride() -> u32;
+    safe fn value_stride() -> u32;
+    safe fn read_key(base: u32, col: u32) -> f32;
+    safe fn key_element(i: u32, value: f32);
     safe fn key_tile() -> u32;
-    safe fn read_value(pos: u32, col: u32, end: u32) -> u32;
+    safe fn empty_value() -> u32;
+    safe fn read_value(base: u32, col: u32) -> u32;
     safe fn get_score(i: u32) -> u32;
     safe fn set_score(i: u32, x: u32);
     safe fn publish(i: u32, x: u32);
@@ -24,14 +39,16 @@ unsafe extern "Rattle" {
     safe fn exp_two(x: f32) -> f32;
     safe fn get_element(tile: u32, i: u32) -> f32;
     safe fn pair(a: f32, b: f32) -> u32;
-    safe fn rescale(tile: u32, scale: f32) -> u32;
-    safe fn normalized(i: u32, tile: u32, mass: f32);
+    safe fn normalized(i: u32, a: f32, b: f32);
 }
 
 pub fn sparse_tiles(row: u32, group: u32, count: u32, start: u32, lane: u32, warp: u32) {
     let r = (lane & 16) / 4 + (lane / 2 & 3);
     let c = (lane / 2 & 4) + 2 * (lane & 1);
     let end = start + row + 1;
+    let keys = group * key_head_stride();
+    let values = group * value_head_stride();
+    let scale_log = log_scale() / 16.0f32;
     let index = ((group * 8 + r) * count + row) * 256 + c;
     let mut peak = lowest();
     let mut mass = 0.0f32;
@@ -65,8 +82,14 @@ pub fn sparse_tiles(row: u32, group: u32, count: u32, start: u32, lane: u32, war
             let mut j = 0;
             while j < 2 {
                 let base = warp * 16 + j * 8 + c;
-                key_element(0, row_at(base), i + r, end);
-                key_element(1, row_at(base + 1), i + r, end);
+                let mut part = 0;
+                while part < 2 {
+                    let pos = row_at(base + part);
+                    let mut key = 0.0f32;
+                    if pos < end { key = read_key(keys + pos * key_stride(), i + r); }
+                    key_element(part, key);
+                    part = part + 1;
+                }
                 set_score(j, accumulate(q, key_tile(), get_score(j)));
                 j = j + 1;
             }
@@ -81,8 +104,8 @@ pub fn sparse_tiles(row: u32, group: u32, count: u32, start: u32, lane: u32, war
             let raw = shared_score(j * 32 + lane);
             let mut a = masked();
             let mut b = masked();
-            if row_at(j * 8 + c) < end { a = get_element(raw, 0) * log_scale(); }
-            if row_at(j * 8 + c + 1) < end { b = get_element(raw, 1) * log_scale(); }
+            if row_at(j * 8 + c) < end { a = get_element(raw, 0) * scale_log; }
+            if row_at(j * 8 + c + 1) < end { b = get_element(raw, 1) * scale_log; }
             next = max_float(next, max_float(a, b));
             set_score(j, pair(a, b));
             j = j + 1;
@@ -100,7 +123,8 @@ pub fn sparse_tiles(row: u32, group: u32, count: u32, start: u32, lane: u32, war
             let part = a + b;
             let both = part + shuffle(part, 1);
             sum = sum + (both + shuffle(both, 8));
-            set_result(j, rescale(get_result(j), scale));
+            let prior = get_result(j);
+            set_result(j, pair(get_element(prior, 0) * scale, get_element(prior, 1) * scale));
             j = j + 1;
         }
         mass = fused_multiply_add(mass, scale, sum);
@@ -111,7 +135,8 @@ pub fn sparse_tiles(row: u32, group: u32, count: u32, start: u32, lane: u32, war
             let t = row_at(j * 8 + r);
             i = 0;
             while i < 8 {
-                let v = read_value(t, warp * 64 + 8 * i + c, end);
+                let mut v = empty_value();
+                if t < end { v = read_value(values + t * value_stride(), warp * 64 + 8 * i + c); }
                 set_result(i, accumulate(prob, v, get_result(i)));
                 i = i + 1;
             }
@@ -121,7 +146,8 @@ pub fn sparse_tiles(row: u32, group: u32, count: u32, start: u32, lane: u32, war
     }
     i = 0;
     while i < 8 {
-        normalized(index + warp * 64 + 8 * i, get_result(i), mass);
+        let result = get_result(i);
+        normalized(index + warp * 64 + 8 * i, get_element(result, 0) / mass, get_element(result, 1) / mass);
         i = i + 1;
     }
 }

@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn has_keys(layer: u32) -> u32;
+    safe fn has_values(layer: u32) -> u32;
+    safe fn has_conv(layer: u32) -> u32;
+    safe fn has_state(layer: u32) -> u32;
+}
+
+pub fn snapshot_valid(depth: u32, hidden: u32) -> u32 {
+    if hidden == 0 { return 0; }
+    let mut i = 0;
+    while i < depth {
+        if (has_keys(i) == 0 || has_values(i) == 0) &&
+           (has_conv(i) == 0 || has_state(i) == 0) { return 0; }
+        i = i + 1;
+    }
+    1
+}

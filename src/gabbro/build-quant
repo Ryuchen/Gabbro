@@ -31,7 +31,7 @@ if [ "${1:-}" = reference ]; then
     target=gabbro_attention_kernels
 else
     set --
-    source=$quant/ane/ane_hybrid.metal
+    source=src/gabbro/cpp/rattle/ane_hybrid.metal
     target=gabbro_quant_matmul_kernels
 fi
 object=$out/$target.air

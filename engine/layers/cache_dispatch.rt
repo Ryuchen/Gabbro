@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn write_grid(x: u32, y: u32, z: u32, threads: u32);
+}
+
+pub fn cache_dispatch(index: u32, reuse: u32, count: u32, capacity: u32, heads: u32, width: u32) {
+    let mut rows = capacity;
+    if reuse == 1 { rows = count; }
+    if index == 1 {
+        if reuse == 1 { rows = (count + 3) / 4; }
+        write_grid(rows + 1, 1, 1, width);
+    } else {
+        write_grid(1, rows, heads, width);
+    }
+}

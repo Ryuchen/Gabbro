@@ -1,0 +1,5 @@
+pub fn model_context(native: u32, limit: u32) -> u32 {
+    if native == 0 { return 16384; }
+    if native > limit { return limit; }
+    native
+}

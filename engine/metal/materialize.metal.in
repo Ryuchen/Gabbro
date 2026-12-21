@@ -1,0 +1,6 @@
+#include <metal_stdlib>
+using namespace metal;
+@kernel materialize(in uchar* x,out uchar* y,uniform uint* d,
+                    uint pos [[thread_position_in_grid]]){
+@body(materialize)
+}

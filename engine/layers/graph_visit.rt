@@ -1,11 +1,23 @@
 unsafe extern "Rattle" {
+    safe fn register_input(index: u32) -> u32;
+    safe fn aliased_input();
+    safe fn is_used(index: u32) -> u32;
+    safe fn disconnected(index: u32);
+    safe fn collect_outputs() -> u32;
+    safe fn register_output(index: u32) -> u32;
+    safe fn partial_output();
     safe fn visit_root(index: u32) -> u32;
     safe fn pending_inputs() -> u32;
     safe fn visit_input() -> u32;
     safe fn publish_node();
 }
 
-pub fn graph_visit(roots: u32) {
+pub fn graph_visit(roots: u32, inputs: u32) {
+    let mut i = 0;
+    while i < inputs {
+        if register_input(i) == 0 { aliased_input(); return; }
+        i = i + 1;
+    }
     let mut root = 0;
     while root < roots {
         let mut depth = visit_root(root);
@@ -13,10 +25,21 @@ pub fn graph_visit(roots: u32) {
             if pending_inputs() == 1 {
                 depth = depth + visit_input();
             } else {
+                let width = collect_outputs();
+                i = 0;
+                while i < width {
+                    if register_output(i) == 0 { partial_output(); return; }
+                    i = i + 1;
+                }
                 publish_node();
                 depth = depth - 1;
             }
         }
         root = root + 1;
+    }
+    i = 0;
+    while i < inputs {
+        if is_used(i) == 0 { disconnected(i); return; }
+        i = i + 1;
     }
 }

@@ -1,0 +1,3 @@
+pub fn snapshot_offset(offset: u32, length: u32) -> u32 {
+    (offset < length) as u32
+}

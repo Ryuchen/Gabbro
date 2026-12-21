@@ -1,0 +1,12 @@
+unsafe extern "Rattle" {
+    safe fn invalid_partition();
+    safe fn set_partition(buckets: u32, words: u32, tile: u32, tiles: u32);
+}
+pub fn qsa_layout(capacity: u32, parts: u32) {
+    if parts == 0 || parts > 1024 || capacity > 262144 { invalid_partition(); return; }
+    let buckets = parts / 4;
+    let words = (capacity + 32 * parts - 1) / (32 * parts);
+    if buckets * words > 2048 { invalid_partition(); return; }
+    let tile = 4096;
+    set_partition(buckets, words, tile, (capacity / 4 + tile - 1) / tile);
+}

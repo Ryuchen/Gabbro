@@ -1,0 +1,13 @@
+unsafe extern "Rattle" {
+    safe fn total_value() -> f32;
+    safe fn value(index: u32) -> f32;
+    safe fn store_total(value: f32);
+}
+
+pub fn expert_sum(base: u32, width: u32) {
+    let mut j = 1;
+    while j < width {
+        store_total(total_value() + value(base + j));
+        j = j + 1;
+    }
+}

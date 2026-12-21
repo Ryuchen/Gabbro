@@ -8,8 +8,10 @@ unsafe extern "Rattle" {
     safe fn fast_exp(x0: f32) -> f32;
     safe fn mass_at(x0: u32) -> f32;
     safe fn sum_float(x0: f32) -> f32;
-    safe fn add_pair(x0: u32, x1: f32);
-    safe fn write_pair(x0: u32, x1: f32);
+    safe fn read_vector(index: u32) -> f32;
+    safe fn accumulated(slot: u32) -> f32;
+    safe fn save_vector(slot: u32, value: f32);
+    safe fn write_vector(index: u32, value: f32);
 }
 
 pub fn merge_qkv(row: u32, lane: u32, parts: u32) {
@@ -31,8 +33,13 @@ pub fn merge_qkv(row: u32, lane: u32, parts: u32) {
     let scale = 1.0f32 / sum_float(mass);
     i = start;
     while i < end {
-        add_pair(i * 256 + lane * 8, fast_exp(peak_at(i) - peak));
+        let src = i * 256 + lane * 8;
+        let factor = fast_exp(peak_at(i) - peak);
+        save_vector(0, accumulated(0) + factor * read_vector(src));
+        save_vector(1, accumulated(1) + factor * read_vector(src + 4));
         i = i + 1;
     }
-    write_pair(row * 256 + lane * 8, scale);
+    let dst = row * 256 + lane * 8;
+    write_vector(dst, accumulated(0) * scale);
+    write_vector(dst + 4, accumulated(1) * scale);
 }

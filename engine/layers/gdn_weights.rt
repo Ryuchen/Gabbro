@@ -1,0 +1,18 @@
+unsafe extern "Rattle" {
+    safe fn check_affine(i: u32, width: u32);
+    safe fn check_fixed(i: u32, width: u32, group: u32, bits: u32);
+    safe fn check_output();
+}
+
+pub fn gdn_weights(gdn8: u32, qkv: u32, z: u32, gates: u32) {
+    let mut i = 0;
+    while i < 4 {
+        let mut width = gates;
+        if i == 0 { width = qkv; }
+        if i == 1 { width = z; }
+        if gdn8 == 1 { check_fixed(i, width, 64, 8); }
+        else { check_affine(i, width); }
+        i = i + 1;
+    }
+    check_output();
+}

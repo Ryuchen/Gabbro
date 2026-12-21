@@ -1,5 +1,6 @@
 unsafe extern "Rattle" {
-    safe fn read_slot(node: u32, index: u32) -> u32;
+    safe fn reserve_flags(node: u32, width: u32);
+    safe fn read_slot(node: u32, index: u32) -> u64;
     safe fn input_count(node: u32) -> u32;
     safe fn last_read(slot: u32) -> u32;
     safe fn consume(node: u32, index: u32, slot: u32);
@@ -9,10 +10,12 @@ pub fn graph_consume(nodes: u32, slots: u32) {
     let mut node = 0;
     while node < nodes {
         let mut i = input_count(node);
+        reserve_flags(node, i);
         while i > 0 {
             i = i - 1;
-            let slot = read_slot(node, i);
-            if slot < slots {
+            let id = read_slot(node, i);
+            if id < slots as u64 {
+                let slot = id as u32;
                 if last_read(slot) == node { consume(node, i, slot); }
             }
         }

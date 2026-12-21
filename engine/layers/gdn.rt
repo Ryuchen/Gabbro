@@ -1,34 +1,56 @@
 unsafe extern "Rattle" {
+    safe fn cached_conv() -> u32;
+    safe fn cached_state() -> u32;
+    safe fn empty_conv(rows: u32, width: u32) -> u32;
+    safe fn empty_state(batch: u32, heads: u32, width: u32) -> u32;
     safe fn project_inputs(x: u32) -> u32;
-    safe fn remember(previous: u32, inputs: u32, decode: u32);
-    safe fn recurrent_step(inputs: u32, previous: u32, state: u32) -> u32;
-    safe fn convolution(inputs: u32, previous: u32) -> u32;
+    safe fn projected_input(inputs: u32, slot: u32) -> u32;
+    safe fn checkpoint_inputs(previous: u32, inputs: u32);
+    safe fn append_window(previous: u32, inputs: u32);
+    safe fn recurrent_step(qkv: u32, previous: u32, state: u32, a: u32, b: u32, z: u32) -> u32;
+    safe fn remember_delta(state: u32, result: u32, key: u32, decay: u32, factors: u32);
+    safe fn convolution(qkv: u32, previous: u32, a: u32, b: u32) -> u32;
+    safe fn select_parts(parts: u32, q: u32, k: u32, v: u32, decay: u32, beta: u32) -> u32;
     safe fn prompt_delta(parts: u32, state: u32) -> u32;
-    safe fn delta_update(parts: u32, state: u32) -> u32;
+    safe fn delta_update(parts: u32, state: u32, checkpoint: u32) -> u32;
     safe fn save_conv(result: u32, slot: u32);
-    safe fn save_state(result: u32);
-    safe fn norm_gate(result: u32, inputs: u32) -> u32;
-    safe fn output_step(result: u32) -> u32;
+    safe fn save_state(result: u32, slot: u32);
+    safe fn norm_gate(result: u32, z: u32, slot: u32) -> u32;
+    safe fn planned_output() -> u32;
+    safe fn step_value(result: u32, slot: u32) -> u32;
+    safe fn output_step(result: u32, slot: u32) -> u32;
     safe fn output_prompt(x: u32) -> u32;
 }
 
-pub fn gdn(x: u32, previous: u32, state: u32, decode: u32, prompt: u32, verify: u32) -> u32 {
+pub fn gdn(x: u32, has_conv: u32, has_state: u32, decode: u32, prompt: u32, verify: u32, width: u32) -> u32 {
+    let mut previous = 0;
+    let mut state = 0;
+    if has_conv == 1 { previous = cached_conv(); } else { previous = empty_conv(3, 8192); }
+    if has_state == 1 { state = cached_state(); } else { state = empty_state(1, 32, 128); }
     let inputs = project_inputs(x);
-    if verify == 1 { remember(previous, inputs, decode); }
+    let qkv = projected_input(inputs, 0);
+    let z = projected_input(inputs, 1);
+    let a = projected_input(inputs, 2);
+    let b = projected_input(inputs, 3);
     if decode == 1 {
-        let step = recurrent_step(inputs, previous, state);
+        if verify == 1 { checkpoint_inputs(previous, qkv); }
+        let step = recurrent_step(qkv, previous, state, a, b, z);
+        if verify == 1 && width > 1 { remember_delta(state, step, 3, 5, 4); }
         save_conv(step, 0);
-        save_state(step);
-        return output_step(step);
+        save_state(step, 1);
+        if planned_output() == 1 { return output_step(step, 2); }
+        return output_prompt(step_value(step, 2));
     }
-    let parts = convolution(inputs, previous);
+    if verify == 1 { append_window(previous, qkv); }
+    let parts = convolution(qkv, previous, a, b);
     save_conv(parts, 3);
+    let selected = select_parts(parts, 0, 1, 2, 4, 5);
     if prompt == 1 {
-        let batch = prompt_delta(parts, state);
-        save_state(batch);
-        return output_prompt(norm_gate(batch, inputs));
+        let batch = prompt_delta(selected, state);
+        save_state(batch, 1);
+        return output_prompt(norm_gate(batch, z, 0));
     }
-    let result = delta_update(parts, state);
-    save_state(result);
-    output_prompt(norm_gate(result, inputs))
+    let result = delta_update(selected, state, verify);
+    save_state(result, 1);
+    output_prompt(norm_gate(result, z, 0))
 }

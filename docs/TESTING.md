@@ -11,7 +11,7 @@
 
 ## Rattle 生成代码
 
-[engine/layers](../engine/layers) 包含 Qwen4 MoE 的 51 个执行计划，[engine/kernels](../engine/kernels) 包含模型算子。Rattle-Metal 提供编译后端、5 个共享状态计划和通用算子。`make build` 用 Python 3 核对 `engine/artifacts.json`，将随仓库分发的 `src/gabbro/cpp/rattle/plans.s` 汇编为 Darwin ARM64 目标文件，链接进服务。构建未改动的源码无需相邻仓库和 Linux 环境。
+[engine/layers](../engine/layers) 包含 Qwen4 MoE 与运行时的 231 个执行计划，[engine/kernels](../engine/kernels) 包含模型算子。Rattle-Metal 提供编译后端、5 个共享状态计划和通用算子。`make build` 用 Python 3 核对 `engine/artifacts.json`，将随仓库分发的 `src/gabbro/cpp/rattle/plans.s` 汇编为 Darwin ARM64 目标文件，链接进服务。构建未改动的源码无需相邻仓库和 Linux 环境。
 
 修改 `.rt` 后，使用同级 Rattle-Metal（或指定 `RATTLE_METAL`）和已构建的 Linux Stage 5 编译器。以下示例使用正在运行的容器，`RATTLE_ROOT` 指向容器内含 `build/rattle` 的目录。也可以[在 Linux 导出](https://github.com/Ryuchen/Rattle-Metal#generate-the-qwen4-layer-plans)并指定 `MIR_DIR`，默认目录为 `.dev/engine/mir`。
 
@@ -23,21 +23,29 @@ make check-all MODEL=/path/to/model
 
 `make engine` 重新生成并更新清单。`make build` 在输入改变时自动执行同一生成流程。`make verify-engine` 在临时目录重新生成并逐字节核对，不更新仓库。导出的源码必须与当前源码相同。升级后端时，先审核 Rattle-Metal 的生成器和共享源码，再执行 `python3 -B engine/build.py pin` 更新 `engine/toolchain.sha256`，重新生成并提交源码、产物和清单。
 
-`plans.s` 实现控制流。纯标量函数使用 C 调用约定，其余计划通过 `rattle/*.inc` 绑定宿主回调。`engine/handles.json` 依次声明返回值和参数的句柄类型，`-` 和省略的尾部参数表示标量。张量保留在单次调用的局部槽位中。回调抛出异常时计划立即返回宿主，由宿主重新抛出异常。
+`plans.s` 实现控制流。纯标量函数按 C 调用约定直接传递 32 位或 64 位无符号整数，其余计划通过 `rattle/*.inc` 绑定宿主回调。`engine/handles.json` 依次声明返回值和参数的句柄类型，`-` 和省略的尾部参数表示标量。张量保留在单次调用的局部槽位中。回调通过独立的两个寄存器返回标量位模式和异常标记，双精度和 64 位无符号整数都能完整返回。回调抛出异常时计划立即返回宿主，由宿主重新抛出异常。
 
-正式编译器的 MIR 还生成 `rattle/decode.h` 和十个 Metal 内核头文件。`top_mask.h`、`top_token.h`、`cache_rows.h`、`kv_pack.h` 和 `select_eight.h` 单独使用 Rattle-Metal 的 `make headers` 更新，从 `.build/` 复制到 `src/gabbro/cpp/` 后运行 `make verify-header`。在 Rattle-Metal 运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 检查 ARM64 调用和 GPU 结果。
+正式编译器的 MIR 还生成 `rattle/decode.h`、供离线编译的 `rattle/ane_hybrid.metal` 和十个 Metal 内核头文件。`top_mask.h`、`top_token.h`、`cache_rows.h`、`kv_pack.h` 和 `select_eight.h` 单独使用 Rattle-Metal 的 `make headers` 更新，从 `.build/` 复制到 `src/gabbro/cpp/` 后运行 `make verify-header`。在 Rattle-Metal 运行 `make verify-layers MIR_DIR=/path/to/qwen4-mir` 检查 ARM64 调用和 GPU 结果。
 
-### GDN 和 Attention 层
+### 生成与前缀缓存
 
-`prefill.rt` 负责恢复前缀、分块、保存检查点和发出首词元。部分命中时从缓存末端继续，最后一个提示词元单独投影。完整命中时直接使用缓存中的隐藏状态。首词元回调要求停止时，立即结束生成。
+`generation_setup.rt` 决定草稿深度、成本策略和前缀复用条件。压缩 KV、外部草稿和多模态请求不读写文本快照。`prefix_insert.rt` 和 `prefix_walk.rt` 管理前缀树的拆分与查找。`prefix_candidates.rt` 先尝试完整长度，再按二的幂递减到 1,024，只恢复长于内存命中的快照。`prefix_store.rt` 根据字节预算和块数上限决定写盘、保留和淘汰顺序。
+
+`ple_lookup.rt` 计算每个词元的 16 个嵌入行索引，并更新前两个词元的历史。`prompt_key.rt` 计算提示词匹配用的索引键。两者使用 64 位无符号回绕运算，宿主保留实际表数据和内存复制。
+
+`generation_loop.rt` 控制剩余词元数和取消检查。`prefill.rt` 负责从命中位置分块、保存检查点和调用 `prompt_token.rt` 发出首词元。部分命中时从缓存末端继续，最后一个提示词元单独投影。完整命中时直接使用缓存中的隐藏状态。首词元回调要求停止时，立即结束生成。
 
 `proposal_window.rt` 在验证深度限制内调度提示词查找、MTP 和外部草稿。成本策略暂缓草稿时保留待处理的隐藏状态，恢复后先合并，再检查草稿偏移。`draft_chain.rt` 在提示词查找命中时异步提交草稿状态，预测到结束标记时停止追加。`draft_vocab.rt` 根据拒绝位置的目标词元选择下一轮草稿词表。没有适配器时，如果该词元落在常规候选范围内，拒绝本身不触发全词表投影。最终验证始终使用全词表。ARM64 回调测试检查执行顺序，`make check-all` 用真实模型对照串行采样及前缀恢复结果。
 
-采样计划决定强制结束思考、约束采样、贪心和随机采样的顺序。概率计算和随机数仍由 Gabbro 负责。固定种子用例检查连续 14 个词元和下一次随机数。生成窗口遇到首个不匹配时保留该行的目标词元，后续草稿行不触发回调，也不影响思考预算和惩罚计数。
+采样计划决定强制结束思考、约束采样、贪心和随机采样的顺序。`sample_adjust.rt` 先应用偏置，再计算重复、存在和频率惩罚。`sample_mass.rt` 用双精度计算概率、截断和累积质量，`sample_token.rt` 用一次均匀抽样确定词元。`sample_rank.rt` 和 `heap_adjust.rt` 排列候选词元。`random_seed.rt` 和 `random_word.rt` 初始化并推进 MT19937，每次随机采样取两个 32 位随机数。宿主提供状态存储和数学库函数。固定种子用例检查连续 14 个词元和下一次随机数。生成窗口遇到首个不匹配时保留该行的目标词元，后续草稿行不触发回调，也不影响思考预算和惩罚计数。
 
-`decode_round.rt` 在交付词元前结算已接受的草稿。回调停止后不得继续交付。检查 `model_pass.rt` 的直接执行、录制和回放三条路径，确保偏移只推进一次。`graph_slots.rt` 和 `graph_unpack.rt` 分别决定输入顺序和输出区间。`graph_fence.rt` 在读写依赖和工作区复用时保留屏障。`attention_dispatch.rt` 和 `router_layout.rt` 的 ARM64 用例覆盖临时区大小、调度顺序和分区阈值。
+`decode_round.rt` 在交付词元前结算已接受的草稿。回调停止后不得继续交付。`graph_resolve.rt` 区分动态输入、常量与待调度节点。`graph_lower.rt` 先检查整张图，再合并可融合的节点。`graph_results.rt` 恢复重复输出、输入别名和常量。`cache_extend.rt` 决定缓存扩展和前缀切片。检查 `model_pass.rt` 的直接执行、录制和回放三条路径，确保偏移只推进一次。`graph_slots.rt` 和 `graph_unpack.rt` 分别决定输入顺序和输出区间。`graph_fence.rt` 在读写依赖和工作区复用时保留屏障。`attention_dispatch.rt` 和 `router_layout.rt` 的 ARM64 用例覆盖临时区大小、调度顺序和分区阈值。
 
-`completion_depth.rt` 预热后先测串行成本，再测可用深度。`adaptive_depth.rt` 按条件接受率及每轮时间选择深度。`prompt_match.rt` 逐个核实候选词元，成本策略暂停神经网络草稿时仍可命中提示词。非贪心生成只投影分数，采样测试同时核对分数和随机数序列。
+`draft_shortlist.rt` 只从最近的词元中收集词表外候选，补齐前记录有效长度。`draft_observe.rt` 更新各深度的实际耗时和条件接受率，`draft_extend.rt` 同时考虑下一步和整个窗口的开销。`completion_depth.rt` 预热后先测串行成本，再测可用深度。`adaptive_depth.rt` 按条件接受率及每轮时间选择深度。`prompt_match.rt` 逐个核实候选词元，成本策略暂停神经网络草稿时仍可命中提示词。非贪心生成只投影分数，采样测试同时核对分数和随机数序列。
+
+### Metal 调度与层状态
+
+`scratch_layout.rt` 为单个算子和融合图计算 256 字节对齐的临时缓冲区偏移。`activation_pool.rt` 决定哪些矩阵可以尝试复用。`encode_plan.rt` 先分配输出，再按计划编码各步，并根据临时区依赖插入屏障。`layer_state.rt` 让 GDN 录制和回放共用检查点布局。
 
 解码用例将一至四行的 GDN 打包投影分别与四个独立投影对照。多行验证只写最终 FP32 状态，另存键、衰减和更新因子。部分接受时，`recover_state.rt` 从原始状态顺序重放已接受的更新。检查每一个前缀和恢复后的下一步输出。文本 Attention 在归一化后保留 FP16 舍入点，再计算旋转位置编码。
 
@@ -52,9 +60,11 @@ make check-all MODEL=/path/to/model
 | `prompt_delta.h` | 长提示词 GDN | 与 MLX 对照 1 至 2048 词元中 11 种长度的输出和最终状态，包括八行分块边界 |
 | `sparse_tiles.h` | 按索引访问 512 个块的稀疏 Attention | QSA-72 参考实现、末块因果边界、非连续 V 和 INT8 KV |
 
+`engine/kernels/tiles/helpers` 下的 8 个 Rattle 函数负责投影的专家偏移、尾块读取、权重解包、分块清零、加载、累加、门控和写回。另外 4 个负责 GDN 行寻址、分块缩放、减法和状态更新。修改后重新导出 MIR，更新对应的 `quant_tile.h` 或 `prompt_delta.h`。
+
 生成器会将可识别的循环条件和步长放到 Metal 循环头，展开小型固定分块。量化投影的每个分区必须包含完整的权重组（32、64 或 128 个元素），FP16 投影保留尾块检查。分块预取输入和权重，越过行尾的 SIMD 组仍参与屏障，跳过无效的矩阵乘加。6 位解码投影每四个权重读取三个字节，8 位投影直接读取字节，均按原顺序累加。HC 下投影在最后一次归约后执行激活。GDN 在卷积准备时生成门控值。MoE 在专家归约后直接合并共享专家。GDN 的完整八行与尾块由同一段 MIR 生成，Rattle-Metal 的 `make verify-layers` 对照 7、8、9、23 行的输出和最终状态。
 
-`engine/kernels/decode` 的 56 个函数体覆盖嵌入、标签概率、PLE、HC、量化和稠密投影、GDN 卷积、QSA、提示词和分区 Attention、MoE 路由与专家计算。`engine/dispatch.json` 描述嵌入、HC、PLE、草稿投影、MoE 路由和 GDN 的 19 个入口。编译器生成 `rattle/programs.h` 中的内核签名、网格和绑定表。其他入口仍由宿主组装。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
+`engine/kernels/decode` 的 80 个函数体覆盖张量视图复制、ANE 转置与缩放、嵌入、标签概率、PLE、HC、量化和稠密投影、LoRA、GDN、QSA、Attention 与 MoE。`engine/dispatch.rt` 定义 81 个调度入口的线程网格、缓冲区绑定和条件选择。`engine/dispatch.json` 记录宿主与 Metal 的接口。`engine/constants.rt` 提供模型参数、文件名和分词规则。Metal 模板用 `@model(name)` 引入模型数值，用 `@const(name)` 引入对应分块算子在 Rattle 中声明的 `u32` 常量。各目录的 `bindings.json` 将外部操作映射到 Metal 指令。`engine/metal/*.metal.in` 提供 Metal 地址空间、类型和编译时参数，`@body` 引入 Rattle 计算逻辑。修改模板后使用已有 MIR 重新生成产物。用 `make check-kernels MODEL=/path/to/model` 检查真实权重与调度。分区 Attention 对照包含 65,537 个词元的边界，重复专家用例让 2 至 4 个词元以不同顺序选中同一组专家，与独立的逐词元投影对照。
 
 窄投影在 8、9、32 和 33 列切换分块，检查同一量化格式交替使用不同网格时的结果。分组专家只输出词元位置、逆排列、块表及计数。检查逆排列能否还原每条路由的词元位置。
 
@@ -62,7 +72,7 @@ make check-all MODEL=/path/to/model
 
 `draft.rt` 决定 MTP 草稿层的输入投影、Attention、专家和残差路径。覆盖提示词末尾、单词元、延迟补算、多模态、适配器和共享专家分支。草稿 Attention 直接接收草稿位置，目标模型的位置在执行期间保持不变。`draft_chain.rt` 先在 GPU 上串联候选，再一次性读回，遇到停止词时截断。短名单在选出局部下标后映射回真实词元。
 
-`graph_visit.rt` 按依赖顺序遍历共享节点，检查同一常量被多个输出引用时只绑定一次。`graph_allocate.rt` 按最后读取位置和已完成节点分配临时缓冲区。`graph_consume.rt` 逆序处理同一节点的重复输入，只有最后一次读取能移走张量。
+`graph_visit.rt` 按依赖顺序遍历共享节点，检查同一常量被多个输出引用时只绑定一次。图合并按唯一输出分配槽位，检查重复结果、直接导出的输入、空图和未合并的视图回放。`graph_allocate.rt` 按最后读取位置和已完成节点分配临时缓冲区。`graph_consume.rt` 逆序处理同一节点的重复输入，只有最后一次读取能移走张量。
 
 `graph_action.rt` 决定整模型直接执行、建图或回放。同一窗口复用图时，KV 容量、Attention 分区数和稀疏模式必须匹配。`partitions.rt` 和 `verification_depth.rt` 共用分区规则，验证窗口不得跨越分区边界。Rattle-Metal 的 ARM64 回调测试检查 1,024、8,192、32,768、65,536 附近的分区选择和 2,051 至 2,052 的稀疏切换。Gabbro 的内核测试遍历各窗口宽度和分区边界。
 
@@ -140,7 +150,7 @@ or count bound buffer sizes as hardware reads.
 
 ## Qwen4 采样与草稿回归
 
-采样计划在截断后的累积概率中选取词元。固定种子对照 libc++ 的离散分布，逐次检查词元和随机数状态，包括只剩一个候选的情况。MTP 的 HC 下投影与注入在量化格式相同时共用一次调度，验证激活和注入值，同时对照专家残差与完整输出序列。
+采样计划在截断后的累积概率中选取词元。检查成本调度在有收益时继续生成候选，在收益不足时提前结束。草稿置信度应排除对齐填充项，目标采样器只确认匹配前缀和首个不匹配的词元。固定种子对照 libc++ 的离散分布，逐次检查词元和随机数状态，包括只剩一个候选的情况。MTP 的 HC 下投影与注入在量化格式相同时共用一次调度，验证激活和注入值，同时对照专家残差与完整输出序列。
 
 在 Qwen4 上运行 `make check-all` 时，以下检查自动执行。它们验证给定范围内的行为，不构成对所有输入的数学证明。
 

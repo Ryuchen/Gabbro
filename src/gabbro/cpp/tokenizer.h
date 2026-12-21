@@ -3,134 +3,184 @@
 #include "tools.h"
 #define PCRE2_CODE_UNIT_WIDTH 8
 #include <pcre2.h>
-#include <queue>
+
+struct Text {
+    vector<string> stops;
+    string pending,output;
+    function<void(const string&)> emit;
+    bool flush(bool finalizing=false){
+        if(pending.size()>=UINT32_MAX) throw length_error("Decoded text too long");
+        auto length=pending.size(),count=stops.size();
+        auto find_stop=[&](unsigned i){return pending.find(stops[i]);};
+        auto stop_length=[&](unsigned i){return stops[i].size();};
+        auto suffix_matches=[&](unsigned i,unsigned pos,unsigned n){
+            return pending.compare(pos,n,stops[i],0,n)==0;
+        };
+        string piece;
+        auto byte_at=[&](unsigned i){return uint8_t(pending[i]);};
+        auto append_valid=[&](unsigned i,unsigned n){piece.append(pending,i,n);};
+        auto replacement=[&]{piece+="\xef\xbf\xbd";};
+        auto consume=[&](unsigned n){pending.erase(0,n);};
+        auto publish_piece=[&]{output+=piece;emit(piece);};
+#include "rattle/text_flush.inc"
+    }
+};
 
 struct Tokenizer {
-    vector<string> tokens=vector<string>(248320);
+    vector<string> tokens=vector<string>(rattle::model::vocabulary);
     unordered_map<string,int> rank;
     unique_ptr<pcre2_code,decltype(&pcre2_code_free)> pattern{nullptr,pcre2_code_free};
 
     static string unbase64(const string& text) {
-        static const string alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        unsigned acc=0;
-        int bits=0;
+        if(text.size()>UINT32_MAX) throw length_error("Encoded input too long");
+        auto length=text.size();
         string bytes;
-        for(char ch:text){
-            if(ch=='=') break;
-            auto v=alphabet.find(ch);
-            if(v==string::npos) throw invalid_argument("Invalid base64");
-            acc=(acc<<6)|v;
-            bits+=6;
-            if(bits>=8){bits-=8; bytes.push_back(char(acc>>bits));}
-        }
+        auto encoded_byte=[&](unsigned i){return uint8_t(text[i]);};
+        auto invalid_base64=[]{throw invalid_argument("Invalid base64");};
+        auto append_byte=[&](unsigned value){bytes.push_back(char(value));};
+#include "rattle/token_bytes.inc"
         return bytes;
     }
-    int first_special=248044,end_id=248046,tool_begin=248058;
+    int first_special=rattle::model::first_special,end_id=rattle::model::end_id,tool_begin=rattle::model::tool_begin;
     explicit Tokenizer(const string& path){
         load_qwen4(path);
-        const char* re=
-            R"re((?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+)re";
+        const char* re=rattle::model::token_pattern;
         int err;
         size_t pos;
         pattern.reset(pcre2_compile((PCRE2_SPTR)re,PCRE2_ZERO_TERMINATED,PCRE2_UTF|PCRE2_UCP,&err,&pos,nullptr));
         if(!pattern) throw runtime_error("Cannot compile tokenizer pattern");
     }
     void load_qwen4(const string& path){
-        ifstream file(path+"/tiktoken.model");
+        ifstream file(path+"/"+rattle::model::tokenizer_files[0]);
         string encoded;
         int id;
-        while(file>>encoded>>id){
+        int expected=first_special;
+        auto read_entry=[&]{return bool(file>>encoded>>id);};
+        auto publish_entry=[&]{
             tokens.at(id)=unbase64(encoded);
             rank.emplace(tokens[id],id);
-        }
-        if(rank.size()!=248044) throw invalid_argument("Unknown Qwen4 BPE vocabulary");
-        auto cfg=own(json_object_from_file((path+"/tokenizer_config.json").c_str()));
-        J added=get(cfg.get(),"added_tokens_decoder");
-        if(!added) throw invalid_argument("No special tokens");
-        json_object_object_foreach(added,key,info) {
-            tokens.at(stoi(key))=str(get(info,"content"));
-        }
-        if(tokens[248045]!="<|im_start|>" || tokens[248069]!="</think>")
-            throw invalid_argument("Wrong chat template");
+        };
+        auto vocabulary_size=[&]{return rank.size();};
+        auto invalid_vocabulary=[]{throw invalid_argument("Unknown Qwen4 BPE vocabulary");};
+        Json cfg(nullptr,json_object_put);
+        json_object_iterator cursor{},end{};
+        auto open_specials=[&]{
+            cfg=own(json_object_from_file((path+"/"+rattle::model::tokenizer_files[1]).c_str()));
+            auto added=get(cfg.get(),"added_tokens_decoder");
+            if(!json_object_is_type(added,json_type_object)) return false;
+            cursor=json_object_iter_begin(added);
+            end=json_object_iter_end(added);
+            return true;
+        };
+        auto missing_specials=[]{throw invalid_argument("No special tokens");};
+        auto next_special=[&]{return !json_object_iter_equal(&cursor,&end);};
+        auto publish_special=[&]{
+            auto id=stoi(json_object_iter_peek_name(&cursor));
+            tokens.at(id)=str(get(json_object_iter_peek_value(&cursor),"content"));
+            json_object_iter_next(&cursor);
+        };
+        auto start_matches=[&](unsigned i){return tokens.at(i)=="<|im_start|>";};
+        auto close_matches=[&](unsigned i){return tokens.at(i)=="</think>";};
+        auto wrong_template=[]{throw invalid_argument("Wrong chat template");};
+#include "rattle/vocabulary.inc"
     }
     void merge(const string& piece,vector<int>& out) const {
-        if(auto it=rank.find(piece);it!=rank.end()){out.push_back(it->second);return;}
-        int n=int(piece.size());
-        vector<int> next(n+1),prev(n+1);
-        for(int i=0;i<=n;i++){next[i]=i+1;prev[i]=i-1;}
-        using Candidate=tuple<int,int,int,int>;
-        priority_queue<Candidate,vector<Candidate>,greater<>> queue;
-        auto push=[&](int i){
-            if(i<0 || next[i]>=n) return;
-            int j=next[i],end=next[j];
-            auto it=rank.find(piece.substr(i,end-i));
-            if(it!=rank.end()) queue.emplace(it->second,i,j,end);
+        unsigned n=piece.size();
+        auto token=rank.find(piece);
+        auto whole_token=[&]{return token!=rank.end();};
+        auto emit_token=[&]{out.push_back(token->second);};
+        vector<unsigned> next,prev;
+        auto allocate_links=[&]{next.resize(n);prev.resize(size_t(n)+1);};
+        auto link=[&](unsigned start,unsigned end){next[start]=end;prev[end]=start;};
+        auto following=[&](unsigned i){return next[i];};
+        auto previous=[&](unsigned i){return prev[i];};
+        auto invalidate=[&](unsigned i){next[i]=0;};
+        using Candidate=array<unsigned,4>;
+        vector<Candidate> queue;
+        Candidate current{};
+        auto heap=[&](bool push){
+            auto size=queue.size(),sentinel=size_t(n);
+            auto before=[&](unsigned a,unsigned b){
+                auto field=[&](unsigned i,unsigned j){return queue[i][j];};
+#include "rattle/bpe_order.inc"
+            };
+            auto exchange=[&](unsigned a,unsigned b){swap(queue[a],queue[b]);};
+            auto take_first=[&]{
+                current=queue.back();
+                queue.pop_back();
+                return current[1];
+            };
+#include "rattle/bpe_heap.inc"
         };
-        for(int i=0;i<n;i++) push(i);
-        while(!queue.empty()){
-            auto [_,i,j,end]=queue.top();
-            queue.pop();
-            if(next[i]!=j || next[j]!=end) continue;
-            next[i]=end;
-            next[j]=-1;
-            prev[end]=i;
-            push(prev[i]);
-            push(i);
-        }
-        for(int i=0;i<n;i=next[i]) out.push_back(rank.at(piece.substr(i,next[i]-i)));
+        auto ranked=[&](unsigned start,unsigned end){
+            token=rank.find(piece.substr(start,end-start));
+            return token!=rank.end();
+        };
+        auto enqueue=[&](unsigned start,unsigned mid,unsigned end){
+            queue.push_back({unsigned(token->second),start,mid,end});
+            heap(true);
+        };
+        auto pop_candidate=[&]{return heap(false);};
+        auto middle=[&]{return current[2];};
+        auto endpoint=[&]{return current[3];};
+        auto emit_piece=[&](unsigned start,unsigned count){out.push_back(rank.at(piece.substr(start,count)));};
+#include "rattle/bpe_merge.inc"
     }
     void encode(const string& s,vector<int>& out) const {
+        if(s.size()>UINT32_MAX) throw length_error("Tokenizer input too long");
+        auto length=s.size();
         unique_ptr<pcre2_match_data,decltype(&pcre2_match_data_free)> data(
             pcre2_match_data_create_from_pattern(pattern.get(),nullptr),pcre2_match_data_free);
-        for(size_t pos=0;pos<s.size();){
+        if(!data) throw runtime_error("Cannot allocate tokenizer matcher");
+        auto match_end=[&](unsigned pos,bool checked){
             int rc=pcre2_match(pattern.get(),(PCRE2_SPTR)s.data(),s.size(),pos,
-                               pos?PCRE2_NO_UTF_CHECK:0,data.get(),nullptr);
+                               checked?PCRE2_NO_UTF_CHECK:0,data.get(),nullptr);
             if(rc<1) throw invalid_argument("Invalid UTF-8 input");
-            auto end=pcre2_get_ovector_pointer(data.get())[1];
-            merge(s.substr(pos,end-pos),out);
-            pos=end;
-        }
+            return pcre2_get_ovector_pointer(data.get())[1];
+        };
+        auto merge_piece=[&](unsigned pos,unsigned count){merge(s.substr(pos,count),out);};
+#include "rattle/token_encode.inc"
     }
     vector<int> chat(J messages,bool thinking=false,Vision* media=nullptr,J tools=nullptr,bool generation=true) const {
         if(!json_object_is_type(messages,json_type_array) || !json_object_array_length(messages))
             throw invalid_argument("Expected nonempty messages");
         vector<int> out;
-        auto role=[&](const string& r){
-            out.push_back(248045);
-            encode(r+"\n",out);
+        size_t messages_count=length(messages),tools_count=tools?length(tools):0;
+        auto special=[&](int id){out.push_back(id);};
+        auto newline=[&]{encode("\n",out);};
+        auto system_role=[&]{encode("system\n",out);};
+        auto assistant_role=[&]{encode("assistant\n",out);};
+        auto effort=[&](bool high){
+            encode(high?"Reasoning effort is set to high.":"Reasoning effort is set to off.",out);
         };
-        {
-            role("system");
-            encode(thinking?"Reasoning effort is set to high.":"Reasoning effort is set to off.",out);
-            out.push_back(end_id);
-            encode("\n",out);
-        }
-        if(tools && length(tools)){
-            role("system");
+        auto tools_intro=[&]{
             encode("# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
                    "You are provided with function signatures within <tools></tools> XML tags:\n<tools>\n",out);
-            for(size_t i=0;i<length(tools);i++){
-                auto tool=element(tools,i);
-                auto fn=get(tool,"function")?get(tool,"function"):tool;
-                if(str(get(fn,"name")).empty()) throw invalid_argument("Empty tool name");
-                encode("{\"type\":\"function\",\"function\":"+dump(fn)+"}",out);
-                encode("\n",out);
-            }
+        };
+        auto tool_schema=[&](unsigned i){
+            auto tool=element(tools,i);
+            auto fn=get(tool,"function")?get(tool,"function"):tool;
+            if(str(get(fn,"name")).empty()) throw invalid_argument("Empty tool name");
+            encode("{\"type\":\"function\",\"function\":"+dump(fn)+"}",out);
+        };
+        auto tools_end=[&]{
             encode("</tools>\n\nIf you choose to call a function, use exactly this format:\n",out);
-            out.push_back(tool_begin);
-            encode("\n",out);
+        };
+        auto call_example=[&]{
             encode("<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n",out);
-            out.insert(out.end(),{tool_begin+1,end_id});
-            encode("\n",out);
-        }
-        for(size_t i=0;i<json_object_array_length(messages);i++){
-
-
-            J msg=json_object_array_get_idx(messages,i);
-            string r=str(get(msg,"role"));
-            if(r!="tool" && r!="user" && r!="system" && r!="assistant") throw invalid_argument("Unsupported role");
-            role(r);
-            if(r=="assistant") out.insert(out.end(),{248068,248069});
+        };
+        J msg=nullptr;
+        string role;
+        auto message_role=[&](unsigned i){
+            msg=element(messages,i);
+            role=str(get(msg,"role"));
+            if(role!="tool" && role!="user" && role!="system" && role!="assistant")
+                throw invalid_argument("Unsupported role");
+            encode(role+"\n",out);
+        };
+        auto is_assistant=[&]{return role=="assistant";};
+        auto is_tool=[&]{return role=="tool";};
+        auto content=[&]{
             J body=get(msg,"content");
             if(json_object_is_type(body,json_type_array)){
                 for(size_t j=0;j<json_object_array_length(body);j++){
@@ -168,24 +218,13 @@ struct Tokenizer {
                 }
             }else if(body) encode(str(body),out);
             else if(!get(msg,"tool_calls")) throw invalid_argument("Missing message content");
-            if(r=="assistant" && get(msg,"tool_calls")){
-                J calls=get(msg,"tool_calls");
-                for(size_t j=0;j<length(calls);j++){
-                    out.push_back(tool_begin);
-                    encode("\n",out);
-                    encode(call_body(element(calls,j)),out);
-                    out.push_back(tool_begin+1);
-                }
-            }
-            if(r=="tool") encode("\n",out);
-
-            out.push_back(end_id);
-            encode("\n",out);
-        }
-        if(!generation) return out;
-        role("assistant");
-        out.push_back(248068);
-        if(!thinking) out.push_back(248069);
+        };
+        auto call_count=[&]{
+            J calls=get(msg,"tool_calls");
+            return calls?length(calls):0;
+        };
+        auto tool_call=[&](unsigned i){encode(call_body(element(get(msg,"tool_calls"),i)),out);};
+#include "rattle/chat_tokens.inc"
         return out;
     }
 };

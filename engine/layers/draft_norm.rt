@@ -1,0 +1,22 @@
+unsafe extern "Rattle" {
+    safe fn select_previous(index: u32);
+    safe fn select_current();
+    safe fn is_half() -> u32;
+    safe fn append_half(offset: u32, threads: u32) -> u32;
+    safe fn append_float(offset: u32, threads: u32) -> u32;
+}
+
+pub fn draft_norm(width: u32, previous_count: u32) -> u32 {
+    let mut threads = 1024;
+    if width == 2048 { threads = 512; }
+    let mut i = 0;
+    let mut offset = 0;
+    while i <= previous_count {
+        if i == previous_count { select_current(); }
+        else { select_previous(i); }
+        if is_half() == 1 { offset = offset + append_half(offset, threads); }
+        else { offset = offset + append_float(offset, threads); }
+        i = i + 1;
+    }
+    offset
+}

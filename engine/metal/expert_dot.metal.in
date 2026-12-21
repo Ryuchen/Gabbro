@@ -1,0 +1,38 @@
+// Adapted from oMLX qwen35_moe_routed_decode and the local D30 vec/prevec kernels.
+constant constexpr int ROUTED_GROUP=@model(routed_group),SHARED_BITS=@model(shared_bits);
+constant constexpr int SHARED_GROUP=@model(shared_group),GATE_GROUP=@model(gate_group);
+template<typename F>
+METAL_FUNC F subtotal(const thread F* x,uint base,uint width){
+    F total=x[base];
+@body(expert_sum)
+    return total;
+}
+template<int bits,typename F>
+METAL_FUNC F prepare_expert(thread F* x,thread F* a,thread F* coeff){
+    F sum=0;
+@body(expert_inputs)
+    return sum;
+}
+template<int bits,int group,int K,typename F,typename T>
+METAL_FUNC F expert_product(const device uint8_t* weights,const device T* scales,const device T* biases,
+                            size_t row,uint col,const thread F* a,const thread F* coeff,F sum){
+    const device uint8_t* p;
+    float scale,bias;
+    F dot=0;
+    ushort4 words;
+@body(expert_dot)
+}
+template<int bits>
+inline constexpr int expert_width(){
+@body(expert_width)
+}
+template<int bits,int group,typename T,int K,int NA,int NB,typename F>
+METAL_FUNC void project(
+    const device uint8_t* wa,const device T* sa,const device T* ba,size_t row_a,
+    const device uint8_t* wb,const device T* sb,const device T* bb,size_t row_b,
+    const device T* input,uint lane,thread F* result,const device T* other=nullptr) {
+    constexpr int width=expert_width<bits>();
+    static_assert(K%(32*width)==0 && group%width==0);
+    F x[width],a[width],coeff[20],sum;
+@body(expert_project)
+}

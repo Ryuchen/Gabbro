@@ -1,0 +1,7 @@
+using namespace metal;
+
+// MLX 0.32.3 Sigmoid, evaluated in T as the compiled swiglu does.
+template <typename U>
+inline U gabbro_mlx_sigmoid(U x) {
+@body(half_sigmoid)
+}

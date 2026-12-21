@@ -1,0 +1,29 @@
+unsafe extern "Rattle" {
+    safe fn program_slot(slot: u32) -> u32;
+    safe fn base_shapes(history: u32, channels: u32, heads: u32, width: u32);
+    safe fn prepare_step(rows: u32, checkpoints: u32);
+    safe fn update_step(checkpoints: u32);
+    safe fn gate_step(rows: u32);
+    safe fn make_plan(q: u32, k: u32, v: u32, y: u32, decay: u32, beta: u32);
+    safe fn checkpoint_shapes(rows: u32, factors: u32, heads: u32, width: u32, columns: u32);
+}
+
+pub fn recurrent_layout(rows: u32) {
+    let create = program_slot(rows - 1);
+    base_shapes(3, 8192, 32, 128);
+    let mut save = 0;
+    let mut keys = 4096;
+    let mut decay = 128;
+    if rows > 1 {
+        save = 1;
+        keys = 0;
+        decay = 0;
+        checkpoint_shapes(rows, rows - 1, 16, 128, 4096);
+    }
+    if create == 1 {
+        prepare_step(rows, save);
+        update_step(save);
+        gate_step(rows);
+        make_plan(rows * 4096, keys, rows * 8192, rows * 8192, decay, rows * 64);
+    }
+}

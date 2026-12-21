@@ -1,0 +1,20 @@
+unsafe extern "Rattle" {
+    safe fn present(index: u32) -> u32;
+    safe fn create_slot(index: u32);
+    safe fn try_slot(index: u32) -> u32;
+    safe fn allocate_output();
+}
+
+pub fn activation_pool(matrix: u32, rows: u32, width: u32, slots: u32) {
+    if matrix == 1 && rows <= 4 {
+        if width == 8192 || width == 4096 || width == 2048 || width == 512 || width == 640 {
+            let mut i = 0;
+            while i < slots {
+                if present(i) == 0 { create_slot(i); }
+                if try_slot(i) == 1 { return; }
+                i = i + 1;
+            }
+        }
+    }
+    allocate_output();
+}

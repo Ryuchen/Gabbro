@@ -1,0 +1,13 @@
+unsafe extern "Rattle" {
+    safe fn select_plan(slot: u32);
+    safe fn bind_injection();
+    safe fn mixed(width: u32) -> u32;
+    safe fn injected(width: u32, groups: u32, output: u32, injection: u32) -> u32;
+}
+
+pub fn hc_result(inject: u32, n: u32) -> u32 {
+    select_plan(n - 1);
+    if inject == 0 { return mixed(2048); }
+    bind_injection();
+    injected(2048, 4, 0, 1)
+}

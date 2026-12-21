@@ -1,0 +1,35 @@
+unsafe extern "Rattle" {
+    safe fn prepare_output(index: u32);
+    safe fn begin_step(index: u32) -> u32;
+    safe fn binding_source(slot: u32) -> u32;
+    safe fn bind_input(slot: u32);
+    safe fn bind_output(slot: u32);
+    safe fn bind_scratch(slot: u32);
+    safe fn dispatch_step() -> u32;
+    safe fn scratch_barrier();
+}
+
+pub fn encode_plan(output_count: u32, step_count: u32, scratch: u32) {
+    let mut output = 0;
+    while output < output_count {
+        prepare_output(output);
+        output = output + 1;
+    }
+    let mut i = 0;
+    while i < step_count {
+        let count = begin_step(i);
+        let mut slot = 0;
+        while slot < count {
+            let source = binding_source(slot);
+            if source == 0 { bind_input(slot); }
+            else {
+                if source == 1 { bind_output(slot); }
+                else { bind_scratch(slot); }
+            }
+            slot = slot + 1;
+        }
+        let fence = dispatch_step();
+        if scratch == 1 && fence == 1 { scratch_barrier(); }
+        i = i + 1;
+    }
+}

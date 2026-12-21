@@ -1,19 +1,26 @@
+pub const split_tile_step: u32 = 8;
+
+pub const state_tiles: u32 = 16;
+pub const cache_lanes: u32 = 32;
+
 unsafe extern "Rattle" {
     safe fn zero_tile() -> u32;
     safe fn multiply(a: u32, b: u32) -> u32;
     safe fn accumulate(a: u32, b: u32, acc: u32) -> u32;
     safe fn scale_tile(a: u32, x: f32, y: f32) -> u32;
     safe fn subtract(a: u32, b: u32) -> u32;
-    safe fn identity_tile(r: u32, c: u32) -> u32;
-    safe fn read_k(offset: u32, rows: u32, r: u32, c: u32) -> u32;
-    safe fn read_kt(offset: u32, rows: u32, r: u32, c: u32) -> u32;
-    safe fn read_q(offset: u32, rows: u32, r: u32, c: u32) -> u32;
-    safe fn read_v(offset: u32, rows: u32, r: u32, c: u32) -> u32;
-    safe fn load_state(j: u32, offset: u32);
-    safe fn store_state(j: u32, offset: u32);
+    safe fn pair(a: f32, b: f32) -> u32;
+    safe fn read_k(offset: u32, rows: u32, r: u32, c: u32, transpose: u32, stride: u32) -> u32;
+    safe fn read_kt(offset: u32, rows: u32, r: u32, c: u32, transpose: u32, stride: u32) -> u32;
+    safe fn read_q(offset: u32, rows: u32, r: u32, c: u32, transpose: u32, stride: u32) -> u32;
+    safe fn read_v(offset: u32, rows: u32, r: u32, c: u32, transpose: u32, stride: u32) -> u32;
+    safe fn load_state(j: u32, offset: u32, stride: u32);
+    safe fn store_state(j: u32, offset: u32, stride: u32);
     safe fn state_tile(j: u32) -> u32;
     safe fn update_state(j: u32, weight: f32, change: u32);
-    safe fn log_decay(i: u32) -> f32;
+    safe fn read_decay(i: u32) -> f32;
+    safe fn larger(a: f32, b: f32) -> f32;
+    safe fn fast_log(x: f32) -> f32;
     safe fn read_beta(i: u32) -> f32;
     safe fn prefix_sum(x: f32) -> f32;
     safe fn store_prefix(i: u32, x: f32);
@@ -30,7 +37,7 @@ pub fn prompt_delta(head: u32, group: u32, lane: u32, count: u32) {
     let offset = (head * 128 + channel) * 128;
     let mut j = 0;
     while j < 16 {
-        load_state(j, offset + j * 8);
+        load_state(j, offset + j * 8, 128);
         j = j + 1;
     }
     let mut t = 0;
@@ -41,7 +48,7 @@ pub fn prompt_delta(head: u32, group: u32, lane: u32, count: u32) {
         let key = gate / 2 * 128;
         let value = gate * 128 + channel;
         let mut log_g = 0.0f32;
-        if lane < rows { log_g = log_decay(gate + lane * 32); }
+        if lane < rows { log_g = fast_log(larger(read_decay(gate + lane * 32), 0.000001f32)); }
         let prefix = prefix_sum(log_g);
         let base = (group % 4) * 8;
         if lane < 8 { store_prefix(base + lane, prefix); }
@@ -65,11 +72,15 @@ pub fn prompt_delta(head: u32, group: u32, lane: u32, count: u32) {
         let mut power = zero_tile();
         j = 0;
         while j < 128 {
-            power = accumulate(read_k(key + j, rows, r, c), read_kt(key + j, rows, r, c), power);
+            power = accumulate(read_k(key + j, rows, r, c, 0, 2048), read_kt(key + j, rows, r, c, 1, 2048), power);
             j = j + 8;
         }
         power = scale_tile(power, lower0, lower1);
-        let mut inv = subtract(identity_tile(r, c), power);
+        let mut diag0 = 0.0f32;
+        let mut diag1 = 0.0f32;
+        if r == c { diag0 = 1.0f32; }
+        if r == c + 1 { diag1 = 1.0f32; }
+        let mut inv = subtract(pair(diag0, diag1), power);
         let mut step = 0u32;
         while step < 2 {
             power = multiply(power, power);
@@ -81,16 +92,16 @@ pub fn prompt_delta(head: u32, group: u32, lane: u32, count: u32) {
         let mut context = zero_tile();
         j = 0;
         while j < 16 {
-            let k = read_k(key + j * 8, rows, r, c);
-            let kt = read_kt(key + j * 8, rows, r, c);
-            let x = read_q(key + j * 8, rows, r, c);
+            let k = read_k(key + j * 8, rows, r, c, 0, 2048);
+            let kt = read_kt(key + j * 8, rows, r, c, 1, 2048);
+            let x = read_q(key + j * 8, rows, r, c, 0, 2048);
             attention = accumulate(x, kt, attention);
             let w = multiply(inv, scale_tile(k, b, b));
             prediction = accumulate(scale_tile(w, g, g), state_tile(j), prediction);
             context = accumulate(scale_tile(x, g, g), state_tile(j), context);
             j = j + 1;
         }
-        let v = read_v(value, rows, r, c);
+        let v = read_v(value, rows, r, c, 0, 4096);
         let delta = subtract(multiply(scale_tile(inv, rel0, rel1), scale_tile(v, b, b)), prediction);
         context = accumulate(scale_tile(attention, rel0, rel1), delta, context);
         if r < rows { write_pair(value + r * 4096 + c, context); }
@@ -98,7 +109,7 @@ pub fn prompt_delta(head: u32, group: u32, lane: u32, count: u32) {
         let tail1 = exp_fast(last - p1);
         j = 0;
         while j < 16 {
-            let kt = read_kt(key + j * 8, rows, r, c);
+            let kt = read_kt(key + j * 8, rows, r, c, 1, 2048);
             update_state(j, end, multiply(scale_tile(kt, tail0, tail1), delta));
             j = j + 1;
         }
@@ -106,7 +117,7 @@ pub fn prompt_delta(head: u32, group: u32, lane: u32, count: u32) {
     }
     j = 0;
     while j < 16 {
-        store_state(j, offset + j * 8);
+        store_state(j, offset + j * 8, 128);
         j = j + 1;
     }
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "cli/runtime.h"
+#include "rattle/constants.h"
 #include <json-c/json.h>
 #include "gabbro/backend.h"
 #include <array>

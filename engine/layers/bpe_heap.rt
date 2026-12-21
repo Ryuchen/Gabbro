@@ -1,0 +1,31 @@
+unsafe extern "Rattle" {
+    safe fn before(a: u32, b: u32) -> u32;
+    safe fn exchange(a: u32, b: u32);
+    safe fn take_first() -> u32;
+}
+
+pub fn bpe_heap(size: u32, push: u32, sentinel: u32) -> u32 {
+    if size == 0 { return sentinel; }
+    let last = size - 1;
+    if push == 1 {
+        let mut child = last;
+        while child > 0 {
+            let parent = (child - 1) / 2;
+            if before(child, parent) == 0 { break; }
+            exchange(child, parent);
+            child = parent;
+        }
+        return sentinel;
+    }
+    exchange(0, last);
+    let result = take_first();
+    let mut parent = 0;
+    while parent < last / 2 {
+        let mut child = parent * 2 + 1;
+        if child + 1 < last && before(child + 1, child) == 1 { child = child + 1; }
+        if before(child, parent) == 0 { break; }
+        exchange(parent, child);
+        parent = child;
+    }
+    result
+}

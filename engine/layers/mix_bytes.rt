@@ -1,0 +1,9 @@
+pub fn mix_bytes(rows: u32, part: u32) -> u32 {
+    let hidden = rows * 8192 * 2;
+    let partial = rows * 4 * 260 * 4;
+    let projection = rows * 2048 * 2;
+    if part == 1 { return hidden; }
+    if part == 2 { return partial; }
+    if part == 3 { return projection; }
+    hidden + partial + projection
+}

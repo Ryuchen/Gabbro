@@ -1,0 +1,24 @@
+unsafe extern "Rattle" {
+    safe fn recent_token(index: u32) -> u32;
+    safe fn insert_token(token: u32) -> u32;
+    safe fn publish_tokens();
+    safe fn pad_last();
+    safe fn save_layout(distinct: u32, refresh: u32, total: u32);
+}
+
+pub fn draft_shortlist(prefix: u32, length: u32) {
+    let mut i = length;
+    let mut count = 0;
+    while i > 0 && length - i < 8192 && count < 1024 {
+        i = i - 1;
+        let token = recent_token(i);
+        if token >= prefix && token < 248320 { count = insert_token(token); }
+    }
+    publish_tokens();
+    let distinct = prefix + count;
+    while count % 8 != 0 {
+        pad_last();
+        count = count + 1;
+    }
+    save_layout(distinct, length + 32, prefix + count);
+}

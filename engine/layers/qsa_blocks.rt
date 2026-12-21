@@ -1,0 +1,10 @@
+unsafe extern "Rattle" {
+    safe fn choose_blocks(count: u32, end: u32) -> u32;
+    safe fn order_blocks(ids: u32) -> u32;
+}
+
+pub fn qsa_blocks(n: u32, offset: u32, ordered: u32) -> u32 {
+    let ids = choose_blocks(512, offset + n);
+    if ordered == 1 { return order_blocks(ids); }
+    ids
+}

@@ -1,9 +1,11 @@
 unsafe extern "Rattle" {
-    safe fn read_quantized(index: u32, scale: u32);
-    safe fn read_half(index: u32);
+    safe fn code(index: u32) -> f32;
+    safe fn scale(index: u32) -> f32;
+    safe fn read_half(index: u32) -> f32;
+    safe fn store(value: f32);
 }
 
-pub fn kv_read(i: u32, packed: u32) {
-    if packed == 1 { read_quantized(i, 128 + i / 32); }
-    else { read_half(i); }
+pub fn kv_read(i: u32, packed: u32, width: u32) {
+    if packed == 1 { store(code(i / width) * scale(128 + i / 32)); }
+    else { store(read_half(i / width)); }
 }

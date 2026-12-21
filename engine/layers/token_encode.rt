@@ -1,0 +1,13 @@
+unsafe extern "Rattle" {
+    safe fn match_end(start: u32, checked: u32) -> u32;
+    safe fn merge_piece(start: u32, count: u32);
+}
+
+pub fn token_encode(length: u32) {
+    let mut start = 0;
+    while start < length {
+        let end = match_end(start, (start > 0) as u32);
+        merge_piece(start, end - start);
+        start = end;
+    }
+}

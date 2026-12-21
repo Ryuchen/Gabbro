@@ -1,0 +1,11 @@
+unsafe extern "Rattle" {
+    safe fn signed_ids();
+    safe fn valid_logits(width: u32) -> u32;
+    safe fn invalid_logits();
+}
+
+pub fn readout_layout(n: u32, draft: u32) -> u32 {
+    if n == 0 || n > 4 || valid_logits(248320) == 0 { invalid_logits(); }
+    if draft == 1 { signed_ids(); }
+    n - 1
+}

@@ -1,8 +1,13 @@
+pub const sum_slots: u32 = 128;
+
 unsafe extern "Rattle" {
     safe fn zero_tile() -> u32;
     safe fn accumulate(a: u32, b: u32, acc: u32) -> u32;
     safe fn read_byte(i: u32) -> u32;
-    safe fn affine(i: u32, q: u32) -> f32;
+    safe fn scale(i: u32) -> f32;
+    safe fn bias(i: u32) -> f32;
+    safe fn as_float(x: u32) -> f32;
+    safe fn fused_multiply_add(x: f32, y: f32, z: f32) -> f32;
     safe fn put_weight(i: u32, x: f32);
     safe fn put_input(i: u32, x: f32);
     safe fn weights_tile() -> u32;
@@ -32,7 +37,8 @@ pub fn prompt_matrix(lane: u32, stripe: u32, col: u32, row: u32, columns: u32, w
                 let mut word = read_byte(byte);
                 if shift + bits > 8 { word = word | (read_byte(byte + 1) << 8u32); }
                 let q = (word >> shift) & ((1u32 << bits) - 1);
-                put_weight(i, affine(index / group, q));
+                let param = index / group;
+                put_weight(i, fused_multiply_add(as_float(q), scale(param), bias(param)));
                 let mut x = 0.0f32;
                 if token + i < rows { x = read_input((token + i) * width + base + 16 * r + j); }
                 put_input(i, x);

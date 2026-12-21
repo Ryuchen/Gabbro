@@ -1,0 +1,5 @@
+pub fn pack_hc(draft: u32, group: u32, bits: u32, other_group: u32, other_bits: u32) -> u32 {
+    if group != 64 || group != other_group || bits != other_bits { return 0; }
+    if draft == 1 || bits == 5 || bits == 6 { return 1; }
+    0
+}

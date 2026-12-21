@@ -1,0 +1,22 @@
+unsafe extern "Rattle" {
+    safe fn stage(row: u32, col: u32, index: u32);
+    safe fn sync_group();
+    safe fn copy_out(index: u32, row: u32, col: u32);
+}
+pub fn ane_transpose(gx: u32, gy: u32, tx: u32, ty: u32, rows: u32, columns: u32) {
+    let mut r = ty;
+    while r < 32 {
+        let m = gy * 32 + r;
+        let k = gx * 32 + tx;
+        if m < rows { if k < columns { stage(r, tx, m * columns + k); } }
+        r = r + 8;
+    }
+    sync_group();
+    r = ty;
+    while r < 32 {
+        let k = gx * 32 + r;
+        let m = gy * 32 + tx;
+        if k < columns { if m < rows { copy_out(k * rows + m, tx, r); } }
+        r = r + 8;
+    }
+}

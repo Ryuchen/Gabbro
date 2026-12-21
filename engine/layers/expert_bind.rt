@@ -1,0 +1,22 @@
+unsafe extern "Rattle" {
+    safe fn bind_weight(projection: u32);
+    safe fn bind_scales(projection: u32);
+    safe fn bind_biases(projection: u32);
+}
+
+pub fn expert_bind(shared_down: u32, shared_gate: u32, shared_up: u32,
+                   shared_scale: u32, routed_down: u32, routed_pair: u32) {
+    let mut slot = 0;
+    while slot < 6 {
+        let mut i = routed_pair;
+        if slot == 1 { i = shared_gate; }
+        if slot == 2 { i = shared_up; }
+        if slot == 3 { i = shared_scale; }
+        if slot == 4 { i = routed_down; }
+        if slot == 5 { i = shared_down; }
+        bind_weight(i);
+        bind_scales(i);
+        bind_biases(i);
+        slot = slot + 1;
+    }
+}

@@ -1,25 +1,39 @@
 unsafe extern "Rattle" {
+    safe fn lower_graph() -> u32;
+    safe fn plan_consumption();
     safe fn input_count(node: u32) -> u32;
-    safe fn read_slot(node: u32, arg: u32) -> u32;
+    safe fn read_slot(node: u32, arg: u32) -> u64;
     safe fn set_last(slot: u32, node: u32);
-    safe fn mark_result(index: u32, end: u32);
+    safe fn result_id(index: u32) -> u64;
+    safe fn export_index(slot: u32) -> u32;
+    safe fn mark_result(slot: u32, index: u32);
 }
 
-pub fn graph_schedule(nodes: u32, slots: u32, outputs: u32) {
+pub fn graph_schedule(nodes: u32, slots: u32, outputs: u32, inputs: u32) {
     let mut i = 0;
     while i < nodes {
         let count = input_count(i);
         let mut j = 0;
         while j < count {
             let id = read_slot(i, j);
-            if id < slots { set_last(id, i); }
+            if id < slots as u64 { set_last(id as u32, i); }
             j = j + 1;
         }
         i = i + 1;
     }
     i = 0;
+    let mut next = 0;
     while i < outputs {
-        mark_result(i, nodes);
+        let slot = result_id(i);
+        if slot < slots as u64 {
+            let id = slot as u32;
+            set_last(id, nodes);
+            if id >= inputs && export_index(id) == outputs {
+                mark_result(id, next);
+                next = next + 1;
+            }
+        }
         i = i + 1;
     }
+    if lower_graph() == 0 { plan_consumption(); }
 }

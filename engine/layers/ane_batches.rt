@@ -1,0 +1,11 @@
+unsafe extern "Rattle" {
+    safe fn run_batch(first: u32);
+}
+
+pub fn ane_batches(rows: u32, width: u32, slots: u32) {
+    let mut first = 0;
+    while first < rows {
+        run_batch(first);
+        first = first + width * slots;
+    }
+}

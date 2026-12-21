@@ -1,0 +1,5 @@
+pub fn kv_reserve(positioned: u32, verifying: u32, offset: u32) -> u32 {
+    if positioned == 1 { return 1; }
+    if verifying == 1 && offset >= 16384 { return 1; }
+    0
+}

@@ -1,0 +1,58 @@
+unsafe extern "Rattle" {
+    safe fn allocate_rows(count: u32, weight_width: u32, parameter_width: u32, hidden: u32);
+    safe fn multiplier(i: u32) -> u64;
+    safe fn next_id(i: u32) -> u32;
+    safe fn head_offset(i: u32) -> u64;
+    safe fn vocabulary(i: u32) -> u64;
+    safe fn cached_key(slot: u32) -> u64;
+    safe fn part_end(part: u32) -> u64;
+    safe fn fill_slot(slot: u32, index: u64, part: u32, weights: u64, params: u64);
+    safe fn copy_slot(slot: u32, weights: u64, params: u64);
+    safe fn publish_history(prev: u32, older: u32, hits: u32);
+}
+
+pub fn ple_lookup(count: u32, prev: u32, older: u32, parts_count: u32) {
+    let heads = 16;
+    let words = 16;
+    let groups = 4;
+    allocate_rows(count, heads * words, heads * groups, 2048);
+    let first = multiplier(0);
+    let second = multiplier(1);
+    let third = multiplier(2);
+    let mut last = prev;
+    let mut before = older;
+    let mut hits = 0;
+    let mut i = 0;
+    while i < count {
+        let id = next_id(i);
+        let mut hash = (id as u64).wrapping_mul(first) ^ (last as u64).wrapping_mul(second);
+        let mut j = 0;
+        while j < heads {
+            if j == 8 { hash = hash ^ (before as u64).wrapping_mul(third); }
+            let index = head_offset(j) + hash % vocabulary(j);
+            let slot = (index.wrapping_mul(0x9e3779b97f4a7c15u64) >> 47) as u32;
+            if cached_key(slot) == index {
+                hits = hits + 1;
+            } else {
+                let mut low = 0;
+                let mut high = parts_count;
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    if index < part_end(mid) { high = mid; }
+                    else { low = mid + 1; }
+                }
+                let mut row = index;
+                if low > 0 { row = row - part_end(low - 1); }
+                fill_slot(slot, index, low, row * 64u64, row * 8u64);
+            }
+            let dst = (heads * i + j) as u64;
+            copy_slot(slot, dst * (words as u64), dst * (groups as u64));
+            j = j + 1;
+        }
+        before = last;
+        if id == 248044 { before = id; }
+        last = id;
+        i = i + 1;
+    }
+    publish_history(last, before, hits);
+}

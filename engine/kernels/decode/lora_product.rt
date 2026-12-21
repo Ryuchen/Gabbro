@@ -1,0 +1,62 @@
+unsafe extern "Rattle" {
+    safe fn clear_tile();
+    safe fn load_left(slot: u32, index: u32);
+    safe fn load_right(slot: u32, index: u32);
+    safe fn clear_left(slot: u32);
+    safe fn clear_right(slot: u32);
+    safe fn multiply();
+    safe fn tile_value(index: u32) -> f32;
+    safe fn total_value(index: u32) -> f32;
+    safe fn save_total(index: u32, value: f32);
+    safe fn base_value(index: u32) -> f32;
+    safe fn narrow(value: f32) -> f32;
+    safe fn store_mid(index: u32, value: f32);
+    safe fn store_result(index: u32, value: f32);
+}
+
+pub fn lora_product(m: u32, n: u32, k: u32, parts: u32, tx: u32, ty: u32, lane: u32, expand: u32) {
+    let row = ty * 8 + (lane & 16) / 4 + ((lane >> 1u32) & 3);
+    let col = tx * 8 + ((lane >> 1u32) & 4) + 2 * (lane & 1);
+    let span = k / parts / 16 * 16;
+    let mut tail = 0;
+    if parts == 1 { tail = k % 16; }
+    let padded = ((tail + 7) / 8) * 8;
+    let mut part = 0;
+    while part < parts {
+        clear_tile();
+        let mut length = span;
+        if part + 1 == parts { length = k - part * span; }
+        let mut block = 0;
+        while block < length {
+            let mut i = part * span;
+            if block < tail { i = i + length - tail + block; }
+            else { i = i + block - padded; }
+            let mut j = 0;
+            while j < 2 {
+                let a = i + col % 8 + j;
+                let b = i + row % 8;
+                clear_left(j);
+                clear_right(j);
+                if row < m { if a < k { load_left(j, row * k + a); } }
+                if col + j < n { if b < k { load_right(j, b * n + col + j); } }
+                j = j + 1;
+            }
+            multiply();
+            block = block + 8;
+        }
+        save_total(0, total_value(0) + tile_value(0));
+        save_total(1, total_value(1) + tile_value(1));
+        part = part + 1;
+    }
+    if row < m {
+        let mut j = 0;
+        while j < 2 {
+            if col + j < n {
+                let index = row * n + col + j;
+                if expand == 1 { store_result(index, base_value(index) + narrow(total_value(j))); }
+                else { store_mid(index, total_value(j)); }
+            }
+            j = j + 1;
+        }
+    }
+}

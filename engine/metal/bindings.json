@@ -1,0 +1,1347 @@
+{
+  "pack_factor": {
+    "params": {
+      "bits": "uint(bits)"
+    },
+    "result": "u32"
+  },
+  "pack_bytes": {
+    "params": {
+      "bits": "uint(bits)"
+    },
+    "result": "u32"
+  },
+  "affine_width": {
+    "params": {
+      "bits": "uint(bits)",
+      "inputs": "uint(inputs)",
+      "pack": "uint(pack)"
+    },
+    "result": "u32"
+  },
+  "expert_width": {
+    "params": {
+      "bits": "uint(bits)"
+    },
+    "result": "u32"
+  },
+  "expert_rows_per_step": {
+    "params": {
+      "rows": "uint(rows)"
+    },
+    "result": "u32"
+  },
+  "column_width": {
+    "params": {
+      "size": "uint(sizeof(X))",
+      "half_weights": "uint(metal::is_same<W,half>::value)"
+    },
+    "result": "u32"
+  },
+  "half_sigmoid": {
+    "params": {},
+    "result": "f32",
+    "operations": {
+      "input_value": ["f32", "x"],
+      "unit_value": ["f32", "U(1)"]
+    }
+  },
+  "hc_gate": {
+    "params": {},
+    "result": "f32",
+    "operations": {
+      "input_value": ["f32", "float(x)"]
+    }
+  },
+  "gdn_silu": {
+    "params": {},
+    "result": "f32",
+    "operations": {
+      "input_value": ["f32", "x"],
+      "gate_value": ["f32 f32", "hc_gate({0})"]
+    }
+  },
+  "ple_activation": {
+    "params": {},
+    "result": "f32",
+    "operations": {
+      "dot_value": ["f32", "dot"],
+      "divisor_value": ["f32", "divisor"],
+      "narrow": ["f32 f32", "half({0})"],
+      "sign_value": ["f32 f32", "sign({0})"],
+      "root": ["f32 f32", "precise::sqrt({0})"],
+      "sigmoid": ["f32 f32", "gabbro_mlx_sigmoid({0})"]
+    }
+  },
+  "ple_silu": {
+    "params": {},
+    "result": "f32",
+    "operations": {
+      "input_value": ["f32", "x"],
+      "sigmoid": ["f32 f32", "gabbro_mlx_sigmoid({0})"]
+    }
+  },
+  "materialize": {
+    "params": {
+      "pos": "pos"
+    },
+    "operations": {
+      "metadata": ["u32 u32", "d[{0}]"],
+      "copy_byte": ["unit u32 u32", "y[{0}]=x[{1}]"],
+      "widen_half": ["unit u32 u32", "((device float*)y)[{0}]=float(((device const half*)x)[{1}])"],
+      "narrow_float": ["unit u32 u32", "((device half*)y)[{0}]=half(((device const float*)x)[{1}])"]
+    }
+  },
+  "ane_scale": {
+    "params": {
+      "row": "row",
+      "lane": "lane"
+    },
+    "storage": "threadgroup float partial[16];",
+    "operations": {
+      "activation_at": ["f32 u32", "float(x[{0}])"],
+      "partial": ["unit u32 f32", "partial[{0}]={1}"],
+      "read_partial": ["f32 u32", "partial[{0}]"],
+      "root": ["f32 f32", "precise::sqrt({0})"],
+      "ceiling": ["f32", "limit"],
+      "log_two": ["f32 f32", "precise::log2({0})"],
+      "floor_value": ["f32 f32", "floor({0})"],
+      "clamp_value": ["f32 f32 f32 f32", "clamp({0},{1},{2})"],
+      "exp_two": ["f32 f32", "exp2({0})"],
+      "publish": ["unit u32 f32", "scales[{0}]={1}"]
+    }
+  },
+  "ane_transpose": {
+    "params": {
+      "gx": "group.x",
+      "gy": "group.y",
+      "tx": "tid.x",
+      "ty": "tid.y",
+      "rows": "uint(M)",
+      "columns": "uint(K)"
+    },
+    "storage": "threadgroup half tile[32][33];",
+    "operations": {
+      "stage": ["unit u32 u32 u32", "tile[{0}][{1}]=x[{2}]"],
+      "copy_out": ["unit u32 u32 u32", "planar[{0}]=tile[{1}][{2}]"]
+    }
+  },
+  "ane_scaled": {
+    "params": {
+      "gx": "group.x",
+      "gy": "group.y",
+      "tx": "tid.x",
+      "ty": "tid.y",
+      "rows": "shape.x",
+      "columns": "shape.y",
+      "pitch": "shape.z",
+      "pack": "pack"
+    },
+    "storage": "threadgroup half tile[16][17];",
+    "operations": {
+      "input_at": ["f32 u32", "float(input[{0}])"],
+      "row_scale": ["f32 u32", "scale[{0}]"],
+      "stage": ["unit u32 u32 f32", "tile[{0}][{1}]=half({2})"],
+      "staged": ["f32 u32 u32", "float(tile[{0}][{1}])"],
+      "store_value": ["unit u32 f32", "output[{0}]=half({1})"]
+    }
+  },
+  "lora_store": {
+    "params": {
+      "group": "output_group",
+      "lane": "lane",
+      "warp": "warp",
+      "columns": "columns",
+      "width": "width",
+      "expand": "expand"
+    },
+    "operations": {
+      "base_value": ["f32 u32", "base[{0}]"],
+      "total": ["f32", "sum"],
+      "narrow": ["f32 f32", "half({0})"],
+      "publish": ["unit u32 f32", "y[{0}]=Store({1})"]
+    }
+  },
+  "hc_project": {
+    "params": {
+      "row": "row",
+      "group": "gy",
+      "thread": "t",
+      "simd": "sg",
+      "rank": "uint(R)",
+      "outputs": "uint(RPS)",
+      "injection": "uint(INJ)"
+    },
+    "operations": {
+      "down": ["unit u32 u32 u32", "project_channels<BITS_D,GS_D,RPS,2*hc_pack_factor<BITS_D>()>(xs,parts+{1},{2},lane,{0},0,down_w,down_s,down_b)"],
+      "inject": ["unit u32 u32 u32", "project_channels<BITS_I,GS_I,1,hc_pack_factor<BITS_I>()>(xs,parts+{1},{2},lane,{0},R,inject_w,inject_s,inject_b)"],
+      "save": ["unit u32", "xn[{0}]=mine"]
+    }
+  },
+  "expert_sum": {
+    "params": {
+      "base": "base",
+      "width": "width"
+    },
+    "operations": {
+      "total_value": ["f32", "total"],
+      "value": ["f32 u32", "x[{0}]"],
+      "store_total": ["unit f32", "total={0}"]
+    }
+  },
+  "expert_project": {
+    "params": {
+      "k": "uint(K)",
+      "width": "uint(width)",
+      "lane": "lane",
+      "left": "uint(NA)",
+      "right": "uint(NB)",
+      "first": "uint(row_a)",
+      "second": "uint(row_b)"
+    },
+    "operations": {
+      "clear_output": ["unit u32", "result[{0}]=0"],
+      "load_input": ["unit u32 u32", "if constexpr(metal::is_same<F,float2>::value) x[{0}]=float2(input[{1}],other[{1}]); else x[{0}]=input[{1}]"],
+      "prepare_inputs": ["unit", "sum=prepare_expert<bits>(x,a,coeff)"],
+      "current": ["f32 u32", "result[{0}]"],
+      "save": ["unit u32 f32", "result[{0}]={1}"],
+      "product_a": ["f32 u32 u32", "expert_product<bits,group,K>(wa,sa,ba,{0},{1},a,coeff,sum)"],
+      "product_b": ["f32 u32 u32", "expert_product<bits,group,K>(wb,sb,bb,{0},{1},a,coeff,sum)"],
+      "reduce_output": ["unit u32", "result[{0}]=simd_sum(result[{0}])"]
+    }
+  },
+  "expert_store": {
+    "params": {
+      "lane": "simd_lid",
+      "width": "uint(RPS)"
+    },
+    "operations": {
+      "projected": ["f32 u32", "result[{0}]"],
+      "store": ["unit u32 f32", "yp[{0}]=T({1})"]
+    }
+  },
+  "hc_pair": {
+    "params": {
+      "index": "i"
+    },
+    "operations": {
+      "activate": ["unit u32", "activated[{0}]=hc_epilogue(half(v))"],
+      "inject": ["unit u32", "injection[{0}]=half(v)"]
+    }
+  },
+  "lora_vector": {
+    "params": {
+      "k": "d.k",
+      "n": "d.n",
+      "group": "group",
+      "lane": "lane",
+      "warp": "warp",
+      "groups": "groups"
+    },
+    "operations": {
+      "input_value": ["f32 u32", "float(x[{0}])"],
+      "weight_value": ["f32 u32", "float(w[{0}])"],
+      "shuffle_down": ["f32 f32 u32", "simd_shuffle_down({0},ushort({1}))"],
+      "set_partial": ["unit u32 f32", "partial[{0}]={1}"],
+      "read_partial": ["f32 u32", "partial[{0}]"],
+      "finish": ["unit f32", "return {0}"]
+    }
+  },
+  "lora_product": {
+    "params": {
+      "m": "d.m",
+      "n": "d.n",
+      "k": "d.k",
+      "parts": "d.parts",
+      "tx": "tile.x",
+      "ty": "tile.y",
+      "lane": "lane",
+      "expand": "uint(expand)"
+    },
+    "storage": "float2 total=0; simdgroup_float8x8 lhs,rhs,acc;",
+    "operations": {
+      "clear_tile": ["unit", "acc=make_filled_simdgroup_matrix<float,8,8>(0.f)"],
+      "clear_left": ["unit u32", "lhs.thread_elements()[{0}]=0.f"],
+      "clear_right": ["unit u32", "rhs.thread_elements()[{0}]=0.f"],
+      "load_left": ["unit u32 u32", "lhs.thread_elements()[{0}]=float(x[{1}])"],
+      "load_right": ["unit u32 u32", "rhs.thread_elements()[{0}]=float(w[{1}])"],
+      "multiply": ["unit", "simdgroup_multiply_accumulate(acc,lhs,rhs,acc)"],
+      "tile_value": ["f32 u32", "acc.thread_elements()[{0}]"],
+      "total_value": ["f32 u32", "total[{0}]"],
+      "save_total": ["unit u32 f32", "total[{0}]={1}"],
+      "base_value": ["f32 u32", "base[{0}]"],
+      "narrow": ["f32 f32", "half({0})"],
+      "store_result": ["unit u32 f32", "y[{0}]={1}"],
+      "store_mid": ["unit u32 f32", "mid[{0}]=float(Mid({1}))"]
+    }
+  },
+  "append_index": {
+    "params": {
+      "group": "group",
+      "col": "col",
+      "start": "start",
+      "count": "count",
+      "stride": "stride",
+      "reuse": "reuse",
+      "capacity": "capacity",
+      "transform": "transform"
+    },
+    "storage": "threadgroup half pooled[128]; half values[4];",
+    "operations": {
+      "past": ["f32 u32", "float(old[{0}])"],
+      "input_at": ["f32 u32", "float(rows[{0}])"],
+      "put_key": ["unit u32 f32", "dst[{0}]=half({1})"],
+      "hold": ["unit u32 f32", "pooled[{0}]=half({1})"],
+      "pooled_at": ["f32 u32", "float(pooled[{0}])"],
+      "keep": ["unit u32 f32", "values[{0}]=half({1})"],
+      "held": ["f32 u32", "float(values[{0}])"],
+      "scale_at": ["f32 u32", "float(scale[{0}])"]
+    }
+  },
+  "attention_rms": {
+    "params": {
+      "lane": "lane",
+      "group": "group.x",
+      "head": "group.y",
+      "groups": "groups.x",
+      "threads": "size.x",
+      "row_stride": "uint(ROW)",
+      "pitch": "uint(PITCH)",
+      "rotate": "uint(ROTATE)",
+      "offset": "offset"
+    },
+    "storage": "threadgroup float partial[2];",
+    "operations": {
+      "shuffle": ["f32 f32 u32", "simd_shuffle_xor({0},ushort({1}))"],
+      "input_at": ["f32 u32", "float(x[{0}])"],
+      "scale_at": ["f32 u32", "float(scale[{0}])"],
+      "put_norm": ["unit u32 f32", "y[{0}]=half({1})"],
+      "put_sum": ["unit u32 f32", "partial[{0}]=float({1})"],
+      "get_sum": ["f32 u32", "float(partial[{0}])"]
+    }
+  },
+  "block_scores": {
+    "params": {
+      "lane": "lane",
+      "tx": "group.x",
+      "ty": "group.y",
+      "rows": "uint(rows)",
+      "blocks": "uint(blocks)",
+      "prompt": "prompt"
+    },
+    "storage": "simdgroup_float8x8 a,b,acc;\n    threadgroup float dot[128];\n    float sum[2]={};",
+    "operations": {
+      "reset": ["unit", "acc=make_filled_simdgroup_matrix<float,8,8>(0.f)"],
+      "read_query": ["f32 u32", "float(q[{0}])"],
+      "read_key": ["f32 u32", "float(keys[{0}])"],
+      "set_query": ["unit u32 f32", "a.thread_elements()[{0}]={1}"],
+      "set_key": ["unit u32 f32", "b.thread_elements()[{0}]={1}"],
+      "square_root": ["f32 f32", "sqrt({0})"],
+      "mma": ["unit", "simdgroup_multiply_accumulate(acc,a,b,acc)"],
+      "product": ["f32 u32", "acc.thread_elements()[{0}]"],
+      "set_score": ["unit u32 f32", "sum[{0}]={1}"],
+      "get_score": ["f32 u32", "float(sum[{0}])"],
+      "store_matrix": ["unit u32", "simdgroup_store(acc,dot+{0},8)"],
+      "sync_simd": ["unit", "simdgroup_barrier(mem_flags::mem_threadgroup)"],
+      "dot_at": ["f32 u32", "float(dot[{0}])"],
+      "write_score": ["unit u32 f32", "scores[{0}]={1}"]
+    }
+  },
+  "causal_mask": {
+    "params": {
+      "row": "threadgroup_position_in_grid.y",
+      "lane": "thread_index_in_threadgroup",
+      "start": "uint(start)",
+      "stride": "stride"
+    },
+    "operations": {
+      "set_bit": ["unit u32 u32", "mask[{0}]=bool({1})"],
+      "block_id": ["u32 u32", "indices[{0}]"],
+      "device_sync": ["unit", "threadgroup_barrier(mem_flags::mem_device)"]
+    }
+  },
+  "column_dot": {
+    "params": {
+      "k": "k",
+      "m": "m",
+      "lane": "lane",
+      "warp": "warp",
+      "count": "count"
+    },
+    "storage": "float4 acc;",
+    "operations": {
+      "x_at": ["f32 u32", "float(x[{0}])"],
+      "w_at": ["f32 u32", "float(w[{0}])"],
+      "accum": ["f32 u32", "float(acc[{0}])"],
+      "put_accum": ["unit u32 f32", "acc[{0}]=float({1})"],
+      "clear": ["unit", "acc=0.f"],
+      "set_part": ["unit u32 f32", "partial[{0}]=float({1})"],
+      "get_part": ["f32 u32", "float(partial[{0}])"],
+      "down": ["f32 f32 u32", "simd_shuffle_down({0},ushort({1}))"],
+      "finish": ["unit f32", "result={0}"]
+    }
+  },
+  "dense_streams": {
+    "params": {
+      "row": "pos.y",
+      "column": "pos.x",
+      "streams": "uint(STREAMS)"
+    },
+    "operations": {
+      "token_id": ["u32 u32", "uint(ids[{0}])"],
+      "replicate": ["unit u32 u32", "streams[{0}]=dense[{1}]"]
+    }
+  },
+  "dense_tile": {
+    "params": {
+      "lane": "lane",
+      "tx": "tile.x",
+      "ty": "tile.y",
+      "rows": "d.x",
+      "cols": "d.y",
+      "depth": "d.z",
+      "parts": "d.w"
+    },
+    "storage": "float2 total=0;\n    simdgroup_float8x8 left,right,acc;",
+    "operations": {
+      "reset": ["unit", "acc=make_filled_simdgroup_matrix<float,8,8>(0.f)"],
+      "input_at": ["f32 u32", "float(x[{0}])"],
+      "weight_at": ["f32 u32", "float(w[{0}])"],
+      "set_left": ["unit u32 f32", "left.thread_elements()[{0}]={1}"],
+      "set_right": ["unit u32 f32", "right.thread_elements()[{0}]={1}"],
+      "mma": ["unit", "simdgroup_multiply_accumulate(acc,left,right,acc)"],
+      "tile_value": ["f32 u32", "acc.thread_elements()[{0}]"],
+      "total_value": ["f32 u32", "total[{0}]"],
+      "save_total": ["unit u32 f32", "total[{0}]={1}"],
+      "output": ["unit u32 f32", "out[{0}]=Result({1})"]
+    }
+  },
+  "dense_vector": {
+    "params": {
+      "row": "pos.y",
+      "col": "pos.x",
+      "cols": "d.y",
+      "depth": "d.z",
+      "lane": "lane",
+      "warp": "warp"
+    },
+    "storage": "threadgroup float partial[16];",
+    "operations": {
+      "dot": ["f32 u32 u32", "column_dot(x+{0},w+{1},d.z,d.w,lane,warp,partial)"],
+      "output": ["unit u32 f32", "out[{0}]=Result({1})"]
+    }
+  },
+  "draft_add": {
+    "params": {
+      "i": "i"
+    },
+    "operations": {
+      "projected_at": ["f32 u32", "float(projected[{0}])"],
+      "embedding_at": ["f32 u32", "float(embedding[{0}])"],
+      "write_hidden": ["unit u32 f32", "h[{0}]=half({1})"]
+    }
+  },
+  "expand_ple": {
+    "params": {
+      "i": "i"
+    },
+    "operations": {
+      "packed_byte": ["u32 u32", "uint(data[{0}])"],
+      "scale": ["f32 u32", "scales[{0}]"],
+      "bias": ["f32 u32", "biases[{0}]"],
+      "byte_value": ["f32 u32", "uchar({0})"],
+      "bfloat_value": ["f32 f32", "float(bfloat({0}))"],
+      "half_value": ["f32 f32", "half({0})"],
+      "multiplier": ["f32", "multiplier[0]"],
+      "write_value": ["unit u32 f32", "y[{0}]=half({1})"]
+    }
+  },
+  "fused_prompt": {
+    "params": {
+      "lane": "lane",
+      "warp": "warp",
+      "tx": "tile.x",
+      "head": "tile.y"
+    },
+    "storage": "half2 query[16];\n    float2 result[16];\n    threadgroup half cache[24*256];\n    threadgroup float4 sums[256];\n    simdgroup_float8x8 lo,hi,acc;\n    simdgroup_half8x8 left,right0,right1,v0,v1;\n    float4 a;",
+    "operations": {
+      "lowest": ["f32", "-FLT_MAX"],
+      "sync_matrix": ["unit", "simdgroup_barrier(mem_flags::mem_none)"],
+      "shuffle": ["f32 f32 u32", "simd_shuffle_xor({0},ushort({1}))"],
+      "exp_two": ["f32 f32", "fast::exp2({0})"],
+      "clear_result": ["unit u32", "result[{0}]=0.f"],
+      "resume": ["unit u32 f32", "reinterpret_cast<thread float2&>(acc.thread_elements())=result[{0}]*{1}"],
+      "hold_result": ["unit u32", "result[{0}]=reinterpret_cast<thread float2&>(acc.thread_elements())"],
+      "get_query": ["unit u32 u32", "query[{0}]=*(device const half2*)(q+{1})"],
+      "cache_key": ["unit u32 u32", "cache[{0}]=k[{1}]"],
+      "reset_dot": ["unit", "lo=make_filled_simdgroup_matrix<float,8,8>(0.f),hi=lo"],
+      "set_query": ["unit u32", "reinterpret_cast<thread half2&>(left.thread_elements())=query[{0}]"],
+      "set_keys": ["unit u32 u32", "reinterpret_cast<thread half2&>(right0.thread_elements())=*(threadgroup half2*)(cache+{0}),reinterpret_cast<thread half2&>(right1.thread_elements())=*(threadgroup half2*)(cache+{1})"],
+      "qk": ["unit", "simdgroup_multiply_accumulate(lo,left,right0,lo),simdgroup_multiply_accumulate(hi,left,right1,hi)"],
+      "share": ["unit u32", "sums[{0}]=float4(reinterpret_cast<thread float2&>(lo.thread_elements()),reinterpret_cast<thread float2&>(hi.thread_elements()))"],
+      "log_scale": ["f32", "M_LOG2E_F"],
+      "subtotal": ["f32 u32 u32", "sums[{0}][{1}]"],
+      "set_score": ["unit u32 f32", "a[{0}]={1}"],
+      "get": ["f32 u32", "float(a[{0}])"],
+      "mask": ["unit u32", "a[{0}]=-INFINITY"],
+      "cache_value": ["unit u32 u32", "*(threadgroup half4*)(cache+{0})=*(device const half4*)(v+{1})"],
+      "set_probs": ["unit", "reinterpret_cast<thread float2&>(lo.thread_elements())=a.xy,reinterpret_cast<thread float2&>(hi.thread_elements())=a.zw"],
+      "set_values": ["unit u32 u32", "reinterpret_cast<thread half2&>(v0.thread_elements())=*(threadgroup half2*)(cache+{0}),reinterpret_cast<thread half2&>(v1.thread_elements())=*(threadgroup half2*)(cache+{1})"],
+      "pv": ["unit", "simdgroup_multiply_accumulate(acc,lo,v0,acc),simdgroup_multiply_accumulate(acc,hi,v1,acc)"],
+      "result_at": ["f32 u32 u32", "result[{0}][{1}]"],
+      "output": ["unit u32 f32 f32", "*(device half2*)(out+{0})=half2({1},{2})"]
+    }
+  },
+  "gdn_prepare": {
+    "params": {
+      "row": "thread_position_in_grid.y",
+      "head": "thread_position_in_grid.z",
+      "lane": "thread_position_in_grid.x",
+      "rows": "uint(length)"
+    },
+    "storage": "half channels[4];",
+    "operations": {
+      "stop_lane": ["unit", "return"],
+      "past": ["f32 u32", "float(previous[{0}])"],
+      "input_at": ["f32 u32", "float(qkv[{0}])"],
+      "coefficient": ["f32 u32", "float(conv[{0}])"],
+      "write_history": ["unit u32 f32", "history[{0}]=half({1})"],
+      "activate_channel": ["f32 f32", "float(gdn_silu(half({0})))"],
+      "hold_channel": ["unit u32 f32", "channels[{0}]=half({1})"],
+      "get_channel": ["f32 u32", "float(channels[{0}])"],
+      "sum_half": ["f32 f32", "float(simd_sum(half({0})))"],
+      "write_q": ["unit u32 f32", "q[{0}]=half({1})"],
+      "write_k": ["unit u32 f32", "k[{0}]=half({1})"],
+      "write_v": ["unit u32 f32", "v[{0}]=half({1})"]
+    }
+  },
+  "hc_activate": {
+    "params": {
+      "i": "thread_position_in_grid.x"
+    },
+    "operations": {
+      "get_down": ["f32 u32", "float(down[{0}])"],
+      "gate_value": ["f32 f32", "float(hc_gate(half({0})))"],
+      "put_active": ["unit u32 f32", "activated[{0}]=half({1})"]
+    }
+  },
+  "hc_combine": {
+    "params": {
+      "col": "thread_position_in_grid.x",
+      "row": "thread_position_in_grid.y"
+    },
+    "operations": {
+      "get_up": ["f32 u32", "float(up[{0}])"],
+      "get_state": ["f32 u32", "float(x[{0}])"],
+      "gate_value": ["f32 f32", "float(hc_gate(half({0})))"],
+      "write_mix": ["unit u32 f32", "mixed[{0}]=half({1})"]
+    }
+  },
+  "hc_injection": {
+    "params": {
+      "col": "thread_position_in_grid.x",
+      "row": "thread_position_in_grid.y"
+    },
+    "operations": {
+      "get_injection": ["f32 u32", "float(injection[{0}])"],
+      "gate_value": ["f32 f32", "float(hc_gate(half({0})))"],
+      "write_injection": ["unit u32 f32", "scale[{0}]=half({1})"]
+    }
+  },
+  "hc_residual": {
+    "params": {
+      "i": "thread_position_in_grid.x",
+      "first": "first"
+    },
+    "operations": {
+      "get_branch": ["f32 u32", "float(branch[{0}])"],
+      "get_scale": ["f32 u32", "float(scale[{0}])"],
+      "get_state": ["f32 u32", "float(h[{0}])"],
+      "put_output": ["unit u32 f32", "out[{0}]=half({1})"]
+    }
+  },
+  "draft_confidence": {
+    "params": {
+      "t": "t",
+      "count": "uint(count)"
+    },
+    "storage": "threadgroup float scratch[32];",
+    "operations": {
+      "logit_at": ["f32 u32", "float(logits[{0}])"],
+      "partial": ["unit u32 f32", "scratch[{0}]={1}"],
+      "read_partial": ["f32 u32", "scratch[{0}]"],
+      "publish": ["unit f32", "confidence[0]={0}"]
+    }
+  },
+  "label_probabilities": {
+    "params": {
+      "t": "t",
+      "count": "uint(count)"
+    },
+    "storage": "float4 values=-INFINITY; float4 masses;",
+    "operations": {
+      "logit_at": ["f32 u32", "float(logits[ids[{0}]])"],
+      "set_logit": ["unit u32 f32", "values[{0}]=float({1})"],
+      "value_at": ["f32 u32", "float(values[{0}])"],
+      "set_mass": ["unit u32 f32", "masses[{0}]=float({1})"],
+      "mass": ["f32 u32", "float(masses[{0}])"],
+      "probability": ["unit u32 f32", "out[{0}]=float({1})"]
+    }
+  },
+  "long_prob": {
+    "params": {
+      "lane": "lane",
+      "warp": "warp",
+      "tid": "tid",
+      "row": "row",
+      "length": "d.length"
+    },
+    "storage": "threadgroup float2 sums[32]; float values[4];",
+    "operations": {
+      "score_at": ["f32 u32", "float(scores[{0}])"],
+      "set_value": ["unit u32 f32", "values[{0}]=float({1})"],
+      "value_at": ["f32 u32", "float(values[{0}])"],
+      "lowest": ["f32", "-FLT_MAX"],
+      "put_prob": ["unit u32 f32", "prob[{0}]=half({1})"],
+      "save": ["unit u32 f32 f32", "sums[{0}]=float2({1},{2})"],
+      "peak_at": ["f32 u32", "sums[{0}].x"],
+      "mass_at": ["f32 u32", "sums[{0}].y"]
+    }
+  },
+  "merge_qkv": {
+    "params": {
+      "row": "row",
+      "lane": "lane",
+      "parts": "d.parts"
+    },
+    "storage": "float4 vectors[2]={float4(0),float4(0)};",
+    "operations": {
+      "lowest": ["f32", "-FLT_MAX"],
+      "peak_at": ["f32 u32", "stats[{0}].x"],
+      "mass_at": ["f32 u32", "stats[{0}].y"],
+      "read_vector": ["f32 u32", "*(device const float4*)(partials+{0})"],
+      "accumulated": ["f32 u32", "vectors[{0}]"],
+      "save_vector": ["unit u32 f32", "vectors[{0}]={1}"],
+      "write_vector": ["unit u32 f32", "*(device half4*)(out+{0})=half4({1})"]
+    }
+  },
+  "normalized_embedding": {
+    "params": {
+      "t": "t"
+    },
+    "storage": "threadgroup float partial[16]; float4 values;",
+    "operations": {
+      "load_vector": ["unit u32", "values=float4(*(device const half4*)(x+{0}))"],
+      "component": ["f32 u32", "float(values[{0}])"],
+      "put_sum": ["unit u32 f32", "partial[{0}]=float({1})"],
+      "get_sum": ["f32 u32", "float(partial[{0}])"],
+      "vector_value": ["f32", "values"],
+      "write_vector": ["unit u32 f32", "*(device float4*)(y+{0})={1}"]
+    }
+  },
+  "order_blocks": {
+    "params": {
+      "row": "row",
+      "lane": "lane",
+      "stride": "stride"
+    },
+    "storage": "threadgroup uint2 items[512];",
+    "operations": {
+      "block_id": ["u32 u32", "selected[{0}]"],
+      "score_bits": ["u32 u32", "as_type<uint>(abs(score[{0}]))"],
+      "save": ["unit u32 u32 u32", "items[{0}]=uint2({1},{2})"],
+      "score_at": ["u32 u32", "items[{0}].x"],
+      "id_at": ["u32 u32", "items[{0}].y"],
+      "write_id": ["unit u32 u32", "ordered[{0}]={1}"]
+    }
+  },
+  "packed_swiglu": {
+    "params": {
+      "i": "i"
+    },
+    "operations": {
+      "apply_pair": ["unit u32 u32 u32", "result[{0}]=activate(pair[{1}],pair[{2}])"]
+    }
+  },
+  "partition_index": {
+    "params": {
+      "lane": "lane",
+      "row": "row",
+      "start": "start",
+      "buckets": "buckets",
+      "words": "words"
+    },
+    "storage": "threadgroup atomic_uint bits[2048],counts[4];",
+    "operations": {
+      "zero_count": ["unit u32", "atomic_store_explicit(counts+{0},0u,memory_order_relaxed)"],
+      "zero_word": ["unit u32", "atomic_store_explicit(bits+{0},0u,memory_order_relaxed)"],
+      "block_id": ["u32 u32", "selected[{0}]"],
+      "merge_word": ["unit u32 u32", "atomic_fetch_or_explicit(bits+{0},{1},memory_order_relaxed)"],
+      "word_at": ["u32 u32", "atomic_load_explicit(bits+{0},memory_order_relaxed)"],
+      "count_at": ["u32 u32", "atomic_load_explicit(counts+{0},memory_order_relaxed)"],
+      "reserve": ["u32 u32 u32", "atomic_fetch_add_explicit(counts+{0},{1},memory_order_relaxed)"],
+      "ones": ["u32 u32", "popcount({0})"],
+      "low_bit": ["u32 u32", "ctz({0})"],
+      "set_header": ["unit u32 u32", "index[{0}]={1}"],
+      "set_id": ["unit u32 u32", "reinterpret_cast<device ushort*>(index)[{0}]=ushort({1})"]
+    }
+  },
+  "ple_gate": {
+    "params": {
+      "tid": "tid",
+      "stream": "group.x",
+      "row": "group.y"
+    },
+    "storage": "threadgroup float2 squares[16]; threadgroup half sums[16];",
+    "operations": {
+      "query_at": ["f32 u32", "float(hidden[{0}])"],
+      "key_at": ["f32 u32", "float(keys[{0}])"],
+      "value_at": ["f32 u32", "float(values[{0}])"],
+      "query_scale_at": ["f32 u32", "float(query_scale[{0}])"],
+      "key_scale_at": ["f32 u32", "float(key_scale[{0}])"],
+      "save_pair": ["unit u32 f32 f32", "squares[{0}]=float2({1},{2})"],
+      "get_q": ["f32 u32", "squares[{0}].x"],
+      "get_k": ["f32 u32", "squares[{0}].y"],
+      "sum_half": ["f32 f32", "float(simd_sum(half({0})))"],
+      "get_dot": ["f32 u32", "float(sums[{0}])"],
+      "save_dot": ["unit u32 f32", "sums[{0}]=half({1})"],
+      "ple_activation": ["f32 f32", "float(ple_activation(half({0}),divisor))"],
+      "put_gate": ["unit u32 f32", "gated[{0}]=half({1})"]
+    }
+  },
+  "ple_temporal": {
+    "params": {
+      "row": "gid.y",
+      "col": "gid.x",
+      "rows": "grid.y"
+    },
+    "operations": {
+      "stop_lane": ["unit", "return"],
+      "past": ["f32 u32", "float(previous[{0}])"],
+      "input_at": ["f32 u32", "float(x[{0}])"],
+      "write_window": ["unit u32 f32", "window[{0}]=half({1})"],
+      "coefficient": ["f32 u32", "float(weights[{0}])"],
+      "gate_at": ["f32 u32", "float(gated[{0}])"],
+      "hidden_at": ["f32 u32", "float(h[{0}])"],
+      "write_hidden": ["unit u32 f32", "y[{0}]=half({1})"],
+      "silu_half": ["f32 f32", "float(ple_silu(half({0})))"]
+    }
+  },
+  "pool_keys": {
+    "params": {
+      "block": "block",
+      "column": "column"
+    },
+    "operations": {
+      "input_at": ["f32 u32", "float(x[{0}])"],
+      "put_key": ["unit u32 f32", "keys[{0}]=half({1})"]
+    }
+  },
+  "prompt_prob": {
+    "params": {
+      "lane": "lane",
+      "warp": "warp",
+      "tid": "tid",
+      "row": "row",
+      "length": "d.length",
+      "count": "count"
+    },
+    "storage": "threadgroup float scratch[32]; float values[4];",
+    "operations": {
+      "score_at": ["f32 u32", "float(scores[{0}])"],
+      "set_value": ["unit u32 f32", "values[{0}]=float({1})"],
+      "value_at": ["f32 u32", "float(values[{0}])"],
+      "lowest": ["f32", "-FLT_MAX"],
+      "put_prob": ["unit u32 f32", "prob[{0}]=half({1})"],
+      "save": ["unit u32 f32", "scratch[{0}]=float({1})"],
+      "load_part": ["f32 u32", "float(scratch[{0}])"]
+    }
+  },
+  "prompt_product": {
+    "params": {
+      "lane": "lane",
+      "tx": "tile.x",
+      "ty": "tile.y",
+      "head": "tile.z",
+      "rows": "d.rows",
+      "length": "d.length",
+      "value_head": "d.value_head",
+      "value_row": "d.value_row",
+      "packed": "uint(KV8)",
+      "query": "uint(scores)",
+      "masked": "uint(mask!=nullptr)"
+    },
+    "storage": "auto zero=make_filled_simdgroup_matrix<float,8,8>(0.f);\n    simdgroup_float8x8 acc[4]={zero,zero,zero,zero};\n    simdgroup_half8x8 lhs[2],rhs[2];",
+    "operations": {
+      "left": ["unit u32 u32 u32", "lhs[{0}].thread_elements()[{1}]=x[{2}]"],
+      "scaled_left": ["unit u32 u32 u32 f32", "lhs[{0}].thread_elements()[{1}]=x[{2}]*half({3})"],
+      "clear_left": ["unit u32 u32", "lhs[{0}].thread_elements()[{1}]=0.h"],
+      "right": ["unit u32 u32 u32 u32", "rhs[{0}].thread_elements()[{1}]=kv_read(weights+{2},{3})"],
+      "clear_right": ["unit u32 u32", "rhs[{0}].thread_elements()[{1}]=0.h"],
+      "mma": ["unit u32 u32 u32", "simdgroup_multiply_accumulate(acc[{0}],lhs[{1}],rhs[{2}],acc[{0}])"],
+      "mask_at": ["u32 u32", "uint(mask[{0}])"],
+      "get_result": ["f32 u32 u32", "acc[{0}].thread_elements()[{1}]"],
+      "put": ["unit u32 f32", "y[{0}]=half({1})"]
+    }
+  },
+  "prompt_sum": {
+    "params": {
+      "i": "i",
+      "rows": "d.m",
+      "cols": "d.n",
+      "parts": "d.parts"
+    },
+    "operations": {
+      "partial_at": ["f32 u32", "float(partials[{0}])"],
+      "put_sum": ["unit u32 f32", "y[{0}]=finish_sum(half({1}))"]
+    }
+  },
+  "radix_select": {
+    "params": {
+      "lane": "lane",
+      "row": "row",
+      "start": "uint(start)",
+      "capacity": "capacity",
+      "tile": "tile",
+      "tx": "tx",
+      "tiles": "tiles",
+      "local_pass": "local_pass",
+      "merge_pass": "merge_pass"
+    },
+    "storage": "threadgroup atomic_uint histogram[256];\n    threadgroup uint cutoff,needed;\n    threadgroup uint2 counts[8];\n    uint dst,first;",
+    "operations": {
+      "threshold": ["u32", "uint(cutoff)"],
+      "remaining": ["u32", "uint(needed)"],
+      "update_rank": ["unit u32 u32", "cutoff={0},needed={1}"],
+      "clear_bin": ["unit u32", "atomic_store_explicit(histogram+{0},0u,memory_order_relaxed)"],
+      "increment": ["unit u32", "atomic_fetch_add_explicit(histogram+{0},1u,memory_order_relaxed)"],
+      "bin_size": ["u32 u32", "atomic_load_explicit(histogram+{0},memory_order_relaxed)"],
+      "score_bits": ["u32 u32", "as_type<uint>(abs(base[{0}]))"],
+      "prefix": ["u32 u32", "simd_prefix_exclusive_sum({0})"],
+      "save_count": ["unit u32 u32 u32", "counts[{0}]=uint2({1},{2})"],
+      "above": ["u32 u32", "counts[{0}].x"],
+      "equal": ["u32 u32", "counts[{0}].y"],
+      "emit_pair": ["unit u32 u32", "EMIT({0},{1})"],
+      "bind_range": ["unit u32 u32 u32", "base+={0},dst={1},first={2}"]
+    }
+  },
+  "rms_rows": {
+    "params": {
+      "lane": "lane",
+      "row": "row",
+      "supplied_width": "width",
+      "threads": "threads",
+      "grouped": "grouped",
+      "first": "first"
+    },
+    "storage": "threadgroup float partial[32];",
+    "operations": {
+      "get_input": ["f32 u32", "float(x[{0}])"],
+      "get_scale": ["f32 u32", "float(scale[{0}])"],
+      "put_rms": ["unit u32 f32", "out[{0}]=half({1})"],
+      "set_partial": ["unit u32 f32", "partial[{0}]=float({1})"],
+      "get_partial": ["f32 u32", "float(partial[{0}])"]
+    }
+  },
+  "split_qkv": {
+    "params": {
+      "lane": "lane",
+      "warp": "warp",
+      "tx": "tile.x",
+      "ty": "tile.y",
+      "rows": "d.n",
+      "length": "d.len",
+      "span": "d.span",
+      "parts": "d.parts",
+      "kh": "d.kh",
+      "ks": "d.ks",
+      "vh": "d.vh",
+      "vs": "d.vs",
+      "block": "uint(BLOCK)"
+    },
+    "storage": "threadgroup half cache[BLOCK*264];\n    threadgroup float2 exchange[256*BLOCK/8];\n    float2 result[16],score[BLOCK/8];\n    simdgroup_float8x8 dot,acc,a;\n    simdgroup_half8x8 left,right,b;",
+    "operations": {
+      "lowest": ["f32", "-FLT_MAX"],
+      "sync_matrix": ["unit", "simdgroup_barrier(mem_flags::mem_none)"],
+      "shuffle": ["f32 f32 u32", "simd_shuffle_xor({0},ushort({1}))"],
+      "exp_two": ["f32 f32", "fast::exp2({0})"],
+      "clear_result": ["unit u32", "result[{0}]=0.f"],
+      "resume": ["unit u32 f32", "reinterpret_cast<thread float2&>(acc.thread_elements())=result[{0}]*{1}"],
+      "hold_result": ["unit u32", "result[{0}]=reinterpret_cast<thread float2&>(acc.thread_elements())"],
+      "clear_cache": ["unit u32", "*(threadgroup half4*)(cache+{0})=half4(0)"],
+      "cache_key": ["unit u32 u32", "*(threadgroup half4*)(cache+{0})=*(device const half4*)(k+{1})"],
+      "cache_value": ["unit u32 u32", "*(threadgroup half4*)(cache+{0})=*(device const half4*)(v+{1})"],
+      "reset_dot": ["unit", "dot=make_filled_simdgroup_matrix<float,8,8>(0.f)"],
+      "set_query": ["unit u32", "reinterpret_cast<thread half2&>(left.thread_elements())=*(device const half2*)(q+{0})"],
+      "set_key": ["unit u32 u32", "right.thread_elements()[{0}]=cache[{1}]"],
+      "qk": ["unit", "simdgroup_multiply_accumulate(dot,left,right,dot)"],
+      "share": ["unit u32", "exchange[{0}]=reinterpret_cast<thread float2&>(dot.thread_elements())"],
+      "exchange_at": ["f32 u32 u32", "exchange[{0}][{1}]"],
+      "log_scale": ["f32", "M_LOG2E_F"],
+      "log_two": ["f32", "M_LN2_F"],
+      "set_score": ["unit u32 u32 f32", "score[{0}][{1}]={2}"],
+      "get_score": ["f32 u32 u32", "score[{0}][{1}]"],
+      "set_prob": ["unit u32", "reinterpret_cast<thread float2&>(a.thread_elements())=score[{0}]"],
+      "set_value": ["unit u32", "reinterpret_cast<thread half2&>(b.thread_elements())=*(threadgroup half2*)(cache+{0})"],
+      "pv": ["unit", "simdgroup_multiply_accumulate(acc,a,b,acc)"],
+      "put_stats": ["unit u32 f32 f32", "stats[{0}]=float2({1},{2})"],
+      "put_partial": ["unit u32 u32", "*(device float2*)(partials+{0})=result[{1}]"],
+      "clear_partial": ["unit u32", "*(device float2*)(partials+{0})=float2(0)"]
+    }
+  },
+  "token_streams": {
+    "params": {
+      "row": "pos.y",
+      "column": "pos.x",
+      "streams": "uint(STREAMS)",
+      "bits": "uint(BITS)",
+      "group_size": "uint(GROUP)"
+    },
+    "operations": {
+      "token_id": ["u32 u32", "uint(ids[{0}])"],
+      "get_byte": ["u32 u32", "uint(packed[{0}])"],
+      "dequant": ["f32 u32 u32", "float(fma(scales[{0}],Value({1}),biases[{0}]))"],
+      "write_token": ["unit u32 f32", "streams[{0}]=Value({1})"]
+    }
+  },
+  "affine_load": {
+    "params": {
+      "width": "uint(N)",
+      "bits": "uint(bits)"
+    },
+    "operations": {
+      "input_value": ["f32 u32", "float(x[{0}])"],
+      "save_scaled": ["unit u32 f32", "xt[{0}]={1}"],
+      "finish_sum": ["unit f32", "return {0}"]
+    }
+  },
+  "affine_dot": {
+    "params": {
+      "width": "uint(N)",
+      "bits": "uint(bits)"
+    },
+    "result": "f32",
+    "operations": {
+      "weight_byte": ["u32 u32", "uint(w[{0}])"],
+      "weight_word": ["u32 u32", "uint(((device const ushort*)w)[{0}])"],
+      "scaled_input": ["f32 u32", "xt[{0}]"],
+      "scale_value": ["f32", "scale"],
+      "bias_value": ["f32", "bias"],
+      "input_sum": ["f32", "sum"]
+    }
+  },
+  "hc_norm": {
+    "params": {
+      "t": "t",
+      "lane": "lane",
+      "simd": "sg",
+      "group": "gy",
+      "row": "row"
+    },
+    "storage": "threadgroup T xs[H]; threadgroup float npart[8]; float hidden[8], weights[8]; T mine=T(0);",
+    "operations": {
+      "weight_at": ["f32 u32", "float(w[{0}])"],
+      "hidden_at": ["f32 u32", "float(x[{0}])"],
+      "hold_weight": ["unit u32 f32", "weights[{0}]={1}"],
+      "hold_hidden": ["unit u32 f32", "hidden[{0}]={1}"],
+      "weight_value": ["f32 u32", "weights[{0}]"],
+      "hidden_value": ["f32 u32", "hidden[{0}]"],
+      "publish_sum": ["unit u32 f32", "npart[{0}]={1}"],
+      "partial_sum": ["f32 u32", "npart[{0}]"],
+      "norm_scale": ["f32 f32", "metal::rsqrt({0})"],
+      "save_channel": ["unit u32 f32", "xs[{0}]=T({1})"],
+      "remember_channel": ["unit u32", "mine=xs[{0}]"]
+    }
+  },
+  "hc_down": {
+    "params": {
+      "lane": "lane",
+      "stream": "s",
+      "first": "first",
+      "outputs": "uint(OUT)",
+      "width": "uint(VPT)",
+      "bits": "uint(BITS)",
+      "group_size": "uint(GS)",
+      "destination": "destination"
+    },
+    "storage": "float result[OUT]={0.0f}; float xv[VPT];",
+    "operations": {
+      "load_chunk": ["f32 u32", "hc_load_vector_tg<T,VPT,BITS>(xs+{0},xv)"],
+      "project_chunk": ["f32 u32 u32 f32", "hc_qdot<VPT,BITS>(wq+{0},xv,float(sp[{1}]),float(bp[{1}]),{2})"],
+      "store_sum": ["unit u32 f32", "result[{0}]={1}"],
+      "accumulated": ["f32 u32", "result[{0}]"],
+      "write_down": ["unit u32 f32", "pp[{0}]={1}"]
+    }
+  },
+  "hc_mix": {
+    "params": {
+      "t": "thread_index_in_threadgroup",
+      "block": "threadgroup_position_in_grid.y",
+      "row": "threadgroup_position_in_grid.z",
+      "outputs": "uint(NO)",
+      "inject": "uint(INJ)",
+      "threads": "uint(TGS)",
+      "rank": "uint(R)",
+      "pack": "uint(PF)",
+      "bytes": "uint(BP)",
+      "group": "uint(GS_U)"
+    },
+    "storage": "threadgroup T acts[R]; threadgroup float q[NO * (NC + 1)]; float xv[CH];",
+    "operations": {
+      "normalized": ["f32 u32", "float(xn[{0}])"],
+      "partial": ["f32 u32", "parts[{0}]"],
+      "exp_neg": ["f32 f32", "metal::exp(-{0})"],
+      "activate": ["unit u32 f32", "acts[{0}]=T({1})"],
+      "load_channels": ["unit u32", "float sum=hc_load_vector_tg<T,CH,BITS_U>(acts+{0},xv)"],
+      "project_channels": ["f32 u32 u32", "hc_qdot<CH,BITS_U>((device const uchar*)up_w+{0},xv,float(up_s[{1}]),float(up_b[{1}]),sum)"],
+      "put_dot": ["unit u32 f32", "q[{0}]={1}"],
+      "read_dot": ["f32 u32", "q[{0}]"],
+      "shuffle_down": ["f32 f32 u32", "simd_shuffle_down({0},ushort({1}))"],
+      "write_mixed": ["unit u32 f32", "mixed[{0}]=T({1})"],
+      "write_injection": ["unit u32 f32", "inj[{0}]=T({1})"]
+    }
+  },
+  "gqa_visit": {
+    "params": {
+      "t": "t",
+      "lane": "lane",
+      "ks": "d.ks",
+      "vs": "d.vs"
+    },
+    "operations": {
+      "query_lane": ["f32 u32", "q[{0}]"],
+      "key_at": ["f32 u32 u32", "float(kv_read(k+{0},{1}))"],
+      "value_at": ["f32 u32 u32", "float(kv_read(v+{0},{1}))"],
+      "old_peak": ["f32", "peak"],
+      "old_mass": ["f32", "mass"],
+      "update_stats": ["unit f32 f32", "peak={0}; mass={1}"],
+      "read_lane": ["f32 u32", "values[{0}]"],
+      "store_lane": ["unit u32 f32", "values[{0}]={1}"]
+    }
+  },
+  "gqa_scan": {
+    "params": {
+      "row": "row",
+      "lane": "lane",
+      "part": "part",
+      "stride": "stride",
+      "start": "start",
+      "task": "task",
+      "rows": "d.rows",
+      "length": "d.length",
+      "masked": "d.masked",
+      "key_stride": "d.kh",
+      "value_stride": "d.vh"
+    },
+    "storage": "float q[8];",
+    "operations": {
+      "set_q": ["unit u32 f32", "q[{0}]={1}"],
+      "query_at": ["f32 u32", "float(query[{0}])"],
+      "select_head": ["unit u32 u32", "k+={0}; v+={1}"],
+      "block_id": ["u32 u32 u32", "uint(reinterpret_cast<device const ushort*>(reinterpret_cast<device const uint*>(mask)+{0})[{1}])"],
+      "accumulate_row": ["unit u32", "visit(q,k,v,d,{0},lane)"],
+      "enabled": ["bool u32", "mask[{0}]"]
+    }
+  },
+  "gqa_blocks": {
+    "params": {
+      "x": "group.x",
+      "y": "group.y",
+      "z": "group.z",
+      "lane": "tid.x",
+      "simd": "tid.y",
+      "depth": "tid.z",
+      "rows": "d.rows",
+      "parts": "d.parts",
+      "masked": "d.masked"
+    },
+    "storage": "Accumulator acc;",
+    "operations": {
+      "schedule": ["u32 u32", "reinterpret_cast<device const uint*>(mask)[{0}]"],
+      "empty_stats": ["unit u32", "stats[{0}]=float2(-FLT_MAX,0.f)"],
+      "scan_part": ["unit u32 u32 u32 u32 u32", "acc.scan(q,k,v,mask,d,{0},{1},{2},{3},start,{4})"],
+      "put_stats": ["unit u32", "stats[{0}]=float2(acc.peak,acc.mass)"],
+      "put_partial": ["unit u32 u32", "partial[{0}]=half(acc.values[{1}])"]
+    }
+  },
+  "gqa_finish": {
+    "params": {
+      "x": "group.x",
+      "y": "group.y",
+      "lane": "lane",
+      "simd": "simd",
+      "rows": "d.rows",
+      "parts": "d.parts",
+      "masked": "d.masked"
+    },
+    "storage": "threadgroup float2 local[32]; threadgroup float cross[1024]; Accumulator acc;",
+    "operations": {
+      "scan_local": ["unit u32", "acc.scan(q,k,v,mask,d,{0},lane,simd,32,start,0)"],
+      "publish": ["unit u32", "local[{0}]=float2(acc.peak,acc.mass)"],
+      "local_peak": ["f32 u32", "local[{0}].x"],
+      "local_mass": ["f32 u32", "local[{0}].y"],
+      "lowest": ["f32", "-FLT_MAX"],
+      "part_peak": ["f32 u32", "stats[{0}].x"],
+      "part_mass": ["f32 u32", "stats[{0}].y"],
+      "partial_at": ["f32 u32", "float(partial[{0}])"],
+      "set_value": ["unit u32 f32", "acc.values[{0}]={1}"],
+      "read_value": ["f32 u32", "acc.values[{0}]"],
+      "write_cross": ["unit u32 f32", "cross[{0}]={1}"],
+      "read_cross": ["f32 u32", "cross[{0}]"],
+      "write_out": ["unit u32 f32", "out[{0}]=half({1})"]
+    }
+  },
+  "affine_projection": {
+    "params": {
+      "xgroup": "group.x",
+      "ygroup": "group.y",
+      "lane": "lane",
+      "simd": "simd",
+      "width": "width",
+      "inputs": "uint(INPUTS)",
+      "outputs": "uint(OUTPUTS)",
+      "bits": "uint(BITS)",
+      "group_size": "uint(GS)",
+      "tile": "uint(TILE)",
+      "cols": "uint(columns)",
+      "draft": "draft"
+    },
+    "storage": "float acc[TILE][columns]={}, v[TILE][width], sum[TILE];\n#ifdef DRAFT_ROWS\nconstexpr uint draft=1;\n#define selection_at(i) uint(selection[i])\n#else\nconstexpr uint draft=0;\n#define selection_at(i) 0u\n#endif",
+    "operations": {
+      "load_row": ["unit u32 u32", "sum[{0}]=hc_load_vector<half,width,BITS>(x+{1},v[{0}])"],
+      "selection_at": ["u32 u32", "selection_at({0})"],
+      "dot": ["f32 u32 u32 u32", "hc_qdot<width,BITS>(weights+{1},v[{0}],scales[{2}],biases[{2}],sum[{0}])"],
+      "save": ["unit u32 u32 f32", "acc[{0}][{1}]={2}"],
+      "accumulated": ["f32 u32 u32", "acc[{0}][{1}]"],
+      "put_logit": ["unit u32 f32", "store_projection({0}, {1})"]
+    }
+  },
+  "kv_read": {
+    "params": {
+      "i": "i",
+      "packed": "uint(KV8)",
+      "width": "uint(width)"
+    },
+    "operations": {
+      "code": ["f32 u32", "Value(reinterpret_cast<device const Code*>(row)[{0}])"],
+      "scale": ["f32 u32", "row[{0}]"],
+      "read_half": ["f32 u32", "reinterpret_cast<device const Value*>(row)[{0}]"],
+      "store": ["unit f32", "value={0}"]
+    }
+  },
+  "recover_state": {
+    "params": {
+      "index": "index",
+      "keep": "keep"
+    },
+    "operations": {
+      "factor": ["f32 u32", "factors[{0}]"]
+    }
+  },
+  "gdn_projection": {
+    "params": {
+      "index": "index"
+    },
+    "operations": {
+      "projected": ["f32", "value"],
+      "write_qkv": ["unit u32 f32", "qkv[{0}]=half({1})"],
+      "write_z": ["unit u32 f32", "z[{0}]=half({1})"],
+      "write_a": ["unit u32 f32", "a[{0}]=half({1})"],
+      "write_b": ["unit u32 f32", "b[{0}]=half({1})"]
+    }
+  },
+  "route_permutation": {
+    "params": {
+      "e": "e",
+      "count": "uint(count)",
+      "grouped": "uint(GROUPED)"
+    },
+    "storage": "threadgroup atomic_uint cursor[256];\nthreadgroup uint totals[8];\nthreadgroup atomic_int local_count;",
+    "operations": {
+      "reset_count": ["unit", "atomic_store_explicit(&local_count,0,memory_order_relaxed)"],
+      "reserve_block": ["u32", "uint(atomic_fetch_add_explicit(&local_count,1,memory_order_relaxed))"],
+      "meta": ["unit u32 u32", "block_meta[{0}]=int({1})"],
+      "publish_count": ["unit", "block_count[0]=atomic_load_explicit(&local_count,memory_order_relaxed)"],
+      "set_cursor": ["unit u32 u32", "atomic_store_explicit(&cursor[{0}],{1},memory_order_relaxed)"],
+      "increment": ["u32 u32", "atomic_fetch_add_explicit(&cursor[{0}],1u,memory_order_relaxed)"],
+      "id": ["u32 u32", "ids[{0}]"],
+      "cursor_count": ["u32 u32", "atomic_load_explicit(&cursor[{0}],memory_order_relaxed)"],
+      "prefix": ["u32 u32", "simd_prefix_exclusive_sum({0})"],
+      "put_total": ["unit u32 u32", "totals[{0}]={1}"],
+      "total": ["u32 u32", "totals[{0}]"],
+      "put_expert": ["unit u32 u32", "experts[{0}]={1}"],
+      "put_token": ["unit u32 u32", "tokens[{0}]={1}"],
+      "put_inverse": ["unit u32 u32", "inverse[{0}]={1}"]
+    }
+  },
+  "combine_routes": {
+    "params": {
+      "row": "thread_position_in_grid.y",
+      "col": "thread_position_in_grid.x"
+    },
+    "storage": "float sums[4]={};\n#if SORTED\n#define route_position(index) inverse[index]\n#else\n#define route_position(index) (index)\n#endif",
+    "operations": {
+      "position": ["u32 u32", "route_position({0})"],
+      "score": ["f32 u32", "float(scores[{0}])"],
+      "expert_value": ["f32 u32", "float(values[{0}])"],
+      "gate": ["f32 u32", "float(gate[{0}])"],
+      "shared_value": ["f32 u32", "float(shared[{0}])"],
+      "set_acc": ["unit u32 f32", "sums[{0}]={1}"],
+      "acc": ["f32 u32", "sums[{0}]"],
+      "output": ["unit u32 f32", "result[{0}]=half({1})"]
+    }
+  },
+  "expert_swiglu": {
+    "params": {},
+    "operations": {
+      "gate": ["f32 u32", "float(g[{0}])"],
+      "up": ["f32 u32", "float(u[{0}])"],
+      "output": ["unit u32 f32", "result[{0}]=half({1})"]
+    }
+  },
+  "expert_inputs": {
+    "params": {
+      "bits": "uint(bits)"
+    },
+    "operations": {
+      "subtotal": ["f32 u32 u32", "subtotal(x,{0},{1})"],
+      "total_value": ["f32", "sum"],
+      "store_total": ["unit f32", "sum={0}"],
+      "input": ["f32 u32", "x[{0}]"],
+      "scaled": ["f32 u32", "a[{0}]"],
+      "save_scaled": ["unit u32 f32", "a[{0}]={1}"],
+      "coefficient": ["unit u32 f32", "coeff[{0}]={1}"]
+    }
+  },
+  "expert_dot": {
+    "params": {
+      "bits": "uint(bits)",
+      "width": "uint(K)",
+      "group": "uint(group)",
+      "row": "uint(row)",
+      "col": "col"
+    },
+    "result": "f32",
+    "operations": {
+      "locate": ["unit u32 u32", "p=weights+{0}; scale=scales[{1}]; bias=biases[{1}]"],
+      "read_three": ["unit", "words=ushort4(ushort3(*((const device packed_ushort3*)p)),0)"],
+      "read_four": ["unit", "words=*(const device ushort4*)p"],
+      "dot_value": ["f32", "dot"],
+      "scale_value": ["f32", "scale"],
+      "bias_value": ["f32", "bias"],
+      "sum_value": ["f32", "sum"],
+      "narrow": ["f32 u32", "half(ushort({0}))"],
+      "coefficient": ["f32 u32", "coeff[{0}]"],
+      "word": ["u32 u32", "uint(words[{0}])"],
+      "byte": ["u32 u32", "uint(p[{0}])"],
+      "input": ["f32 u32", "a[{0}]"],
+      "store_dot": ["unit f32", "dot={0}"]
+    }
+  },
+  "expert_rows": {
+    "params": {
+      "xgroup": "tile.x",
+      "ygroup": "tile.y",
+      "warp": "warp",
+      "lane": "lane",
+      "inputs": "uint(K)",
+      "outputs": "uint(N)",
+      "rank": "uint(RANK)"
+    },
+    "storage": "float acc[4];",
+    "operations": {
+      "token": ["u32 u32", "tokens[{0}]"],
+      "expert": ["u32 u32", "ids[{0}]"],
+      "project_rows": ["unit u32 u32 u32", "project<BITS,ROUTED_GROUP,half,K,4,0,float>(w,scales,biases,{0},w,scales,biases,0,x+{1},{2},acc)"],
+      "result": ["f32 u32", "acc[{0}]"]
+    }
+  },
+  "router_gemv": {
+    "params": {
+      "xgroup": "group.x",
+      "ygroup": "group.y",
+      "lane": "lane",
+      "simd": "simd"
+    },
+    "storage": "float acc[4]={};",
+    "operations": {
+      "weight": ["f32 u32", "float(weights[{0}])"],
+      "set_sum": ["unit u32 f32", "acc[{0}]={1}"],
+      "acc": ["f32 u32", "acc[{0}]"],
+      "shuffle": ["f32 f32 u32", "simd_shuffle_down({0},{1})"]
+    }
+  },
+  "prompt_router": {
+    "params": {
+      "xgroup": "tile.x",
+      "ygroup": "tile.y",
+      "lane": "lane",
+      "p": "p",
+      "n": "n"
+    },
+    "storage": "threadgroup float2 partials[512];\nsimdgroup_float8x8 a,b;\nauto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);",
+    "operations": {
+      "set_input": ["unit u32 f32", "a.thread_elements()[{0}]={1}"],
+      "set_weight": ["unit u32 u32", "b.thread_elements()[{0}]=float(w[{1}])"],
+      "multiply": ["unit", "simdgroup_multiply_accumulate(acc,a,b,acc)"],
+      "publish": ["unit u32", "partials[{0}]=float2(acc.thread_elements()[0],acc.thread_elements()[1])"],
+      "partial": ["f32 u32 u32", "partials[{0}][{1}]"]
+    }
+  },
+  "expert_down": {
+    "params": {
+      "block": "threadgroup_position_in_grid.y",
+      "warp": "simdgroup_index_in_threadgroup",
+      "lane": "thread_index_in_simdgroup",
+      "rows": "uint(M)",
+      "width": "uint(RPS)",
+      "inject": "uint(INJECT)"
+    },
+    "storage": "threadgroup T part[NPART * RPS];\nfloat result[RPS];",
+    "operations": {
+      "project_shared": ["unit u32 u32 u32", "project<SHARED_BITS,SHARED_GROUP,T,KS,RPS,0>((device const uchar*)sd_w,sd_s,sd_b,{0},(device const uchar*)sd_w,sd_s,sd_b,{0},x+{1},{2},result)"],
+      "project_routed": ["unit u32 u32 u32", "project<BITS,ROUTED_GROUP,T,K,RPS,0>((device const uchar*)w,scales,biases,{0},(device const uchar*)w,scales,biases,{0},x+{1},{2},result)"],
+      "hidden": ["f32 u32", "float(hidden[{0}])"],
+      "injection": ["f32 u32", "float(injection[{0}])"],
+      "put_part": ["unit u32 f32", "part[{0}]=half({1})"],
+      "result": ["f32 u32", "result[{0}]"],
+      "part": ["f32 u32", "float(part[{0}])"],
+      "score": ["f32 u32", "float(scores[{0}])"]
+    }
+  },
+  "expert_gate": {
+    "params": {
+      "block": "threadgroup_position_in_grid.y",
+      "warp": "simdgroup_index_in_threadgroup",
+      "lane": "thread_index_in_simdgroup",
+      "rows": "uint(M)"
+    },
+    "storage": "float gate[M]={},up[M]={},g[8],u[8];\nfloat result[2 * RPS];\nfloat2 pair[2];",
+    "operations": {
+      "load_weights": ["unit u32 u32", "g[{0}]=((device const uchar*)sg_w)[{1}],u[{0}]=((device const uchar*)su_w)[{1}]"],
+      "gate_weight": ["f32 u32", "g[{0}]"],
+      "up_weight": ["f32 u32", "u[{0}]"],
+      "gate_scale": ["f32 u32", "float(sg_s[{0}])"],
+      "gate_bias": ["f32 u32", "float(sg_b[{0}])"],
+      "up_scale": ["f32 u32", "float(su_s[{0}])"],
+      "up_bias": ["f32 u32", "float(su_b[{0}])"],
+      "store_gate": ["unit u32 f32", "gate[{0}]={1}"],
+      "store_up": ["unit u32 f32", "up[{0}]={1}"],
+      "gate": ["f32 u32", "gate[{0}]"],
+      "up": ["f32 u32", "up[{0}]"],
+      "set_result": ["unit u32 f32", "result[{0}]={1}"],
+      "store_one": ["unit u32 u32", "swiglu_store<T,1>(result,y+{0},{1})"],
+      "store_two": ["unit u32 u32", "swiglu_store<T,RPS>(result,y+{0},{1})"],
+      "project_gate": ["unit u32 u32", "project<SHARED_BITS,GATE_GROUP,T,K,1,0>((device const uchar*)g_w,g_s,g_b,0,(device const uchar*)g_w,g_s,g_b,0,x+{0},{1},result)"],
+      "result": ["f32 u32", "result[{0}]"],
+      "project_shared": ["unit u32 u32 u32", "project<SHARED_BITS,SHARED_GROUP,T,K,RPS,RPS>((device const uchar*)sg_w,sg_s,sg_b,{0},(device const uchar*)su_w,su_s,su_b,{0},x+{1},{2},result)"],
+      "sum_bits": ["u32 u32", "simd_sum({0})"],
+      "count_bits": ["u32 u32", "popcount({0})"],
+      "leading_zeroes": ["u32 u32", "clz({0})"],
+      "trailing_zeroes": ["u32 u32", "ctz({0})"],
+      "project_pair": ["unit u32 u32 u32 u32 u32", "project<BITS,ROUTED_GROUP,T,K,1,1>((device const uchar*)w,scales,biases,{0},(device const uchar*)w,scales,biases,{1},x+{2},{3},pair,x+{4})"],
+      "select_pair": ["unit u32", "result[0]=pair[0][{0}],result[1]=pair[1][{0}]"],
+      "project_routed": ["unit u32 u32 u32 u32", "project<BITS,ROUTED_GROUP,T,K,RPS,RPS>((device const uchar*)w,scales,biases,{0},(device const uchar*)w,scales,biases,{1},x+{2},{3},result)"]
+    }
+  }
+}

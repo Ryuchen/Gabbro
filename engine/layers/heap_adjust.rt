@@ -1,0 +1,39 @@
+unsafe extern "Rattle" {
+    safe fn read_id(index: u32) -> u32;
+    safe fn save_id(index: u32, id: u32);
+    safe fn precedes(a: u32, b: u32) -> u32;
+}
+
+pub fn heap_adjust(start: u32, count: u32, climb: u32, pop: u32) {
+    let mut hole = start;
+    let mut value = read_id(start);
+    if climb == 0 {
+        while hole < count / 2 {
+            let mut child = 2 * hole + 1;
+            if child + 1 < count && precedes(read_id(child), read_id(child + 1)) == 1 {
+                child = child + 1;
+            }
+            let id = read_id(child);
+            if pop == 0 && precedes(id, value) == 1 { break; }
+            save_id(hole, id);
+            hole = child;
+        }
+    }
+    if pop == 1 {
+        let last = count - 1;
+        let replacement = read_id(last);
+        save_id(last, value);
+        if hole == last { return; }
+        value = replacement;
+    }
+    if pop == 1 || climb == 1 {
+        while hole > 0 {
+            let parent = (hole - 1) / 2;
+            let id = read_id(parent);
+            if precedes(id, value) == 0 { break; }
+            save_id(hole, id);
+            hole = parent;
+        }
+    }
+    save_id(hole, value);
+}

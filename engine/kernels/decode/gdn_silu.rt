@@ -1,0 +1,9 @@
+unsafe extern "Rattle" {
+    safe fn input_value() -> f32;
+    safe fn gate_value(x: f32) -> f32;
+}
+
+pub fn gdn_silu() -> f32 {
+    let x = input_value();
+    x * gate_value(x)
+}

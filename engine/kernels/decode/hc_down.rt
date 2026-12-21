@@ -3,7 +3,7 @@
 unsafe extern "Rattle" {
     safe fn load_chunk(k: u32) -> f32;
     safe fn project_chunk(bytes: u32, group: u32, sum: f32) -> f32;
-    safe fn accumulate(index: u32, x: f32);
+    safe fn store_sum(index: u32, x: f32);
     safe fn accumulated(index: u32) -> f32;
     safe fn sum_float(x: f32) -> f32;
     safe fn write_down(index: u32, x: f32);
@@ -17,7 +17,7 @@ pub fn hc_down(lane: u32, stream: u32, first: u32, outputs: u32, width: u32,
         let mut i = 0;
         while i < outputs {
             let offset = (first + i) * 8192 + stream * 2048 + k;
-            accumulate(i, project_chunk(offset * bits / 8, offset / group_size, sum));
+            store_sum(i, accumulated(i) + project_chunk(offset * bits / 8, offset / group_size, sum));
             i = i + 1;
         }
         k = k + width * 32;

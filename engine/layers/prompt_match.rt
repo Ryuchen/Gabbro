@@ -1,11 +1,23 @@
 unsafe extern "Rattle" {
+    safe fn index_source(end: u32, minimum: u32);
+    safe fn find_matches(minimum: u32) -> u32;
     safe fn candidate(index: u32) -> u32;
     safe fn same(a: u32, b: u32) -> u32;
     safe fn source_token(index: u32) -> u32;
     safe fn append_token(token: u32);
 }
 
-pub fn prompt_match(n: u32, count: u32, size: u32, limit: u32, minimum: u32) -> u32 {
+pub fn prompt_match(n: u32, size: u32, limit: u32, indexed: u32) -> u32 {
+    let minimum = 16;
+    if limit == 0 || n < minimum || size <= minimum { return 0; }
+    if indexed == 0 {
+        let mut pos = minimum;
+        while pos < size {
+            index_source(pos, minimum);
+            pos = pos + 1;
+        }
+    }
+    let count = find_matches(minimum);
     let mut bound = n;
     if bound > 64 { bound = 64; }
     let mut best = minimum - 1;

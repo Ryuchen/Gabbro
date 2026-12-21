@@ -1,96 +1,83 @@
 {
-  "normalized_embedding": {
-    "inputs": "half x", "outputs": "float y",
-    "index": "thread", "grid": [1,1,1], "threads": [512,1,1]
-  },
-  "label_probabilities": {
-    "inputs": "half logits, uint ids, uint& count", "outputs": "float out",
-    "index": "thread", "grid": [1,1,1], "threads": [32,1,1]
-  },
-  "expand_ple": {
-    "inputs": "uchar data, bfloat scales, bfloat biases, half multiplier", "outputs": "half y",
-    "index": "linear", "grid": ["rows*8",1,1], "threads": [256,1,1]
-  },
-  "hc_activate": {
-    "inputs": "half down", "outputs": "half activated",
-    "index": "position", "grid": ["rows",1,1], "threads": [256,1,1]
-  },
-  "hc_mix": {
-    "inputs": "half x, half up, half injection", "outputs": "half mixed, half scale",
-    "bodies": ["hc_combine","hc_injection"],
-    "index": "position", "grid": [8,"rows",1], "threads": [256,1,1]
-  },
-  "hc_final": {
-    "inputs": "half x, half up", "outputs": "half mixed",
-    "bodies": ["hc_combine"],
-    "index": "position", "grid": [8,"rows",1], "threads": [256,1,1]
-  },
-  "hc_residual": {
-    "inputs": "half h, half branch, half scale", "outputs": "half out",
-    "index": "position", "grid": ["rows*32",1,1], "threads": [256,1,1]
-  },
-  "hc_chunk": {
-    "inputs": "half h, half branch, half scale, uint& start", "outputs": "half out",
-    "input_bindings": ["in(0)","part","in(1)","offset"],
-    "bodies": ["hc_residual"], "setup": "chunk",
-    "index": "position", "grid": ["rows*32",1,1], "threads": [256,1,1]
-  },
-  "hc_group": {
-    "inputs": "half x, float scale", "outputs": "half out",
-    "input_bindings": ["input","scale"], "bindings": ["output"],
-    "bodies": ["rms_rows"], "setup": "grouped",
-    "index": "row", "grid": ["rows*4",1,1], "threads": [512,1,1]
-  },
-  "hc_group_float": {
-    "inputs": "float x, float scale", "outputs": "half out",
-    "bodies": ["rms_rows"], "setup": "grouped",
-    "index": "row", "grid": ["rows*4",1,1], "threads": [512,1,1]
-  },
-  "ple_gate": {
-    "inputs": "half hidden, half keys, half values, float query_scale, float key_scale, half& divisor", "outputs": "half gated",
-    "index": "group", "grid": [4,"rows",1], "threads": [512,1,1]
-  },
-  "ple_temporal": {
-    "inputs": "half h, half gated, half x, half previous, half weights", "outputs": "half y, half window",
-    "input_bindings": ["in(0)","in(1)","normalized","in(3)","in(4)"],
-    "index": "grid", "grid": [32,"rows",1], "threads": [256,1,1]
-  },
-  "draft_norm": {
-    "inputs": "half x, float scale, uint2& layout", "outputs": "half out",
-    "input_bindings": ["input","in(0)","layout"],
-    "bodies": ["rms_rows"], "setup": "offset",
-    "index": "row", "grid": ["rows",1,1], "threads": ["lanes",1,1]
-  },
-  "draft_norm_float": {
-    "inputs": "float x, float scale, uint2& layout", "outputs": "half out",
-    "input_bindings": ["input","in(0)","layout"],
-    "bodies": ["rms_rows"], "setup": "offset",
-    "index": "row", "grid": ["rows",1,1], "threads": ["lanes",1,1]
-  },
-  "draft_add": {
-    "inputs": "half projected, half embedding", "outputs": "half h",
-    "index": "linear", "grid": ["rows*32",1,1], "threads": [256,1,1]
-  },
-  "route_permutation": {
-    "inputs": "uint ids, int& count", "outputs": "uint tokens, uint inverse, uint experts",
-    "index": "expert", "setup": "ordered", "grid": [1,1,1], "threads": [256,1,1]
-  },
-  "route_blocks": {
-    "inputs": "uint ids, int& count", "outputs": "uint tokens, uint inverse, int block_meta, int block_count",
-    "bodies": ["route_permutation"],
-    "index": "expert", "setup": "blocks", "grid": [1,1,1], "threads": [256,1,1]
-  },
-  "prepare_prompt": {
-    "inputs": "half qkv, half previous, half conv, half log_a, half a, half bias, half b, int& length",
-    "outputs": "half q, half k, half v, half history, float decay, half beta",
-    "bodies": ["gdn_prepare","gdn_activation"],
-    "index": "position", "grid": [1,"ceil8",64], "threads": [32,8,1]
-  },
-  "prepare": {
-    "inputs": "half qkv, half previous, half conv, half log_a, half a, half bias, half b",
-    "outputs": "half q, half k, half v, half history, float decay, half beta",
-    "bindings": ["tmp(0)","key","tmp(2)","out(0)","decay","tmp(5)"],
-    "bodies": ["gdn_prepare","gdn_activation"],
-    "index": "window", "grid": [1,1,64], "threads": [32,"rows",1]
-  }
+  "write_cache": {"encoder": ["in old", "in values", "out result", "in start", "int count", "int capacity", "int head_stride", "int stride", "position reuse", "int value_head", "int value_stride"]},
+  "write_index": {"encoder": ["in old", "in values", "out result", "in start", "int count", "int stride", "int reuse", "int capacity", "in scale", "in frequency", "int transform"]},
+  "indexed_attention": {"encoder": ["in q", "in k", "in v", "in index", "bytes layout", "out result"]},
+  "scan_attention": {"encoder": ["in q", "in k", "in v", "in mask", "bytes layout", "buffer scratch 0", "buffer scratch stats", "in start"]},
+  "merge_attention": {"encoder": ["in q", "in k", "in v", "in mask", "bytes layout", "buffer scratch 0", "buffer scratch stats", "out result", "in start"]},
+  "direct_attention": {"encoder": ["in q", "in k", "in v", "in mask", "bytes layout", "out result", "in start"]},
+  "split_prompt": {"encoder": ["in q", "in k", "in v", "bytes layout", "buffer scratch 0", "buffer scratch stats"]},
+  "merge_prompt": {"encoder": ["buffer scratch 0", "buffer scratch stats", "bytes layout", "out result"]},
+  "ane_scale": {"inputs": "half x, float& limit", "outputs": "float scales", "index": "row"},
+  "normalized_embedding": {"inputs": "half x", "outputs": "float y", "index": "thread"},
+  "label_probabilities": {"inputs": "half logits, uint ids, uint& count", "outputs": "float out", "index": "thread"},
+  "expand_ple": {"inputs": "uchar data, bfloat scales, bfloat biases, half multiplier", "outputs": "half y", "index": "linear"},
+  "hc_activate": {"inputs": "half down", "outputs": "half activated", "index": "position"},
+  "hc_mix": {"inputs": "half x, half up, half injection", "outputs": "half mixed, half scale", "bodies": ["hc_combine", "hc_injection"], "index": "position"},
+  "hc_final": {"inputs": "half x, half up", "outputs": "half mixed", "bodies": ["hc_combine"], "index": "position"},
+  "hc_residual": {"setup": "whole", "inputs": "half h, half branch, half scale", "outputs": "half out", "index": "position"},
+  "hc_chunk": {"inputs": "half h, half branch, half scale, uint& start", "outputs": "half out", "bodies": ["hc_residual"], "setup": "chunk", "index": "position"},
+  "hc_group": {"inputs": "half x, float scale", "outputs": "half out", "bodies": ["rms_rows"], "setup": "grouped", "index": "row"},
+  "hc_group_float": {"inputs": "float x, float scale", "outputs": "half out", "bodies": ["rms_rows"], "setup": "grouped", "index": "row"},
+  "ple_gate": {"inputs": "half hidden, half keys, half values, float query_scale, float key_scale, half& divisor", "outputs": "half gated", "index": "group"},
+  "ple_temporal": {"inputs": "half h, half gated, half x, half previous, half weights", "outputs": "half y, half window", "index": "grid"},
+  "draft_norm": {"inputs": "half x, float scale, uint2& layout", "outputs": "half out", "bodies": ["rms_rows"], "setup": "offset", "index": "row"},
+  "draft_norm_float": {"inputs": "float x, float scale, uint2& layout", "outputs": "half out", "bodies": ["rms_rows"], "setup": "offset", "index": "row"},
+  "draft_confidence": {"inputs": "half logits, uint& count", "outputs": "float confidence", "index": "thread"},
+  "draft_add": {"inputs": "half projected, half embedding", "outputs": "half h", "index": "linear"},
+  "route_permutation": {"inputs": "uint ids, int& count", "outputs": "uint tokens, uint inverse, uint experts", "index": "expert", "setup": "ordered"},
+  "route_blocks": {"inputs": "uint ids, int& count", "outputs": "uint tokens, uint inverse, int block_meta, int block_count", "bodies": ["route_permutation"], "index": "expert", "setup": "blocks"},
+  "prepare_prompt": {"inputs": "half qkv, half previous, half conv, half log_a, half a, half bias, half b, int& length", "outputs": "half q, half k, half v, half history, float decay, half beta", "bodies": ["gdn_prepare", "gdn_activation"], "index": "position"},
+  "prepare": {"inputs": "half qkv, half previous, half conv, half log_a, half a, half bias, half b", "outputs": "half q, half k, half v, half history, float decay, half beta", "bodies": ["gdn_prepare", "gdn_activation"], "index": "window", "setup": "window"},
+  "gdn_gate": {"standalone": true, "external": true},
+  "gdn_update": {"standalone": true, "external": true},
+  "accepted_history": {"standalone": true, "external": true},
+  "recover_state": {"external": true},
+  "recurrent_gate": {"external": true},
+  "prompt_delta": {"standalone": true, "external": true},
+  "rotate_heads": {"standalone": true, "external": true},
+  "gate_heads": {"standalone": true, "external": true},
+  "kv_pack": {"standalone": true, "external": true},
+  "fused_prompt": {"inputs": "half q, half k, half v", "outputs": "half out", "index": "tile", "max_threads": 256},
+  "prompt_prob": {"external": true},
+  "choose_blocks": {"inputs": "float scores, int& start, uint& capacity", "outputs": "uint selected", "index": "radix", "setup": "choose", "bodies": ["radix_select"]},
+  "order_blocks": {"inputs": "float score, uint& stride, uint selected", "outputs": "uint ordered", "index": "bucket"},
+  "causal_mask": {"inputs": "uint indices, int& start, uint& stride", "outputs": "bool mask", "index": "radix"},
+  "pool_keys": {"inputs": "half x", "outputs": "half keys", "index": "pool"},
+  "prompt_score": {"inputs": "half q, half keys, int& blocks, int& rows", "outputs": "float scores", "index": "score", "setup": "prompt", "bodies": ["block_scores"]},
+  "index_score": {"inputs": "half q, half keys, int& blocks, int& rows", "outputs": "float scores", "index": "score", "setup": "decode", "bodies": ["block_scores"]},
+  "local_topk": {"inputs": "float scores, uint& start, uint& capacity, uint& tile", "outputs": "float candidates, uint ids", "index": "local", "setup": "local", "bodies": ["radix_select"]},
+  "merge_topk": {"inputs": "float candidates, uint ids, uint& start, uint& capacity, uint& tile", "outputs": "uint selected", "index": "bucket", "setup": "merge", "bodies": ["radix_select"]},
+  "choose_partition": {"inputs": "float scores, int& start, uint& capacity", "outputs": "uint selected", "index": "radix", "setup": "choose", "bodies": ["radix_select"]},
+  "partition_index": {"inputs": "uint selected, uint& start, uint& buckets, uint& words", "outputs": "uint index", "index": "bucket"},
+  "top_mask": {"external": true},
+  "gdn_inputs8": {"external": true},
+  "select_eight": {"standalone": true, "external": true},
+  "router_gemv": {"inputs": "half x, half weights", "outputs": "half y", "index": "router"},
+  "prompt_router": {"inputs": "half x, half w, uint& n", "outputs": "half y", "index": "route_tile"},
+  "expert_select": {"external": true},
+  "expert_gate": {"external": true},
+  "top_token": {"standalone": true, "external": true},
+  "draft_project": {"external": true},
+  "draft_top": {"external": true},
+  "mix_down": {"external": true},
+  "mix_up": {"external": true},
+  "head_top": {"external": true},
+  "prompt_matrix": {"external": true},
+  "expert_rows": {"external": true},
+  "expert_matrix": {"external": true},
+  "recurrent_update": {"external": true},
+  "expert_down": {"external": true},
+  "embedding": {"external": true},
+  "swiglu": {"external": true},
+  "combine_routes": {"external": true},
+  "tiled_product": {"external": true},
+  "prompt_sum": {"external": true},
+  "dense_projection": {"external": true},
+  "attention_product": {"external": true},
+  "rms": {"external": true},
+  "lora_down": {"external": true},
+  "lora_up": {"external": true},
+  "affine": {"external": true},
+  "affine_pair": {"external": true},
+  "affine_head": {"external": true}
 }

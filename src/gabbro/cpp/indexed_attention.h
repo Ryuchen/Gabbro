@@ -11,21 +11,22 @@ struct IndexedAttention final:gbr::Primitive {
     const char* name() const override{return "IndexedAttention";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Indexed attention requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
-        if(x[1].shape(3)==packed_width) run<true>(x,y);
-        else run<false>(x,y);
+        int pitch=x[1].shape(3);
+        auto packed_rows=[&]{run<true>(x,y);};
+        auto plain_rows=[&]{run<false>(x,y);};
+#include "rattle/kv_variant.inc"
     }
     template<bool packed> void run(const vector<A>& x,vector<A>& y){
-        static auto kernel=Library(kv_source(packed)+sparse_tiles_source).pipeline("indexed_attention");
+        static auto kernel=Library(rattle::msl::kv(packed)+sparse_tiles_source).pipeline("indexed_attention");
         auto& e=gbr::metal::get_command_encoder(stream());
-        array<uint32_t,6> dims{uint32_t(x[0].shape(2)),uint32_t(offset),
-            uint32_t(x[1].strides(1)),uint32_t(x[1].strides(2)),
-            uint32_t(x[2].strides(1)),uint32_t(x[2].strides(2))};
+        array<uint32_t,6> dims;
+        auto rows=x[0].shape(2);
+        auto key_stride=[&](unsigned i){return x[1].strides(i);};
+        auto value_stride=[&](unsigned i){return x[2].strides(i);};
+        auto set_layout=[&](unsigned i,unsigned value){dims[i]=value;};
+#include "rattle/indexed_layout.inc"
         y[0].set_data(gbr::allocator::malloc(y[0].nbytes()));
-        e.set_compute_pipeline_state(kernel.get());
-        for(int i=0;i<4;i++) e.set_input_array(x[i],i);
-        e.set_bytes(dims,4);
-        e.set_output_array(y[0],5);
-        e.dispatch_threadgroups({dims[0],2,1},{128,1,1});
+        program::indexed_attention(e,kernel.get(),x[0],x[1],x[2],x[3],dims,y[0],dims[0]);
     }
 };
 inline A indexed_attention(const A& q,const A& k,const A& v,const A& blocks,int offset){

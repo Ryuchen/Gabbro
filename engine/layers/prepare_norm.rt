@@ -1,0 +1,12 @@
+unsafe extern "Rattle" {
+    safe fn read_norm(index: u32) -> f64;
+    safe fn store_norm(index: u32, value: f64);
+}
+
+pub fn prepare_norm(count: u32) {
+    let mut i = 0;
+    while i < count {
+        store_norm(i, read_norm(i) + 1.0f64);
+        i = i + 1;
+    }
+}

@@ -1,0 +1,12 @@
+unsafe extern "Rattle" {
+    safe fn visit_shard(index: u32) -> u32;
+}
+
+pub fn model_shards(count: u32) -> u32 {
+    let mut i = 0;
+    while i < count {
+        if visit_shard(i) == 0 { return 0; }
+        i = i + 1;
+    }
+    1
+}

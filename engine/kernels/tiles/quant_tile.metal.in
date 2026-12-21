@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from Gabbro's prompt and indexed attention Metal kernels.
+struct Dims {uint m,n,k,span,parts;};
+#if SPLIT
+using Result=float;
+#else
+using Result=half;
+#endif
+struct Eight {half4 lo, hi;};
+inline Eight read_input(device const half* x, bool valid) {
+    half4 out[2];
+@body(tile_read)
+    return {out[0],out[1]};
+}
+inline Eight read_eight(device const uchar* packed, uint index, bool valid
+#if BITS!=16
+    , device const half* scales, device const half* biases
+#endif
+) {
+#if BITS==16
+    return read_input((device const half*)packed+index,valid);
+#else
+    device const uchar* src;
+    float scale,bias;
+    uint4 codes[2];
+    half4 out[2];
+@body(quant_unpack)
+    return {out[0],out[1]};
+#endif
+}
+inline void stage_pair(threadgroup half* p, Eight pair) {
+    *(threadgroup half4*)p=pair.lo;
+    *(threadgroup half4*)(p+4)=pair.hi;
+}
+inline simdgroup_half8x8 half_tile(threadgroup const half* p, uint stride) {
+    simdgroup_half8x8 tile;
+    tile.thread_elements()[0]=p[0];
+    tile.thread_elements()[1]=p[stride];
+    return tile;
+}
+static_assert(GEMM_TILE==32 || GEMM_TILE==64);
+#ifdef EXPERT_GATE
+constant constexpr uint panels=@const(gate_panels);
+#else
+constant constexpr uint panels=GEMM_TILE/@const(panel_width);
+#endif
+struct WeightTiles {simdgroup_half8x8 v[panels];};
+struct Products {Tile v[panels];};
+inline Products zero_products() {
+    Products out;
+@body(tile_zero)
+    return out;
+}
+inline WeightTiles load_weights(threadgroup const half* p) {
+    WeightTiles out;
+@body(tile_load)
+    return out;
+}
+inline Products tile_mma(simdgroup_half8x8 a, WeightTiles b, Products acc) {
+@body(tile_accumulate)
+    return acc;
+}
+inline Result projection_result(float x){
+#if defined(HC_ACTIVATE) && !SPLIT
+    return hc_epilogue(half(x));
+#else
+    return Result(x);
+#endif
+}
+inline void store_product(device Result* output, uint index, uint column, uint cols, Products acc, uint lane) {
+    #ifdef EXPERT_GATE
+@body(tile_gate)
+    #else
+@body(tile_write)
+    #endif
+}
+kernel void prompt_gemm(device const half* x,device const uchar* packed,
+#if BITS!=16
+    device const half* scales,device const half* biases,
+#endif
+    constant Dims& d,
+#ifdef EXPERTS
+    device const int* blocks,device const int* count,device const uint* tokens,
+#endif
+    device Result* output,uint3 tile [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],uint warp [[simdgroup_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]]){
+    threadgroup half lhs[GEMM_TILE*@const(panel_pitch)],rhs[panels*@const(panel_width)*@const(panel_pitch)];
+    uint first=tile.y,limit=d.m;
+#ifdef EXPERTS
+    #ifdef EXPERT_GATE
+    constexpr uint paired=1;
+    #else
+    constexpr uint paired=0;
+    #endif
+    {
+@body(tile_expert)
+    }
+    constexpr uint expert_mode=1;
+    #define INPUT_ROW(i) tokens[i]
+#else
+    constexpr uint expert_mode=0;
+    #define INPUT_ROW(i) (i)
+#endif
+#if BITS==16
+    #define READ8(i,up_index,valid) read_eight(packed,i,valid)
+#else
+    #ifdef EXPERT_GATE
+    struct Pair { Eight gate,up; };
+    #define READ8(i,up_index,valid) Pair{read_eight(packed,i,valid,scales,biases),read_eight(packed,up_index,valid,scales,biases)}
+    #else
+    #define READ8(i,up_index,valid) read_eight(packed,i,valid,scales,biases)
+    #endif
+#endif
+#ifdef EXPERT_GATE
+    #define STAGE(p,q,v) stage_pair(p,(v).gate); stage_pair(q,(v).up)
+#else
+    #define STAGE(p,q,v) stage_pair(p,v)
+#endif

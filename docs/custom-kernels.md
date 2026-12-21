@@ -3,15 +3,15 @@
 构建脚本 [build-quant](../src/gabbro/build-quant) 默认只编译 ANE 桥接内核。文本注意力内核在运行时编译。
 
 - [sparse_gqa_attention.metal](../src/gabbro/metal/sparse_gqa_attention.metal) 仅供数值回归测试使用。`check-kernels` 通过 `build-quant reference` 单独编译它。
-- [ane_hybrid.metal](../kernels/quant_matmul/csrc/ane/ane_hybrid.metal) 为本机 ANE 准备输入。[Objective-C++ 桥接](../kernels/quant_matmul/csrc/ane/ane_hybrid.mm) 负责提交和回收请求。
+- [ane_hybrid.metal](../src/gabbro/cpp/rattle/ane_hybrid.metal) 由 [ane_transpose.rt](../engine/kernels/decode/ane_transpose.rt) 和 [ane_scaled.rt](../engine/kernels/decode/ane_scaled.rt) 生成，负责 ANE 输入打包和输出解包。[MTP 分批](../engine/layers/ane_batches.rt)、[异步传输](../engine/layers/ane_transfers.rt)和[共享专家调度](../engine/layers/ane_shared.rt)决定提交与合并的顺序。[Objective-C++ 桥接](../kernels/quant_matmul/csrc/ane/ane_hybrid.mm) 负责提交和回收请求。
 
-主模型的 3 位和草稿模型的 4 位专家投影在运行时编译。短输入使用 [expert_gather.h](../src/gabbro/cpp/expert_gather.h) 中的向量内核，128 行起使用 [prompt_gemm.h](../src/gabbro/cpp/prompt_gemm.h) 中的分块矩阵内核。
+主模型的 3 位或 4 位专家投影与草稿模型的 4 位专家投影在运行时编译。[expert_layout.rt](../engine/layers/expert_layout.rt) 对短输入使用向量内核，16 行起按专家排序，128 行起使用分组矩阵内核。
 
 编译产物位于项目的 .dev/cpp 目录。运行方式见[本机验证](TESTING.md)。
 
-[路由投影](../src/gabbro/cpp/verify.h)在 M1 Max 上按输入行数选择 FP32 累加顺序。单行和主模型逐 token 验证使用向量点积。普通多行输入在 2–32、33–96、97–160、161–2048、2049 行及以上分别使用 16、8、4、2、1 段。超过 32 行后，FP16 路由权重与量化投影共用分块内核，跳过解包。调整分段会改变舍入结果，运行 `make check-kernels MODEL=模型目录` 可对照 MLX 逐元素检查切换边界。
+[路由投影](../engine/layers/router_layout.rt)在 M1 Max 上按输入行数选择 FP32 累加顺序。单行和主模型逐 token 验证使用向量点积。普通多行输入在 2–32、33–96、97–160、161–2048、2049 行及以上分别使用 16、8、4、2、1 段。超过 32 行后，FP16 路由权重与量化投影共用分块内核，跳过解包。调整分段会改变舍入结果，运行 `make check-kernels MODEL=模型目录` 可对照 MLX 逐元素检查切换边界。
 
-[文本注意力](../src/gabbro/cpp/model.h)按查询行数和有效键长度选择计算顺序。1–4 行使用[向量 GQA](../src/gabbro/cpp/metal_attention.h)。5–2047 行且没有 QSA 掩码时，通常使用[分块因果注意力](../src/gabbro/cpp/prompt_attention.h)。查询乘以 1/16 后按 FP16 舍入，分数和概率分别写回 FP16，Softmax 使用 FP32 归约。概率与 V 相乘时，先处理不足 16 项的尾块，再处理完整块。
+[文本注意力](../engine/layers/attention.rt)按查询行数和有效键长度选择计算顺序。1–4 行使用[向量 GQA](../src/gabbro/cpp/metal_attention.h)。5–2047 行且没有 QSA 掩码时，通常使用[分块因果注意力](../src/gabbro/cpp/prompt_attention.h)。查询乘以 1/16 后按 FP16 舍入，分数和概率分别写回 FP16，Softmax 使用 FP32 归约。概率与 V 相乘时，先处理不足 16 项的尾块，再处理完整块。
 
 5–8 行、无掩码且有效键长度至少为 128 时，[分段注意力](../src/gabbro/cpp/split_attention.h)分段读取 KV，再合并各段结果。首块恰好为 2048 行时使用完整因果分块内核。QSA 的布尔掩码由分块因果注意力处理。[索引注意力](../src/gabbro/cpp/indexed_attention.h)按选定的 KV 块读取数据，四个 SIMD 组共享分数。以上内核由 [Gabbro 执行器](../kernels/include/gabbro/commands.h)调度。
 

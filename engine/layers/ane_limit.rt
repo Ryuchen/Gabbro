@@ -1,0 +1,21 @@
+unsafe extern "Rattle" {
+    safe fn weight_at(index: u32) -> f64;
+    safe fn root_f32(value: f64) -> f64;
+    safe fn set_limit(value: f64);
+}
+
+pub fn ane_limit(count: u32, width: u32) {
+    let mut maximum = 1.0f64;
+    let mut i = 0;
+    while i < count {
+        let end = i + width;
+        let mut sum = 0.0f64;
+        while i < end {
+            let v = weight_at(i);
+            sum = sum + v * v;
+            i = i + 1;
+        }
+        if sum > maximum { maximum = sum; }
+    }
+    set_limit(32752.0f64 / root_f32(maximum));
+}

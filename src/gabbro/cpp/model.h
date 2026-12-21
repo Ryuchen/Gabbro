@@ -19,19 +19,32 @@
 #include "graph.h"
 #include "vision.h"
 
+inline A position_input(const optional<A>& position,int offset){
+    bool positioned=position.has_value();
+    auto position_tensor=[&]{return *position;};
+    auto scalar_position=[&]{return A(offset);};
+#include "rattle/position_input.inc"
+}
+
 struct Cache {
     optional<A> conv, state, keys, values, index;
     static A extend(optional<A>& slot,const A& x,int axis,int offset,bool reserve,const optional<A>& position=nullopt){
-        if(!slot){
-            slot=x;
-            return *slot;
-        }
-        auto shape=slot->shape(),end=x.shape();
-        end[axis]+=offset;
-        shape[axis]=rattle::rattle_cache_capacity(shape[axis],offset,end[axis],reserve);
-        slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(),{*slot,x,position?*position:A(offset)});
-        if(position || shape==end) return *slot;
-        return gbr::slice(*slot,gbr::Shape(end.size(),0),end);
+        bool present=bool(slot),positioned=bool(position);
+        int length=x.shape(axis);
+        auto current=[&]{return slot->shape(axis);};
+        auto seed=[&]{slot=x;};
+        auto append=[&](int capacity){
+            auto shape=slot->shape();
+            shape[axis]=capacity;
+            slot=A(shape,x.dtype(),make_shared<native::CacheWrite>(),{*slot,x,position_input(position,offset)});
+        };
+        auto full_view=[&]{return *slot;};
+        auto prefix_view=[&](int length){
+            auto end=x.shape();
+            end[axis]=length;
+            return gbr::slice(*slot,gbr::Shape(end.size(),0),end);
+        };
+#include "rattle/cache_extend.inc"
     }
 };
 
@@ -47,7 +60,7 @@ struct Session {
     struct LayerPlan {
         unique_ptr<replay::Graph> projections,body;
     };
-    LayerPlan graphs[depth][4];
+    LayerPlan graphs[depth][rattle::model::decode_rows];
     int captures=0,replays=0,fused=0,hot_hits=0,overlaps=0;
 
     optional<A> ple_state,position;
@@ -59,7 +72,7 @@ struct Session {
     bool verifying=false;
     vector<vector<A>> history;
     vector<A> windows;
-    int offset=0,prev=248044,older=248044;
+    int offset=0,prev=Weights::stop_id,older=Weights::stop_id;
     explicit Session(const Weights& weights):w(weights){}
 
     bool decode_window(int n) const {
@@ -67,25 +80,27 @@ struct Session {
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
         int n=h.shape(0);
-        bool planned=w.adapters.empty() && p.starts_with(w.root);
-        auto short_mix=[&](const A& input,bool injection){
-            return native::mix_layer(w,p,decode_window(n)?input:gbr::contiguous(input),injection);
+        bool adapted=!w.adapters.empty(),target=p.starts_with(w.root);
+        bool decode=decode_window(n);
+        auto dense_input=[](const A& input){return gbr::contiguous(input);};
+        auto short_mix=[&](const A& input,bool injection){return native::mix_layer(w,p,input,injection);};
+        auto normalize_streams=[&](const A& input,int width){
+            return gbr::reshape(hc::grouped_norm(input,w.prepared.at(p+"hc_norm.weight")),{-1,width});
         };
-        auto normalize_streams=[&](const A& input){
-            return gbr::reshape(hc::grouped_norm(input,w.prepared.at(p+"hc_norm.weight")),{-1,8192});
-        };
-        auto down=p+"input_mix_weight_down",gate=p+"block_inject_weight";
+        auto down=p+rattle::model::mix_parts[0],gate=p+rattle::model::mix_parts[2];
         auto down_active=[&](const A& x){return w.linear(down,x,false,true);};
-        auto up_projection=[&](const A& x){return w.linear(p+"input_mix_weight_up",x);};
+        auto up_projection=[&](const A& x){return w.linear(p+rattle::model::mix_parts[1],x);};
         auto final_mix=[](const A& x,const A& gates){return pair{hc::final_mix(x,gates),halfval(0)};};
-        auto can_pack=[&]{
-            return w.formats.contains(p+"packed_hc") && !w.adapters.contains(down) && !w.adapters.contains(gate);
+        auto has_packed=[&]{return w.formats.contains(p+rattle::model::packed_mix);};
+        auto down_adapter=[&]{return w.adapters.contains(down);};
+        auto gate_adapter=[&]{return w.adapters.contains(gate);};
+        auto project_pair=[&](const A& x,int axis){
+            return gbr::split(w.linear(p+rattle::model::packed_mix,x),gbr::Shape{w.at(down+".weight").shape(0)},axis);
         };
-        auto project_pair=[&](const A& x){
-            auto proj=gbr::split(w.linear(p+"packed_hc",x),gbr::Shape{w.at(down+".weight").shape(0)},1);
-            return pair{hc::activate(proj[0]),gbr::contiguous(proj[1])};
-        };
-        auto project_separate=[&](const A& x){return pair{down_active(x),w.linear(gate,x)};};
+        auto select_projection=[](const vector<A>& parts,unsigned slot){return parts.at(slot);};
+        auto activate_projection=hc::activate;
+        auto gate_projection=[&](const A& x){return w.linear(gate,x);};
+        auto make_pair=[](const A& low,const A& injection){return pair{low,injection};};
         auto low_projection=[](const pair<A,A>& parts){return parts.first;};
         auto blend=[](const A& x,const A& gates,const pair<A,A>& parts){return hc::combine(x,gates,parts.second);};
 #include "rattle/hyper_connection.inc"
@@ -96,82 +111,88 @@ struct Session {
     A ple(const string& p,const A& h,const A& emb){
         unsigned n=h.shape(0);
         bool verify=verifying;
-        static const A empty_prefix(vector<gbr::float16_t>(9*8192).begin(),{9,8192},gbr::float16);
-        auto prefix=ple_state?*ple_state:empty_prefix;
-        auto project=[&](const string& key,const A& input){
-            if(decode_window(n) && w.adapters.empty()) return native::project(w,p+key,input);
-            return w.linear(p+key,input,verify);
+        bool present=ple_state.has_value();
+        auto cached_prefix=[&]{return *ple_state;};
+        auto empty_prefix=[](int rows,int width){
+            static const A value(vector<gbr::float16_t>(rows*width).begin(),{rows,width},gbr::float16);
+            return value;
         };
-        auto key_projection=[&](const A& input){return project("key_proj",input);};
-        auto value_projection=[&](const A& input){return project("value_proj",input);};
+        bool planned=rattle::rattle_layer_projection(decode_window(n),!w.adapters.empty());
+        auto key_step=[&](const A& input){return native::project(w,p+"key_proj",input);};
+        auto value_step=[&](const A& input){return native::project(w,p+"value_proj",input);};
+        auto key_projection=[&](const A& input){return w.linear(p+"key_proj",input,verify);};
+        auto value_projection=[&](const A& input){return w.linear(p+"value_proj",input,verify);};
         auto gate=[&](const A& x,const A& k,const A& v){
             return native::ple_gate(x,k,v,w.prepared.at(p+"norm_query.weight"),w.prepared.at(p+"norm_key.weight"));
         };
         auto temporal=[&](const A& x,const A& gated,const A& old){
             return native::ple_convolution(x,gated,w.prepared.at(p+"norm_conv.weight"),old,w.at(p+"conv1d.weight"));
         };
-        auto checkpoint=[&](const vector<A>& out){windows.push_back(out[1]);};
-        auto save_window=[&](const vector<A>& out,int first,int count){
-            ple_state=first?rows(out[1],first,first+count):out[1];
+        auto checkpoint=[&](const vector<A>& out,unsigned slot){windows.push_back(out.at(slot));};
+        auto save_prefix=[&](const vector<A>& out,unsigned slot){ple_state=out.at(slot);};
+        auto save_window=[&](const vector<A>& out,unsigned slot,int first,int end){
+            ple_state=rows(out.at(slot),first,end);
         };
-        auto output=[](const vector<A>& out){return out[0];};
+        auto output=[](const vector<A>& out,unsigned slot){return out.at(slot);};
 #include "rattle/ple.inc"
     }
-    array<A,4> projections(const string& p,const A& x,bool linear,bool planned) const {
+    array<A,4> projections(const string& p,const A& x,bool linear,bool planned,bool verify) const {
         unsigned width=x.shape(0);
         bool eight_bit=w.gdn8;
-        auto project=[&](const string& name,const A& input,bool verify=false){
-            if(planned) return native::project(w,p+name,input);
-            return w.linear(p+name,input,verify);
-        };
+        constexpr auto& weights=rattle::model::projection_names;
         auto packed_inputs=[&](const A& in){return native::gdn_inputs8(w,p,in);};
-        auto project_qkv=[&](const A& in){return project("in_proj_qkv",in,verifying);};
-        auto project_z=[&](const A& in){return project("in_proj_z",in,verifying);};
-        auto project_a=[&](const A& in){return project("in_proj_a",in);};
-        auto project_b=[&](const A& in){return project("in_proj_b",in);};
-        auto project_q=[&](const A& in){return project("q_proj",in,verifying);};
-        auto project_k=[&](const A& in){return project("k_proj",in);};
-        auto project_v=[&](const A& in){return project("v_proj",in);};
-        auto project_index=[&](const A& in){return project("indexer.index_qk_proj",in);};
+        auto project_step=[&](const A& in,unsigned i){return native::project(w,p+weights[i],in);};
+        auto project_rows=[&](const A& in,unsigned i,bool check){return w.linear(p+weights[i],in,check);};
         auto bundle=[](const A& a,const A& b,const A& c,const A& d){return array<A,4>{a,b,c,d};};
 #include "rattle/projections.inc"
     }
     A recurrent(const string& p,const A& x,Cache& cache,vector<A>& checkpoints){
-        bool decode=decode_window(x.shape(0)),prompt=offset<prompt_length,verify=verifying;
-        bool planned=decode && w.adapters.empty();
-        static const A empty_conv(vector<gbr::float16_t>(3*8192).begin(),{3,8192},gbr::float16);
-        static const A empty_state(vector<float>(32*128*128).begin(),{1,32,128,128},gbr::float32);
-        auto previous=cache.conv?*cache.conv:empty_conv;
-        auto state=cache.state?*cache.state:empty_state;
+        unsigned width=x.shape(0);
+        bool decode=decode_window(width),prompt=offset<prompt_length,verify=verifying;
+        bool planned=rattle::rattle_layer_projection(decode,!w.adapters.empty());
+        bool has_conv=cache.conv.has_value(),has_state=cache.state.has_value();
+        auto cached_conv=[&]{return *cache.conv;};
+        auto cached_state=[&]{return *cache.state;};
+        auto empty_conv=[](int rows,int columns){
+            static const A value(vector<gbr::float16_t>(rows*columns).begin(),{rows,columns},gbr::float16);
+            return value;
+        };
+        auto empty_state=[](int batch,int heads,int width){
+            static const A value(vector<float>(batch*heads*width*width).begin(),{batch,heads,width,width},gbr::float32);
+            return value;
+        };
         using Inputs=array<A,4>;
-        auto project_inputs=[&](const A& in){return projections(p,in,true,planned);};
+        auto project_inputs=[&](const A& in){return projections(p,in,true,planned,verify);};
         auto& conv=w.at(p+"conv1d.weight");
         auto& log_a=w.at(p+"A_log");
         auto& bias=w.at(p+"dt_bias");
-        auto remember=[&](const A& old,const Inputs& in,bool step){
-            if(step) checkpoints={old,in[0]};
-            else windows.insert(windows.end(),{old,in[0]});
+        auto projected_input=[](const Inputs& in,unsigned slot){return in.at(slot);};
+        auto checkpoint_inputs=[&](const A& old,const A& qkv){checkpoints={old,qkv};};
+        auto append_window=[&](const A& old,const A& qkv){windows.insert(windows.end(),{old,qkv});};
+        auto recurrent_step=[&](const A& qkv,const A& old,const A& st,const A& a,const A& b,const A& z){
+            return native::recurrent(qkv,old,conv,log_a,a,bias,b,st,z,w.at(p+"norm.weight"));
         };
-        auto recurrent_step=[&](const Inputs& in,const A& old,const A& st){
-            auto out=native::recurrent(in[0],old,conv,log_a,in[2],bias,in[3],st,in[1],w.at(p+"norm.weight"));
-            if(verify && decode && in[0].shape(0)>1)
-                checkpoints.insert(checkpoints.end(),{st,out[3],out[5],out[4]});
-            return out;
+        auto remember_delta=[&](const A& st,const vector<A>& out,unsigned key,unsigned decay,unsigned factors){
+            checkpoints.insert(checkpoints.end(),{st,out[key],out[decay],out[factors]});
         };
-        auto convolution=[&](const Inputs& in,const A& old){return gdn_inputs(in[0],old,conv,log_a,in[2],bias,in[3]);};
+        auto convolution=[&](const A& qkv,const A& old,const A& a,const A& b){
+            return gdn_inputs(qkv,old,conv,log_a,a,bias,b);
+        };
+        auto select_parts=[](const vector<A>& parts,unsigned q,unsigned k,unsigned v,unsigned decay,unsigned beta){
+            return vector<A>{parts.at(q),parts.at(k),parts.at(v),parts.at(decay),parts.at(beta)};
+        };
         auto prompt_delta=[](const vector<A>& parts,const A& st){
-            return native::prompt_delta(parts[0],parts[1],parts[2],parts[4],parts[5],st);
+            return native::prompt_delta(parts[0],parts[1],parts[2],parts[3],parts[4],st);
         };
-        auto delta_update=[&](const vector<A>& parts,const A& st){
-            return gdn_update(parts[0],parts[1],parts[2],parts[4],parts[5],st,verify?&history.emplace_back():nullptr);
+        auto delta_update=[&](const vector<A>& parts,const A& st,bool checkpoint){
+            return gdn_update(parts[0],parts[1],parts[2],parts[3],parts[4],st,checkpoint?&history.emplace_back():nullptr);
         };
         auto save_conv=[&](const vector<A>& out,unsigned slot){cache.conv=out.at(slot);};
-        auto save_state=[&](const vector<A>& out){cache.state=out[1];};
-        auto norm_gate=[&](const vector<A>& out,const Inputs& in){return gdn_output(out[0],in[1],w.at(p+"norm.weight"));};
-        auto output_step=[&](const vector<A>& out){
-            if(planned) return native::project(w,p+"out_proj",out[2]);
-            return w.linear(p+"out_proj",out[2],verify);
-        };
+        auto save_state=[&](const vector<A>& out,unsigned slot){cache.state=out.at(slot);};
+        auto norm_gate=[&](const vector<A>& out,const A& z,unsigned slot){return gdn_output(out.at(slot),z,w.at(p+"norm.weight"));};
+        auto planned_output=[&]{return planned;};
+        auto step_value=[](const vector<A>& out,unsigned slot){return out.at(slot);};
+        auto output_step=[&](const vector<A>& out,unsigned slot){return native::project(w,p+"out_proj",out.at(slot));};
         auto output_prompt=[&](const A& out){return w.linear(p+"out_proj",out,verify);};
 #include "rattle/gdn.inc"
     }
@@ -180,7 +201,10 @@ struct Session {
     }
     A rotate(const A& x,int offset,int stride=1,const optional<A>& pos=nullopt) const {
         if(vision) return vision->rotate(x,offset,stride);
-        return native::rope(pos?x:gbr::contiguous(x),native::rope_frequencies(),pos?*pos:A(offset),stride);
+        bool positioned=pos.has_value();
+        auto rotate_view=[&]{return native::rope(x,native::rope_frequencies(),*pos,stride);};
+        auto rotate_contiguous=[&]{return native::rope(gbr::contiguous(x),native::rope_frequencies(),A(offset),stride);};
+#include "rattle/attention_rotation.inc"
     }
     template<int Heads,int Row,int Pitch>
     A rotary_norm(const A& x,const A& weight,int offset,const A& start) const {
@@ -192,26 +216,26 @@ struct Session {
         unsigned start=offset,n=qk.shape(0);
         int len=offset+qk.shape(0);
         auto& scale=w.prepared.at(p+"k_layernorm.weight");
-        auto append_index=[&](const A& input){
-            auto proj=gbr::split(input,gbr::Shape{512},1);
-            cache.index=native::append_index(cache.index,proj[1],pos?*pos:A(offset),capacity,vision?nullptr:&scale);
+        auto append_index=[&](const A& input,int cut,int axis,unsigned slot){
+            auto proj=gbr::split(input,gbr::Shape{cut},axis);
+            cache.index=native::append_index(cache.index,proj.at(slot),position_input(pos,offset),capacity,vision?nullptr:&scale);
             return *cache.index;
         };
         auto no_mask=[]{return optional<A>{};};
         auto index_query=[&](const A& input){
-            return rotary_norm<4,640,128>(input,w.prepared.at(p+"q_layernorm.weight"),offset,pos?*pos:A(offset));
+            return rotary_norm<rattle::model::index_heads,rattle::model::index_row,rattle::model::index_pitch>(input,w.prepared.at(p+"q_layernorm.weight"),offset,position_input(pos,offset));
         };
-        auto key_rows=[&](const A& index){return rows(index,8,8+capacity/4);};
+        auto key_rows=[](const A& index,int first,int end){return rows(index,first,end);};
         auto key_norm=[&](const A& k){return native::rms(k,scale);};
-        auto key_heads=[](const A& k){return gbr::reshape(k,{1,1,k.shape(0),128});};
+        auto key_heads=[](const A& k,int width){return gbr::reshape(k,{1,1,k.shape(0),width});};
         auto rotate_keys=[&](const A& k){return rotate(k,0,4,A(0));};
         auto scores=native::score;
-        auto partition=[&](const A& score){
-            return native::partition_index(score,pos?*pos:A(offset),capacity,native::partitions(len));
+        auto partition=[&](const A& score,int parts){
+            return native::partition_index(score,position_input(pos,offset),capacity,parts);
         };
         auto count_rows=[&](int count){radix_rows+=count;};
-        auto top_blocks=[&](const A& score){
-            return gbr::reshape(native::top_blocks(score,offset,true),{1,1,qk.shape(0),512});
+        auto top_blocks=[&](const A& score,int width){
+            return gbr::reshape(native::top_blocks(score,offset,true),{1,1,qk.shape(0),width});
         };
         auto sparse_mask=[&](const A& score){
             return native::sparse_mask(score,A(offset),len);
@@ -230,23 +254,21 @@ struct Session {
 #include "rattle/attention_chunks.inc"
     }
     A attend_range(const string& p,const A& x,Cache& cache,int offset){
-        auto [q,k,v,index]=projections(p,x,false,false);
+        auto [q,k,v,index]=projections(p,x,false,false,verifying);
         auto gated=attend_projected(p,q,k,v,index,cache,offset,nullopt);
         return w.linear(p+"o_proj",gated,verifying);
     }
     A attend_projected(const string& p,const A& query,const A& key,const A& value,
                        const A& index,Cache& cache,int offset,const optional<A>& pos){
-        auto start=pos?*pos:A(offset);
-        bool reserve=pos.has_value() || (verifying && offset>=16384),packed=packed_kv;
+        auto start=position_input(pos,offset);
+        bool reserve=rattle::rattle_kv_reserve(pos.has_value(),verifying,offset),packed=packed_kv;
         unsigned n=query.shape(0);
-        auto rotary_query=[&](const A& x){return rotary_norm<16,8192,512>(x,w.prepared.at(p+"q_norm.weight"),offset,start);};
-        auto rotary_key=[&](const A& x){return rotary_norm<2,512,256>(x,w.prepared.at(p+"k_norm.weight"),offset,start);};
-        auto value_heads=[&](const A& x){return heads(x,2,256);};
-        auto append=[&](optional<A>& slot,const A& x){
-            return Cache::extend(slot,packed?native::pack_kv(x):x,2,offset,reserve,pos);
-        };
-        auto append_keys=[&](const A& x){return append(cache.keys,x);};
-        auto append_values=[&](const A& x){return append(cache.values,x);};
+        auto rotary_query=[&](const A& x){return rotary_norm<rattle::model::query_heads,rattle::model::query_row,rattle::model::query_pitch>(x,w.prepared.at(p+"q_norm.weight"),offset,start);};
+        auto rotary_key=[&](const A& x){return rotary_norm<rattle::model::kv_heads,rattle::model::kv_row,rattle::model::kv_pitch>(x,w.prepared.at(p+"k_norm.weight"),offset,start);};
+        auto value_heads=[&](const A& x,int count,int width){return heads(x,count,width);};
+        auto pack_kv=native::pack_kv;
+        auto append_keys=[&](const A& x,int axis){return Cache::extend(cache.keys,x,axis,offset,reserve,pos);};
+        auto append_values=[&](const A& x,int axis){return Cache::extend(cache.values,x,axis,offset,reserve,pos);};
         auto select_mask=[&](const A& idx,const A& k){return selection(p+"indexer.",idx,cache,offset,k.shape(2),pos);};
         auto small=[&](const A& q,const A& k,const A& v,const optional<A>& mask){
             return native::attention(q,k,v,mask,offset+n,start);
@@ -256,7 +278,8 @@ struct Session {
         auto sparse=[&](const A& q,const A& k,const A& v,const optional<A>& mask){
             return native::indexed_attention(q,k,v,mask.value(),offset);
         };
-        auto can_split=[](const optional<A>& mask,const A& k){return !mask && k.shape(2)>=128;};
+        auto has_mask=[](const optional<A>& mask){return mask.has_value();};
+        auto key_size=[](const A& k,int axis){return k.shape(axis);};
         auto split_heads=native::split_prompt_attention;
         auto prompt_heads=native::prompt_attention;
         auto gate_heads=native::attention_gate;
@@ -264,26 +287,24 @@ struct Session {
     }
     A moe(const string& p,const A& x,bool offload=false,const optional<pair<A,A>>& residual=nullopt) const {
         unsigned n=x.shape(0);
-        bool target=p.starts_with(w.root),planned=decode_window(n) && w.adapters.empty() && target;
-        auto route_logits=[&](const A& input,bool fast){
-            if(!w.adapters.empty()) return w.linear(p+"gate",input,verifying);
-            auto& weight=w.at(p+"gate.weight");
-            return fast?native::router(input,weight):native::prompt_router(input,weight);
-        };
-        auto fused_experts=[&](const A& input,const A& logits,bool fast){
-            return native::experts(w,p,fast?input:gbr::contiguous(input),logits,residual);
+        bool target=p.starts_with(w.root),decode=decode_window(n),adapted=!w.adapters.empty();
+        auto route_adapter=[&](const A& input){return w.linear(p+"gate",input,verifying);};
+        auto route_step=[&](const A& input){return native::router(input,w.at(p+"gate.weight"));};
+        auto route_logits=[&](const A& input){return native::prompt_router(input,w.at(p+"gate.weight"));};
+        auto dense_input=[](const A& input){return gbr::contiguous(input);};
+        auto fused_experts=[&](const A& input,const A& logits){
+            return native::experts(w,p,input,logits,residual);
         };
         auto top_experts=verify::route;
         auto routed_experts=[&](const A& input,const pair<A,A>& routes){
             return w.routed(p+"switch_mlp.",input,routes.first,routes.second);
         };
-        auto shared_ane=[&](const A& input,const vector<A>& routed){
-            return native::expert_swiglu(accelerator->project_shared(w,input,routed[0]));
+        auto shared_ane=[&](const A& input,const vector<A>& routed,unsigned slot){
+            return native::expert_swiglu(accelerator->project_shared(w,input,routed.at(slot)));
         };
-        auto shared_gpu=[&](const A& input){
-            auto name=p+"shared_expert.";
-            return native::expert_swiglu(w.linear(name+"gate_proj",input),w.linear(name+"up_proj",input));
-        };
+        auto gate_projection=[&](const A& input){return w.linear(p+"shared_expert.gate_proj",input);};
+        auto up_projection=[&](const A& input){return w.linear(p+"shared_expert.up_proj",input);};
+        auto shared_activation=native::expert_swiglu;
         auto shared_down=[&](const A& gated){return w.linear(p+"shared_expert.down_proj",gated);};
         auto shared_gate=[&](const A& input){return w.linear(p+"shared_expert_gate",input);};
         auto combine_experts=native::combine_routes;
@@ -296,10 +317,14 @@ struct Session {
     int settle(const vector<int>& input,int keep,int first){
         rattle::Commit plan{};
         rattle::settle(offset,input.size(),keep,first,input.data(),plan);
-        offset=plan.offset;
-        prev=plan.prev;
-        older=plan.older;
-        if(plan.restore){
+        bool restore=plan.restore;
+        unsigned accepted=plan.accepted;
+        auto update_history=[&]{
+            offset=plan.offset;
+            prev=plan.prev;
+            older=plan.older;
+        };
+        auto restore_states=[&]{
             auto first_row=plan.ple,checkpoint=plan.checkpoint;
             auto restore_ple=[&](unsigned window,int first,int count){
                 ple_state=rows(windows.at(window),first,first+count);
@@ -311,28 +336,32 @@ struct Session {
                 layers[i].state=history.at(layer).at(index);
             };
 #include "rattle/restore.inc"
-        }
-        history.clear();
-        windows.clear();
-        verifying=false;
-        return plan.accepted;
+        };
+        auto clear_checkpoints=[&]{history.clear();windows.clear();};
+        auto end_verification=[&]{verifying=false;};
+#include "rattle/generation_commit.inc"
     }
     A predict(const A& h,const string& prefix) const {
-        return w.linear("language_model.lm_head",mix(prefix+"hyper_connection_mixer.",h,false).first,verifying);
+        return w.linear(w.head,mix(prefix+"hyper_connection_mixer.",h,false).first,verifying);
     }
     A draft_attention(const string& p,const A& x,Cache& cache,int start){
-        auto gated=attend_projected(p,w.linear(p+"q_proj",x),
-            w.linear(p+"k_proj",x),w.linear(p+"v_proj",x),
-            w.linear(p+"indexer.index_qk_proj",x),cache,start,A(start));
+        auto [q,k,v,index]=projections(p,x,false,false,false);
+        auto gated=attend_projected(p,q,k,v,index,cache,start,A(start));
         return w.linear(p+"o_proj",gated);
     }
+    static void validate_ids(const vector<int>& ids,const char* error){
+        auto count=ids.size();
+        auto read_id=[&](unsigned i){return unsigned(ids[i]);};
+        auto invalid_id=[&]{throw invalid_argument(error);};
+#include "rattle/token_ids.inc"
+    }
     A draft(const vector<int>& next,const A& hidden,Cache& cache,unsigned start,const vector<A>& previous={}){
-        for(int id:next) if(id<0 || id>=248320) throw invalid_argument("Invalid draft token");
+        validate_ids(next,"Invalid draft token");
         return draft_rows(A(next.begin(),{int(next.size())},gbr::int32),hidden,cache,start,previous);
     }
     A draft_rows(const A& ids,const A& hidden,Cache& cache,unsigned start,const vector<A>& previous={}){
         unsigned width=ids.shape(0),prompt_length=this->prompt_length;
-        bool offload=accelerator && (!accelerator->prompt_only || start<prompt_length);
+        bool offload=rattle::rattle_draft_offload(accelerator!=nullptr,accelerator && accelerator->prompt_only,start,prompt_length);
         bool multimodal=vision!=nullptr,adapted=!w.adapters.empty(),shared=shared_expert && offload;
         auto draft_input=[&](bool prompt){
             auto input=native::token_streams<1>(w,ids);
@@ -366,20 +395,28 @@ struct Session {
     // the two static programs. Capturing them would replay the first offset.
     A layer(const string& p,int i,A h){
         auto& cache=layers[i];
-        bool linear=w.blocks[i].linear;
-        auto residual=[&](const A& h,const A& branch,const A& scale){
-            if(decode_window(h.shape(0)) && w.adapters.empty())
-                return native::residual(h,branch,scale);
-            return write(h,branch,scale);
+        int n=h.shape(0);
+        unsigned rows=n,window=0;
+        bool linear=w.blocks[i].linear,decode=decode_window(n),adapted=!w.adapters.empty();
+        bool trace=false,split=false,fuse=false;
+        auto select_window=[&](unsigned index,bool record,bool separate,bool fast){
+            window=index;
+            trace=record;
+            split=separate;
+            fuse=fast;
         };
+#include "rattle/layer_window.inc"
+        auto residual=native::residual;
+        auto write_output=write;
         vector<A> checkpoints;
         auto finish=[&]{
-            if(checkpoints.empty()) return;
-            windows.insert(windows.end(),checkpoints.begin(),checkpoints.begin()+2);
-            auto& states=history.emplace_back();
-            // Lazy prefix states are evaluated only when a proposal is rejected.
-            for(int keep=1;keep<h.shape(0);keep++)
-                states.push_back(native::recover_state(checkpoints[2],checkpoints[3],checkpoints[4],checkpoints[5],keep));
+            bool present=!checkpoints.empty();
+            auto append_window=[&](unsigned i){windows.push_back(checkpoints[i]);};
+            auto start_history=[&]{history.emplace_back();};
+            auto recover=[&](unsigned state,unsigned key,unsigned decay,unsigned factors,int keep){
+                history.back().push_back(native::recover_state(checkpoints[state],checkpoints[key],checkpoints[decay],checkpoints[factors],keep));
+            };
+#include "rattle/layer_checkpoints.inc"
         };
         auto mix_attention=[&](const A& input){return mix(p+"attn_hyper_connection.",input);};
         auto mix_mlp=[&](const A& input){return mix(p+"mlp_hyper_connection.",input);};
@@ -388,31 +425,25 @@ struct Session {
         auto run_attention=[&](const A& input,const pair<A,A>& mixed){
             return attention_residual(p+"self_attn.",mixed.first,cache,input,mixed.second,offset);
         };
-        auto expert_output=[&](const A& hidden,const pair<A,A>& mixed){
-            if(decode_window(hidden.shape(0)) && w.adapters.empty())
-                return moe(p+"mlp.",mixed.first,false,pair{hidden,mixed.second});
-            return residual(hidden,moe(p+"mlp.",mixed.first),mixed.second);
+        auto fused_output=[&](const A& hidden,const pair<A,A>& mixed){
+            return moe(p+"mlp.",mixed.first,false,pair{hidden,mixed.second});
         };
-        int n=h.shape(0);
-        // The last prompt row and the first decode step have the same shape
-        // but use different GDN primitives. Only record generation graphs.
-        bool trace=offset>0 && decode_window(n);
-        auto& plan=graphs[i][trace?n-1:0];
+        auto expert_branch=[&](const pair<A,A>& mixed){return moe(p+"mlp.",mixed.first);};
+        auto& plan=graphs[i][window];
         auto& program=plan.body;
         vector<A> args;
-        bool split=!linear && trace && w.adapters.empty();
-        bool recorded=bool(program);
-        auto project_heads=[&](const A& input){
-            if(plan.projections) return plan.projections->run({input});
+        bool recorded=bool(program),projected=bool(plan.projections);
+        auto replay_heads=[&](const A& input){return plan.projections->run({input});};
+        auto capture_heads=[&](const A& input){
             auto [x,scale]=mix_attention(input);
-            auto [q,k,v,index]=projections(p+"self_attn.",x,false,true);
+            auto [q,k,v,index]=projections(p+"self_attn.",x,false,true,verifying);
             vector<A> front{scale,q,k,v,index};
             plan.projections=make_unique<replay::Graph>(vector<A>{input},front);
             return front;
         };
-        auto bind_attention=[&](const vector<A>& front){
-            auto gated=attend_projected(p+"self_attn.",front[1],front[2],front[3],front[4],cache,offset,position);
-            args={front[0],gated};
+        auto bind_attention=[&](const vector<A>& front,unsigned scale,unsigned q,unsigned k,unsigned v,unsigned index){
+            auto gated=attend_projected(p+"self_attn.",front.at(q),front.at(k),front.at(v),front.at(index),cache,offset,position);
+            args={front.at(scale),gated};
         };
         auto bind_hidden=[&](const A& input){args.push_back(input);};
         auto bind_state=[&]{args.insert(args.end(),{*cache.conv,*cache.state});};
@@ -421,29 +452,35 @@ struct Session {
             replays++;
             return out;
         };
-        auto restore_state=[&](const vector<A>& out){
-            cache.conv=out[1];
-            cache.state=out[2];
-            if(verifying){
-                checkpoints={args[1],out[3]};
-                if(n>1) checkpoints.insert(checkpoints.end(),{args[2],out[4],out[5],out[6]});
-                finish();
-            }
+        auto state_layout=[&](const vector<A>& out,bool restoring,auto state_window){
+            auto restored_slots=[&](unsigned conv,unsigned state){cache.conv=out[conv];cache.state=out[state];};
+#include "rattle/layer_state.inc"
         };
-        auto hidden_output=[](const vector<A>& out){return out.front();};
-        auto project_output=[&]{return native::project(w,p+"self_attn.o_proj",args[1]);};
-        auto bound_scale=[&]{return args[0];};
+        auto restore_state=[&](const vector<A>& out){
+            state_layout(out,true,[&](unsigned input,unsigned,unsigned output,unsigned count){
+                checkpoints.push_back(args[input]);
+                checkpoints.insert(checkpoints.end(),out.begin()+output,out.begin()+output+count);
+            });
+            finish();
+        };
+        auto hidden_output=[](const vector<A>& out,unsigned i){return out.at(i);};
+        auto project_output=[&](unsigned i){return native::project(w,p+"self_attn.o_proj",args.at(i));};
+        auto bound_scale=[&](unsigned i){return args.at(i);};
         auto capture_body=[&](const A& result,bool recurrent){
             vector<A> out{result};
-            if(recurrent){
-                out.insert(out.end(),{*cache.conv,*cache.state});
-                if(verifying){
-                    out.push_back(checkpoints[1]);
-                    if(n>1) out.insert(out.end(),checkpoints.begin()+3,checkpoints.end());
-                }
-            }
-            program=make_unique<replay::Graph>(args,out);
-            captures++;
+            auto bind_conv=[&]{out.push_back(*cache.conv);};
+            auto bind_state=[&]{out.push_back(*cache.state);};
+            auto bind_checkpoints=[&]{
+                state_layout(out,false,[&](unsigned,unsigned checkpoint,unsigned,unsigned count){
+                    auto first=checkpoints.begin()+checkpoint;
+                    out.insert(out.end(),first,first+count);
+                });
+            };
+            auto record_body=[&]{
+                program=make_unique<replay::Graph>(args,out);
+                captures++;
+            };
+#include "rattle/layer_capture.inc"
         };
 #include "rattle/layer.inc"
     }
@@ -453,7 +490,7 @@ struct Session {
         unique_ptr<replay::Graph> program;
         size_t window_count=0;
     };
-    array<ModelPlan,4> plans;
+    array<ModelPlan,rattle::model::decode_rows> plans;
     int model_replays=0;
 
     A prepare_ple(Weights::Packed packed){
@@ -467,27 +504,28 @@ struct Session {
         verifying=verify;
         int n=int(ids.size()),end=offset+n;
         position.emplace(offset);
-        for(int id:ids)
-            if(id<0 || id>=248320) throw invalid_argument("Invalid embedding ID");
+        validate_ids(ids,"Invalid embedding ID");
         A tokens(ids.begin(),{n},gbr::int32);
         bool decode=decode_window(n);
-        auto& plan=plans[decode?n-1:0];
+        ModelPlan* plan=nullptr;
         vector<A> inputs;
         vector<optional<A>*> slots;
-        int capacity=layers[3].keys?layers[3].keys->shape(2):0;
         flash_layers.clear();
         enum class Action { Eager, Capture, Reuse };
         auto graph_action=[&]{
             bool flash=capture_flash,multimodal=vision!=nullptr,adapted=!w.adapters.empty();
-            auto layer_ready=[&]{return bool(graphs[0][n-1].body);};
-            auto graph_ready=[&]{return bool(plan.program);};
-            auto graph_capacity=[&]{return plan.capacity;};
-            auto graph_parts=[&]{return plan.parts;};
-            auto graph_sparse=[&]{return plan.sparse;};
+            auto has_keys=[&](unsigned i){return layers[i].keys.has_value();};
+            auto cache_extent=[&](unsigned i,int axis){return layers[i].keys->shape(axis);};
+            auto layer_ready=[&](unsigned i,unsigned slot){return bool(graphs[i][slot].body);};
+            auto select_plan=[&](unsigned slot){plan=&plans.at(slot);};
+            auto graph_ready=[&]{return bool(plan->program);};
+            auto graph_capacity=[&]{return plan->capacity;};
+            auto graph_parts=[&]{return plan->parts;};
+            auto graph_sparse=[&]{return plan->sparse;};
             auto eager=[]{return Action::Eager;};
             auto reuse=[]{return Action::Reuse;};
-            auto capture=[&](int parts,bool sparse){
-                plan={capacity,parts,sparse,nullptr};
+            auto capture=[&](int capacity,int parts,bool sparse){
+                *plan={capacity,parts,sparse,nullptr};
                 return Action::Capture;
             };
 #include "rattle/graph_action.inc"
@@ -497,28 +535,31 @@ struct Session {
         bool reuse=action==Action::Reuse;
         unsigned width=n;
         auto bind_graph=[&]{
-            slots.reserve(1+size(layers)*2+size(layers)/4);
-            auto bind_ple=[&]{slots.push_back(&ple_state);};
-            auto bind_recurrent=[&](unsigned i){
-                slots.insert(slots.end(),{&layers[i].conv,&layers[i].state});
+            auto reserve_inputs=[&](size_t states,size_t total){slots.reserve(states);inputs.reserve(total);};
+            auto bind_tokens=[&]{inputs.push_back(tokens);};
+            auto bind_position=[&]{inputs.push_back(*position);};
+            auto bind_embedding=[&]{inputs.push_back(prepare_ple(w.read_rows(ids,prev,older)));};
+            auto bind=[&](optional<A>& value){
+                slots.push_back(&value);
+                inputs.push_back(value.value());
             };
-            auto bind_kv=[&](unsigned i){
-                slots.insert(slots.end(),{&layers[i].keys,&layers[i].values,&layers[i].index});
-            };
+            auto bind_ple=[&]{bind(ple_state);};
+            auto bind_conv=[&](unsigned i){bind(layers[i].conv);};
+            auto bind_recurrent_state=[&](unsigned i){bind(layers[i].state);};
+            auto bind_keys=[&](unsigned i){bind(layers[i].keys);};
+            auto bind_values=[&](unsigned i){bind(layers[i].values);};
+            auto bind_index=[&](unsigned i){bind(layers[i].index);};
 #include "rattle/graph_slots.inc"
-            inputs.reserve(3+slots.size());
-            inputs.insert(inputs.end(),{tokens,*position,prepare_ple(w.read_rows(ids,prev,older))});
-            for(auto slot:slots) inputs.push_back(slot->value());
         };
         auto replay_graph=[&]{
-            auto out=plan.program->run(inputs);
+            auto out=plan->program->run(inputs);
             auto publish_slot=[&](size_t i,size_t output){*slots[i]=out.at(output);};
             auto publish_windows=[&](size_t begin,size_t end){windows.assign(out.begin()+begin,out.begin()+end);};
             auto publish_history=[&](size_t begin,size_t end){history.emplace_back(out.begin()+begin,out.begin()+end);};
             auto graph_unpack=[&](size_t slots,size_t windows,size_t outputs){
 #include "rattle/graph_unpack.inc"
             };
-            graph_unpack(slots.size(),plan.window_count,out.size());
+            graph_unpack(slots.size(),plan->window_count,out.size());
             model_replays++;
             replays+=depth;
             fused+=depth;
@@ -531,9 +572,14 @@ struct Session {
         };
         auto stack=[&](const A& input){
             auto inject_ple=[&](unsigned i,const A& h){
-                if(pending.valid()) gbr::async_eval({h});
-                auto emb=record?inputs[2]:prepare_ple(pending.valid()?pending.get():w.read_rows(ids,prev,older));
-                return ple(w.root+"layers."+to_string(i)+".ple.",h,emb);
+                auto recorded_input=[&](unsigned slot){return inputs[slot];};
+                auto submit_hidden=[&]{gbr::async_eval({h});};
+                auto pending_input=[&]{return prepare_ple(pending.get());};
+                auto read_input=[&]{return prepare_ple(w.read_rows(ids,prev,older));};
+                auto embedding=[&](bool pending){
+#include "rattle/ple_input.inc"
+                };
+                return ple(w.root+"layers."+to_string(i)+".ple.",h,embedding(pending.valid()));
             };
             auto run_layer=[&](unsigned i,const A& h){return layer(w.root+"layers."+to_string(i)+".",i,h);};
             auto flash_tap=[&](unsigned i){return w.blocks[i].flash;};
@@ -549,11 +595,13 @@ struct Session {
         auto count_fused=[&]{fused+=depth;};
         auto save_graph=[&](const A& h){
             vector<A> outputs{h};
-            for(auto slot:slots) outputs.push_back(slot->value());
-            outputs.insert(outputs.end(),windows.begin(),windows.end());
-            for(auto& checkpoints:history) outputs.insert(outputs.end(),checkpoints.begin(),checkpoints.end());
-            plan.window_count=windows.size();
-            plan.program=make_unique<replay::Graph>(inputs,outputs);
+            auto append_slot=[&](size_t i){outputs.push_back(slots[i]->value());};
+            auto append_windows=[&]{outputs.insert(outputs.end(),windows.begin(),windows.end());};
+            auto append_history=[&](size_t i){outputs.insert(outputs.end(),history[i].begin(),history[i].end());};
+            size_t count=slots.size(),histories=history.size();
+#include "rattle/graph_pack.inc"
+            plan->window_count=windows.size();
+            plan->program=make_unique<replay::Graph>(inputs,outputs);
         };
         auto advance_offset=[&]{offset=end;};
 #include "rattle/model_pass.inc"

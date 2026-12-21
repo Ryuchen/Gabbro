@@ -1,25 +1,36 @@
 unsafe extern "Rattle" {
     safe fn short_mix(h: u32, inject: u32) -> u32;
-    safe fn normalize_streams(h: u32) -> u32;
+    safe fn dense_input(h: u32) -> u32;
+    safe fn normalize_streams(h: u32, width: u32) -> u32;
     safe fn down_active(x: u32) -> u32;
     safe fn up_projection(x: u32) -> u32;
     safe fn final_mix(x: u32, gates: u32) -> u32;
-    safe fn can_pack() -> u32;
-    safe fn project_pair(x: u32) -> u32;
-    safe fn project_separate(x: u32) -> u32;
+    safe fn has_packed() -> u32;
+    safe fn down_adapter() -> u32;
+    safe fn gate_adapter() -> u32;
+    safe fn project_pair(x: u32, axis: u32) -> u32;
+    safe fn select_projection(parts: u32, slot: u32) -> u32;
+    safe fn activate_projection(x: u32) -> u32;
+    safe fn gate_projection(x: u32) -> u32;
+    safe fn make_pair(low: u32, gate: u32) -> u32;
     safe fn low_projection(pair: u32) -> u32;
     safe fn blend(x: u32, gates: u32, pair: u32) -> u32;
 }
 
-pub fn hyper_connection(h: u32, n: u32, inject: u32, planned: u32) -> u32 {
-    if n <= 4 && planned == 1 { return short_mix(h, inject); }
-    let x = normalize_streams(h);
+pub fn hyper_connection(h: u32, n: u32, inject: u32, adapted: u32, target: u32, decode: u32) -> u32 {
+    if n <= 4 && adapted == 0 && target == 1 {
+        if decode == 1 { return short_mix(h, inject); }
+        return short_mix(dense_input(h), inject);
+    }
+    let x = normalize_streams(h, 8192);
     if inject == 0 { return final_mix(x, up_projection(down_active(x))); }
     let mut pair = 0;
-    if n <= 4 && can_pack() == 1 {
-        pair = project_pair(x);
+    if n <= 4 && has_packed() == 1 && down_adapter() == 0 && gate_adapter() == 0 {
+        let parts = project_pair(x, 1);
+        let low = activate_projection(select_projection(parts, 0));
+        pair = make_pair(low, dense_input(select_projection(parts, 1)));
     } else {
-        pair = project_separate(x);
+        pair = make_pair(down_active(x), gate_projection(x));
     }
     blend(x, up_projection(low_projection(pair)), pair)
 }

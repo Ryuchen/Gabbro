@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn read_input(index: u32) -> f32;
+    safe fn set_element(index: u32, value: f32);
+}
+
+pub fn delta_rows(rows: u32, r: u32, c: u32, transpose: u32, stride: u32) {
+    let mut i = 0;
+    while i < 2 {
+        let mut row = r;
+        let mut col = c + i;
+        if transpose == 1 { row = c + i; col = r; }
+        let mut x = 0.0f32;
+        if row < rows { x = read_input(row * stride + col); }
+        set_element(i, x);
+        i = i + 1;
+    }
+}

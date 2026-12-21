@@ -42,7 +42,7 @@ fi
 kernels=kernels
 quant=$kernels/quant_matmul/csrc
 set -- -isystem "$(/usr/bin/xcrun --show-sdk-path)/usr/include/libxml2" -std=c++20 -O3 -Wall -Wextra -isystem "$dir/json-c/include" -isystem "$dir/include" -isystem "$dir/include/metal_cpp" \
-    -I"$kernels/include" -I"$quant" -D_METAL_ -DACCELERATE_NEW_LAPACK
+    -I"$kernels/include" -I"$quant" -I"$src" -D_METAL_ -DACCELERATE_NEW_LAPACK
 sh src/gabbro/build-quant
 
 set -- "$@" -arch arm64 -mcpu=apple-m1 -Wno-unused-parameter

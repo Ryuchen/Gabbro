@@ -1,10 +1,14 @@
+pub const panel_width: u32 = 32;
+pub const panel_pitch: u32 = 40;
+pub const gate_panels: u32 = 2;
+
 unsafe extern "Rattle" {
     safe fn zero_tile() -> u32;
     safe fn accumulate(a: u32, b: u32, acc: u32) -> u32;
     safe fn min_index(a: u32, b: u32) -> u32;
     safe fn input_row(a: u32) -> u32;
-    safe fn read_eight(index: u32, valid: bool) -> u32;
-    safe fn stage_weights(dst: u32, pair: u32);
+    safe fn read_eight(index: u32, paired: u32, valid: bool) -> u32;
+    safe fn stage_weights(dst: u32, paired: u32, pair: u32);
     safe fn read_input(index: u32, valid: bool) -> u32;
     safe fn stage_input(dst: u32, values: u32);
     safe fn sync_group();
@@ -13,12 +17,21 @@ unsafe extern "Rattle" {
     safe fn store_element(dst: u32, column: u32, tile: u32, lane: u32);
 }
 
-pub fn quant_tile(first: u32, limit: u32, block: u32, part: u32, rows: u32, cols: u32, width: u32, span: u32, length: u32, tid: u32, warp: u32, lane: u32, tile_size: u32) {
+pub fn quant_tile(start_row: u32, limit: u32, block: u32, part: u32, rows: u32, cols: u32, width: u32, span: u32, parts: u32, bits: u32, expert: u32, tid: u32, warp: u32, lane: u32, tile_size: u32) {
+    let mut first = start_row;
+    if expert == 0 { first = start_row * tile_size; }
     let row = tid / 4;
     let col = tid % 4 * 8;
     let r = (lane & 16) / 4 + (lane / 2 & 3);
     let c = (lane / 2 & 4) + 2 * (lane & 1);
-    let a = input_row(min_index(first + row, limit - 1));
+    let mut a = min_index(first + row, limit - 1);
+    if expert == 1 {
+        if width == 2048 { a = input_row(a); }
+    }
+    let mut length = span;
+    if bits == 16 {
+        if part + 1 == parts { length = width - part * span; }
+    }
     if tile_size == 32 {
         if cols <= 8 {
             let line = warp * 8 + r;
@@ -26,13 +39,15 @@ pub fn quant_tile(first: u32, limit: u32, block: u32, part: u32, rows: u32, cols
             let mut offset = 0;
             while offset < length {
                 let pos = part * span + offset + col;
-                let valid = offset + col < length;
+                let mut valid = true;
+                if bits == 16 { valid = offset + col < length; }
                 let input = read_input(a * width + pos, valid);
                 sync_group();
                 if row < 8 {
                     let b = min_index(row, cols - 1);
-                    let weights = read_eight(b * width + pos, valid);
-                    stage_weights(row * 40 + col, weights);
+                    let weight_index = b * width + pos;
+                    let weights = read_eight(weight_index, weight_index + cols * width, valid);
+                    stage_weights(row * 40 + col, (row + 32) * 40 + col, weights);
                 }
                 stage_input(row * 40 + col, input);
                 sync_group();
@@ -60,7 +75,7 @@ pub fn quant_tile(first: u32, limit: u32, block: u32, part: u32, rows: u32, cols
     let strip = warp / 2 * 16;
     let m = strip + r;
     let n = warp % 2 * 16 + c;
-    let base = block * 32;
+    let base = block * tile_size;
     let b = min_index(base + row, cols - 1);
     let mut acc00 = zero_tile();
     let mut acc01 = zero_tile();
@@ -69,11 +84,13 @@ pub fn quant_tile(first: u32, limit: u32, block: u32, part: u32, rows: u32, cols
     let mut start = 0;
     while start < length {
         let offset = part * span + start + col;
-        let valid = start + col < length;
+        let mut valid = true;
+        if bits == 16 { valid = start + col < length; }
         let input = read_input(a * width + offset, valid);
-        let weights = read_eight(b * width + offset, valid);
+        let weight_index = b * width + offset;
+        let weights = read_eight(weight_index, weight_index + cols * width, valid);
         sync_group();
-        stage_weights(row * 40 + col, weights);
+        stage_weights(row * 40 + col, (row + 32) * 40 + col, weights);
         stage_input(row * 40 + col, input);
         sync_group();
         if first + strip < limit {

@@ -1,0 +1,31 @@
+unsafe extern "Rattle" {
+    safe fn rank() -> u32;
+    safe fn axis(index: u32) -> u32;
+    safe fn half_input() -> u32;
+    safe fn bind_inputs();
+    safe fn invalid_projection();
+    safe fn elements() -> u64;
+    safe fn reshape(heads: u32, rows: u32, width: u32);
+    safe fn bind_position();
+    safe fn execute(rows: u64, heads: u32, threads: u32) -> u32;
+}
+
+pub fn rms_layout(heads: u32, row: u32, pitch: u32, rotate: u32, width: u32) -> u32 {
+    let mut count = 0u64;
+    let mut groups = 1;
+    if heads == 0 {
+        count = elements() / (width as u64);
+    } else {
+        if width > pitch || rank() != 2 || axis(1) != row || half_input() == 0 {
+            invalid_projection();
+            return 0;
+        }
+        let rows = axis(0);
+        reshape(heads, rows, width);
+        count = rows as u64;
+        groups = heads;
+    }
+    bind_inputs();
+    if rotate == 1 { bind_position(); }
+    execute(count, groups, width / 4)
+}

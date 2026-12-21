@@ -1,0 +1,5 @@
+pub fn kv_reuse(same: u32, index: u32, contiguous: u32, donatable: u32) -> u32 {
+    if same == 0 || donatable == 0 { return 0; }
+    if index == 1 { return 1; }
+    contiguous
+}

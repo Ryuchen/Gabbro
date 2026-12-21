@@ -4,7 +4,11 @@ unsafe extern "Rattle" {
     safe fn lookup_prompt(limit: u32) -> u32;
     safe fn defer_draft();
     safe fn merge_draft();
-    safe fn run_mtp(count: u32, proposed: u32);
+    safe fn draft_start() -> u32;
+    safe fn pending_rows() -> u32;
+    safe fn accepted_end() -> u32;
+    safe fn invalid_alignment();
+    safe fn run_mtp(count: u32, proposed: u32, start: u32, end: u32);
 }
 
 pub fn proposal_window(depth: u32, requested: u32, available: u32, cost: u32,
@@ -28,6 +32,9 @@ pub fn proposal_window(depth: u32, requested: u32, available: u32, cost: u32,
     if vision == 0 { proposed = lookup_prompt(limit); }
     if count == 0 && proposed == 0 { defer_draft(); return 0; }
     if pending == 1 { merge_draft(); }
-    run_mtp(count, proposed);
+    let start = draft_start();
+    let end = start + pending_rows();
+    if pending == 1 && end != accepted_end() { invalid_alignment(); return 0; }
+    run_mtp(count, proposed, start, end);
     proposed
 }

@@ -1,0 +1,19 @@
+unsafe extern "Rattle" {
+    safe fn bind_previous();
+    safe fn bind_empty();
+    safe fn bind_rows();
+    safe fn bind_scale();
+    safe fn bind_frequency();
+    safe fn output(rows: u32, width: u32) -> u32;
+}
+
+pub fn qsa_index(capacity: u32, present: u32, transform: u32) -> u32 {
+    if present == 1 { bind_previous(); }
+    else { bind_empty(); }
+    bind_rows();
+    if transform == 1 {
+        bind_scale();
+        bind_frequency();
+    }
+    output(8 + capacity / 4, 128)
+}

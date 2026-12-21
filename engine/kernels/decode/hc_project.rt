@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from oMLX 0.8.6rc2 hc_fused.py.
+unsafe extern "Rattle" {
+    safe fn down(first: u32, base: u32, stream: u32);
+    safe fn inject(first: u32, base: u32, stream: u32);
+    safe fn save(index: u32);
+}
+
+pub fn hc_project(row: u32, group: u32, thread: u32, simd: u32,
+                  rank: u32, outputs: u32, injection: u32) {
+    let groups = rank / (8 * outputs);
+    let strip = group / 4;
+    let stream = group % 4;
+    let base = (row * 4 + stream) * 260;
+    if strip < groups {
+        down((strip * 8 + simd) * outputs, base, stream);
+    } else {
+        if injection == 1 {
+            if simd < 4 { inject(simd, base, stream); }
+        }
+    }
+    if strip < 8 { save(row * 8192 + stream * 2048 + thread + strip * 256); }
+}

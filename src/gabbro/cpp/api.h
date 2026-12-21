@@ -5,48 +5,6 @@
 #include <libproc.h>
 #include <sys/resource.h>
 
-
-
-// Buffer partial UTF-8 characters and any suffix that could begin a stop string.
-struct Text {
-    vector<string> stops;
-    string pending,output;
-    function<void(const string&)> emit;
-    bool flush(bool final=false){
-        size_t end=pending.size();
-        bool hit=false;
-        for(auto& stop:stops){
-            auto pos=pending.find(stop);
-            if(pos!=string::npos){end=min(end,pos);hit=true;}
-        }
-        if(!hit && !final){
-            for(auto& stop:stops){
-                for(size_t n=1;n<stop.size() && n<=pending.size();n++)
-                    if(pending.compare(pending.size()-n,n,stop,0,n)==0) end=min(end,pending.size()-n);
-            }
-        }
-        string piece;
-        size_t i=0;
-        while(i<end){
-            unsigned char c=pending[i];
-            size_t count=c<128?1:c>=194 && c<=223?2:c>=224 && c<=239?3:c>=240 && c<=244?4:0;
-            if(i+count>end && !final && !hit) break;
-            bool valid=count && i+count<=end;
-            for(size_t j=1;valid && j<count;j++)
-                valid=((unsigned char)pending[i+j]&192)==128;
-            if(valid && count>2){
-                unsigned char d=pending[i+1];
-                valid=!(c==224 && d<160) && !(c==237 && d>=160) &&
-                      !(c==240 && d<144) && !(c==244 && d>=144);
-            }
-            if(valid){piece.append(pending,i,count);i+=count;}
-            else{piece+="\xef\xbf\xbd";i++;}
-        }
-        if(hit) pending.clear(); else pending.erase(0,i);
-        if(!piece.empty()){output+=piece;emit(piece);}
-        return !hit;
-    }
-};
 struct Resources {
     rusage_info_v6 r{};
     int64_t cpu_ns=0;

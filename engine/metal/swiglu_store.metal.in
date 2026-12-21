@@ -1,0 +1,6 @@
+// swiglu(gate, up) of the compiled mlx-vlm activation: both rounded to T,
+// silu(gate) = gate * sigmoid(gate), then times up, each op in T.
+template <typename T, int RPS>
+METAL_FUNC void swiglu_store(thread const float* result, device T* yp, uint simd_lid) {
+@body(expert_store)
+}

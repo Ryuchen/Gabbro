@@ -14,7 +14,11 @@ unsafe extern "Rattle" {
     safe fn write_delta(i: u32, x: f32);
 }
 
-pub fn gdn_update(head: u32, channel: u32, lane: u32, count: u32, save: u32) {
+pub fn gdn_update(head: u32, channel: u32, lane: u32, count: u32, window: u32, checkpoint: u32) {
+    let mut save = 0u32;
+    if window == 1 {
+        if count > 1 { save = 2; }
+    } else if checkpoint != 0 { save = 1; }
     let base = (head * 128 + channel) * 128 + 4 * lane;
     let mut j = 0;
     while j < 4 {

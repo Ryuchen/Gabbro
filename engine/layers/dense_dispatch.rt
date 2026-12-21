@@ -1,17 +1,34 @@
 unsafe extern "Rattle" {
     safe fn dense_parts(m: u32, n: u32, k: u32) -> u32;
-    safe fn dense_tile(parts: u32) -> u32;
-    safe fn dense_vector(outputs: u32, threads: u32) -> u32;
+    safe fn weight_rank() -> u32;
+    safe fn input_width() -> u32;
+    safe fn invalid_layout();
+    safe fn single_result();
+    safe fn dense_matrix(parts: u32, bits: u32, group: u32) -> u32;
+    safe fn dispatch(pipeline: u32, parts: u32, rows: u32, columns: u32, threads: u32) -> u32;
 }
 
-pub fn dense_dispatch(m: u32, n: u32, k: u32, verify: u32) -> u32 {
-    if verify == 0 && m > 1 && n > 1 { return dense_tile(dense_parts(m, n, k)); }
+pub fn dense_dispatch(m: u32, n: u32, k: u32, verify: u32, half_x: u32, single_x: u32,
+                      half_w: u32, single_w: u32) -> u32 {
+    if weight_rank() != 2 || input_width() != k || (half_x | single_x) == 0 || (half_w | single_w) == 0 {
+        invalid_layout();
+        return 0;
+    }
+    if single_x == 1 || single_w == 1 { single_result(); }
+    if verify == 0 && m > 1 && n > 1 {
+        let parts = dense_parts(m, n, k);
+        if half_x == 1 && half_w == 1 && k % 16 == 0 { return dense_matrix(parts, 16, 0); }
+        return dispatch(1, parts, (m + 7) / 8, (n + 7) / 8, 32);
+    }
     let mut outputs = n;
     if n == 1 {
         outputs = m;
         if verify == 1 && m > 1 { outputs = 0; }
     }
-    if outputs == 1 { return dense_vector(outputs, 512); }
-    if outputs > 0 && k > 64 && k >= 16 * outputs { return dense_vector(outputs, 256); }
-    dense_vector(outputs, 32)
+    let mut threads = 32;
+    if outputs == 1 { threads = 512; }
+    else {
+        if outputs > 0 && k > 64 && k >= 16 * outputs { threads = 256; }
+    }
+    dispatch(0, outputs, m, n, threads)
 }

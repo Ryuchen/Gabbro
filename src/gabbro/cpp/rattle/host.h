@@ -1,5 +1,7 @@
 #pragma once
 #include <array>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <optional>
@@ -7,10 +9,11 @@
 #include <utility>
 
 namespace rattle {
-using Dispatch = uint64_t (*)(void*, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned) noexcept;
+struct CallbackResult { uint64_t value,error; };
+using Dispatch = CallbackResult (*)(void*, unsigned, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) noexcept;
 using Entry = unsigned (*)(void*, const unsigned*, Dispatch);
 
-template<class T, size_t N>
+template<class T, std::size_t N>
 class Slots {
     std::array<std::optional<T>,N> values;
 public:
@@ -27,13 +30,13 @@ unsigned run(Entry entry,const unsigned* args,F callback){
         F& call;
         std::exception_ptr error;
     } frame{callback,{}};
-    auto dispatch=[](void* ptr,unsigned op,unsigned a,unsigned b,unsigned c,unsigned d,unsigned e,unsigned f) noexcept -> uint64_t {
+    auto dispatch=[](void* ptr,unsigned op,uint64_t a,uint64_t b,uint64_t c,uint64_t d,uint64_t e,uint64_t f) noexcept -> CallbackResult {
         auto& state=*static_cast<Frame*>(ptr);
         try {
-            return state.call(op,a,b,c,d,e,f);
+            return {state.call(op,a,b,c,d,e,f),0};
         } catch(...) {
             state.error=std::current_exception();
-            return uint64_t{1}<<32;
+            return {0,1};
         }
     };
     auto value=entry(&frame,args,dispatch);

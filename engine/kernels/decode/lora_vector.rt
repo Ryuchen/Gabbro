@@ -1,0 +1,47 @@
+unsafe extern "Rattle" {
+    safe fn input_value(index: u32) -> f32;
+    safe fn weight_value(index: u32) -> f32;
+    safe fn fused_multiply_add(a: f32, b: f32, c: f32) -> f32;
+    safe fn shuffle_down(value: f32, step: u32) -> f32;
+    safe fn set_partial(index: u32, value: f32);
+    safe fn read_partial(index: u32) -> f32;
+    safe fn sync_group();
+    safe fn finish(value: f32);
+}
+
+pub fn lora_vector(k: u32, n: u32, group: u32, lane: u32, warp: u32, groups: u32) {
+    let column = group * 4 + lane % 4;
+    let mut sum = 0.0f32;
+    let mut i = warp * 32 + lane / 4 * 4;
+    while i < k {
+        if column < n {
+            let mut v = 0;
+            while v < 4 {
+                if i + v < k {
+                    sum = fused_multiply_add(input_value(i + v), weight_value((i + v) * n + column), sum);
+                }
+                v = v + 1;
+            }
+        }
+        i = i + 32 * groups;
+    }
+    let mut step = 16;
+    while step >= 4 {
+        sum = sum + shuffle_down(sum, step);
+        step = step / 2;
+    }
+    if groups > 1 {
+        if lane < 4 { set_partial(warp * 4 + lane, sum); }
+        sync_group();
+        if warp == 0 {
+            if lane < 4 {
+                i = 1;
+                while i < groups {
+                    sum = sum + read_partial(i * 4 + lane);
+                    i = i + 1;
+                }
+            }
+        }
+    }
+    finish(sum);
+}

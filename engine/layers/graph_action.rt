@@ -1,24 +1,32 @@
 unsafe extern "Rattle" {
     safe fn partitions(len: u32) -> u32;
-    safe fn layer_ready() -> u32;
+    safe fn has_keys(layer: u32) -> u32;
+    safe fn cache_extent(layer: u32, axis: u32) -> u32;
+    safe fn layer_ready(layer: u32, slot: u32) -> u32;
+    safe fn select_plan(slot: u32);
     safe fn graph_ready() -> u32;
     safe fn graph_capacity() -> u32;
     safe fn graph_parts() -> u32;
     safe fn graph_sparse() -> u32;
     safe fn eager() -> u32;
-    safe fn capture(parts: u32, sparse: u32) -> u32;
+    safe fn capture(capacity: u32, parts: u32, sparse: u32) -> u32;
     safe fn reuse() -> u32;
 }
 
 pub fn graph_action(decode: u32, flash: u32, multimodal: u32, adapted: u32,
-                    capacity: u32, end: u32) -> u32 {
+                    n: u32, end: u32) -> u32 {
     if decode == 0 { return eager(); }
     if flash == 1 { return eager(); }
     if multimodal == 1 { return eager(); }
     if adapted == 1 { return eager(); }
+    let first_attention = 3;
+    if has_keys(first_attention) == 0 { return eager(); }
+    let capacity = cache_extent(first_attention, 2);
     if capacity < end { return eager(); }
     if capacity % 128 != 0 { return eager(); }
-    if layer_ready() == 0 { return eager(); }
+    let slot = n - 1;
+    if layer_ready(0, slot) == 0 { return eager(); }
+    select_plan(slot);
     let parts = partitions(end);
     let mut sparse = 0;
     if end / 4 > 512 { sparse = 1; }
@@ -29,5 +37,5 @@ pub fn graph_action(decode: u32, flash: u32, multimodal: u32, adapted: u32,
             }
         }
     }
-    capture(parts, sparse)
+    capture(capacity, parts, sparse)
 }

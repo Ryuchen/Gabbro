@@ -1,0 +1,18 @@
+unsafe extern "Rattle" {
+    safe fn total() -> f32;
+    safe fn base_value(index: u32) -> f32;
+    safe fn narrow(value: f32) -> f32;
+    safe fn publish(index: u32, value: f32);
+}
+
+pub fn lora_store(group: u32, lane: u32, warp: u32, columns: u32, width: u32, expand: u32) {
+    if warp == 0 {
+        if lane < width {
+            let index = group * width + lane;
+            if index < columns {
+                if expand == 1 { publish(index, base_value(index) + narrow(total())); }
+                else { publish(index, total()); }
+            }
+        }
+    }
+}

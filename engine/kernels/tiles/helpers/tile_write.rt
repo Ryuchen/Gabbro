@@ -1,0 +1,12 @@
+unsafe extern "Rattle" {
+    safe fn write_panel(index: u32, offset: u32);
+}
+
+pub fn tile_write(tile: u32, column: u32, cols: u32) {
+    let mut i = 0;
+    while i < tile / 32 {
+        let offset = i * 32;
+        if column + offset < cols { write_panel(i, offset); }
+        i = i + 1;
+    }
+}

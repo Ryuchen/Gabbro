@@ -1,0 +1,20 @@
+unsafe extern "Rattle" {
+    safe fn lookup_stored() -> u32;
+    safe fn lookup_canonical() -> u32;
+    safe fn use_default();
+    safe fn affine_mode() -> u32;
+    safe fn group_size() -> u32;
+    safe fn weight_bits() -> u32;
+    safe fn record_format(group: u32, bits: u32);
+}
+
+pub fn quant_format(renamed: u32) -> u32 {
+    if lookup_stored() == 0 {
+        if renamed == 0 || lookup_canonical() == 0 { use_default(); }
+    }
+    let bits = weight_bits();
+    let group = group_size();
+    if bits < 2 || group == 0 || affine_mode() == 0 { return 0; }
+    record_format(group, bits);
+    1
+}

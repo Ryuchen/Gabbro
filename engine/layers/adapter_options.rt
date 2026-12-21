@@ -1,0 +1,34 @@
+unsafe extern "Rattle" {
+    safe fn peft_lora() -> u32;
+    safe fn has_bias() -> u32;
+    safe fn no_bias() -> u32;
+    safe fn variant(index: u32) -> u32;
+    safe fn read_option(index: u32) -> u32;
+    safe fn empty_map() -> u32;
+    safe fn empty_list() -> u32;
+    safe fn has_type() -> u32;
+    safe fn mlx_lora() -> u32;
+    safe fn invalid_plain();
+    safe fn invalid_variant();
+    safe fn invalid_pattern();
+    safe fn invalid_type();
+}
+
+pub fn adapter_options(has_peft: u32, flags: u32, patterns: u32) -> u32 {
+    if has_peft == 0 {
+        if has_type() == 1 && mlx_lora() == 0 { invalid_type(); }
+        return 0;
+    }
+    if peft_lora() == 0 || (has_bias() == 1 && no_bias() == 0) { invalid_plain(); }
+    let mut i = 0;
+    while i < flags {
+        if variant(i) == 1 { invalid_variant(); }
+        i = i + 1;
+    }
+    i = 0;
+    while i < patterns {
+        if read_option(i) == 1 && empty_map() == 0 && empty_list() == 0 { invalid_pattern(); }
+        i = i + 1;
+    }
+    1
+}

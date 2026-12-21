@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn key_matches() -> u32;
+    safe fn depth_matches() -> u32;
+    safe fn read_state();
+    safe fn draft_position() -> u32;
+    safe fn snapshot_offset(offset: u32, length: u32) -> u32;
+    safe fn load_tensors();
+    safe fn valid() -> u32;
+}
+
+pub fn snapshot_restore(n: u32) -> u32 {
+    if key_matches() == 0 || depth_matches() == 0 { return 0; }
+    read_state();
+    if snapshot_offset(draft_position(), n) == 0 { return 0; }
+    load_tensors();
+    valid()
+}

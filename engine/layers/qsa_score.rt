@@ -1,0 +1,8 @@
+unsafe extern "Rattle" {
+    safe fn score_prompt() -> u32;
+    safe fn score_window() -> u32;
+}
+pub fn qsa_score(n: u32) -> u32 {
+    if n > 4 { return score_prompt(); }
+    score_window()
+}

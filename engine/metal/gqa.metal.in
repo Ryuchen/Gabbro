@@ -1,0 +1,29 @@
+#include <metal_stdlib>
+using namespace metal;
+struct Layout {
+    uint length,rows,parts,masked,kh,ks,vh,vs;
+};
+struct Accumulator {
+    float peak=-FLT_MAX;
+    float mass=0;
+    float values[8]={};
+    void visit(thread const float* q,device const half* k,device const half* v,
+               constant Layout& d,uint t,uint lane){
+@body(gqa_visit)
+    }
+    void scan(device const half* query,device const half* k,device const half* v,
+              device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride,uint start,uint task){
+@body(gqa_scan)
+    }
+};
+@kernel gqa_blocks(in half* q,in half* k,in half* v,
+    in bool* mask,uniform Layout& d,out half* partial,out float2* stats,in uint& start [[buffer(8)]],
+    uint3 group [[threadgroup_position_in_grid]],uint3 tid [[thread_position_in_threadgroup]]){
+@body(gqa_blocks)
+}
+@kernel gqa_finish(in half* q,in half* k,in half* v,
+    in bool* mask,uniform Layout& d,in half* partial,in float2* stats,
+    out half* out,in uint& start [[buffer(8)]],uint3 group [[threadgroup_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
+@body(gqa_finish)
+}

@@ -1,23 +1,45 @@
 unsafe extern "Rattle" {
     safe fn publish_draft();
-    safe fn queue_draft(index: u32);
+    safe fn hidden_rows() -> u32;
+    safe fn last_hidden(first: u32, end: u32);
+    safe fn chain_position() -> u32;
+    safe fn continue_draft(offset: u32);
+    safe fn queue_draft(index: u32, confidence: u32);
+    safe fn confidence_value() -> f64;
+    safe fn extend_chain(depth: u32, survival: f64, expected: f64) -> u32;
     safe fn evaluate_drafts();
     safe fn read_draft(index: u32) -> u32;
 }
 
-pub fn draft_chain(count: u32, proposed: u32) {
+pub fn draft_chain(count: u32, proposed: u32, priced: u32) {
     if proposed > 0 {
         publish_draft();
         return;
     }
+    let mut survival = 1.0f64;
+    let mut expected = 1.0f64;
     let mut i = 0;
     while i < count {
-        queue_draft(i);
+        if i == 0 {
+            let rows = hidden_rows();
+            last_hidden(rows - 1, rows);
+        } else {
+            continue_draft(chain_position() + i - 1);
+        }
+        let mut measure = 0;
+        if priced == 1 && i + 1 < count { measure = 1; }
+        queue_draft(i, measure);
         i = i + 1;
+        if measure == 1 {
+            survival = survival * confidence_value();
+            expected = expected + survival;
+            if extend_chain(i, survival, expected) == 0 { break; }
+        }
     }
     evaluate_drafts();
+    let queued = i;
     i = 0;
-    while i < count {
+    while i < queued {
         let token = read_draft(i);
         if token == 248046 || token == 248044 { return; }
         i = i + 1;

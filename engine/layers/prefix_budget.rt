@@ -1,0 +1,9 @@
+pub fn prefix_budget(limit: u64, room: u64, official: u32, hot: u64) -> u64 {
+    let mut requested = hot;
+    if official == 0 {
+        requested = limit / 16u64;
+        if requested > 2147483648u64 { requested = 2147483648u64; }
+    }
+    if requested > room { return room; }
+    requested
+}

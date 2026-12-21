@@ -2,11 +2,17 @@
 unsafe extern "Rattle" {
     safe fn packed_byte(x0: u32) -> u32;
     safe fn write_value(x0: u32, x1: f32);
-    safe fn multiply(x0: f32) -> f32;
-    safe fn decode_bfloat(x0: u32, x1: u32) -> f32;
+    safe fn scale(index: u32) -> f32;
+    safe fn bias(index: u32) -> f32;
+    safe fn byte_value(code: u32) -> f32;
+    safe fn bfloat_value(x: f32) -> f32;
+    safe fn half_value(x: f32) -> f32;
+    safe fn multiplier() -> f32;
 }
 
 pub fn expand_ple(i: u32) {
     let code = (packed_byte(i / 2) >> ((i % 2) * 4)) & 15;
-    write_value(i, multiply(decode_bfloat(i / 32, code)));
+    let param = i / 32;
+    let x = bfloat_value(scale(param) * byte_value(code) + bias(param));
+    write_value(i, half_value(x) * multiplier());
 }

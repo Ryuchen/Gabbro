@@ -1,9 +1,12 @@
-// Rattle-Metal adaptive_depth.rt SHA-256 dd2d188af5fe1ea2d22ea276b929d4180fc23a0cf6abfdf5f3b8c9c9440ed821
+// Rattle-Metal adaptive_depth.rt SHA-256 a431b247f97d4e35e4e0b5920847896c01405dcf6c5782384ecbf5280ed1d328
 {
     const unsigned rt_args[] = {unsigned(maximum), unsigned(rounds)};
-    auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned, unsigned, unsigned, unsigned, unsigned) -> unsigned {
+    auto rt_call = [&](unsigned rt_op, uint64_t rt0, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) -> uint64_t {
         switch (rt_op) {
-        case 0: return faster(rt0);
+        case 0: return std::bit_cast<uint64_t>(double(cost_at(unsigned(rt0))));
+        case 1: return std::bit_cast<uint64_t>(double(hits(unsigned(rt0))));
+        case 2: return std::bit_cast<uint64_t>(double(trials(unsigned(rt0))));
+        case 3: return std::bit_cast<uint64_t>(double(cost_at(unsigned(rt0))));
         default: throw std::logic_error("Unknown Rattle callback");
         }
     };

@@ -4,8 +4,12 @@ unsafe extern "Rattle" {
     safe fn fused_multiply_add(x0: f32, x1: f32, x2: f32) -> f32;
     safe fn gate_weight(x0: u32) -> f32;
     safe fn up_weight(x0: u32) -> f32;
-    safe fn add_gate(x0: u32, x1: u32, x2: f32, x3: f32);
-    safe fn add_up(x0: u32, x1: u32, x2: f32, x3: f32);
+    safe fn gate_scale(index: u32) -> f32;
+    safe fn gate_bias(index: u32) -> f32;
+    safe fn up_scale(index: u32) -> f32;
+    safe fn up_bias(index: u32) -> f32;
+    safe fn store_gate(row: u32, value: f32);
+    safe fn store_up(row: u32, value: f32);
     safe fn set_result(x0: u32, x1: f32);
     safe fn sum_float(x0: f32) -> f32;
     safe fn gate(x0: u32) -> f32;
@@ -21,9 +25,9 @@ unsafe extern "Rattle" {
     safe fn count_bits(x0: u32) -> u32;
     safe fn leading_zeroes(x0: u32) -> u32;
     safe fn trailing_zeroes(x0: u32) -> u32;
-    safe fn project_pair(x0: u32, x1: u32, x2: u32, x3: u32);
+    safe fn project_pair(gate: u32, up: u32, input: u32, lane: u32, peer: u32);
     safe fn select_pair(x0: u32);
-    safe fn project_routed(x0: u32, x1: u32, x2: u32);
+    safe fn project_routed(gate: u32, up: u32, input: u32, lane: u32);
 }
 
 pub fn expert_gate(block: u32, warp: u32, lane: u32, rows: u32) {
@@ -53,8 +57,8 @@ pub fn expert_gate(block: u32, warp: u32, lane: u32, rows: u32) {
                             du = fused_multiply_add(a, up_weight(j), du);
                             j = j + 1;
                         }
-                        add_gate(t, group, dg, sum);
-                        add_up(t, group, du, sum);
+                        store_gate(t, gate(t) + (gate_scale(group) * dg + sum * gate_bias(group)));
+                        store_up(t, up(t) + (up_scale(group) * du + sum * up_bias(group)));
                         t = t + 1;
                     }
                     col = col + 256;
@@ -108,7 +112,8 @@ pub fn expert_gate(block: u32, warp: u32, lane: u32, rows: u32) {
             if second > 0 { peer = 31 - leading_zeroes(lower); }
             else { peer = trailing_zeroes(rest); }
             let row = col + second;
-            project_pair(expert * 1024 + row, input, lane, (peer / 8) * 2048);
+            let first = expert * 1024 + row;
+            project_pair(first, first + 512, input, lane, (peer / 8) * 2048);
             select_pair(0);
             store_one(output + slot * 512 + row, lane);
             select_pair(1);
@@ -116,6 +121,7 @@ pub fn expert_gate(block: u32, warp: u32, lane: u32, rows: u32) {
             return;
         }
     }
-    project_routed(expert * 1024 + col, input, lane);
+    let first = expert * 1024 + col;
+    project_routed(first, first + 512, input, lane);
     store_two(output + slot * 512 + col, lane);
 }

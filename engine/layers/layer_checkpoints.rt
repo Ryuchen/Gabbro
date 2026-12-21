@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn append_window(index: u32);
+    safe fn start_history();
+    safe fn recover(state: u32, key: u32, decay: u32, factors: u32, keep: u32);
+}
+
+pub fn layer_checkpoints(rows: u32, present: u32) {
+    if present == 0 { return; }
+    append_window(0);
+    append_window(1);
+    start_history();
+    let mut keep = 1;
+    while keep < rows {
+        recover(2, 3, 4, 5, keep);
+        keep = keep + 1;
+    }
+}

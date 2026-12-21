@@ -1,0 +1,8 @@
+#include <metal_stdlib>
+using namespace metal;
+@kernel append_index(in half* old,in half* rows,out half* dst,
+    in uint& start,uniform uint& count,uniform uint& stride,uniform uint& reuse,uniform uint& capacity,
+    in float* scale,in float* freq,uniform uint& transform,
+    uint group [[threadgroup_position_in_grid]],uint col [[thread_index_in_threadgroup]]){
+@body(append_index)
+}

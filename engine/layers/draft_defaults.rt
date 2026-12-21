@@ -1,0 +1,20 @@
+unsafe extern "Rattle" {
+    safe fn set_cost(index: u32, cost: f64);
+    safe fn set_rate(index: u32, hits: f64, trials: f64);
+}
+
+pub fn draft_defaults(adaptive: u32, reset: u32) -> u32 {
+    if adaptive == 1 {
+        set_cost(0, 0.031f64);
+        set_cost(1, 0.041f64);
+        set_cost(2, 0.049f64);
+        set_cost(3, 0.057f64);
+    }
+    let mut i = 0;
+    while i < 3 {
+        if reset == 1 { set_rate(i, 1.5f64, 2.0f64); }
+        else { set_rate(i, 3.0f64, 4.0f64); }
+        i = i + 1;
+    }
+    24
+}

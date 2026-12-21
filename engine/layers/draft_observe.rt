@@ -1,0 +1,40 @@
+unsafe extern "Rattle" {
+    safe fn cost_at(depth: u32) -> f64;
+    safe fn elapsed_time() -> f64;
+    safe fn set_cost(depth: u32, value: f64);
+    safe fn hits(index: u32) -> f64;
+    safe fn trials(index: u32) -> f64;
+    safe fn set_rate(index: u32, hits: f64, trials: f64);
+}
+
+pub fn draft_observe(depth: u32, accepted: u32, adaptive: u32, update: u32) -> u32 {
+    let mut first = 0;
+    let mut decay = 0.90f64;
+    if adaptive == 1 { decay = 0.88f64; }
+    if update > 0 {
+        let mut t = elapsed_time();
+        let cost = cost_at(depth);
+        if adaptive == 1 {
+            if t < 0.01f64 { t = 0.01f64; }
+            if t > 0.10f64 { t = 0.10f64; }
+            set_cost(depth, 0.8f64 * cost + 0.2f64 * t);
+        } else {
+            if cost == 0.0f64 {
+                set_cost(depth, t);
+                first = 1;
+            } else {
+                if t < 0.65f64 * cost { t = 0.65f64 * cost; }
+                if t > 1.45f64 * cost { t = 1.45f64 * cost; }
+                set_cost(depth, cost + 0.15f64 * (t - cost));
+            }
+        }
+    }
+    let mut i = 0;
+    while i < depth && i <= accepted {
+        let mut success = 0.0f64;
+        if i < accepted { success = 1.0f64; }
+        set_rate(i, hits(i) * decay + success, trials(i) * decay + 1.0f64);
+        i = i + 1;
+    }
+    first
+}

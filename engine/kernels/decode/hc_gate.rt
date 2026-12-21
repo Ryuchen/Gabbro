@@ -1,0 +1,13 @@
+unsafe extern "Rattle" {
+    safe fn input_value() -> f32;
+    safe fn absolute(x: f32) -> f32;
+    safe fn precise_exp(x: f32) -> f32;
+}
+
+pub fn hc_gate() -> f32 {
+    let x = input_value();
+    let tail = 1.0f32 / (1.0f32 + precise_exp(absolute(x)));
+    let mut y = 1.0f32 - tail;
+    if x < 0.0f32 { y = tail; }
+    y
+}
