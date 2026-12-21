@@ -7,7 +7,44 @@
 
 Gabbro runs Qwen4-35B-A3B locally on a Mac Studio. It serves one generation at a time, with a browser dashboard and an OpenAI-compatible HTTP API. The two performance questions that guide development are how soon the first token arrives and how quickly the rest follow.
 
-[Quick start](#quick-start) · [Inference engine](#inference-engine) · [Speculative decoding](#speculative-decoding) · [M1 Max results](#m1-max-results) · [Validation](#validation) · [Source map](#source-map)
+[Gabbro vs oMLX](#gabbro-vs-omlx-087) · [Quick start](#quick-start) · [Inference engine](#inference-engine) · [Speculative decoding](#speculative-decoding) · [M1 Max results](#m1-max-results) · [Validation](#validation) · [Source map](#source-map)
+
+## Gabbro vs oMLX 0.8.7
+
+On a 1,024-token English prompt, Gabbro delivered **36.6% higher prefill throughput**, **12.2% faster single-token decoding** and **10.0% faster four-token MTP decoding**. Both engines used the same Qwen4-35B-A3B-oQ4e-mtp weights on an M1 Max with 64 GiB and returned identical text for this prompt in both modes.
+
+| Metric | Gabbro | oMLX 0.8.7 | Gabbro change |
+| --- | ---: | ---: | ---: |
+| Prefill, serial (tokens/s) | **698.35** | 511.12 | +36.6% |
+| Single-token decode (tokens/s) | **63.94** | 57.01 | +12.2% |
+| Four-token MTP window (tokens/s) | **75.73** | 68.87 | +10.0% |
+| Time to first token, serial (s) | **1.466** | 2.003 | -26.8% |
+| Full request, MTP (s) | **2.414** | 2.974 | -18.8% |
+| Peak process footprint, MTP (GiB) | **23.44** | 34.81 | -32.7% |
+
+Each row shows the median of five warm requests per engine, with 65 output tokens per request. Higher throughput is better. Lower latency and memory use are better. The test paired [Gabbro `65b84340`](https://github.com/Ryuchen/Gabbro/commit/65b84340fe33684ccb799e29ff76f4c90e9c7568) with the official oMLX 0.8.7 CLI. The [later DMTP comparison](#m1-max-results) used separate Gabbro builds.
+
+<details>
+<summary>All six workloads, output checks and measurement method</summary>
+
+Each pair lists **Gabbro / oMLX**. Serial decoding advances one token per step. Both MTP configurations used a fixed depth of three proposals plus one known token. Each round can emit fewer than four tokens.
+
+| Input | Mode | Prefill (tok/s) | Decode (tok/s) | HTTP time (s) | Peak (GiB) | Returned text |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| English 1,024 | Serial | 698.35 / 511.12 | 63.94 / 57.01 | 2.494 / 3.129 | 23.37 / 34.11 | Identical |
+| Python 1,024 | Serial | 680.58 / 499.52 | 61.61 / 56.94 | 2.638 / 3.173 | 23.24 / 34.11 | Different |
+| English 4,096 | Serial | 674.17 / 516.53 | — | 6.260 / 8.133 | 24.00 / 34.79 | Different |
+| English 8,192 | Serial | 670.52 / 494.12 | — | 12.379 / 16.765 | 24.10 / 34.99 | Whitespace only |
+| English 1,024 | MTP | 673.60 / 502.67 | 75.73 / 68.87 | 2.414 / 2.974 | 23.44 / 34.81 | Identical |
+| Python 1,024 | MTP | 652.45 / 493.21 | 71.67 / 65.54 | 2.493 / 3.063 | 23.44 / 34.81 | Different |
+
+- **Setup.** Both services ran separately on the same 24-core GPU Mac Studio with macOS 27.3 and the same seven weight shards. Each served one non-streaming request at a time through `/v1/completions`, with greedy sampling, repetition penalty 1 and prefix caching disabled. All 60 measured requests had zero cached tokens.
+- **Inputs.** Use the first 2,875, 13,722 or 29,324 UTF-8 bytes of [Moby-Dick](data/bench_corpora/novel_en.txt) for the three English lengths and the first 3,730 bytes of [Python source](data/bench_corpora/code_python.txt) for the code prompt. Preserve whitespace. Output checks compare returned text because oMLX did not supply token IDs. Rows with different text measure throughput at equal lengths only.
+- **Execution.** Gabbro used memory-mapped PLE tables and the Apple Neural Engine for the MTP prompt projection only. oMLX kept PLE resident and used Lightning MTP for the speculative runs. These choices affect both throughput and footprint. The comparison covers the complete services.
+- **Timing.** Two passes reversed engine order. After one warmup per workload in each pass, the first pass contributed three samples and the second contributed two. Prefill includes the first token. Decode counts the remaining 64 tokens over the server-reported generation interval. Longer prompts generated just nine tokens, so their decode rates are omitted. HTTP time covers the full local request and response.
+- **Resources.** The client sampled process physical footprint every 50 ms. For the 8,192-token prompt, median time to first token was 12.22 s for Gabbro and 16.58 s for oMLX. Gabbro used more process CPU time on that input (5.15 s vs 0.76 s). The OS page cache was never cleared between runs. Results apply to this machine and workload.
+
+</details>
 
 ## Status on develop
 
