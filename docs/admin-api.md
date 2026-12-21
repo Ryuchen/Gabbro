@@ -1,6 +1,6 @@
 # Admin API
 
-Gabbro serves Qwen4-35B-A3B-oQ3e-mtp on the M1 Max. The endpoints below describe the upstream API for reference. See the [native route list](../src/gabbro/routes.csv) for local coverage.
+Gabbro serves Qwen4-35B-A3B with oQ3e or oQ4e weights on the M1 Max. The endpoints below describe the upstream API for reference. See the [native route list](../src/gabbro/routes.csv) for local coverage.
 
 ## Authentication
 
@@ -48,6 +48,12 @@ curl -H "Authorization: Bearer $GABBRO_API_KEY" http://127.0.0.1:8000/admin/api/
 Inference endpoints (`/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/v1/responses`) accept an `X-Gabbro-Cache-Store: off` request header. The request still reuses any cached prefix, but its own prompt and output are not stored in the hot or SSD cache, so one-shot calls such as summaries do not evict prefixes that other requests reuse. Other values, or no header, keep the default behavior. Anthropic `cache_control` blocks and HTTP `Cache-Control` headers do not change what the engine stores.
 
 Send `X-Gabbro-Cache: off` on the same endpoints to skip both reading and writing the Gabbro prefix cache for one request. This takes precedence over `X-Gabbro-Cache-Store`. Other requests can still reuse existing prefixes. Only `off` (case-insensitive) changes the behavior. The header does not control separate engine or image caches or guarantee identical output across requests.
+
+### Native Lightning MTP
+
+Set `mtp_depth` (0 disables drafting, 1–7 sets the proposal count), `adaptive_mtp` and `mtp_sampling` (`target` or `rejection`) through global settings, model settings or a completion request. Requests take precedence over model settings, which override global defaults. The `mtp_strategy` option (`cost` or `default`) is available globally and per request. See [speculative decoding](../README.md#speculative-decoding) for the sampling rules.
+
+The native `GET /admin/api/activity` response includes `decode` for the current or most recent generation. Check `active_models.total_active_requests` to distinguish a live request from a completed one. The dashboard divides `accepted` by `drafted` and `decode_tokens` by the sum of `depth_counts`. The first generated token belongs to prefill. Before any round completes, the rates are undefined. The `draft_wall_ms` and `verify_wall_ms` counters accumulate over the request.
 
 ### Models
 

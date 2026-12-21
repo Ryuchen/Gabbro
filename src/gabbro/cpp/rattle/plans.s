@@ -10389,6 +10389,107 @@ L_draft_return:
 
 .text
 .p2align 2
+.globl _rattle_draft_capacity
+_rattle_draft_capacity:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #144
+    str x0, [sp, #0]
+    str x1, [sp, #8]
+    str x2, [sp, #16]
+    str x3, [sp, #24]
+    str x4, [sp, #32]
+    str x5, [sp, #40]
+    ldr x9, [sp, #8]
+    ldr x10, [sp, #16]
+    umulh x11, x9, x10
+    cbnz x11, L_draft_capacity_trap
+    mul x9, x9, x10
+    str x9, [sp, #48]
+    movz x9, #512
+    movz x10, #8
+    adds x9, x9, x10
+    b.hs L_draft_capacity_trap
+    str x9, [sp, #56]
+    ldr x9, [sp, #48]
+    ldr x10, [sp, #56]
+    umulh x11, x9, x10
+    cbnz x11, L_draft_capacity_trap
+    mul x9, x9, x10
+    str x9, [sp, #64]
+    ldr x9, [sp, #32]
+    movz x10, #8
+    umulh x11, x9, x10
+    cbnz x11, L_draft_capacity_trap
+    mul x9, x9, x10
+    str x9, [sp, #72]
+    movz x9, #2
+    ldr x10, [sp, #72]
+    adds x9, x9, x10
+    b.hs L_draft_capacity_trap
+    str x9, [sp, #80]
+    ldr x9, [sp, #24]
+    ldr x10, [sp, #80]
+    umulh x11, x9, x10
+    cbnz x11, L_draft_capacity_trap
+    mul x9, x9, x10
+    str x9, [sp, #88]
+    ldr x9, [sp, #64]
+    ldr x10, [sp, #88]
+    adds x9, x9, x10
+    b.hs L_draft_capacity_trap
+    str x9, [sp, #96]
+    ldr x9, [sp, #40]
+    str x9, [sp, #104]
+L_draft_capacity_9:
+    ldr x9, [sp, #104]
+    movz x10, #0
+    cmp x9, x10
+    cset w9, hi
+    str w9, [sp, #112]
+    ldr w9, [sp, #112]
+    cbz w9, L_draft_capacity_11_else
+    ldr x9, [sp, #96]
+    ldr x10, [sp, #104]
+    umulh x11, x9, x10
+    cbnz x11, L_draft_capacity_trap
+    mul x9, x9, x10
+    str x9, [sp, #120]
+    ldr x9, [sp, #120]
+    ldr x10, [sp, #0]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #128]
+    ldr w9, [sp, #128]
+    cbz w9, L_draft_capacity_14_else
+    b L_draft_capacity_8
+    b L_draft_capacity_14
+L_draft_capacity_14_else:
+L_draft_capacity_14:
+    ldr x9, [sp, #104]
+    movz x10, #1
+    subs x9, x9, x10
+    b.lo L_draft_capacity_trap
+    str x9, [sp, #104]
+    b L_draft_capacity_11
+L_draft_capacity_11_else:
+    b L_draft_capacity_8
+L_draft_capacity_11:
+    b L_draft_capacity_9
+L_draft_capacity_8:
+    ldr x9, [sp, #104]
+    str x9, [sp, #136]
+    ldr x0, [sp, #136]
+    b L_draft_capacity_return
+L_draft_capacity_trap:
+    brk #1
+L_draft_capacity_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
 .globl _rattle_draft_chain
 _rattle_draft_chain:
     stp x29, x30, [sp, #-16]!
@@ -10748,6 +10849,48 @@ L_draft_chain_82:
 L_draft_chain_trap:
     brk #1
 L_draft_chain_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
+.globl _rattle_draft_context
+_rattle_draft_context:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #48
+    str w0, [sp, #0]
+    str w1, [sp, #8]
+    ldr w9, [sp, #0]
+    movz w10, #4
+    cbz w10, L_draft_context_trap
+    udiv w9, w9, w10
+    str w9, [sp, #16]
+    ldr w9, [sp, #16]
+    movz w10, #512
+    cmp x9, x10
+    cset w9, hi
+    str w9, [sp, #24]
+    ldr w9, [sp, #24]
+    cbz w9, L_draft_context_2_else
+    ldr w9, [sp, #8]
+    movz w10, #1
+    adds w9, w9, w10
+    b.hs L_draft_context_trap
+    str w9, [sp, #32]
+    ldr w0, [sp, #32]
+    b L_draft_context_return
+    b L_draft_context_2
+L_draft_context_2_else:
+L_draft_context_2:
+    ldr w9, [sp, #8]
+    str w9, [sp, #40]
+    ldr w0, [sp, #40]
+    b L_draft_context_return
+L_draft_context_trap:
+    brk #1
+L_draft_context_return:
     mov sp, x29
     ldp x29, x30, [sp], #16
     ret
@@ -33624,6 +33767,320 @@ L_recurrent_layout_16:
 L_recurrent_layout_trap:
     brk #1
 L_recurrent_layout_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
+.globl _rattle_rejection_mass
+_rattle_rejection_mass:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #272
+    str x0, [sp, #0]
+    str x2, [sp, #8]
+    ldr w9, [x1, #0]
+    str w9, [sp, #16]
+    ldr w9, [x1, #4]
+    str w9, [sp, #24]
+    movz x9, #0
+    str x9, [sp, #32]
+    movz x9, #0
+    str x9, [sp, #40]
+    movz x9, #0
+    str x9, [sp, #48]
+    movz w9, #0
+    str w9, [sp, #56]
+L_rejection_mass_5:
+    ldr w9, [sp, #56]
+    ldr w10, [sp, #16]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #64]
+    ldr w9, [sp, #64]
+    cbz w9, L_rejection_mass_7_else
+    ldr w2, [sp, #56]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #0
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_rejection_mass_return
+    str w0, [sp, #72]
+    ldr w2, [sp, #72]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #1
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_rejection_mass_return
+    str x0, [sp, #80]
+    ldr w2, [sp, #56]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #2
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_rejection_mass_return
+    str x0, [sp, #88]
+    ldr x9, [sp, #88]
+    ldr x10, [sp, #32]
+    fmov d0, x9
+    fmov d1, x10
+    fsub d0, d0, d1
+    fmov x9, d0
+    str x9, [sp, #96]
+    ldr x9, [sp, #88]
+    str x9, [sp, #32]
+    ldr w9, [sp, #72]
+    ldr w10, [sp, #24]
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #104]
+    ldr w9, [sp, #104]
+    cbz w9, L_rejection_mass_14_else
+    ldr x9, [sp, #96]
+    ldr x10, [sp, #80]
+    fmov d0, x9
+    fmov d1, x10
+    fcmp d0, d1
+    cset w9, ge
+    str w9, [sp, #112]
+    ldr w9, [sp, #112]
+    cbz w9, L_rejection_mass_16_else
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #3
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_rejection_mass_return
+    movz w0, #1
+    b L_rejection_mass_return
+    b L_rejection_mass_16
+L_rejection_mass_16_else:
+L_rejection_mass_16:
+    ldr x9, [sp, #96]
+    ldr x10, [sp, #80]
+    fmov d0, x9
+    fmov d1, x10
+    fdiv d0, d0, d1
+    fmov x9, d0
+    str x9, [sp, #48]
+    b L_rejection_mass_14
+L_rejection_mass_14_else:
+L_rejection_mass_14:
+    ldr x9, [sp, #96]
+    ldr x10, [sp, #80]
+    fmov d0, x9
+    fmov d1, x10
+    fcmp d0, d1
+    cset w9, gt
+    str w9, [sp, #120]
+    ldr w9, [sp, #120]
+    cbz w9, L_rejection_mass_25_else
+    ldr x9, [sp, #40]
+    str x9, [sp, #128]
+    ldr x9, [sp, #96]
+    ldr x10, [sp, #80]
+    fmov d0, x9
+    fmov d1, x10
+    fsub d0, d0, d1
+    fmov x9, d0
+    str x9, [sp, #136]
+    ldr x9, [sp, #128]
+    ldr x10, [sp, #136]
+    fmov d0, x9
+    fmov d1, x10
+    fadd d0, d0, d1
+    fmov x9, d0
+    str x9, [sp, #40]
+    b L_rejection_mass_25
+L_rejection_mass_25_else:
+L_rejection_mass_25:
+    ldr w2, [sp, #56]
+    ldr x3, [sp, #40]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #4
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_rejection_mass_return
+    ldr w9, [sp, #56]
+    movz w10, #1
+    adds w9, w9, w10
+    b.hs L_rejection_mass_trap
+    str w9, [sp, #56]
+    b L_rejection_mass_7
+L_rejection_mass_7_else:
+    b L_rejection_mass_4
+L_rejection_mass_7:
+    b L_rejection_mass_5
+L_rejection_mass_4:
+    ldr x9, [sp, #40]
+    movz x10, #0
+    fmov d0, x9
+    fmov d1, x10
+    fcmp d0, d1
+    cset w9, eq
+    str w9, [sp, #144]
+    ldr w9, [sp, #144]
+    cbz w9, L_rejection_mass_39_else
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #5
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_rejection_mass_return
+    movz w0, #1
+    b L_rejection_mass_return
+    b L_rejection_mass_39
+L_rejection_mass_39_else:
+L_rejection_mass_39:
+    movz x9, #0
+    str x9, [sp, #152]
+    movz w9, #0
+    str w9, [sp, #56]
+L_rejection_mass_47:
+    ldr w9, [sp, #56]
+    movz w10, #1
+    adds w9, w9, w10
+    b.hs L_rejection_mass_trap
+    str w9, [sp, #160]
+    ldr w9, [sp, #160]
+    ldr w10, [sp, #16]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #168]
+    ldr w9, [sp, #168]
+    cbz w9, L_rejection_mass_50_else
+    ldr w2, [sp, #56]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #6
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_rejection_mass_return
+    str w0, [sp, #176]
+    ldr w9, [sp, #176]
+    ldr w10, [sp, #24]
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #184]
+    ldr w9, [sp, #184]
+    cbz w9, L_rejection_mass_53_else
+    ldr x9, [sp, #48]
+    str x9, [sp, #192]
+    ldr x9, [sp, #192]
+    str x9, [sp, #152]
+    b L_rejection_mass_53
+L_rejection_mass_53_else:
+L_rejection_mass_53:
+    ldr w9, [sp, #56]
+    str w9, [sp, #200]
+    ldr x9, [sp, #152]
+    str x9, [sp, #208]
+    movz x9, #0
+    movk x9, #0, lsl #16
+    movk x9, #0, lsl #32
+    movk x9, #16368, lsl #48
+    ldr x10, [sp, #48]
+    fmov d0, x9
+    fmov d1, x10
+    fsub d0, d0, d1
+    fmov x9, d0
+    str x9, [sp, #216]
+    ldr w2, [sp, #56]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #7
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_rejection_mass_return
+    str x0, [sp, #224]
+    ldr x9, [sp, #224]
+    ldr x10, [sp, #40]
+    fmov d0, x9
+    fmov d1, x10
+    fdiv d0, d0, d1
+    fmov x9, d0
+    str x9, [sp, #232]
+    ldr x9, [sp, #216]
+    ldr x10, [sp, #232]
+    fmov d0, x9
+    fmov d1, x10
+    fmul d0, d0, d1
+    fmov x9, d0
+    str x9, [sp, #240]
+    ldr x9, [sp, #208]
+    ldr x10, [sp, #240]
+    fmov d0, x9
+    fmov d1, x10
+    fadd d0, d0, d1
+    fmov x9, d0
+    str x9, [sp, #248]
+    ldr w2, [sp, #200]
+    ldr x3, [sp, #248]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #8
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_rejection_mass_return
+    ldr w9, [sp, #56]
+    movz w10, #1
+    adds w9, w9, w10
+    b.hs L_rejection_mass_trap
+    str w9, [sp, #56]
+    b L_rejection_mass_50
+L_rejection_mass_50_else:
+    b L_rejection_mass_46
+L_rejection_mass_50:
+    b L_rejection_mass_47
+L_rejection_mass_46:
+    ldr w9, [sp, #16]
+    str w9, [sp, #256]
+    ldr w0, [sp, #256]
+    b L_rejection_mass_return
+L_rejection_mass_trap:
+    brk #1
+L_rejection_mass_return:
     mov sp, x29
     ldp x29, x30, [sp], #16
     ret

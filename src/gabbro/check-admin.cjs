@@ -71,6 +71,13 @@ async function run(temp) {
             const html=await page.text()
             assert.match(html,/Gabbro/)
             if(route==='/admin/dashboard'){
+                const assets=['css/dashboard.css','js/dashboard.js','js/native.js','js/lucide.min.js']
+                await Promise.all(assets.map(async file=>{
+                    const response=await fetch(base+'/admin/static/'+file,{headers:{cookie}})
+                    assert.equal(response.status,200,file)
+                    if(file==='js/native.js') assert.match(await response.text(),/Lightning MTP/)
+                    else await response.arrayBuffer()
+                }))
                 for(const bits of [3,4])assert.ok(html.includes(`mlx-community/Qwen4-35B-A3B-oQ${bits}e-mtp`))
                 assert.doesNotMatch(html,/inkling2_loop|setModelsTab\('quantizer'\)|dflashDraftModelCandidates/)
             }
@@ -113,12 +120,12 @@ async function run(temp) {
         assert.equal(settings.sampling.max_context_window,262144)
         await request('global-settings',{sampling_max_context_window:262145},'POST',400)
         assert.equal(settings.system.total_memory_bytes,64*2**30)
-        const native={mtp_strategy:'default',burst_decode_mode:'balanced',gpu_keep_warm_interval:0.5,
+        const native={mtp_depth:7,mtp_sampling:'rejection',mtp_strategy:'default',burst_decode_mode:'balanced',gpu_keep_warm_interval:0.5,
           gpu_keep_warm_idle_window:5,thinking_budget_tokens:128}
         const change={...native,chunk:512,sampling_top_p:0.75,adaptive_mtp:false}
         const updated=await request('global-settings',change)
         for(const [key,value] of Object.entries(native)) assert.equal(updated[key],value)
-        for(const invalid of [{burst_decode_mode:"bad"},{gpu_keep_warm_interval:0.001},{thinking_budget_tokens:-2}])
+        for(const invalid of [{mtp_depth:8},{mtp_sampling:"unknown"},{burst_decode_mode:"bad"},{gpu_keep_warm_interval:0.001},{thinking_budget_tokens:-2}])
           await request('global-settings',invalid,'POST',400)
         assert.equal(updated.chunk,512)
         assert.equal(updated.sampling.top_p,0.75)
@@ -127,7 +134,7 @@ async function run(temp) {
         const afterFailure=await request('global-settings')
         assert.equal(afterFailure.chunk,512)
         assert.equal(afterFailure.sampling.top_p,0.75)
-        await request('global-settings',{chunk:settings.chunk,sampling_top_p:settings.sampling.top_p,adaptive_mtp:settings.adaptive_mtp})
+        await request('global-settings',{chunk:settings.chunk,mtp_depth:settings.mtp_depth,mtp_sampling:settings.mtp_sampling,sampling_top_p:settings.sampling.top_p,adaptive_mtp:settings.adaptive_mtp})
         const dir=path.join(temp,'other-models')
         fs.mkdirSync(path.join(dir,'sample'),{recursive:true})
         const sample=path.join(dir,'sample')

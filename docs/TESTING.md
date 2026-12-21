@@ -70,7 +70,7 @@ make check-all MODEL=/path/to/model
 
 `gemm_layout.rt` 决定量化预填充、FP16 和分组专家的分块大小、网格和线程数。`mix_layout.rt` 决定 HC 混合层的分组。生成的归一化与下投影共用线程组内存，上投影函数体负责激活、门控、注入和合并。下投影的每个 SIMD 组复用归一化输入，单词元算 2 行，验证窗口算 4 行，上投影的每个线程组复用激活计算 128 个输出。层内和词表头的调度都要对照检查，覆盖带注入和不带注入的情况。
 
-`draft.rt` 决定 MTP 草稿层的输入投影、Attention、专家和残差路径。覆盖提示词末尾、单词元、延迟补算、多模态、适配器和共享专家分支。草稿 Attention 直接接收草稿位置，目标模型的位置在执行期间保持不变。`draft_chain.rt` 先在 GPU 上串联候选，再一次性读回，遇到停止词时截断。短名单在选出局部下标后映射回真实词元。
+`draft.rt` 决定 MTP 草稿层的输入投影、Attention、专家和残差路径。覆盖提示词末尾、单词元、延迟补算、多模态、适配器和共享专家分支。草稿 Attention 直接接收草稿位置，目标模型的位置在执行期间保持不变。默认采样模式下，`draft_chain.rt` 先在 GPU 上串联候选，再一次性读回，遇到停止词时截断。短名单在选出局部下标后映射回真实词元。
 
 `graph_visit.rt` 按依赖顺序遍历共享节点，检查同一常量被多个输出引用时只绑定一次。图合并按唯一输出分配槽位，检查重复结果、直接导出的输入、空图和未合并的视图回放。`graph_allocate.rt` 按最后读取位置和已完成节点分配临时缓冲区。`graph_consume.rt` 逆序处理同一节点的重复输入，只有最后一次读取能移走张量。
 
@@ -129,7 +129,9 @@ make check-all METAL_CPP=/path/to/metal-cpp MLX_SDK=/path/to/mlx-sdk MODEL=/path
 
 ## Qwen4 Lightning MTP verification on M1 Max
 
-The comparison uses the installed oMLX 0.8.6rc2 and Gabbro v0.9.0,
+For the current oQ4e comparison, see [Gabbro vs oMLX 0.8.7](../README.md#gabbro-vs-omlx-087).
+
+This earlier comparison used oMLX 0.8.6rc2 and Gabbro v0.9.0,
 one greedy request, embedded drafts, fixed depth two, FP16 activations,
 mapped PLE, no prefix reuse and no ANE. Depth two normally gives three
 target rows including the current token. The last window can be shorter.
@@ -164,10 +166,11 @@ or count bound buffer sizes as hardware reads.
 
 补充手动检查时可以扩展以下输入和策略。
 
-1. 用相同输入、分块、温度和固定种子发送非流式请求，打开 `return_token_ids`，关闭前缀缓存。以 `mtp_depth=0` 为参考。分别检查固定深度 1、2、3 和成本调度，逐项比较完整 ID 序列。先确认 `metrics.drafted` 大于零，避免把全部串行执行误判为验证成功。
+1. 用相同输入、分块、温度和固定种子发送非流式请求，打开 `return_token_ids`，关闭前缀缓存。以 `mtp_depth=0` 为参考。在 `mtp_sampling="target"` 下，分别检查固定深度 1 至 7 和成本调度，逐项比较完整 ID 序列。先确认 `metrics.drafted` 大于零，避免把全部串行执行误判为验证成功。
 2. 在代码和自然语言输入上分别运行，记录 `depth_counts`、草稿接受数、首 token 延迟和 Decode 速度。成本策略需要在请求内测量各种深度。相同输入长度下，接受率差异可以改变调度结果。
 3. 安装[指定的外部草稿权重](../src/gabbro/README.md#qwen4-生成策略)后，`make check` 自动执行 DFlash2 采样对照。独立复测时确认 `dflash_active` 为真且缓存命中数为零。草稿候选可以不同，目标模型在相同采样条件下应输出相同 token。
 4. 单测 Burst Decode 时固定深度，检查流式事件顺序和取消请求。单测保温时固定空闲时长，分别记录空闲能耗与下一条请求的首 token 延迟。保温窗口设得比卸载期限更长，验证模型仍按时卸载。
+5. 开启 `mtp_sampling="rejection"`，固定深度、非零温度和种子，重复请求并核对 ID。草稿采样也消耗随机数，跨模式比较应检查概率分布。`check-kernels.cpp` 用已知分布检查接受和残差抽样，覆盖目标分布截断后候选概率为零的情形。
 
 ### 单会话 KV 审计
 

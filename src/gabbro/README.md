@@ -56,7 +56,7 @@ gabbro serve 默认入口为 http://127.0.0.1:8000/admin 。控制台和聊天�
 | --register ID=DIR | 可重复指定。按请求中的 model 切换，先卸载再加载，显式路径由启动者提供 |
 | --port N | 默认 18092 |
 | --chunk N | 预填充分块 32 到 8192，默认 1024。速度优先时至少 2048。分块可能影响浮点舍入和生成序列。 |
-| --depth N | MTP 深度上限 0 到 3，默认 3。设为 0 使用单步解码 |
+| --depth N | MTP 深度上限 0 到 7，默认 3。设为 0 使用单步解码 |
 | --ane prompt | 默认。MTP 提示词投影使用 ANE。on 还包括逐步草稿解码，off 完全关闭 |
 | --lazy | 首次使用时才加载主模型 |
 | --mcp NAME=PORT | 注册本机回环地址下的 /mcp HTTP 服务 |
@@ -95,13 +95,14 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 
 | 配置 | 行为 |
 | --- | --- |
-| `mtp_depth`、`adaptive_mtp`、`mtp_strategy` | 深度 0 关闭草稿，1–3 指定最多提议几行。关闭自适应后按固定深度验证，末尾受剩余输出长度限制。自适应时 `cost` 在当前请求内测量各深度耗时，按接受率估算完成时间。选 `default` 可使用原有吞吐策略。 |
+| `mtp_depth`、`adaptive_mtp`、`mtp_strategy` | 深度 0 关闭草稿，1–7 指定最多提议几行。关闭自适应后按固定深度验证，末尾受剩余输出长度限制。自适应时 `cost` 在当前请求内测量各深度耗时，按接受率估算完成时间。选 `default` 可使用原有吞吐策略。 |
 | `burst_decode_mode` | `off` 每轮处理控制请求。其他档位 light、balanced、aggressive 每 50、100、200 ms 或每 64 轮处理一次，先到为准。时间在轮次边界检查，长算子可能延后取消。流式输出仍逐段发送。 |
 | `thinking_budget_tokens` | 默认 -1 不限。开启思考的聊天请求中，0 立即关闭思考，正数限制思考内容长度。总输出预算优先，尽量留出结束标记和一个回答 token。请求可用 `thinking_budget_enabled=false` 取消上限。 |
+| `mtp_sampling` | 非零温度下，默认 `target` 只用目标分布抽样。内嵌 Lightning MTP 可选 `rejection`，按目标与草稿概率之比接受，否则从正残差抽样。会多消耗随机数，同一种子跨模式不保证同文。 |
 | `dflash_enabled` | 默认关闭。开启后外部草稿替代内嵌 MTP，仍由目标模型验证。关闭前缀复用，不支持结构化输出。请求中允许 mtp_depth 为 1–7，7 表示一个已知词元加七个候选位置。目标模型每次验证最多四行，前段接受且额外采样与后一段的首词元一致才继续。 |
 | `gpu_keep_warm_interval`、`gpu_keep_warm_idle_window` | 间隔 0 表示关闭。开启时每 0.05–60 秒提交一次小型 Metal 计算。最后一次使用后仅在指定窗口内运行，默认窗口 30 秒，模型卸载后停止。 |
 
-内嵌 MTP 的成本策略在 ANE 可用且启用时可将至少 32 行的共享专家 Gate/Up 送往 ANE。预热和首次编译都会影响短请求的调度。响应中的 `metrics.depth_counts` 按深度从零开始记录执行轮数，内嵌 MTP 返回四项，DFlash2 返回八项。
+内嵌 MTP 的成本策略在 ANE 可用且启用时可将至少 32 行的共享专家 Gate/Up 送往 ANE。预热和首次编译都会影响短请求的调度。响应中的 `metrics.depth_counts` 按深度从零开始记录执行轮数，内嵌 MTP 深度不超过 3 时返回四项，深度 4–7 和外部草稿返回八项。
 
 外部草稿只适配 [incoai/Qwen4-35B-A3B-DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) 的 BF16 单文件权重。将 `model.safetensors` 放在二进制旁的 `dflash2/` 子目录，项目构建对应 `.dev/cpp/dflash2/model.safetensors`。本机验证的 SHA-256 为 `9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1`。权重加载时转换到 FP16。Rattle 生成 Metal 算子执行草稿注意力、动态卷积、Top-16 和候选重排。草稿根据接受情况在 65,536、81,920 和全词表间切换并补充最近词元。目标模型验证仍使用完整词表。草稿只缓存已确认的目标行。成本策略判断继续生成草稿不划算时，本次请求停止采集隐藏状态，余下输出走单步目标模型。用 `metrics.dflash_active` 查看是否启用过该路径，结合 `drafted` 和 `accepted` 判断收益。
 

@@ -1,0 +1,38 @@
+unsafe extern "Rattle" {
+    safe fn candidate(index: u32) -> u32;
+    safe fn cumulative(index: u32) -> f64;
+    safe fn proposal_probability(token: u32) -> f64;
+    safe fn store_mass(index: u32, value: f64);
+    safe fn accept_proposal();
+}
+
+// Fold acceptance and the residual into a single draw from P(output | proposed).
+pub fn rejection_mass(n: u32, proposed: u32) -> u32 {
+    let mut prev = 0.0f64;
+    let mut total = 0.0f64;
+    let mut accept = 0.0f64;
+    let mut i = 0;
+    while i < n {
+        let id = candidate(i);
+        let q = proposal_probability(id);
+        let end = cumulative(i);
+        let p = end - prev;
+        prev = end;
+        if id == proposed {
+            if p >= q { accept_proposal(); return 1; }
+            accept = p / q;
+        }
+        if p > q { total = total + (p - q); }
+        store_mass(i, total);
+        i = i + 1;
+    }
+    if total == 0.0f64 { accept_proposal(); return 1; }
+    let mut prefix = 0.0f64;
+    i = 0;
+    while i + 1 < n {
+        if candidate(i) == proposed { prefix = accept; }
+        store_mass(i, prefix + (1.0f64 - accept) * (cumulative(i) / total));
+        i = i + 1;
+    }
+    n
+}

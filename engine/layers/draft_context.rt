@@ -1,0 +1,4 @@
+pub fn draft_context(length: u32, parts: u32) -> u32 {
+    if length / 4 > 512 { return parts + 1; }
+    parts
+}

@@ -85,7 +85,7 @@ struct Service {
         auto config=get(state.data.get(),"global");
         history.enabled=flag(config,"usage_history",true);
         GlobalSettings::read_runtime(defaults,config);
-        defaults.depth=integer(config,"mtp_depth",defaults.depth,0,3);
+        defaults.depth=integer(config,"mtp_depth",defaults.depth,0,7);
         defaults.chunk=integer(config,"chunk",defaults.chunk,32,8192);
         defaults.adaptive=flag(config,"adaptive_mtp",defaults.adaptive);
         if(!lazy) models.load(state.primary(models));
@@ -167,7 +167,7 @@ struct Service {
             auto tokens=engine.tokenizer.chat(get(doc.get(),"messages"),flag(doc.get(),"enable_thinking"),
                                               nullptr,get(doc.get(),"tools"));
             auto& cache=engine.prefix;
-            bool mtp=integer(doc.get(),"mtp_depth",defaults.depth,0,3)>0;
+            bool mtp=integer(doc.get(),"mtp_depth",defaults.depth,0,7)>0;
             size_t hot=cache.probe(tokens,mtp),disk=cache.disk_probe(tokens,mtp);
             client.respond(head+",\"model_loaded\":true,\"total_tokens\":"+to_string(tokens.size())+
                 ",\"block_size\":1,\"total_blocks\":"+to_string(tokens.size())+
@@ -320,7 +320,8 @@ struct Service {
         opts.dmtp=flag(req,"dmtp_enabled");
         opts.dflash=flag(req,"dflash_enabled",!opts.dmtp && defaults.dflash);
         if(opts.dmtp && opts.dflash) throw invalid_argument("Choose either DMTP or DFlash2");
-        opts.depth=integer(req,"mtp_depth",opts.dmtp?7:defaults.depth,opts.dmtp?2:0,(opts.dflash || opts.dmtp)?7:3);
+        opts.depth=integer(req,"mtp_depth",opts.dmtp?7:defaults.depth,opts.dmtp?2:0,7);
+        opts.mtp_sampling=NativeState::mtp_sampling(req,defaults.mtp_sampling);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
         opts.temperature=real_option(req,"temperature",0,0,2);
@@ -427,6 +428,8 @@ struct Service {
         for(auto& s:text.stops) if(s.empty() || s.size()>256) throw invalid_argument("Invalid stop string");
         string id=(chat?"chatcmpl-":"cmpl-")+to_string(getpid())+"-"+to_string(++serial);
         activity.current=Activity::Active{model_id,id,ids.size()};
+        activity.decode={};
+        opts.live=&activity.decode;
 
         string kind=chat?(stream?"chat.completion.chunk":"chat.completion"):"text_completion";
         string head="{\"id\":"+json_quote(id)+",\"object\":"+json_quote(kind)+",\"created\":"+

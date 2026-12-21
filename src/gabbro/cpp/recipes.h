@@ -100,7 +100,7 @@ struct Recipes {
         auto before=dump(dest);
         auto filtered=own(json_object_new_object()),skipped=own(json_object_new_array());
         for(auto field:{"temperature","top_p","top_k","min_p","repetition_penalty","presence_penalty","frequency_penalty",
-                        "max_tokens","max_context_window","enable_thinking","mtp_depth","adaptive_mtp"})
+                        "max_tokens","max_context_window","enable_thinking","mtp_depth","adaptive_mtp","mtp_sampling"})
             json_object_object_del(dest,field);
         json_object_object_foreach(snapshot.get(),key,v){
             string k=key;

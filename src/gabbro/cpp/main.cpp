@@ -35,7 +35,7 @@ int main(int argc,char** argv){
             if(key=="--lazy"){lazy=true;continue;}
             if(key=="--native-loop") continue;
             if(key=="--help"){
-                cout<<"serve [--version] [--model DIR] [--register ID=DIR] [--ane on|prompt|off] [--lazy] [--desktop-home DIR] [--key-file FILE] [--mcp NAME=PORT] [--searxng PORT] [--fetch-host DOMAIN] [--port 18092] [--depth 0..3] [--chunk 32..8192]\n";
+                cout<<"serve [--version] [--model DIR] [--register ID=DIR] [--ane on|prompt|off] [--lazy] [--desktop-home DIR] [--key-file FILE] [--mcp NAME=PORT] [--searxng PORT] [--fetch-host DOMAIN] [--port 18092] [--depth 0..7] [--chunk 32..8192]\n";
                 return 0;
             }
             if(++i==argc) throw invalid_argument("Missing value for "+key);
@@ -81,7 +81,7 @@ int main(int argc,char** argv){
             if(key=="--port" && n>=1024 && n<=65535) port=n;
             else if(key=="--searxng" && n>=1024 && n<=65535) links.search=n;
             else if(key=="--mcp" && n>=1024 && n<=65535) links.tools[name].port=n;
-            else if(key=="--depth" && n>=0 && n<=3) options.depth=n;
+            else if(key=="--depth" && n>=0 && n<=7) options.depth=n;
             else if(key=="--chunk" && n>=32 && n<=8192) options.chunk=n;
             else throw invalid_argument("Invalid option or value "+key);
         }

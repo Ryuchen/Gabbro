@@ -151,9 +151,15 @@ ANE support uses private system interfaces and IOSurface buffers. Gabbro checks 
 | Mode | Request fields | Verification |
 | --- | --- | --- |
 | Serial | `mtp_depth: 0` with external drafts disabled | One target token per step |
-| Native MTP | `mtp_depth: 1` through `3` | Up to four rows. Use `adaptive_mtp: true` and `mtp_strategy: "cost"` to price each depth against serial decoding. |
+| Lightning MTP (native) | `mtp_depth: 1` through `7` | Up to eight rows in one pass. Use `adaptive_mtp: true` and `mtp_strategy: "cost"` to price each depth against serial decoding. |
 | DFlash2 | `dflash_enabled: true`, `mtp_depth: 1` through `7` | Up to four rows per segment. A second segment runs only if the first passes and the boundary token matches. |
 | DMTP | `dmtp_enabled: true`, `mtp_depth: 2` through `7` (default 7) | MTP proposes the first candidate. A five-layer parallel draft proposes up to six more. The target verifies the entire window together. |
+
+The default depth is three. Set `adaptive_mtp` to `false` for a fixed depth. Adaptive mode budgets attention workspace, logits and draft probabilities against available memory. It restarts timing estimates when the attention partition count or sparse mode changes. The cost policy tracks acceptance conditional on reaching each position and can pause drafting and probe again.
+
+At positive temperatures, `mtp_sampling: "target"` (default) draws from the target alone to retain its seeded sequence. With `"rejection"`, native MTP samples the draft distribution Q and accepts a proposal x with probability min(1, P(x)/Q(x)). On rejection it draws from the normalized positive part of P − Q. This preserves the target distribution, but consumes additional random numbers. A fixed seed can produce different text across modes or schedules. Full draft projections and sampling can cost more than the extra accepted tokens save. Greedy, constrained, lookup and external drafts keep their existing verification rules.
+
+Open the native engine settings in the dashboard to change the global policy and see live acceptance, tokens per round and cumulative draft and verification times. Model settings can override depth, mode and sampling. Response metrics include `mtp_rejection_active`, `depth_counts`, `mtp_hits` and `mtp_trials`.
 
 For an external draft, place the matching BF16 file next to the executable in the indicated subdirectory.
 

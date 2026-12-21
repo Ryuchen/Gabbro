@@ -51,7 +51,7 @@ struct Cache {
 // All recurrent, PLE and attention state belongs to one generation.
 struct Session {
     bool packed_kv=false;
-    bool capture_flash=false,capture_dmtp=false;
+    bool capture_flash=false,capture_dmtp=false,wide_verification=false;
     vector<A> flash_layers;
     function<void(const vector<A>&)> prepare_flash;
     const Weights& w;
@@ -78,7 +78,7 @@ struct Session {
 
     bool decode_window(int n) const {
         return rattle::rattle_decode_window(unsigned(offset), unsigned(prompt_length), unsigned(n), unsigned(verifying),
-                                            capture_dmtp?rattle::model::verification_rows:rattle::model::decode_rows);
+                                            wide_verification?rattle::model::verification_rows:rattle::model::decode_rows);
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
         int n=h.shape(0);
@@ -216,7 +216,7 @@ struct Session {
     optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,int capacity,const optional<A>& pos){
         bool multimodal=vision!=nullptr;
         unsigned start=offset,n=qk.shape(0);
-        bool joint=capture_dmtp && verifying;
+        bool joint=wide_verification && verifying;
         int len=offset+qk.shape(0);
         auto& scale=w.prepared.at(p+"k_layernorm.weight");
         auto append_index=[&](const A& input,int cut,int axis,unsigned slot){
@@ -266,7 +266,7 @@ struct Session {
         auto start=position_input(pos,offset);
         bool reserve=rattle::rattle_kv_reserve(pos.has_value(),verifying,offset),packed=packed_kv;
         unsigned n=query.shape(0);
-        bool joint=capture_dmtp && verifying;
+        bool joint=wide_verification && verifying;
         auto rotary_query=[&](const A& x){return rotary_norm<rattle::model::query_heads,rattle::model::query_row,rattle::model::query_pitch>(x,w.prepared.at(p+"q_norm.weight"),offset,start);};
         auto rotary_key=[&](const A& x){return rotary_norm<rattle::model::kv_heads,rattle::model::kv_row,rattle::model::kv_pitch>(x,w.prepared.at(p+"k_norm.weight"),offset,start);};
         auto value_heads=[&](const A& x,int count,int width){return heads(x,count,width);};
@@ -494,7 +494,7 @@ struct Session {
         unique_ptr<replay::Graph> program;
         size_t window_count=0;
     };
-    array<ModelPlan,rattle::model::decode_rows> plans;
+    array<ModelPlan,rattle::model::verification_rows> plans;
     int model_replays=0;
 
     A prepare_ple(Weights::Packed packed){

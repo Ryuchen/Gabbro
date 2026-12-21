@@ -63,7 +63,7 @@ inline A chunk_residual(const A& h,const vector<A>& parts,const A& scale){
 }
 
 inline A residual(const A& h,const A& branch,const A& scale){
-    static thread_local array<shared_ptr<Plan>,rattle::model::decode_rows> plans;
+    static thread_local array<shared_ptr<Plan>,rattle::model::verification_rows> plans;
     auto plan=row_program(plans,h.shape(0),[&]{return program::hc_residual(h.size());});
     return A(h.shape(),gbr::float16,plan,{h,branch,scale});
 }

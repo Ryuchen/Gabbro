@@ -344,12 +344,27 @@ async function check(){
       repetition_penalty:1.1,presence_penalty:0.2,frequency_penalty:0.1,max_tokens:18,return_token_ids:true}
     const sampled=await infer(sampling)
     assert.equal(sampled.metrics.drafted,0)
-    for(const depth of [1,2,3]){
+    for(const depth of [1,2,3,4,5,6,7]){
       const verified=await infer({...sampling,mtp_depth:depth,adaptive_mtp:false})
       assert(verified.metrics.drafted>0)
+      assert(verified.metrics.depth_counts[depth]>0)
+      assert.equal(verified.metrics.mtp_trials.length,depth>3?7:3)
       assert.deepEqual(verified.token_ids,sampled.token_ids)
       assert.deepEqual(verified.choices,sampled.choices)
     }
+    const lightning={...sampling,mtp_depth:7,adaptive_mtp:false,mtp_sampling:"rejection"}
+    const stochastic=await infer(lightning)
+    assert(stochastic.metrics.mtp_rejection_active && stochastic.metrics.depth_counts[7]>0)
+    assert.deepEqual((await infer(lightning)).token_ids,stochastic.token_ids)
+    const live=await fetch(url+"/admin/api/activity",{headers})
+    const {decode}=await live.json()
+    assert.equal(decode.decode_tokens,stochastic.usage.completion_tokens-1)
+    assert.deepEqual(decode.mtp_hits,stochastic.metrics.mtp_hits)
+    const greedyWide=await infer({...lightning,temperature:0})
+    assert.equal(greedyWide.metrics.mtp_rejection_active,false)
+    assert.deepEqual(greedyWide.token_ids,(await infer({...sampling,temperature:0})).token_ids)
+    const autoWide=await infer({...sampling,mtp_depth:7,adaptive_mtp:true,mtp_strategy:"cost"})
+    assert.deepEqual(autoWide.token_ids,sampled.token_ids)
     for(const strategy of ["default","cost"]){
       const verified=await infer({...sampling,mtp_depth:3,adaptive_mtp:true,mtp_strategy:strategy})
       assert.equal(verified.metrics.lookup_drafted,0)

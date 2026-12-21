@@ -1960,11 +1960,10 @@
                     dflash_verify_mode: s.dflash_verify_mode || 'adaptive',
                     dflash_compatible: model?.dflash_compatible !== false,
                     dflash_compatibility_reason: model?.dflash_compatibility_reason || '',
-                    mtp_enabled: s.mtp_enabled || false,
-                    mtp_adaptive_max_depth: [3, 4, 5, 6, 7, 8].includes(s.mtp_adaptive_max_depth)
-                        ? String(s.mtp_adaptive_max_depth) : '',
-                    mtp_compatible: model?.mtp_compatible === true,
-                    mtp_compatibility_reason: model?.mtp_compatibility_reason || '',
+                    mtp_mode: s.mtp_depth === 0 ? 'off' : s.mtp_depth == null && s.adaptive_mtp == null
+                        ? '' : s.adaptive_mtp === false ? 'fixed' : 'adaptive',
+                    mtp_depth: s.mtp_depth || 3,
+                    mtp_sampling: s.mtp_sampling || '',
                     is_paroquant: model?.is_paroquant === true,
                     paroquant_reason: model?.paroquant_reason || '',
                     vlm_mtp_enabled: s.vlm_mtp_enabled || false,
@@ -2517,12 +2516,9 @@
                     dflash_verify_mode: ms.dflash_enabled
                         ? (ms.dflash_verify_mode || 'adaptive')
                         : null,
-                    mtp_enabled: !!ms.mtp_enabled,
-                    // Empty -> the model's own default ceiling.
-                    mtp_adaptive_max_depth: ms.mtp_enabled && ms.mtp_adaptive_max_depth
-                        ? parseInt(ms.mtp_adaptive_max_depth)
-                        : null,
-                    mtp_fixed_depth: null,
+                    mtp_depth: ms.mtp_mode === 'off' ? 0 : ms.mtp_mode ? Number(ms.mtp_depth) : null,
+                    adaptive_mtp: ms.mtp_mode && ms.mtp_mode !== 'off' ? ms.mtp_mode === 'adaptive' : null,
+                    mtp_sampling: ms.mtp_sampling || null,
                     vlm_mtp_enabled: !!ms.vlm_mtp_enabled,
                     vlm_mtp_draft_model: ms.vlm_mtp_enabled
                         ? (ms.vlm_mtp_draft_model || null)
@@ -2547,13 +2543,11 @@
                     const payload = this.buildModelSettingsPayload(this.modelSettings);
                     if (this._modelSettingsBaseline) {
                         // Send only edited fields so a stale form does not overwrite other changes.
-                        // Always send mtp_fixed_depth: null to clear a legacy fixed depth.
                         const initial = this.buildModelSettingsPayload(
                             JSON.parse(this._modelSettingsBaseline),
                         );
                         for (const key of Object.keys(payload)) {
-                            if (key !== 'mtp_fixed_depth'
-                                && JSON.stringify(payload[key]) === JSON.stringify(initial[key])) {
+                            if (JSON.stringify(payload[key]) === JSON.stringify(initial[key])) {
                                 delete payload[key];
                             }
                         }
@@ -2796,8 +2790,9 @@
                         this.modelSettings.dflash_draft_window_size = null;
                         this.modelSettings.dflash_block_size = null;
                         this.modelSettings.dflash_verify_mode = 'adaptive';
-                        this.modelSettings.mtp_enabled = false;
-                        this.modelSettings.mtp_adaptive_max_depth = '';
+                        this.modelSettings.mtp_mode = '';
+                        this.modelSettings.mtp_depth = 3;
+                        this.modelSettings.mtp_sampling = '';
                         this.modelSettings.trust_remote_code = false;
                     } else if (response.status === 404) {
                         alert(window.t('js.error.no_config_defaults'));

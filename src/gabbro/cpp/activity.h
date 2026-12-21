@@ -54,6 +54,7 @@ struct Activity {
     function<bool(Http&)> job_control;
     deque<Run> runs;
     optional<Active> current;
+    Stats decode;
     shared_ptr<Http> incoming;
     NativeState& state;
     const fs::path corpora;
@@ -73,7 +74,7 @@ struct Activity {
         if(!Inbox::priority(c)) return false;
         if(job_control && job_control(c)) return true;
         if(c.path=="/admin/api/activity" && c.method=="GET"){
-            c.respond("{\"active_models\":"+summary()+"}");return true;
+            c.respond("{\"active_models\":"+summary()+",\"decode\":{"+decode.timing_fields()+"}}");return true;
         }
         if(c.method=="POST" && c.path.ends_with("/abort")){
             if(!current || c.path!="/admin/api/models/"+current->model+"/requests/"+current->id+"/abort"){

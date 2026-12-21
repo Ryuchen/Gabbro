@@ -742,7 +742,7 @@ static void check_safetensors(){
 }
 static void check_verification_depth(){
     for(int offset=0;offset<Weights::max_context;offset++){
-        for(int depth=0;depth<=3 && offset+depth<Weights::max_context;depth++){
+        for(int depth=0;depth<=7 && offset+depth<Weights::max_context;depth++){
             int taken=native::verification_depth(offset,depth);
             auto same=[&](int row){return native::partitions(offset+1+row)==native::partitions(offset+1);};
             if(taken<0 || taken>depth || (taken<depth && same(taken+1)))
@@ -790,6 +790,11 @@ int main(int argc,char** argv){
     check_safetensors();
     check_verification_depth();
     {
+        if(rattle::rattle_draft_capacity(5000000,0,16,248320,0,7)!=7 ||
+           rattle::rattle_draft_capacity(5000000,128,16,248320,0,7)!=3 ||
+           rattle::rattle_draft_capacity(5000000,128,16,248320,1,7)!=1 ||
+           rattle::rattle_draft_context(2051,128)==rattle::rattle_draft_context(2052,128))
+            throw runtime_error("Wrong draft capacity or sparse transition");
         CompletionPolicy pricing(3);
         pricing.cost[0]=.02;
         pricing.cost[1]=.03;
@@ -860,6 +865,30 @@ int main(int argc,char** argv){
                 if(sample.sample_scores(scores)!=draw(reference) || sample.rng!=reference)
                     throw runtime_error("Changed categorical draw or RNG consumption");
         }
+    }
+    {
+        Sampling sample;
+        sample.temperature=1;
+        sample.rng.seed(12);
+        vector<float> target{logf(4),logf(3),logf(2),0};
+        Proposal q{0,{.8,.2,0,0}};
+        auto reference=sample.rng;
+        discrete_distribution<int> conditional{4,1,2,1};
+        for(int i=0;i<256;i++){
+            if(sample.sample_scores(target,nullptr,&q)!=conditional(reference))
+                throw runtime_error("Rejection draw did not preserve the target residual");
+        }
+        target.assign(4,0);
+        q={1,{.5,.25,.25,0}};
+        if(sample.sample_scores(target,nullptr,&q)!=1)
+            throw runtime_error("Rejected an equal-mass proposal");
+        sample.top_k=1;
+        target[3]=2;
+        if(sample.sample_scores(target,nullptr,&q)!=3)
+            throw runtime_error("Accepted a token outside target support");
+        Proposal point;
+        if(sample.sample_scores(target,&point)!=3 || point.mass!=vector<double>{0,0,0,1})
+            throw runtime_error("Unnormalized draft distribution");
     }
     {
         Sampling sample;
