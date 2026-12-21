@@ -11,38 +11,40 @@ Gabbro runs Qwen4-35B-A3B locally on a Mac Studio. It serves one generation at a
 
 ## Gabbro vs oMLX 0.8.7
 
-On a 1,024-token English prompt, Gabbro delivered **36.6% higher prefill throughput**, **12.2% faster single-token decoding** and **10.0% faster four-token MTP decoding**. Both engines used the same Qwen4-35B-A3B-oQ4e-mtp weights on an M1 Max with 64 GiB and returned identical text for this prompt in both modes.
+On a 1,024-token English prompt, Gabbro delivered **34.0% higher prefill throughput**, **12.8% faster single-token decoding** and **19.4% faster four-token MTP decoding** than oMLX 0.8.7. All three builds ran on the same M1 Max with 64 GiB using the same Qwen4-35B-A3B-oQ4e-mtp weights and returned identical text for this prompt in both modes.
 
-| Metric | Gabbro | oMLX 0.8.7 | Gabbro change |
-| --- | ---: | ---: | ---: |
-| Prefill, serial (tokens/s) | **698.35** | 511.12 | +36.6% |
-| Single-token decode (tokens/s) | **63.94** | 57.01 | +12.2% |
-| Four-token MTP window (tokens/s) | **75.73** | 68.87 | +10.0% |
-| Time to first token, serial (s) | **1.466** | 2.003 | -26.8% |
-| Full request, MTP (s) | **2.414** | 2.974 | -18.8% |
-| Peak process footprint, MTP (GiB) | **23.44** | 34.81 | -32.7% |
+| English, 1,024 input and 65 output tokens | Previous Gabbro | Gabbro with Lightning MTP | oMLX 0.8.7 | Gabbro vs oMLX |
+| --- | ---: | ---: | ---: | ---: |
+| Serial prefill (tok/s) | 665.13 | 677.86 | 505.68 | +34.0% |
+| Single-token decode (tok/s) | 62.97 | 64.89 | 57.54 | +12.8% |
+| Four-token MTP window (tok/s) | 78.37 | 79.55 | 66.62 | +19.4% |
+| Time to first token, serial (s) | 1.540 | 1.511 | 2.025 | -25.4% |
+| Full request, MTP (s) | 2.326 | 2.329 | 3.066 | -24.1% |
+| Peak process footprint, MTP (GiB) | 23.44 | 23.44 | 34.81 | -32.7% |
 
-Each row shows the median of five warm requests per engine, with 65 output tokens per request. Higher throughput is better. Lower latency and memory use are better. The test paired [Gabbro `65b84340`](https://github.com/Ryuchen/Gabbro/commit/65b84340fe33684ccb799e29ff76f4c90e9c7568) with the official oMLX 0.8.7 CLI. The [later DMTP comparison](#m1-max-results) used separate Gabbro builds.
+The comparison used the previous `develop` build [`be062f10`](https://github.com/Ryuchen/Gabbro/commit/be062f10b3d721e2f5a953aead8e7cbd88f1dbf8), the Lightning MTP build [`f0c38985`](https://github.com/Ryuchen/Gabbro/commit/f0c38985f7e213ff940e7a48c26640379db3171b) and the official oMLX CLI. Each value is the median of five requests after warmup. MTP used three proposals plus one known token. Serial runs disabled drafting.
+
+**Compared with the previous Gabbro build**, four-token decode throughput rose 1.5% on English and 1.1% on Python. The timing ranges overlap and both builds accepted the same number of proposals. These results do not establish a repeatable speedup over the previous build. [Depth and sampling measurements](#lightning-mtp-on-m1-max) explain why the default ceiling stays at three.
 
 <details>
-<summary>All six workloads, output checks and measurement method</summary>
+<summary>Six workloads, output checks and measurement method</summary>
 
-Each pair lists **Gabbro / oMLX**. Serial decoding advances one token per step. Both MTP configurations used a fixed depth of three proposals plus one known token. Each round can emit fewer than four tokens.
+Each throughput cell lists **previous Gabbro / Gabbro with Lightning MTP / oMLX 0.8.7**, in tokens per second. Both Gabbro builds produced identical token IDs for every matched workload. The last column compares Gabbro and oMLX text.
 
-| Input | Mode | Prefill (tok/s) | Decode (tok/s) | HTTP time (s) | Peak (GiB) | Returned text |
-| --- | --- | ---: | ---: | ---: | ---: | --- |
-| English 1,024 | Serial | 698.35 / 511.12 | 63.94 / 57.01 | 2.494 / 3.129 | 23.37 / 34.11 | Identical |
-| Python 1,024 | Serial | 680.58 / 499.52 | 61.61 / 56.94 | 2.638 / 3.173 | 23.24 / 34.11 | Different |
-| English 4,096 | Serial | 674.17 / 516.53 | — | 6.260 / 8.133 | 24.00 / 34.79 | Different |
-| English 8,192 | Serial | 670.52 / 494.12 | — | 12.379 / 16.765 | 24.10 / 34.99 | Whitespace only |
-| English 1,024 | MTP | 673.60 / 502.67 | 75.73 / 68.87 | 2.414 / 2.974 | 23.44 / 34.81 | Identical |
-| Python 1,024 | MTP | 652.45 / 493.21 | 71.67 / 65.54 | 2.493 / 3.063 | 23.44 / 34.81 | Different |
+| Input | Mode | Prefill | Decode | Returned text |
+| --- | --- | ---: | ---: | --- |
+| English 1,024 | Serial | 665.13 / 677.86 / 505.68 | 62.97 / 64.89 / 57.54 | Identical |
+| Python 1,024 | Serial | 653.20 / 681.90 / 497.13 | 63.86 / 66.51 / 57.38 | Different |
+| English 4,096 | Serial | 654.36 / 684.83 / 503.79 | — | Different |
+| English 8,192 | Serial | 663.52 / 677.18 / 484.98 | — | Whitespace only |
+| English 1,024 | MTP | 679.62 / 685.76 / 496.20 | 78.37 / 79.55 / 66.62 | Identical |
+| Python 1,024 | MTP | 658.01 / 668.56 / 490.59 | 74.55 / 75.36 / 63.44 | Different |
 
-- **Setup.** Both services ran separately on the same 24-core GPU Mac Studio with macOS 27.3 and the same seven weight shards. Each served one non-streaming request at a time through `/v1/completions`, with greedy sampling, repetition penalty 1 and prefix caching disabled. All 60 measured requests had zero cached tokens.
+- **Setup.** All three builds ran separately on the same 24-core GPU Mac Studio with macOS 27.3 and the same seven weight shards. Each served one non-streaming request at a time through `/v1/completions`, with greedy sampling, repetition penalty 1 and prefix caching disabled. All 90 measured requests had zero cached tokens.
 - **Inputs.** Use the first 2,875, 13,722 or 29,324 UTF-8 bytes of [Moby-Dick](data/bench_corpora/novel_en.txt) for the three English lengths and the first 3,730 bytes of [Python source](data/bench_corpora/code_python.txt) for the code prompt. Preserve whitespace. Output checks compare returned text because oMLX did not supply token IDs. Rows with different text measure throughput at equal lengths only.
 - **Execution.** Gabbro used memory-mapped PLE tables and the Apple Neural Engine for the MTP prompt projection only. oMLX kept PLE resident and used Lightning MTP for the speculative runs. These choices affect both throughput and footprint. The comparison covers the complete services.
-- **Timing.** Two passes reversed engine order. After one warmup per workload in each pass, the first pass contributed three samples and the second contributed two. Prefill includes the first token. Decode counts the remaining 64 tokens over the server-reported generation interval. Longer prompts generated just nine tokens, so their decode rates are omitted. HTTP time covers the full local request and response.
-- **Resources.** The client sampled process physical footprint every 50 ms. For the 8,192-token prompt, median time to first token was 12.22 s for Gabbro and 16.58 s for oMLX. Gabbro used more process CPU time on that input (5.15 s vs 0.76 s). The OS page cache was never cleared between runs. Results apply to this machine and workload.
+- **Timing.** The second pass reversed the order of the builds within each decode mode. After one warmup per workload in each pass, the first pass contributed three samples and the second contributed two. Prefill includes the first token. Decode counts the remaining 64 tokens over the server-reported generation interval. Longer prompts generated just nine tokens, so their decode rates are omitted. HTTP time covers the full local request and response.
+- **Resources.** The client sampled process footprint every 50 ms. For 8,192 input tokens, Gabbro used 24.10 GiB at peak versus 34.99 GiB for oMLX. Process CPU time was 4.18 vs 0.91 seconds. System-wide DRAM traffic was 8.5% higher during Gabbro requests (1,723 vs 1,588 GiB per request), including background activity. The OS page cache was never cleared between runs.
 
 </details>
 
@@ -50,7 +52,7 @@ Each pair lists **Gabbro / oMLX**. Serial decoding advances one token per step. 
 
 Rattle controls all 40 model layers, prompt processing, speculative verification, sampling, cache recovery and graph replay. [Rattle-Metal](https://github.com/Ryuchen/Rattle-Metal/tree/develop) compiles the execution plans to Darwin ARM64 and generates Metal kernels. The C++20 service owns the API, tensor storage and device resources. The repository includes the generated files, so a normal build needs no Rattle compiler. Inference runs without Python or MLX.
 
-**Start with adaptive MTP.** On the tested oQ4e workload it delivered 70.0 decode tokens/s across three prompts. Two optional BF16 drafts are available for experiments. DFlash2 verifies up to two four-row segments. DMTP combines the built-in MTP head with a parallel draft and verifies up to eight rows in one pass. [Measured results](#m1-max-results) include both fixed and adaptive policies.
+**Start with adaptive Lightning MTP at depth three.** The embedded head supports one to seven proposals. The [example request](#quick-start) uses the cost policy and target sampling. For experiments with external BF16 drafts, DFlash2 verifies up to two four-row segments and DMTP verifies up to eight rows together. See the [earlier external draft comparison](#m1-max-results).
 
 ## Supported configuration
 
@@ -108,6 +110,7 @@ curl -fsS -N http://127.0.0.1:8000/v1/chat/completions \
     "mtp_depth": 3,
     "adaptive_mtp": true,
     "mtp_strategy": "cost",
+    "mtp_sampling": "target",
     "stream": true
   }'
 ```
@@ -172,9 +175,36 @@ Enable only one external draft per request. Both disable prefix reuse and reject
 
 For fixed three-candidate DMTP, add `"dmtp_enabled": true` to the example request, keep `mtp_depth` at 3 and change `adaptive_mtp` to `false`. For adaptive DMTP, set the depth to 7 and enable `adaptive_mtp`. When at least four candidate slots are available, the router samples both paths, compares moving averages of time per emitted token and periodically probes the other path. With three or fewer slots it chooses native MTP. Inspect `dmtp_rounds` and `mtp_rounds` in a non-streaming response to see how often each path proposed candidates.
 
+## Lightning MTP on M1 Max
+
+**Adaptive depth three was fastest in the policy comparison.** The table shows median decode tokens per second for 1,024-token prompts with 65 output tokens. Each follow-up configuration ran three times per prompt after warmup. Fixed depth seven used separate service runs. The other Gabbro policies alternated in one process, so their medians differ from the five-run comparison above.
+
+| Greedy decoding | English | Python |
+| --- | ---: | ---: |
+| Gabbro, fixed 3 | 76.40 | 74.43 |
+| **Gabbro, adaptive up to 3** | **79.46** | **78.19** |
+| Gabbro, adaptive up to 7 | 69.60 | 69.64 |
+| Gabbro, fixed 7 | 47.33 | 41.25 |
+| oMLX 0.8.7, fixed 7 | 53.06 | 43.97 |
+
+On English, seven proposals raised output from 3.05 to 4.27 tokens per round. Verification time per round rose from about 32 to 78 ms. At fixed depth seven, Gabbro trailed oMLX by 10.8% on English and 6.2% on Python.
+
+### Positive-temperature sampling
+
+These runs used three fixed proposals, temperature 0.7, top-k 16, top-p 0.9 and seed 656. Acceptance divides accepted tokens by all proposed tokens, including unused suffixes. Both modes generated 65 tokens per request. They can generate different text from the same seed.
+
+| Input | Sampling | Accepted | Draft time per round | Decode (tok/s) |
+| --- | --- | ---: | ---: | ---: |
+| English | Target | 72.9% | 6.40 ms | 60.71 |
+| English | Rejection | 65.6% | 23.76 ms | 41.70 |
+| Python | Target | 45.0% | 5.67 ms | 47.28 |
+| Python | Rejection | 53.4% | 24.18 ms | 36.05 |
+
+On Python, rejection sampling improved acceptance by 8.4 percentage points. The extra draft time outweighed that gain. Target sampling remains the default.
+
 ## M1 Max results
 
-The oQ4e comparison used a baseline build at `60c15aa0` and the DMTP build at `5efeb4c1`. Each ran on the same Mac Studio with `--ane prompt`, greedy decoding, a 1,024-token chunk size and prefix reuse disabled. The three prompts were an English table of contents, Python source code and a short Chinese question. All 96 measured requests produced identical token IDs for the same prompt.
+This earlier oQ4e comparison used a baseline build at `60c15aa0` and the DMTP build at `5efeb4c1`. Each ran on the same Mac Studio with `--ane prompt`, greedy decoding, a 1,024-token chunk size and prefix reuse disabled. The three prompts were an English table of contents, Python source code and a short Chinese question. All 96 measured requests produced identical token IDs for the same prompt.
 
 | Build and policy | Prefill | English | Python | Chinese | Combined decode |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -182,16 +212,16 @@ The oQ4e comparison used a baseline build at `60c15aa0` and the DMTP build at `5
 | **Baseline adaptive MTP** | 632.9 | **78.8** | **75.2** | **59.4** | **70.0** |
 | Baseline DFlash2 3 | 652.7 | 48.0 | 45.9 | 33.5 | 41.4 |
 | Baseline DFlash2 7 | 657.8 | 46.2 | 45.9 | 31.0 | 39.6 |
-| Current MTP 3 | 637.9 | 75.6 | 73.0 | 50.3 | 64.1 |
-| Current DMTP 3 | 618.1 | 64.0 | 62.2 | 43.8 | 55.0 |
-| Current DMTP 7 | 635.4 | 48.6 | 39.0 | 24.8 | 34.7 |
-| Current adaptive DMTP | 617.4 | 72.3 | 63.5 | 45.0 | 57.9 |
+| `5efeb4c1` MTP 3 | 637.9 | 75.6 | 73.0 | 50.3 | 64.1 |
+| `5efeb4c1` DMTP 3 | 618.1 | 64.0 | 62.2 | 43.8 | 55.0 |
+| `5efeb4c1` DMTP 7 | 635.4 | 48.6 | 39.0 | 24.8 | 34.7 |
+| `5efeb4c1` adaptive DMTP | 617.4 | 72.3 | 63.5 | 45.0 | 57.9 |
 
 All rates are in tokens per second. Each configuration ran four times per prompt after warmup, reversing the order between batches. Prefill includes the first token and combines the two 1,024-token prompts. Each request generated 65 tokens. Combined decode divides 192 tokens by the sum of the three median times for the remaining 64 tokens per prompt. The Chinese input contained 18 tokens.
 
 **Draft cost matters even when acceptance matches.** On the English prompt, MTP 3 and DMTP 3 each accepted 43 of 61 proposals. DMTP spent 13.90 ms per round drafting versus 6.91 ms for MTP. DMTP 7 raised output from 3.05 to 4.27 tokens per round, but verification rose from 33.60 to 71.09 ms. Across all prompts DMTP 3 decoded 32.9% faster than DFlash2 3 and 14.4% slower than MTP 3.
 
-Wider verification also moved more data. The sum of median system-wide memory reads and writes across the three prompts was 873 GiB for DMTP 3 and 1,236 GiB for DMTP 7. These counters include other activity on the Mac. The next performance questions are how much weight traffic the eight-row path can share and how much time it spends copying confirmed draft history.
+Wider verification also moved more data. The sum of median system-wide memory reads and writes across the three prompts was 873 GiB for DMTP 3 and 1,236 GiB for DMTP 7. These counters include other activity on the Mac.
 
 <details>
 <summary>Earlier oQ3e measurements at commit 728284a0</summary>
