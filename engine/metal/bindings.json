@@ -1,4 +1,92 @@
 {
+  "flash_capture": {
+    "params": {
+      "i": "i"
+    },
+    "operations": {
+      "read_tap": ["f32 u32 u32", "float(({0}==0?a:{0}==1?b:{0}==2?c:{0}==3?d:e)[{1}])"],
+      "save_tap": ["unit u32 f32", "out[{0}]=half({1})"]
+    }
+  },
+  "flash_history": {
+    "params": {
+      "i": "i",
+      "retained": "uint(retained)"
+    },
+    "operations": {
+      "cached": ["f32 u32", "float(old[{0}])"],
+      "projected": ["f32 u32", "float(fresh[{0}])"],
+      "append": ["unit u32 f32", "out[{0}]=half({1})"]
+    }
+  },
+  "flash_conv": {
+    "params": {
+      "i": "i",
+      "side": "uint(side)"
+    },
+    "operations": {
+      "activation": ["f32 u32", "float(x[{0}])"],
+      "coefficient": ["f32 u32", "float(kernel_base[{0}])"],
+      "delta": ["f32 u32", "float(dyn[{0}])"],
+      "skip": ["f32 u32", "float(residual[{0}])"],
+      "publish": ["unit u32 f32", "out[{0}]={1}"]
+    }
+  },
+  "flash_rope": {
+    "params": {
+      "lane": "tid",
+      "head": "group.x",
+      "row": "group.y",
+      "start": "layout.x",
+      "heads": "layout.y"
+    },
+    "operations": {
+      "raw": ["f32 u32", "float(x[{0}])"],
+      "scale_at": ["f32 u32", "float(gamma[{0}])"],
+      "store_rot": ["unit u32 f32", "out[{0}]=half({1})"],
+      "cosine": ["f32 u32 u32", "precise::cos(float({0}) * precise::pow(1.0e7f, -float({1}) / 64.0f))"],
+      "sine": ["f32 u32 u32", "precise::sin(float({0}) * precise::pow(1.0e7f, -float({1}) / 64.0f))"]
+    }
+  },
+  "flash_attention": {
+    "params": {
+      "t": "tid",
+      "head": "group.x",
+      "row": "group.y",
+      "n": "layout.x",
+      "layer": "layout.y"
+    },
+    "storage": "threadgroup float scores[2048],partial[16];",
+    "operations": {
+      "dot4": ["f32 u32 u32 u32", "dot(float4(*((device const half4*)(q+{0}))),float4(*((device const half4*)(({2}?history:current)+{1}))))"],
+      "value_at": ["f32 u32 u32", "float(({1}?history:current)[{0}])"],
+      "set_score": ["unit u32 f32", "scores[{0}]={1}"],
+      "score": ["f32 u32", "float(scores[{0}])"],
+      "set_part": ["unit u32 f32", "partial[{0}]={1}"],
+      "part": ["f32 u32", "float(partial[{0}])"],
+      "save_attention": ["unit u32 f32", "out[{0}]=half({1})"]
+    }
+  },
+  "flash_select": {
+    "params": {
+      "t": "t",
+      "anchor": "layout.x",
+      "count": "layout.y"
+    },
+    "storage": "threadgroup uint tokens[16]; threadgroup float values[16];",
+    "operations": {
+      "candidate": ["u32 u32", "candidates[{0}]"],
+      "shortlist": ["u32 u32", "uint(selection[{0}])"],
+      "bridge": ["f32 u32", "float(edge[{0}])"],
+      "predecessor": ["f32 u32", "float(prev[{0}])"],
+      "successor": ["f32 u32", "float(next[{0}])"],
+      "logit": ["f32 u32", "float(logits[{0}])"],
+      "set_choice": ["unit u32 u32 f32", "tokens[{0}]={1},values[{0}]={2}"],
+      "choice": ["u32 u32", "tokens[{0}]"],
+      "value": ["f32 u32", "float(values[{0}])"],
+      "publish": ["unit u32 u32", "out[{0}]=int({1})"]
+    }
+  },
   "pack_factor": {
     "params": {
       "bits": "uint(bits)"
@@ -95,7 +183,8 @@
   "ane_scale": {
     "params": {
       "row": "row",
-      "lane": "lane"
+      "lane": "lane",
+      "width": "uint(width)"
     },
     "storage": "threadgroup float partial[16];",
     "operations": {

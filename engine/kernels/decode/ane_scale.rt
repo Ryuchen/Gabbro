@@ -13,13 +13,17 @@ unsafe extern "Rattle" {
     safe fn exp_two(x: f32) -> f32;
     safe fn publish(row: u32, value: f32);
 }
-pub fn ane_scale(row: u32, lane: u32) {
+pub fn ane_scale(row: u32, lane: u32, width: u32) {
     let mut sum = 0.0f32;
-    let mut i = 0;
-    while i < 4 {
-        let v = activation_at(row * 2048 + 4 * lane + i);
-        sum = sum + v * v;
-        i = i + 1;
+    let mut block_start = 0;
+    while block_start < width {
+        let mut i = 0;
+        while i < 4 {
+            let v = activation_at(row * width + block_start + 4 * lane + i);
+            sum = sum + v * v;
+            i = i + 1;
+        }
+        block_start = block_start + 2048;
     }
     let block = sum_float(sum);
     if lane % 32 == 0 { partial(lane / 32, block); }

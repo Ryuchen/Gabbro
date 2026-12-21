@@ -1,4 +1,4 @@
-// Rattle-Metal draft_defaults.rt SHA-256 60006f6c686198e0003a6fa7cb9db145b220e416769822453813a80d0d1c6c17
+// Rattle-Metal draft_defaults.rt SHA-256 2138d4e1216ecac24d2d8142a437eec1d8d3b74707dd350098283886ce4f892f
 {
     const unsigned rt_args[] = {unsigned(adaptive), unsigned(reset)};
     auto rt_call = [&](unsigned rt_op, uint64_t rt0, uint64_t rt1, uint64_t rt2, uint64_t, uint64_t, uint64_t) -> uint64_t {

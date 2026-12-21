@@ -8,11 +8,15 @@ enum class AneMode {off,prompt,on};
 
 struct AneUsage {
     int64_t calls=0,prompt=0,decode=0,expert_rows=0;
+    int64_t flash_calls=0,flash_bytes=0,flash_payload=0;
     double elapsed=0;
     string fields(const AneUsage& before) const {
         return "\"ane_calls\":"+to_string(calls-before.calls)+
             ",\"ane_prompt_rows\":"+to_string(prompt-before.prompt)+
             ",\"ane_decode_rows\":"+to_string(decode-before.decode)+
+            ",\"ane_flash_calls\":"+to_string(flash_calls-before.flash_calls)+
+            ",\"ane_flash_bytes\":"+to_string(flash_bytes-before.flash_bytes)+
+            ",\"ane_flash_payload\":"+to_string(flash_payload-before.flash_payload)+
             ",\"ane_shared_rows\":"+to_string(expert_rows-before.expert_rows)+
             ",\"ane_wall_ms\":"+to_string(1000*(elapsed-before.elapsed));
     }
@@ -23,7 +27,7 @@ inline A ane_scale(const A& x,float limit){
     auto plan=make_shared<Plan>(vector<Dispatch>{
         program::ane_scale(x.shape(0))
     },initializer_list<size_t>{});
-    return A({x.shape(0),1},gbr::float32,plan,{x,A(limit)});
+    return A({x.shape(0),1},gbr::float32,plan,{x,A(limit),A(x.shape(1))});
 }
 
 inline vector<_Float16> ane_weights(const Weights& w,initializer_list<string> keys){

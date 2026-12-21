@@ -23,6 +23,23 @@ struct DraftHead {
         };
         requested=next_width(ids.size(),ids.back());
     }
+    void build_selection(int n){
+        auto length=recent.size();
+        prefix=n;
+        set<int> seen;
+        auto recent_token=[&](unsigned i){return recent[i];};
+        auto insert_token=[&](unsigned token){seen.insert(token);return seen.size();};
+        auto publish_tokens=[&]{extra.assign(seen.begin(),seen.end());};
+        auto pad_last=[&]{extra.push_back(extra.back());};
+        auto save_layout=[&](int width,size_t next,int total){
+            distinct=width;
+            vector<int> layout{n,total};
+            layout.insert(layout.end(),extra.begin(),extra.end());
+            selection.emplace(layout.begin(),gbr::Shape{int(layout.size())},gbr::int32);
+            refresh=next;
+        };
+#include "rattle/draft_shortlist.inc"
+    }
     A predict(const Session& session,const A& hidden,optional<A>* confidence){
         bool adapted=!session.w.adapters.empty();
         auto length=recent.size();
@@ -30,22 +47,7 @@ struct DraftHead {
         auto full_projection=[&]{return session.predict(hidden,"mtp.");};
         auto top_draft=native::top_tokens<true>;
         auto measure_confidence=[&](const A& logits,int width){*confidence=native::draft_confidence(logits,width);};
-        auto rebuild=[&](int n){
-            prefix=n;
-            set<int> seen;
-            auto recent_token=[&](unsigned i){return recent[i];};
-            auto insert_token=[&](unsigned token){seen.insert(token);return seen.size();};
-            auto publish_tokens=[&]{extra.assign(seen.begin(),seen.end());};
-            auto pad_last=[&]{extra.push_back(extra.back());};
-            auto save_layout=[&](int width,size_t next,int total){
-                distinct=width;
-                vector<int> layout{n,total};
-                layout.insert(layout.end(),extra.begin(),extra.end());
-                selection.emplace(layout.begin(),gbr::Shape{int(layout.size())},gbr::int32);
-                refresh=next;
-            };
-#include "rattle/draft_shortlist.inc"
-        };
+        auto rebuild=[&](int n){build_selection(n);};
         auto mix_native=[&]{return native::draft_mix(session.w,"mtp.hyper_connection_mixer.",hidden,false).first;};
         auto mix_adapted=[&]{return session.mix("mtp.hyper_connection_mixer.",hidden,false).first;};
         auto extra_count=[&]{return extra.size();};
@@ -62,8 +64,8 @@ struct DraftHead {
 };
 
 struct DraftEstimates {
-    double cost[rattle::model::decode_rows]={};
-    double hit[rattle::model::decode_rows-1]={},seen[rattle::model::decode_rows-1]={};
+    double cost[8]={};
+    double hit[7]={},seen[7]={};
     void set_cost(unsigned i,double value){cost[i]=value;}
     void set_rate(unsigned i,double h,double n){hit[i]=h;seen[i]=n;}
     int defaults(bool adaptive,bool reset){

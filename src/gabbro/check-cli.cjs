@@ -378,6 +378,16 @@ async function check(){
       assert.equal(result.metrics.dflash_active,true)
       assert(result.metrics.drafted>0)
       assert.deepEqual(result.token_ids,sampled.token_ids)
+      const greedy=await infer({...payload,dflash_enabled:true,mtp_depth:3,adaptive_mtp:false,return_token_ids:true})
+      assert(greedy.metrics.accepted>0)
+      assert.deepEqual(greedy.choices,first.choices)
+      const block=await infer({...sampling,dflash_enabled:true,mtp_depth:7,adaptive_mtp:false})
+      assert.deepEqual(block.token_ids,sampled.token_ids)
+      assert(block.metrics.depth_counts[7]>0)
+      assert(block.metrics.dflash_width>=65536 && block.metrics.dflash_width<=248320)
+      const adaptive=await infer({...sampling,dflash_enabled:true,mtp_depth:7,adaptive_mtp:true,mtp_strategy:"cost"})
+      assert.deepEqual(adaptive.token_ids,sampled.token_ids)
+      assert(adaptive.metrics.drafted>0)
     }
     for(const budget of [0,2]){
       const r=await fetch(url+"/v1/chat/completions",{method:"POST",headers,body:JSON.stringify({

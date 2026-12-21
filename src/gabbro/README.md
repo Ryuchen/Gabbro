@@ -98,12 +98,12 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 | `mtp_depth`、`adaptive_mtp`、`mtp_strategy` | 深度 0 关闭草稿，1–3 指定最多提议几行。关闭自适应后按固定深度验证，末尾受剩余输出长度限制。自适应时 `cost` 在当前请求内测量各深度耗时，按接受率估算完成时间。选 `default` 可使用原有吞吐策略。 |
 | `burst_decode_mode` | `off` 每轮处理控制请求。其他档位 light、balanced、aggressive 每 50、100、200 ms 或每 64 轮处理一次，先到为准。时间在轮次边界检查，长算子可能延后取消。流式输出仍逐段发送。 |
 | `thinking_budget_tokens` | 默认 -1 不限。开启思考的聊天请求中，0 立即关闭思考，正数限制思考内容长度。总输出预算优先，尽量留出结束标记和一个回答 token。请求可用 `thinking_budget_enabled=false` 取消上限。 |
-| `dflash_enabled` | 默认关闭。开启后外部草稿替代内嵌 MTP，仍由目标模型验证。要求正深度，关闭前缀复用和 ANE 草稿投影，不支持结构化输出。 |
+| `dflash_enabled` | 默认关闭。开启后外部草稿替代内嵌 MTP，仍由目标模型验证。关闭前缀复用，不支持结构化输出。请求中允许 mtp_depth 为 1–7，7 表示一个已知词元加七个候选位置。目标模型每次验证最多四行，前段接受且额外采样与后一段的首词元一致才继续。 |
 | `gpu_keep_warm_interval`、`gpu_keep_warm_idle_window` | 间隔 0 表示关闭。开启时每 0.05–60 秒提交一次小型 Metal 计算。最后一次使用后仅在指定窗口内运行，默认窗口 30 秒，模型卸载后停止。 |
 
-内嵌 MTP 的成本策略在 ANE 可用且启用时可将至少 32 行的共享专家 Gate/Up 送往 ANE。预热和首次编译都会影响短请求的调度。响应中的 `metrics.depth_counts` 按 0、1、2、3 的顺序记录各深度执行轮数。
+内嵌 MTP 的成本策略在 ANE 可用且启用时可将至少 32 行的共享专家 Gate/Up 送往 ANE。预热和首次编译都会影响短请求的调度。响应中的 `metrics.depth_counts` 按深度从零开始记录执行轮数，内嵌 MTP 返回四项，DFlash2 返回八项。
 
-外部草稿只适配 [incoai/Qwen4-35B-A3B-DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) 的 BF16 单文件权重。将 `model.safetensors` 放在二进制旁的 `dflash2/` 子目录，项目构建对应 `.dev/cpp/dflash2/model.safetensors`。本机验证的 SHA-256 为 `9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1`。权重加载时转换到 FP16。Metal 执行矩阵投影，C++ 在 CPU 上执行草稿注意力、卷积和候选重排。草稿只缓存已确认的目标行。成本策略判断继续生成草稿不划算时，本次请求停止采集隐藏状态，余下输出走单步目标模型。用 `metrics.dflash_active` 查看是否启用过该路径，结合 `drafted` 和 `accepted` 判断收益。
+外部草稿只适配 [incoai/Qwen4-35B-A3B-DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) 的 BF16 单文件权重。将 `model.safetensors` 放在二进制旁的 `dflash2/` 子目录，项目构建对应 `.dev/cpp/dflash2/model.safetensors`。本机验证的 SHA-256 为 `9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1`。权重加载时转换到 FP16。Rattle 生成 Metal 算子执行草稿注意力、动态卷积、Top-16 和候选重排。草稿根据接受情况在 65,536、81,920 和全词表间切换并补充最近词元。目标模型验证仍使用完整词表。草稿只缓存已确认的目标行。成本策略判断继续生成草稿不划算时，本次请求停止采集隐藏状态，余下输出走单步目标模型。用 `metrics.dflash_active` 查看是否启用过该路径，结合 `drafted` 和 `accepted` 判断收益。
 
 Qwen4 文本请求的输入与输出合计最多 262,144 token（256K，单路生成，输出 8,192 时输入最多 253,952）。实际限制取决于检查点和保存的上下文设置。单次输出最多 8192。cache_prompt=false 绕过前缀缓存。前缀按 token 压缩树找到同一生成模式下最长的已保存快照，包含 GDN、PLE、KV 和草稿状态。直接用 --model 启动时最多保留八个快照，逻辑总量取 2 GiB 和内存预算的 1/16 中较小者。serve 使用配置的上限。写入时还受当前预算余量约束。图片不参与前缀复用。Responses 默认存于进程内，最多 32 条且合计不超过 32 MiB，store=false 关闭当次保存。退出进程后清除。
 
@@ -139,7 +139,7 @@ Qwen4 文本请求的输入与输出合计最多 262,144 token（256K，单路�
 
 默认在 M1 Max 上把 MTP 的 mtp.fc_embedding 从 4 位权重解量化为 FP16，使用仓库原有 AppleNeuralEngine 私有接口及 32、128 行的 IOSurface 执行。模型加载时以 129 行输入对照 GPU，比较两种分块的整体相对 L2 误差。误差超过 1% 或编译失败会报错。系统更新可能影响私有接口，--ane off 可以显式使用纯 CPU 与 GPU 路径。
 
-ANE 仅处理草稿模型的一处投影。目标模型仍由 GPU 验证。最后一段提示词的草稿计算在首 token 后发生，因此 ane_prompt_rows 按输入来源划分，不能等同于首 token 前的计算量。外部草稿、约束解码、深度为零和只生成一个 token 的短请求可以没有 ANE 调用。ane_calls 仅记录实际完成的执行，ane_wall_ms 包含准备数据和同步。固定验证深度可在请求中指定 adaptive_mtp=false 和 mtp_depth=3。动态调度依据实测时延改变验证窗口，窗口大小会影响浮点计算路径。
+内嵌 MTP 使用 ANE 草稿嵌入投影。DFlash2 在 prompt 模式下异步执行预填充的上下文投影和五层合并 KV 投影，在 on 模式下也处理已确认的解码行。off 模式使用 Metal。dflash_segments 记录目标模型实际执行的验证段数，dflash_width 为最后一次草稿词表的有效行数。ane_flash_calls 记录 DFlash2 投影的分块提交数，ane_flash_payload 和 ane_flash_bytes 分别按有效行和填充分块统计 FP16 输入输出字节数，均非硬件 DRAM 计数。目标模型仍由 GPU 验证。最后一段提示词的草稿计算在首 token 后发生，因此 ane_prompt_rows 按输入来源划分，不能等同于首 token 前的计算量。约束解码、深度为零和只生成一个 token 的短请求可以没有 ANE 调用。ane_calls 包含外部草稿分块，ane_wall_ms 仅计内嵌投影的同步调用，不代表硬件忙碌时间。固定验证深度可在请求中指定 adaptive_mtp=false 和 mtp_depth=3。动态调度依据实测时延改变验证窗口，窗口大小会影响浮点计算路径。
 
 ~~~sh
 curl -sS http://127.0.0.1:18092/api/status

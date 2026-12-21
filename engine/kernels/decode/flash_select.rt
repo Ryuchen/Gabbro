@@ -1,0 +1,49 @@
+unsafe extern "Rattle" {
+    safe fn candidate(i: u32) -> u32;
+    safe fn shortlist(i: u32) -> u32;
+    safe fn bridge(i: u32) -> f32;
+    safe fn predecessor(i: u32) -> f32;
+    safe fn successor(i: u32) -> f32;
+    safe fn logit(i: u32) -> f32;
+    safe fn set_choice(i: u32, id: u32, score: f32);
+    safe fn choice(i: u32) -> u32;
+    safe fn value(i: u32) -> f32;
+    safe fn publish(i: u32, id: u32);
+    safe fn sum_float(x: f32) -> f32;
+    safe fn sync_group();
+}
+
+pub fn flash_select(t: u32, anchor: u32, count: u32) {
+    let lane = t % 32;
+    let index = t / 32;
+    let mut prev = anchor;
+    let mut row = 0;
+    while row < count {
+        let col = candidate(row * 16 + index);
+        let mut id = col;
+        let prefix = shortlist(0);
+        if col >= prefix { id = shortlist(2 + col - prefix); }
+        let mut sum = 0.0f32;
+        let mut j = lane;
+        while j < 256 {
+            sum = sum + bridge(row * 256 + j) * predecessor(prev * 256 + j) * successor(id * 256 + j);
+            j = j + 32;
+        }
+        let score = sum_float(sum);
+        if lane == 0 { set_choice(index, id, score + logit(row * 248320 + col)); }
+        sync_group();
+        let mut best = 0;
+        j = 1;
+        while j < 16 {
+            if value(j) > value(best) { best = j; }
+            else if value(j) == value(best) {
+                if choice(j) < choice(best) { best = j; }
+            }
+            j = j + 1;
+        }
+        prev = choice(best);
+        if t == 0 { publish(row, prev); }
+        sync_group();
+        row = row + 1;
+    }
+}

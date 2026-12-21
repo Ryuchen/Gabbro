@@ -1,0 +1,18 @@
+unsafe extern "Rattle" {
+    safe fn activation(i: u32) -> f32;
+    safe fn coefficient(i: u32) -> f32;
+    safe fn delta(i: u32) -> f32;
+    safe fn skip(i: u32) -> f32;
+    safe fn publish(i: u32, value: f32);
+}
+pub fn flash_conv(i: u32, side: u32) {
+    let k = i % 2048;
+    let b = side * 4096 + k;
+    let d = i / 2048 * 512 + side * 256 + k / 16;
+    let mut value = (coefficient(b) + delta(d)) * activation(i);
+    if i >= 2048 {
+        value = value + (coefficient(b + 2048) + delta(d + 128)) * activation(i - 2048);
+    }
+    if side == 1 { value = value + skip(i); }
+    publish(i, value);
+}

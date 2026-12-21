@@ -11,7 +11,7 @@ pub fn draft_defaults(adaptive: u32, reset: u32) -> u32 {
         set_cost(3, 0.057f64);
     }
     let mut i = 0;
-    while i < 3 {
+    while i < 7 {
         if reset == 1 { set_rate(i, 1.5f64, 2.0f64); }
         else { set_rate(i, 3.0f64, 4.0f64); }
         i = i + 1;

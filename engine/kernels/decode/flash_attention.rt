@@ -1,0 +1,68 @@
+unsafe extern "Rattle" {
+    safe fn dot4(q: u32, k: u32, history: u32) -> f32;
+    safe fn value_at(i: u32, history: u32) -> f32;
+    safe fn set_score(i: u32, x: f32);
+    safe fn score(i: u32) -> f32;
+    safe fn set_part(i: u32, x: f32);
+    safe fn part(i: u32) -> f32;
+    safe fn save_attention(i: u32, x: f32);
+    safe fn neg_inf() -> f32;
+    safe fn larger(x: f32, y: f32) -> f32;
+    safe fn max_float(x: f32) -> f32;
+    safe fn sum_float(x: f32) -> f32;
+    safe fn fast_exp(x: f32) -> f32;
+    safe fn sync_group();
+}
+
+pub fn flash_attention(t: u32, head: u32, row: u32, n: u32, layer: u32) {
+    let lane = t % 32;
+    let warp = t / 32;
+    let end = n + row + 1;
+    let mut start = 0;
+    if end > 2048 { start = end - 2048; }
+    let q = row * 2048 + head * 128;
+    let kv = head / 8 * 128;
+    let mut j = start + warp;
+    let mut high = neg_inf();
+    while j < end {
+        let mut k = j * 2560 + layer * 512;
+        if j >= n { k = (j - n) * 512; }
+        let v = sum_float(dot4(q + lane * 4, k + kv + lane * 4, (j < n) as u32)) * 0.08838834765f32;
+        if lane == 0 { set_score(j - start, v); }
+        high = larger(high, v);
+        j = j + 16;
+    }
+    if lane == 0 { set_part(warp, high); }
+    sync_group();
+    let peak = max_float(part(lane % 16));
+    sync_group();
+    let mut total = 0.0f32;
+    j = t;
+    while j < end - start {
+        let p = fast_exp(score(j) - peak);
+        set_score(j, p);
+        total = total + p;
+        j = j + 512;
+    }
+    let subtotal = sum_float(total);
+    if lane == 0 { set_part(warp, subtotal); }
+    sync_group();
+    let mut sum = 0.0f32;
+    if lane < 16 { sum = part(lane); }
+    let mass = sum_float(sum);
+    let mut result = 0.0f32;
+    j = start + t / 128;
+    while j < end {
+        let mut k = j * 2560 + layer * 512;
+        if j >= n { k = (j - n) * 512; }
+        result = result + score(j - start) * value_at(k + kv + 256 + t % 128, (j < n) as u32);
+        j = j + 4;
+    }
+    sync_group();
+    set_score(t, result);
+    sync_group();
+    if t < 128 {
+        let value = score(t) + score(t + 128) + score(t + 256) + score(t + 384);
+        save_attention(q + t, value / mass);
+    }
+}

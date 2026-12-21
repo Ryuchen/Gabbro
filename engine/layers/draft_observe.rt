@@ -15,9 +15,12 @@ pub fn draft_observe(depth: u32, accepted: u32, adaptive: u32, update: u32) -> u
         let mut t = elapsed_time();
         let cost = cost_at(depth);
         if adaptive == 1 {
-            if t < 0.01f64 { t = 0.01f64; }
-            if t > 0.10f64 { t = 0.10f64; }
-            set_cost(depth, 0.8f64 * cost + 0.2f64 * t);
+            if cost == 0.0f64 { set_cost(depth, t); }
+            else {
+                if t < 0.01f64 { t = 0.01f64; }
+                if t > 0.10f64 { t = 0.10f64; }
+                set_cost(depth, 0.8f64 * cost + 0.2f64 * t);
+            }
         } else {
             if cost == 0.0f64 {
                 set_cost(depth, t);

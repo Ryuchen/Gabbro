@@ -121,6 +121,7 @@ pub fn merge_prompt(rows: u32) {
 pub fn ane_scale(rows: u32) {
     bind_input(0);
     bind_input(1);
+    bind_input(2);
     bind_output(0);
     launch(rows, 1, 1, 512, 1, 1);
 }
@@ -904,4 +905,87 @@ pub fn coarse_merge() {
     bind_scratch(2);
     bind_output(0);
     launch(1, 1, 1, 256, 1, 1);
+}
+
+pub fn flash_capture(rows: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_input(3);
+    bind_input(4);
+    bind_output(0);
+    launch(rows * 40, 1, 1, 256, 1, 1);
+}
+
+pub fn flash_history(rows: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_output(0);
+    launch(rows * 10, 1, 1, 256, 1, 1);
+}
+
+pub fn flash_conv(rows: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_input(3);
+    bind_input(4);
+    bind_output(0);
+    launch(rows * 8, 1, 1, 256, 1, 1);
+}
+
+pub fn flash_rope(heads: u32, rows: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_output(0);
+    launch(heads, rows, 1, 32, 1, 1);
+}
+
+pub fn flash_attention(rows: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_input(3);
+    bind_output(0);
+    launch(16, rows, 1, 512, 1, 1);
+}
+
+pub fn flash_project(columns: u32, rows: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_input(3);
+    bind_scratch(0);
+    bind_input(4);
+    launch(columns / 8, rows, 1, 64, 1, 1);
+}
+
+pub fn flash_local(tiles: u32, rows: u32) {
+    bind_scratch(0);
+    bind_input(5);
+    bind_scratch(1);
+    bind_scratch(2);
+    launch(tiles, rows, 1, 256, 1, 1);
+}
+
+pub fn flash_merge(rows: u32) {
+    bind_scratch(1);
+    bind_scratch(2);
+    bind_input(5);
+    bind_scratch(3);
+    launch(1, rows, 1, 256, 1, 1);
+}
+
+pub fn flash_select() {
+    bind_scratch(0);
+    bind_scratch(3);
+    bind_input(4);
+    bind_input(6);
+    bind_input(7);
+    bind_input(8);
+    bind_input(9);
+    bind_output(0);
+    launch(1, 1, 1, 512, 1, 1);
 }

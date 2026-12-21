@@ -3,7 +3,10 @@ unsafe extern "Rattle" {
     safe fn adaptive_depth() -> u32;
     safe fn available_depth(limit: u32) -> u32;
     safe fn propose_tokens(requested: u32, available: u32) -> u32;
-    safe fn target_rows() -> u32;
+    safe fn block_rows() -> u32;
+    safe fn target_rows(first: u32, end: u32);
+    safe fn matches_boundary(end: u32) -> u32;
+    safe fn retain_segment();
     safe fn head_ids();
     safe fn head_scores();
     safe fn adapter_ids();
@@ -31,16 +34,36 @@ pub fn decode_round(left: u32, depth: u32, cost: u32, adaptive: u32,
     let mut limit = left - 1;
     if limit > depth { limit = depth; }
     let proposed = propose_tokens(requested, available_depth(limit));
-    let rows = target_rows();
-    if adapted == 1 {
-        if greedy == 1 { adapter_ids(); } else { adapter_scores(); }
-    } else {
-        if greedy == 1 { head_ids(); } else { head_scores(); }
+    let rows = block_rows();
+    let mut first = 0;
+    let mut keep = 0;
+    let mut segment = 0;
+    let mut more = 1;
+    while more == 1 {
+        let mut end = first + 4;
+        if end > rows { end = rows; }
+        target_rows(first, end);
+        if adapted == 1 {
+            if greedy == 1 { adapter_ids(); } else { adapter_scores(); }
+        } else {
+            if greedy == 1 { head_ids(); } else { head_scores(); }
+        }
+        segment = confirm_window();
+        if end > first + 1 { settle_rows(segment); }
+        keep = first + segment;
+        more = 0;
+        if keep == end && end < rows {
+            if matches_boundary(end) == 1 {
+                commit_external(segment);
+                retain_segment();
+                first = end;
+                more = 1;
+            }
+        }
     }
-    let keep = confirm_window();
     let drafted = rows - 1;
     if drafted > 0 {
-        let accepted = settle_rows(keep);
+        let accepted = keep - 1;
         if proposed > 0 { record_lookup(proposed, accepted); }
         else {
             observe_rows(drafted);
@@ -54,7 +77,7 @@ pub fn decode_round(left: u32, depth: u32, cost: u32, adaptive: u32,
         }
         record_acceptance(drafted, accepted);
     }
-    if external_active() == 1 { commit_external(keep); }
+    if external_active() == 1 { commit_external(segment); }
     finish_round(drafted, keep, proposed);
     let mut row = 0;
     while row < keep {

@@ -53,6 +53,7 @@ struct Session {
     bool packed_kv=false;
     bool capture_flash=false;
     vector<A> flash_layers;
+    function<void(const vector<A>&)> prepare_flash;
     const Weights& w;
     const Vision* vision=nullptr;
     static constexpr unsigned depth=Weights::depth;
@@ -588,6 +589,7 @@ struct Session {
             auto flash_tap=[&](unsigned i){return w.blocks[i].flash;};
             auto capture_hidden=[&](const A& h){
                 flash_layers.push_back(mix(w.root+"hyper_connection_mixer.",h,false).first);
+                if(flash_layers.size()==5 && offset<prompt_length) prepare_flash(flash_layers);
             };
             auto submit=[](const A& h){gbr::async_eval({h});};
 #include "rattle/stack.inc"

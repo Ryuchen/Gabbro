@@ -317,10 +317,10 @@ struct Service {
         auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):defaults.strategy;
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
         opts.strategy=strategy;
-        opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
+        opts.dflash=flag(req,"dflash_enabled",defaults.dflash);
+        opts.depth=integer(req,"mtp_depth",defaults.depth,0,opts.dflash?7:3);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
-        opts.dflash=flag(req,"dflash_enabled",defaults.dflash);
         opts.temperature=real_option(req,"temperature",0,0,2);
         opts.top_p=real_option(req,"top_p",1,1e-10,1);
         opts.min_p=real_option(req,"min_p",0,0,1);

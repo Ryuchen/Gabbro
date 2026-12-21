@@ -1,5 +1,7 @@
 {
   "setup": {
+    "flash_local": "constexpr uint take=16,tile=4096; uint capacity=248320*4,start=uint(count)*4-group.y-1;\n#define SCORE_BITS(x) (as_type<uint>(float(x)) ^ (float(x)<0.0f ? 0xffffffffu : 0x80000000u))\nuint row=group.y,tx=group.x,tiles=grid.x;\nconstexpr uint local_pass=1,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) {candidates[dst+(slot)]=base[id];ids[dst+(slot)]=first+(id);}",
+    "flash_merge": "constexpr uint take=16,tile=4096; uint capacity=uint(count)*4,start=uint(count)*4-group.y-1;\n#define SCORE_BITS(x) (as_type<uint>(float(x)) ^ (float(x)<0.0f ? 0xffffffffu : 0x80000000u))\nuint row=group.y; constexpr uint tx=0,tiles=1,local_pass=0,merge_pass=1;\nauto base=candidates;\n#define EMIT(slot,id) selected[dst+(slot)]=ids[first+(id)]",
     "prompt": "constexpr uint prompt=1;",
     "decode": "constexpr uint prompt=0;",
     "choose": "constexpr uint take=512;\n#define SCORE_BITS(x) as_type<uint>(abs(x))\nuint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;\nconstexpr uint tx=0,tiles=1,tile=1,local_pass=0,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) selected[dst+(slot)]=(id)",

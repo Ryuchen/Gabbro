@@ -176,7 +176,8 @@ struct Stats {
     int generated=0,drafted=0,accepted=0;
     int lookup_drafted=0,lookup_accepted=0,radix_rows=0;
     double ttft=0,total=0;
-    int rounds[4]={};
+    int rounds[8]={};
+    int flash_width=0,flash_segments=0;
     int mtp_trials[3]={},mtp_hits[3]={};
     int gpu_windows=0,coarse_drafts=0,history_drafted=0;
     double draft_s=0,verify_s=0;
@@ -184,13 +185,14 @@ struct Stats {
         auto depths=[](const int* counts){
             return "["+to_string(counts[0])+","+to_string(counts[1])+","+to_string(counts[2])+"]";
         };
-        return string("\"dflash_active\":")+(external_draft?"true,":"false,")+"\"drafted\":"+to_string(drafted)+",\"accepted\":"+to_string(accepted)+
+        string counts;
+        for(int i=0;i<(external_draft?8:4);i++) counts+=(i?",":"")+to_string(rounds[i]);
+        return "\"dflash_width\":"+to_string(flash_width)+",\"dflash_segments\":"+to_string(flash_segments)+","+string("\"dflash_active\":")+(external_draft?"true,":"false,")+"\"drafted\":"+to_string(drafted)+",\"accepted\":"+to_string(accepted)+
             ",\"mtp_trials\":"+depths(mtp_trials)+",\"mtp_hits\":"+depths(mtp_hits)+
             ",\"gpu_windows\":"+to_string(gpu_windows)+",\"coarse_drafts\":"+to_string(coarse_drafts)+
             ",\"history_drafted\":"+to_string(history_drafted)+
             ",\"draft_wall_ms\":"+to_string(draft_s*1000)+",\"verify_wall_ms\":"+to_string(verify_s*1000)+
-            ",\"depth_counts\":["+to_string(rounds[0])+","+to_string(rounds[1])+","+
-            to_string(rounds[2])+","+to_string(rounds[3])+"]";
+            ",\"depth_counts\":["+counts+"]";
     }
     bool stopped=false;
 };
@@ -201,7 +203,9 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     s.packed_kv=options.packed_kv;
     optional<FlashDraft> flash;
     if(options.flash_weights){
-        flash.emplace(*options.flash_weights);
+        if(options.depth<1 || options.depth>7) throw invalid_argument("DFlash2 requires 1 to 7 proposals");
+        flash.emplace(*options.flash_weights,accelerator);
+        s.prepare_flash=[&](const vector<A>& layers){flash->prepare(layers);};
         s.capture_flash=true;
         accelerator=nullptr;
     }
@@ -262,7 +266,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             }
             gbr::eval(*hidden);
         };
-        auto commit_prompt=[&](int n){flash->commit(s.flash_layers,n);};
+        auto commit_prompt=[&](int n){flash->commit(s.flash_layers,n,true);};
         auto save_prompt=[&]{prefix->save(s,prompt,*hidden,mtp);};
         auto first_token=[&]{
             int height=hidden->shape(0);
@@ -290,7 +294,11 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         };
 #include "rattle/prefill.inc"
     };
-    if(!prefill(size,options.chunk,stats.cached)){stats.total=seconds(start);return stats;}
+    if(!prefill(size,options.chunk,stats.cached)){
+        if(flash) flash->finish();
+        stats.total=seconds(start);
+        return stats;
+    }
     // The buffer pool is shared across requests. Leave room for recycled decode
     // buffers after prefill and restore the caller's limit even on cancellation.
     struct DecodeCache {
@@ -321,13 +329,17 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         auto proposal_window=[&](unsigned requested,unsigned available,bool vision){
             bool cost=use_cost,external=bool(flash),paused=budget.pause!=0,pending=!states.empty();
             auto stop_flash=[&]{
+                flash->finish();
                 s.capture_flash=false;
                 flash.reset();
                 depth=0;
                 use_cost=false;
                 policy=DepthPolicy(0);
             };
-            auto propose_flash=[&](int count){flash->propose(weights,input,count);};
+            auto propose_flash=[&](int count){
+                flash->propose(weights,head,input,count);
+                stats.flash_width=head.distinct;
+            };
             auto lookup_prompt=[&](int limit){return unsigned(lookup.propose(input,limit,stats.history_drafted));};
             auto defer_draft=[&]{
                 delayed.insert(delayed.end(),next.begin(),next.end());
@@ -387,14 +399,26 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         optional<A> scores,window;
         unsigned verified=0;
         bool cost=use_cost,adaptive=options.adaptive,adapted=!weights.adapters.empty(),greedy=options.greedy();
-        auto target_rows=[&]{
+        vector<int> block,retained;
+        int last_keep=0;
+        auto block_rows=[&]{
             draft_time=seconds(cycle);
-            stats.rounds[input.size()-1]++;
+            auto n=input.size();
+            stats.rounds[n-1]++;
+            if(n>rattle::model::decode_rows) block.swap(input);
+            return n;
+        };
+        auto matches_boundary=[&](unsigned end){return next.back()==block.at(end);};
+        auto retain_segment=[&]{retained.swap(next);};
+        auto target_rows=[&](int first,int end){
+            if(!block.empty()) input.assign(block.begin()+first,block.begin()+end);
+            if(flash) stats.flash_segments++;
+            verified=0;
+            window.reset();
             prev=s.prev;
             bool fused=greedy && !adapted && input.size()>1 && options.thinking_budget<0;
             target=s.forward(input,input.size()>1,{},fused?&window:nullptr);
             next.clear();
-            return unsigned(input.size());
         };
         auto head_ids=[&]{
             auto ids=native::Head::get(weights).run(weights,*target,true,window?&*window:nullptr);
@@ -417,17 +441,19 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         };
         auto adapter_scores=[&]{scores=s.predict(*target,weights.root);};
         auto confirm_window=[&]{
-            if(verified) return verified;
-            unsigned keep=options.generation_window(input,scores,next);
-            next.resize(keep);
-            return keep;
+            last_keep=verified?verified:options.generation_window(input,scores,next);
+            next.resize(last_keep);
+            return last_keep;
         };
         auto settle_rows=[&](int keep){return s.settle(input,keep,prev);};
         auto record_lookup=[&](int proposed,int accepted){
             stats.lookup_drafted+=proposed;
             stats.lookup_accepted+=accepted;
         };
-        auto observe_rows=[&](int drafted){head.observe(next,drafted,!weights.adapters.empty());};
+        auto observe_rows=[&](int drafted){
+            if(!retained.empty()) next.insert(next.begin(),retained.begin(),retained.end());
+            head.observe(next,drafted,!weights.adapters.empty());
+        };
         auto record_depth=[&](unsigned index,unsigned hit){
             stats.mtp_trials[index]++;
             stats.mtp_hits[index]+=hit;
@@ -437,7 +463,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             stats.accepted+=accepted;
         };
         auto external_active=[&]{return bool(flash);};
-        auto commit_external=[&](int keep){flash->commit(s.flash_layers,keep);};
+        auto commit_external=[&](int keep){flash->commit(s.flash_layers,keep,false);};
         auto finish_round=[&](int drafted,int keep,int proposed){
             double elapsed=seconds(cycle);
             stats.draft_s+=draft_time;
@@ -446,7 +472,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             auto cost_sample=[&](int accepted){budget.record(drafted,accepted,elapsed);};
             auto depth_sample=[&](int accepted){policy.record(drafted,accepted,elapsed);};
 #include "rattle/draft_feedback.inc"
-            hidden=rows(*target,0,keep);
+            hidden=rows(*target,0,last_keep);
         };
         auto deliver_row=[&](unsigned row){
             current=next[row];
@@ -455,6 +481,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
 #include "rattle/decode_round.inc"
     };
 #include "rattle/generation_loop.inc"
+    if(flash) flash->finish();
     stats.total=seconds(start);
     return stats;
 }
