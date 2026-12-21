@@ -29,11 +29,12 @@ inline string mix_program(int down,int up,int inject){
 
 using MixPlans=array<shared_ptr<Plan>,rattle::model::decode_rows>;
 
-inline void compile_mix(const Library& lib,bool inject,MixPlans& plans,MixPlans* scores){
+inline void compile_mix(const Library& lib,bool inject,MixPlans& plans,MixPlans* scores,MixPlans* verification=nullptr){
     auto single=lib.pipeline(rattle::msl::entry::hc_down_single);
     auto down=lib.pipeline(rattle::msl::entry::hc_down),up=lib.pipeline(rattle::msl::entry::hc_up);
     bool head=scores!=nullptr;
     size_t candidates=0;
+    NS::SharedPtr<MTL::ComputePipelineState> top;
     auto limit=plans.size();
     vector<Dispatch> steps;
     MixLayout layout{};
@@ -53,18 +54,24 @@ inline void compile_mix(const Library& lib,bool inject,MixPlans& plans,MixPlans*
         steps.push_back(program::affine_head(projection.pipeline(rattle::msl::entry::affine_rows),rows,groups,reduce));
         if(reduce){
             candidates=size_t(n)*vocabulary/columns*sizeof(uint32_t);
-            steps.push_back(program::head_top(projection.pipeline("top_token"),n));
+            top=projection.pipeline("top_token");
         }
     };
     auto save_scores=[&](unsigned slot,size_t hidden,size_t partial,size_t projection){
         scores->at(slot)=make_shared<Plan>(steps,initializer_list<size_t>{hidden,partial,projection});
         steps.pop_back();
     };
-    auto save_head=[&](unsigned slot,size_t hidden,size_t partial,size_t projection){
+    auto save_head=[&](unsigned slot,size_t hidden,size_t partial,size_t projection,unsigned parts){
+        auto rows=slot+1;
+        auto sequence=steps;
+        sequence.push_back(program::head_top(top,rows,parts));
+        if(parts>1) sequence.push_back(program::verify_tokens(rows));
         vector<size_t> offsets;
-        auto bytes=Workspace::layout(0,SIZE_MAX,{hidden,partial,projection,candidates},
+        size_t pairs=parts>1?rows*parts*2*sizeof(uint32_t):0;
+        auto bytes=Workspace::layout(0,SIZE_MAX,{hidden,partial,projection,candidates,pairs},
                                     [&](size_t start){offsets.push_back(start);});
-        plans.at(slot)=make_shared<Plan>(std::move(steps),std::move(offsets),bytes,true);
+        auto& dst=parts>1?*verification:plans;
+        dst.at(slot)=make_shared<Plan>(std::move(sequence),std::move(offsets),bytes,true);
     };
     auto save_layer=[&](unsigned slot,size_t hidden,size_t partial){
         plans.at(slot)=make_shared<Plan>(std::move(steps),initializer_list<size_t>{hidden,partial});

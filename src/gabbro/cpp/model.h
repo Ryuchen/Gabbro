@@ -505,12 +505,13 @@ struct Session {
         return async(launch::async,[this,&ids,p=prev,o=older]{return w.read_rows(ids,p,o);});
     }
 
-    A forward(const vector<int>& ids,bool verify=false,future<Weights::Packed> pending={}){
+    A forward(const vector<int>& ids,bool verify=false,future<Weights::Packed> pending={},optional<A>* window=nullptr){
         verifying=verify;
         int n=int(ids.size()),end=offset+n;
         position.emplace(offset);
         if(!pending.valid()) validate_ids(ids,"Invalid embedding ID");
         A tokens(ids.begin(),{n},gbr::int32);
+        if(window) window->emplace(tokens);
         bool decode=decode_window(n);
         ModelPlan* plan=nullptr;
         vector<A> inputs;

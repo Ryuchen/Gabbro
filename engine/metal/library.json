@@ -2,9 +2,11 @@
   "setup": {
     "prompt": "constexpr uint prompt=1;",
     "decode": "constexpr uint prompt=0;",
-    "choose": "uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;\nconstexpr uint tx=0,tiles=1,tile=1,local_pass=0,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) selected[dst+(slot)]=(id)",
-    "local": "uint row=group.y,tx=group.x,tiles=grid.x;\nconstexpr uint local_pass=1,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) {candidates[dst+(slot)]=base[id];ids[dst+(slot)]=first+(id);}",
-    "merge": "constexpr uint tx=0,tiles=1,local_pass=0,merge_pass=1;\nauto base=candidates;\n#define EMIT(slot,id) selected[dst+(slot)]=ids[first+(id)]",
+    "choose": "constexpr uint take=512;\n#define SCORE_BITS(x) as_type<uint>(abs(x))\nuint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;\nconstexpr uint tx=0,tiles=1,tile=1,local_pass=0,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) selected[dst+(slot)]=(id)",
+    "local": "constexpr uint take=512;\n#define SCORE_BITS(x) as_type<uint>(abs(x))\nuint row=group.y,tx=group.x,tiles=grid.x;\nconstexpr uint local_pass=1,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) {candidates[dst+(slot)]=base[id];ids[dst+(slot)]=first+(id);}",
+    "merge": "constexpr uint take=512;\n#define SCORE_BITS(x) as_type<uint>(abs(x))\nconstexpr uint tx=0,tiles=1,local_pass=0,merge_pass=1;\nauto base=candidates;\n#define EMIT(slot,id) selected[dst+(slot)]=ids[first+(id)]",
+    "coarse_local": "constexpr uint take=64,capacity=248320*4,start=capacity-1,tile=248320/64;\n#define SCORE_BITS(x) (as_type<uint>(float(x)) ^ (float(x)<0.0f ? 0xffffffffu : 0x80000000u))\nuint row=group.y,tx=group.x,tiles=grid.x;\nconstexpr uint local_pass=1,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) {candidates[dst+(slot)]=base[id];ids[dst+(slot)]=first+(id);}",
+    "coarse_merge": "constexpr uint take=64,capacity=248320*4,start=capacity-1,tile=248320/64;\n#define SCORE_BITS(x) (as_type<uint>(float(x)) ^ (float(x)<0.0f ? 0xffffffffu : 0x80000000u))\nconstexpr uint tx=0,tiles=1,local_pass=0,merge_pass=1;\nauto base=candidates;\nif(lane==0){selected[0]=0;selected[1]=take;}\n#define EMIT(slot,id) selected[2+dst+(slot)]=ids[first+(id)]",
     "ordered": "constexpr uint GROUPED=0; int block_meta[1],block_count[1];",
     "blocks": "constexpr uint GROUPED=1; uint experts[1];",
     "grouped": "constexpr uint width=0,grouped=1,first=0;",
@@ -14,7 +16,7 @@
     "window": "uint length=size.y;"
   },
   "cleanup": {
-    "radix_select": "#undef EMIT"
+    "radix_select": "#undef EMIT\n#undef SCORE_BITS"
   },
   "shared": {
     "gdn_activation": "uint3 pos = thread_position_in_grid;"

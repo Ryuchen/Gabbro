@@ -12,6 +12,7 @@ unsafe extern "Rattle" {
     safe fn settle_rows(keep: u32) -> u32;
     safe fn record_lookup(proposed: u32, accepted: u32);
     safe fn observe_rows(drafted: u32);
+    safe fn record_depth(index: u32, hit: u32);
     safe fn record_acceptance(drafted: u32, accepted: u32);
     safe fn external_active() -> u32;
     safe fn commit_external(keep: u32);
@@ -41,7 +42,16 @@ pub fn decode_round(left: u32, depth: u32, cost: u32, adaptive: u32,
     if drafted > 0 {
         let accepted = settle_rows(keep);
         if proposed > 0 { record_lookup(proposed, accepted); }
-        else { observe_rows(drafted); }
+        else {
+            observe_rows(drafted);
+            if external_active() == 0 {
+                let mut i = 0;
+                while i < drafted && i <= accepted {
+                    record_depth(i, (i < accepted) as u32);
+                    i = i + 1;
+                }
+            }
+        }
         record_acceptance(drafted, accepted);
     }
     if external_active() == 1 { commit_external(keep); }

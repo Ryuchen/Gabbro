@@ -620,10 +620,18 @@ pub fn mix_up(inject: u32, head: u32, rows: u32, columns: u32, lanes: u32) {
     launch(1, columns, rows, lanes, 1, 1);
 }
 
-pub fn head_top(rows: u32) {
+pub fn head_top(rows: u32, parts: u32) {
     bind_scratch(3);
+    if parts == 1 { bind_output(0); }
+    else { bind_scratch(4); }
+    launch(rows, parts, 1, 1024, 1, 1);
+}
+
+pub fn verify_tokens(rows: u32) {
+    bind_scratch(4);
+    bind_input(11);
     bind_output(0);
-    launch(rows, 1, 1, 1024, 1, 1);
+    launch(1, 1, 1, rows * 32, 1, 1);
 }
 
 pub fn prompt_matrix(rows: u32, columns: u32) {
@@ -865,4 +873,35 @@ pub fn affine_head(rows: u32, columns: u32, candidates: u32) {
     if candidates == 1 { bind_scratch(3); }
     else { bind_output(0); }
     launch(columns, rows, 1, 64, 1, 1);
+}
+
+pub fn pack_draft(rows: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_output(0);
+    bind_output(1);
+    launch(rows, 1, 1, 256, 1, 1);
+}
+
+pub fn coarse_project(columns: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_input(3);
+    bind_scratch(0);
+    launch(columns / 8, 1, 1, 64, 1, 1);
+}
+
+pub fn coarse_local() {
+    bind_scratch(0);
+    bind_scratch(1);
+    bind_scratch(2);
+    launch(64, 1, 1, 256, 1, 1);
+}
+
+pub fn coarse_merge() {
+    bind_scratch(1);
+    bind_scratch(2);
+    bind_output(0);
+    launch(1, 1, 1, 256, 1, 1);
 }

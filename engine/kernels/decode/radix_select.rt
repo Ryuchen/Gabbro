@@ -16,30 +16,30 @@ unsafe extern "Rattle" {
     safe fn equal(x0: u32) -> u32;
 }
 
-pub fn radix_select(lane: u32, row: u32, start: u32, capacity: u32, tile: u32, tx: u32, tiles: u32, local_pass: u32, merge_pass: u32) {
+pub fn radix_select(lane: u32, row: u32, start: u32, capacity: u32, tile: u32, tx: u32, tiles: u32, local_pass: u32, merge_pass: u32, take: u32) {
     let end = (start + row + 1) / 4;
     let mut valid = end;
     let mut src = row * (capacity / 4);
-    let mut offset = row * 512;
+    let mut offset = row * take;
     let mut first = 0u32;
     if local_pass != 0 {
         first = tx * tile;
         if first >= end { return; }
         valid = end - first;
         if valid > tile { valid = tile; }
-        offset = (row * tiles + tx) * 512;
+        offset = (row * tiles + tx) * take;
         src = src + first;
     }
     if merge_pass != 0 {
         let mut tail = end % tile;
-        if tail > 512 { tail = 512; }
-        valid = end / tile * 512 + tail;
-        src = row * ((capacity / 4 + tile - 1) / tile) * 512;
+        if tail > take { tail = take; }
+        valid = end / tile * take + tail;
+        src = row * ((capacity / 4 + tile - 1) / tile) * take;
         first = src;
     }
     bind_range(src, offset, first);
-    if valid < 512 + local_pass {
-        let mut count = 512u32;
+    if valid < take + local_pass {
+        let mut count = take;
         if local_pass != 0 { count = valid; }
         let mut slot = lane;
         while slot < count {
@@ -49,7 +49,7 @@ pub fn radix_select(lane: u32, row: u32, start: u32, capacity: u32, tile: u32, t
         return;
     }
 
-    if lane == 0 { update_rank(0, 512); }
+    if lane == 0 { update_rank(0, take); }
     sync_group();
     let mut mask = 0u32;
     let mut bits_left = 32u32;
@@ -112,7 +112,7 @@ pub fn radix_select(lane: u32, row: u32, start: u32, capacity: u32, tile: u32, t
             tied = tied + equal(i);
             i = i + 1;
         }
-        if a != 0 { emit_pair(511 - x, j); }
+        if a != 0 { emit_pair(take - 1 - x, j); }
         if b != 0 {
             if y < remaining() { emit_pair(remaining() - 1 - y, j); }
         }

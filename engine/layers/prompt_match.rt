@@ -1,5 +1,6 @@
 unsafe extern "Rattle" {
     safe fn index_source(end: u32, minimum: u32);
+    safe fn mark_indexed(end: u32);
     safe fn find_matches(minimum: u32) -> u32;
     safe fn candidate(index: u32) -> u32;
     safe fn same(a: u32, b: u32) -> u32;
@@ -10,12 +11,14 @@ unsafe extern "Rattle" {
 pub fn prompt_match(n: u32, size: u32, limit: u32, indexed: u32) -> u32 {
     let minimum = 16;
     if limit == 0 || n < minimum || size <= minimum { return 0; }
-    if indexed == 0 {
-        let mut pos = minimum;
+    if indexed < size {
+        let mut pos = indexed;
+        if pos < minimum { pos = minimum; }
         while pos < size {
             index_source(pos, minimum);
             pos = pos + 1;
         }
+        mark_indexed(size);
     }
     let count = find_matches(minimum);
     let mut bound = n;

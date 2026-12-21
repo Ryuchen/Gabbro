@@ -148,6 +148,7 @@
       "full_projection": "tensor",
       "mix_native": "tensor",
       "mix_adapted": "tensor",
+      "coarse_draft": "tensor tensor",
       "project_shortlist": "list tensor",
       "top_draft": "tensor tensor",
       "measure_confidence": "- tensor",

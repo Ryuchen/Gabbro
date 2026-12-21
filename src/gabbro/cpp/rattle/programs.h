@@ -1649,6 +1649,8 @@ half2 query[16];
     }
 }
 kernel void choose_blocks(device const float* scores, device const int& start, device const uint& capacity, device uint* selected, uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]], uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+constexpr uint take=512;
+#define SCORE_BITS(x) as_type<uint>(abs(x))
 uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
 constexpr uint tx=0,tiles=1,tile=1,local_pass=0,merge_pass=0;
 auto base=scores;
@@ -1657,213 +1659,215 @@ threadgroup atomic_uint histogram[256];
     threadgroup uint cutoff,needed;
     threadgroup uint2 counts[8];
     uint dst,first;
-    auto v20 = (uint(start) + row);
-    auto v19 = (v20 + 1u);
-    auto v9 = (v19 / 4u);
-    auto v10 = v9;
-    auto v21 = (capacity / 4u);
-    auto v11 = (row * v21);
-    auto v12 = (row * 512u);
-    auto v13 = 0u;
-    auto v22 = (local_pass != 0u);
-    if (v22) {
-        v13 = (tx * tile);
-        auto v23 = (v13 >= v9);
-        if (v23) {
+    auto v21 = (uint(start) + row);
+    auto v20 = (v21 + 1u);
+    auto v10 = (v20 / 4u);
+    auto v11 = v10;
+    auto v22 = (capacity / 4u);
+    auto v12 = (row * v22);
+    auto v13 = (row * take);
+    auto v14 = 0u;
+    auto v23 = (local_pass != 0u);
+    if (v23) {
+        v14 = (tx * tile);
+        auto v24 = (v14 >= v10);
+        if (v24) {
             return;
         }
-        v10 = (v9 - v13);
-        auto v24 = (v10 > tile);
-        if (v24) {
-            v10 = tile;
+        v11 = (v10 - v14);
+        auto v25 = (v11 > tile);
+        if (v25) {
+            v11 = tile;
         }
-        auto v26 = (row * tiles);
-        auto v25 = (v26 + tx);
-        v12 = (v25 * 512u);
-        v11 = (v11 + v13);
+        auto v27 = (row * tiles);
+        auto v26 = (v27 + tx);
+        v13 = (v26 * take);
+        v12 = (v12 + v14);
     }
-    auto v27 = (merge_pass != 0u);
-    if (v27) {
-        auto v28 = (v9 % tile);
-        auto v29 = (v28 > 512u);
-        if (v29) {
-            v28 = 512u;
+    auto v28 = (merge_pass != 0u);
+    if (v28) {
+        auto v29 = (v10 % tile);
+        auto v30 = (v29 > take);
+        if (v30) {
+            v29 = take;
         }
-        auto v31 = (v9 / tile);
-        auto v30 = (v31 * 512u);
-        v10 = (v30 + v28);
-        auto v36 = (capacity / 4u);
-        auto v35 = (v36 + tile);
-        auto v34 = (v35 - 1u);
-        auto v33 = (v34 / tile);
-        auto v32 = (row * v33);
-        v11 = (v32 * 512u);
-        auto v37 = v11;
-        v13 = v37;
+        auto v32 = (v10 / tile);
+        auto v31 = (v32 * take);
+        v11 = (v31 + v29);
+        auto v37 = (capacity / 4u);
+        auto v36 = (v37 + tile);
+        auto v35 = (v36 - 1u);
+        auto v34 = (v35 / tile);
+        auto v33 = (row * v34);
+        v12 = (v33 * take);
+        auto v38 = v12;
+        v14 = v38;
     }
-    base+=v11,dst=v12,first=v13;
-    auto v40 = v10;
-    auto v41 = (512u + local_pass);
-    auto v39 = (v40 < v41);
-    if (v39) {
-        auto v42 = 512u;
-        auto v44 = (local_pass != 0u);
-        if (v44) {
-            auto v45 = v10;
-            v42 = v45;
+    base+=v12,dst=v13,first=v14;
+    auto v41 = v11;
+    auto v42 = (take + local_pass);
+    auto v40 = (v41 < v42);
+    if (v40) {
+        auto v43 = take;
+        auto v45 = (local_pass != 0u);
+        if (v45) {
+            auto v46 = v11;
+            v43 = v46;
         }
-        auto v43 = lane;
-        for (; v43 < v42; v43 += 256u) {
-            EMIT(v43,v43);
+        auto v44 = lane;
+        for (; v44 < v43; v44 += 256u) {
+            EMIT(v44,v44);
         }
         return;
     }
-    auto v48 = (lane == 0u);
-    if (v48) {
-        cutoff=0u,needed=512u;
+    auto v49 = (lane == 0u);
+    if (v49) {
+        cutoff=0u,needed=take;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    auto v14 = 0u;
-    auto v15 = 32u;
-    while (v15 > 0u) {
-        v15 = (v15 - 8u);
+    auto v15 = 0u;
+    auto v16 = 32u;
+    while (v16 > 0u) {
+        v16 = (v16 - 8u);
         atomic_store_explicit(histogram+lane,0u,memory_order_relaxed);
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v52 = lane;
-        for (; v52 < v10; v52 += 256u) {
-            auto v60 = as_type<uint>(abs(base[v52]));
-            auto v62 = (v60 & v14);
-            auto v63 = uint(cutoff);
-            auto v61 = (v62 == v63);
-            if (v61) {
-                auto v65 = (v60 >> v15);
-                auto v64 = (v65 & 255u);
-                atomic_fetch_add_explicit(histogram+v64,1u,memory_order_relaxed);
+        auto v53 = lane;
+        for (; v53 < v11; v53 += 256u) {
+            auto v61 = SCORE_BITS(base[v53]);
+            auto v63 = (v61 & v15);
+            auto v64 = uint(cutoff);
+            auto v62 = (v63 == v64);
+            if (v62) {
+                auto v66 = (v61 >> v16);
+                auto v65 = (v66 & 255u);
+                atomic_fetch_add_explicit(histogram+v65,1u,memory_order_relaxed);
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v68 = (255u - lane);
-        auto v53 = atomic_load_explicit(histogram+v68,memory_order_relaxed);
-        auto v54 = simd_prefix_exclusive_sum(v53);
-        auto v70 = (lane % 32u);
-        auto v69 = (v70 == 31u);
-        if (v69) {
-            auto v71 = (lane / 32u);
-            auto v72 = (v54 + v53);
-            counts[v71]=uint2(v72,0u);
+        auto v69 = (255u - lane);
+        auto v54 = atomic_load_explicit(histogram+v69,memory_order_relaxed);
+        auto v55 = simd_prefix_exclusive_sum(v54);
+        auto v71 = (lane % 32u);
+        auto v70 = (v71 == 31u);
+        if (v70) {
+            auto v72 = (lane / 32u);
+            auto v73 = (v55 + v54);
+            counts[v72]=uint2(v73,0u);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v55 = 0u;
+        auto v56 = 0u;
         while (true) {
-            auto v76 = v55;
-            auto v77 = (lane / 32u);
-            auto v75 = (v76 < v77);
-            if (v75) {
-                auto v78 = v54;
-                auto v79 = counts[v55].x;
-                v54 = (v78 + v79);
-                v55 = (v55 + 1u);
+            auto v77 = v56;
+            auto v78 = (lane / 32u);
+            auto v76 = (v77 < v78);
+            if (v76) {
+                auto v79 = v55;
+                auto v80 = counts[v56].x;
+                v55 = (v79 + v80);
+                v56 = (v56 + 1u);
             } else {
                 break;
             }
         }
-        auto v56 = uint(needed);
+        auto v57 = uint(needed);
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v81 = (v54 < v56);
-        if (v81) {
-            auto v83 = (v54 + v53);
-            auto v82 = (v56 <= v83);
-            if (v82) {
-                auto v85 = uint(cutoff);
-                auto v87 = (255u - lane);
-                auto v86 = (v87 << v15);
-                auto v84 = (v85 | v86);
-                auto v88 = (v56 - v54);
-                cutoff=v84,needed=v88;
+        auto v82 = (v55 < v57);
+        if (v82) {
+            auto v84 = (v55 + v54);
+            auto v83 = (v57 <= v84);
+            if (v83) {
+                auto v86 = uint(cutoff);
+                auto v88 = (255u - lane);
+                auto v87 = (v88 << v16);
+                auto v85 = (v86 | v87);
+                auto v89 = (v57 - v55);
+                cutoff=v85,needed=v89;
             }
         }
-        auto v90 = v14;
-        auto v91 = (255u << v15);
-        v14 = (v90 | v91);
+        auto v91 = v15;
+        auto v92 = (255u << v16);
+        v15 = (v91 | v92);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    auto v16 = 0u;
     auto v17 = 0u;
     auto v18 = 0u;
-    for (; v18 < v10; v18 += 256u) {
-        auto v101 = (v10 - 1u);
-        auto v100 = (v101 - v18);
-        auto v94 = (v100 - lane);
-        auto v95 = 0u;
+    auto v19 = 0u;
+    for (; v19 < v11; v19 += 256u) {
+        auto v102 = (v11 - 1u);
+        auto v101 = (v102 - v19);
+        auto v95 = (v101 - lane);
         auto v96 = 0u;
-        auto v102 = (v94 < v10);
-        if (v102) {
-            auto v103 = as_type<uint>(abs(base[v94]));
-            auto v105 = uint(cutoff);
-            auto v104 = (v103 > v105);
-            if (v104) {
-                v95 = 1u;
-            }
-            auto v107 = uint(cutoff);
-            auto v106 = (v103 == v107);
-            if (v106) {
+        auto v97 = 0u;
+        auto v103 = (v95 < v11);
+        if (v103) {
+            auto v104 = SCORE_BITS(base[v95]);
+            auto v106 = uint(cutoff);
+            auto v105 = (v104 > v106);
+            if (v105) {
                 v96 = 1u;
             }
+            auto v108 = uint(cutoff);
+            auto v107 = (v104 == v108);
+            if (v107) {
+                v97 = 1u;
+            }
         }
-        auto v97 = simd_prefix_exclusive_sum(v95);
         auto v98 = simd_prefix_exclusive_sum(v96);
-        auto v109 = (lane % 32u);
-        auto v108 = (v109 == 31u);
-        if (v108) {
-            auto v110 = (lane / 32u);
-            auto v111 = (v97 + v95);
+        auto v99 = simd_prefix_exclusive_sum(v97);
+        auto v110 = (lane % 32u);
+        auto v109 = (v110 == 31u);
+        if (v109) {
+            auto v111 = (lane / 32u);
             auto v112 = (v98 + v96);
-            counts[v110]=uint2(v111,v112);
+            auto v113 = (v99 + v97);
+            counts[v111]=uint2(v112,v113);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        v97 = (v97 + v16);
         v98 = (v98 + v17);
-        auto v99 = 0u;
+        v99 = (v99 + v18);
+        auto v100 = 0u;
         #pragma clang loop unroll(full)
-        for (; v99 < 8u; v99 += 1u) {
-            auto v117 = v99;
-            auto v118 = (lane / 32u);
-            auto v116 = (v117 < v118);
-            if (v116) {
-                auto v119 = v97;
-                auto v120 = counts[v99].x;
-                v97 = (v119 + v120);
-                auto v121 = v98;
-                auto v122 = counts[v99].y;
-                v98 = (v121 + v122);
+        for (; v100 < 8u; v100 += 1u) {
+            auto v118 = v100;
+            auto v119 = (lane / 32u);
+            auto v117 = (v118 < v119);
+            if (v117) {
+                auto v120 = v98;
+                auto v121 = counts[v100].x;
+                v98 = (v120 + v121);
+                auto v122 = v99;
+                auto v123 = counts[v100].y;
+                v99 = (v122 + v123);
             }
-            auto v123 = v16;
-            auto v124 = counts[v99].x;
-            v16 = (v123 + v124);
-            auto v125 = v17;
-            auto v126 = counts[v99].y;
-            v17 = (v125 + v126);
+            auto v124 = v17;
+            auto v125 = counts[v100].x;
+            v17 = (v124 + v125);
+            auto v126 = v18;
+            auto v127 = counts[v100].y;
+            v18 = (v126 + v127);
         }
-        auto v127 = (v95 != 0u);
-        if (v127) {
-            auto v128 = (511u - v97);
-            EMIT(v128,v94);
+        auto v128 = (v96 != 0u);
+        if (v128) {
+            auto v130 = (take - 1u);
+            auto v129 = (v130 - v98);
+            EMIT(v129,v95);
         }
-        auto v130 = (v96 != 0u);
-        if (v130) {
-            auto v132 = v98;
-            auto v133 = uint(needed);
-            auto v131 = (v132 < v133);
-            if (v131) {
-                auto v136 = uint(needed);
-                auto v135 = (v136 - 1u);
-                auto v134 = (v135 - v98);
-                EMIT(v134,v94);
+        auto v132 = (v97 != 0u);
+        if (v132) {
+            auto v134 = v99;
+            auto v135 = uint(needed);
+            auto v133 = (v134 < v135);
+            if (v133) {
+                auto v138 = uint(needed);
+                auto v137 = (v138 - 1u);
+                auto v136 = (v137 - v99);
+                EMIT(v136,v95);
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 #undef EMIT
+#undef SCORE_BITS
 }
 kernel void order_blocks(device const float* score, device const uint& stride, device const uint* selected, device uint* ordered, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]){
 threadgroup uint2 items[512];
@@ -2277,6 +2281,8 @@ simdgroup_float8x8 a,b,acc;
     }
 }
 kernel void local_topk(device const float* scores, device const uint& start, device const uint& capacity, device const uint& tile, device float* candidates, device uint* ids, uint2 group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint2 grid [[threadgroups_per_grid]]){
+constexpr uint take=512;
+#define SCORE_BITS(x) as_type<uint>(abs(x))
 uint row=group.y,tx=group.x,tiles=grid.x;
 constexpr uint local_pass=1,merge_pass=0;
 auto base=scores;
@@ -2285,215 +2291,219 @@ threadgroup atomic_uint histogram[256];
     threadgroup uint cutoff,needed;
     threadgroup uint2 counts[8];
     uint dst,first;
-    auto v20 = (uint(start) + row);
-    auto v19 = (v20 + 1u);
-    auto v9 = (v19 / 4u);
-    auto v10 = v9;
-    auto v21 = (capacity / 4u);
-    auto v11 = (row * v21);
-    auto v12 = (row * 512u);
-    auto v13 = 0u;
-    auto v22 = (local_pass != 0u);
-    if (v22) {
-        v13 = (tx * tile);
-        auto v23 = (v13 >= v9);
-        if (v23) {
+    auto v21 = (uint(start) + row);
+    auto v20 = (v21 + 1u);
+    auto v10 = (v20 / 4u);
+    auto v11 = v10;
+    auto v22 = (capacity / 4u);
+    auto v12 = (row * v22);
+    auto v13 = (row * take);
+    auto v14 = 0u;
+    auto v23 = (local_pass != 0u);
+    if (v23) {
+        v14 = (tx * tile);
+        auto v24 = (v14 >= v10);
+        if (v24) {
             return;
         }
-        v10 = (v9 - v13);
-        auto v24 = (v10 > tile);
-        if (v24) {
-            v10 = tile;
+        v11 = (v10 - v14);
+        auto v25 = (v11 > tile);
+        if (v25) {
+            v11 = tile;
         }
-        auto v26 = (row * tiles);
-        auto v25 = (v26 + tx);
-        v12 = (v25 * 512u);
-        v11 = (v11 + v13);
+        auto v27 = (row * tiles);
+        auto v26 = (v27 + tx);
+        v13 = (v26 * take);
+        v12 = (v12 + v14);
     }
-    auto v27 = (merge_pass != 0u);
-    if (v27) {
-        auto v28 = (v9 % tile);
-        auto v29 = (v28 > 512u);
-        if (v29) {
-            v28 = 512u;
+    auto v28 = (merge_pass != 0u);
+    if (v28) {
+        auto v29 = (v10 % tile);
+        auto v30 = (v29 > take);
+        if (v30) {
+            v29 = take;
         }
-        auto v31 = (v9 / tile);
-        auto v30 = (v31 * 512u);
-        v10 = (v30 + v28);
-        auto v36 = (capacity / 4u);
-        auto v35 = (v36 + tile);
-        auto v34 = (v35 - 1u);
-        auto v33 = (v34 / tile);
-        auto v32 = (row * v33);
-        v11 = (v32 * 512u);
-        auto v37 = v11;
-        v13 = v37;
+        auto v32 = (v10 / tile);
+        auto v31 = (v32 * take);
+        v11 = (v31 + v29);
+        auto v37 = (capacity / 4u);
+        auto v36 = (v37 + tile);
+        auto v35 = (v36 - 1u);
+        auto v34 = (v35 / tile);
+        auto v33 = (row * v34);
+        v12 = (v33 * take);
+        auto v38 = v12;
+        v14 = v38;
     }
-    base+=v11,dst=v12,first=v13;
-    auto v40 = v10;
-    auto v41 = (512u + local_pass);
-    auto v39 = (v40 < v41);
-    if (v39) {
-        auto v42 = 512u;
-        auto v44 = (local_pass != 0u);
-        if (v44) {
-            auto v45 = v10;
-            v42 = v45;
+    base+=v12,dst=v13,first=v14;
+    auto v41 = v11;
+    auto v42 = (take + local_pass);
+    auto v40 = (v41 < v42);
+    if (v40) {
+        auto v43 = take;
+        auto v45 = (local_pass != 0u);
+        if (v45) {
+            auto v46 = v11;
+            v43 = v46;
         }
-        auto v43 = lane;
-        for (; v43 < v42; v43 += 256u) {
-            EMIT(v43,v43);
+        auto v44 = lane;
+        for (; v44 < v43; v44 += 256u) {
+            EMIT(v44,v44);
         }
         return;
     }
-    auto v48 = (lane == 0u);
-    if (v48) {
-        cutoff=0u,needed=512u;
+    auto v49 = (lane == 0u);
+    if (v49) {
+        cutoff=0u,needed=take;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    auto v14 = 0u;
-    auto v15 = 32u;
-    while (v15 > 0u) {
-        v15 = (v15 - 8u);
+    auto v15 = 0u;
+    auto v16 = 32u;
+    while (v16 > 0u) {
+        v16 = (v16 - 8u);
         atomic_store_explicit(histogram+lane,0u,memory_order_relaxed);
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v52 = lane;
-        for (; v52 < v10; v52 += 256u) {
-            auto v60 = as_type<uint>(abs(base[v52]));
-            auto v62 = (v60 & v14);
-            auto v63 = uint(cutoff);
-            auto v61 = (v62 == v63);
-            if (v61) {
-                auto v65 = (v60 >> v15);
-                auto v64 = (v65 & 255u);
-                atomic_fetch_add_explicit(histogram+v64,1u,memory_order_relaxed);
+        auto v53 = lane;
+        for (; v53 < v11; v53 += 256u) {
+            auto v61 = SCORE_BITS(base[v53]);
+            auto v63 = (v61 & v15);
+            auto v64 = uint(cutoff);
+            auto v62 = (v63 == v64);
+            if (v62) {
+                auto v66 = (v61 >> v16);
+                auto v65 = (v66 & 255u);
+                atomic_fetch_add_explicit(histogram+v65,1u,memory_order_relaxed);
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v68 = (255u - lane);
-        auto v53 = atomic_load_explicit(histogram+v68,memory_order_relaxed);
-        auto v54 = simd_prefix_exclusive_sum(v53);
-        auto v70 = (lane % 32u);
-        auto v69 = (v70 == 31u);
-        if (v69) {
-            auto v71 = (lane / 32u);
-            auto v72 = (v54 + v53);
-            counts[v71]=uint2(v72,0u);
+        auto v69 = (255u - lane);
+        auto v54 = atomic_load_explicit(histogram+v69,memory_order_relaxed);
+        auto v55 = simd_prefix_exclusive_sum(v54);
+        auto v71 = (lane % 32u);
+        auto v70 = (v71 == 31u);
+        if (v70) {
+            auto v72 = (lane / 32u);
+            auto v73 = (v55 + v54);
+            counts[v72]=uint2(v73,0u);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v55 = 0u;
+        auto v56 = 0u;
         while (true) {
-            auto v76 = v55;
-            auto v77 = (lane / 32u);
-            auto v75 = (v76 < v77);
-            if (v75) {
-                auto v78 = v54;
-                auto v79 = counts[v55].x;
-                v54 = (v78 + v79);
-                v55 = (v55 + 1u);
+            auto v77 = v56;
+            auto v78 = (lane / 32u);
+            auto v76 = (v77 < v78);
+            if (v76) {
+                auto v79 = v55;
+                auto v80 = counts[v56].x;
+                v55 = (v79 + v80);
+                v56 = (v56 + 1u);
             } else {
                 break;
             }
         }
-        auto v56 = uint(needed);
+        auto v57 = uint(needed);
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v81 = (v54 < v56);
-        if (v81) {
-            auto v83 = (v54 + v53);
-            auto v82 = (v56 <= v83);
-            if (v82) {
-                auto v85 = uint(cutoff);
-                auto v87 = (255u - lane);
-                auto v86 = (v87 << v15);
-                auto v84 = (v85 | v86);
-                auto v88 = (v56 - v54);
-                cutoff=v84,needed=v88;
+        auto v82 = (v55 < v57);
+        if (v82) {
+            auto v84 = (v55 + v54);
+            auto v83 = (v57 <= v84);
+            if (v83) {
+                auto v86 = uint(cutoff);
+                auto v88 = (255u - lane);
+                auto v87 = (v88 << v16);
+                auto v85 = (v86 | v87);
+                auto v89 = (v57 - v55);
+                cutoff=v85,needed=v89;
             }
         }
-        auto v90 = v14;
-        auto v91 = (255u << v15);
-        v14 = (v90 | v91);
+        auto v91 = v15;
+        auto v92 = (255u << v16);
+        v15 = (v91 | v92);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    auto v16 = 0u;
     auto v17 = 0u;
     auto v18 = 0u;
-    for (; v18 < v10; v18 += 256u) {
-        auto v101 = (v10 - 1u);
-        auto v100 = (v101 - v18);
-        auto v94 = (v100 - lane);
-        auto v95 = 0u;
+    auto v19 = 0u;
+    for (; v19 < v11; v19 += 256u) {
+        auto v102 = (v11 - 1u);
+        auto v101 = (v102 - v19);
+        auto v95 = (v101 - lane);
         auto v96 = 0u;
-        auto v102 = (v94 < v10);
-        if (v102) {
-            auto v103 = as_type<uint>(abs(base[v94]));
-            auto v105 = uint(cutoff);
-            auto v104 = (v103 > v105);
-            if (v104) {
-                v95 = 1u;
-            }
-            auto v107 = uint(cutoff);
-            auto v106 = (v103 == v107);
-            if (v106) {
+        auto v97 = 0u;
+        auto v103 = (v95 < v11);
+        if (v103) {
+            auto v104 = SCORE_BITS(base[v95]);
+            auto v106 = uint(cutoff);
+            auto v105 = (v104 > v106);
+            if (v105) {
                 v96 = 1u;
             }
+            auto v108 = uint(cutoff);
+            auto v107 = (v104 == v108);
+            if (v107) {
+                v97 = 1u;
+            }
         }
-        auto v97 = simd_prefix_exclusive_sum(v95);
         auto v98 = simd_prefix_exclusive_sum(v96);
-        auto v109 = (lane % 32u);
-        auto v108 = (v109 == 31u);
-        if (v108) {
-            auto v110 = (lane / 32u);
-            auto v111 = (v97 + v95);
+        auto v99 = simd_prefix_exclusive_sum(v97);
+        auto v110 = (lane % 32u);
+        auto v109 = (v110 == 31u);
+        if (v109) {
+            auto v111 = (lane / 32u);
             auto v112 = (v98 + v96);
-            counts[v110]=uint2(v111,v112);
+            auto v113 = (v99 + v97);
+            counts[v111]=uint2(v112,v113);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        v97 = (v97 + v16);
         v98 = (v98 + v17);
-        auto v99 = 0u;
+        v99 = (v99 + v18);
+        auto v100 = 0u;
         #pragma clang loop unroll(full)
-        for (; v99 < 8u; v99 += 1u) {
-            auto v117 = v99;
-            auto v118 = (lane / 32u);
-            auto v116 = (v117 < v118);
-            if (v116) {
-                auto v119 = v97;
-                auto v120 = counts[v99].x;
-                v97 = (v119 + v120);
-                auto v121 = v98;
-                auto v122 = counts[v99].y;
-                v98 = (v121 + v122);
+        for (; v100 < 8u; v100 += 1u) {
+            auto v118 = v100;
+            auto v119 = (lane / 32u);
+            auto v117 = (v118 < v119);
+            if (v117) {
+                auto v120 = v98;
+                auto v121 = counts[v100].x;
+                v98 = (v120 + v121);
+                auto v122 = v99;
+                auto v123 = counts[v100].y;
+                v99 = (v122 + v123);
             }
-            auto v123 = v16;
-            auto v124 = counts[v99].x;
-            v16 = (v123 + v124);
-            auto v125 = v17;
-            auto v126 = counts[v99].y;
-            v17 = (v125 + v126);
+            auto v124 = v17;
+            auto v125 = counts[v100].x;
+            v17 = (v124 + v125);
+            auto v126 = v18;
+            auto v127 = counts[v100].y;
+            v18 = (v126 + v127);
         }
-        auto v127 = (v95 != 0u);
-        if (v127) {
-            auto v128 = (511u - v97);
-            EMIT(v128,v94);
+        auto v128 = (v96 != 0u);
+        if (v128) {
+            auto v130 = (take - 1u);
+            auto v129 = (v130 - v98);
+            EMIT(v129,v95);
         }
-        auto v130 = (v96 != 0u);
-        if (v130) {
-            auto v132 = v98;
-            auto v133 = uint(needed);
-            auto v131 = (v132 < v133);
-            if (v131) {
-                auto v136 = uint(needed);
-                auto v135 = (v136 - 1u);
-                auto v134 = (v135 - v98);
-                EMIT(v134,v94);
+        auto v132 = (v97 != 0u);
+        if (v132) {
+            auto v134 = v99;
+            auto v135 = uint(needed);
+            auto v133 = (v134 < v135);
+            if (v133) {
+                auto v138 = uint(needed);
+                auto v137 = (v138 - 1u);
+                auto v136 = (v137 - v99);
+                EMIT(v136,v95);
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 #undef EMIT
+#undef SCORE_BITS
 }
 kernel void merge_topk(device const float* candidates, device const uint* ids, device const uint& start, device const uint& capacity, device const uint& tile, device uint* selected, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]){
+constexpr uint take=512;
+#define SCORE_BITS(x) as_type<uint>(abs(x))
 constexpr uint tx=0,tiles=1,local_pass=0,merge_pass=1;
 auto base=candidates;
 #define EMIT(slot,id) selected[dst+(slot)]=ids[first+(id)]
@@ -2501,215 +2511,219 @@ threadgroup atomic_uint histogram[256];
     threadgroup uint cutoff,needed;
     threadgroup uint2 counts[8];
     uint dst,first;
-    auto v20 = (uint(start) + row);
-    auto v19 = (v20 + 1u);
-    auto v9 = (v19 / 4u);
-    auto v10 = v9;
-    auto v21 = (capacity / 4u);
-    auto v11 = (row * v21);
-    auto v12 = (row * 512u);
-    auto v13 = 0u;
-    auto v22 = (local_pass != 0u);
-    if (v22) {
-        v13 = (tx * tile);
-        auto v23 = (v13 >= v9);
-        if (v23) {
+    auto v21 = (uint(start) + row);
+    auto v20 = (v21 + 1u);
+    auto v10 = (v20 / 4u);
+    auto v11 = v10;
+    auto v22 = (capacity / 4u);
+    auto v12 = (row * v22);
+    auto v13 = (row * take);
+    auto v14 = 0u;
+    auto v23 = (local_pass != 0u);
+    if (v23) {
+        v14 = (tx * tile);
+        auto v24 = (v14 >= v10);
+        if (v24) {
             return;
         }
-        v10 = (v9 - v13);
-        auto v24 = (v10 > tile);
-        if (v24) {
-            v10 = tile;
+        v11 = (v10 - v14);
+        auto v25 = (v11 > tile);
+        if (v25) {
+            v11 = tile;
         }
-        auto v26 = (row * tiles);
-        auto v25 = (v26 + tx);
-        v12 = (v25 * 512u);
-        v11 = (v11 + v13);
+        auto v27 = (row * tiles);
+        auto v26 = (v27 + tx);
+        v13 = (v26 * take);
+        v12 = (v12 + v14);
     }
-    auto v27 = (merge_pass != 0u);
-    if (v27) {
-        auto v28 = (v9 % tile);
-        auto v29 = (v28 > 512u);
-        if (v29) {
-            v28 = 512u;
+    auto v28 = (merge_pass != 0u);
+    if (v28) {
+        auto v29 = (v10 % tile);
+        auto v30 = (v29 > take);
+        if (v30) {
+            v29 = take;
         }
-        auto v31 = (v9 / tile);
-        auto v30 = (v31 * 512u);
-        v10 = (v30 + v28);
-        auto v36 = (capacity / 4u);
-        auto v35 = (v36 + tile);
-        auto v34 = (v35 - 1u);
-        auto v33 = (v34 / tile);
-        auto v32 = (row * v33);
-        v11 = (v32 * 512u);
-        auto v37 = v11;
-        v13 = v37;
+        auto v32 = (v10 / tile);
+        auto v31 = (v32 * take);
+        v11 = (v31 + v29);
+        auto v37 = (capacity / 4u);
+        auto v36 = (v37 + tile);
+        auto v35 = (v36 - 1u);
+        auto v34 = (v35 / tile);
+        auto v33 = (row * v34);
+        v12 = (v33 * take);
+        auto v38 = v12;
+        v14 = v38;
     }
-    base+=v11,dst=v12,first=v13;
-    auto v40 = v10;
-    auto v41 = (512u + local_pass);
-    auto v39 = (v40 < v41);
-    if (v39) {
-        auto v42 = 512u;
-        auto v44 = (local_pass != 0u);
-        if (v44) {
-            auto v45 = v10;
-            v42 = v45;
+    base+=v12,dst=v13,first=v14;
+    auto v41 = v11;
+    auto v42 = (take + local_pass);
+    auto v40 = (v41 < v42);
+    if (v40) {
+        auto v43 = take;
+        auto v45 = (local_pass != 0u);
+        if (v45) {
+            auto v46 = v11;
+            v43 = v46;
         }
-        auto v43 = lane;
-        for (; v43 < v42; v43 += 256u) {
-            EMIT(v43,v43);
+        auto v44 = lane;
+        for (; v44 < v43; v44 += 256u) {
+            EMIT(v44,v44);
         }
         return;
     }
-    auto v48 = (lane == 0u);
-    if (v48) {
-        cutoff=0u,needed=512u;
+    auto v49 = (lane == 0u);
+    if (v49) {
+        cutoff=0u,needed=take;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    auto v14 = 0u;
-    auto v15 = 32u;
-    while (v15 > 0u) {
-        v15 = (v15 - 8u);
+    auto v15 = 0u;
+    auto v16 = 32u;
+    while (v16 > 0u) {
+        v16 = (v16 - 8u);
         atomic_store_explicit(histogram+lane,0u,memory_order_relaxed);
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v52 = lane;
-        for (; v52 < v10; v52 += 256u) {
-            auto v60 = as_type<uint>(abs(base[v52]));
-            auto v62 = (v60 & v14);
-            auto v63 = uint(cutoff);
-            auto v61 = (v62 == v63);
-            if (v61) {
-                auto v65 = (v60 >> v15);
-                auto v64 = (v65 & 255u);
-                atomic_fetch_add_explicit(histogram+v64,1u,memory_order_relaxed);
+        auto v53 = lane;
+        for (; v53 < v11; v53 += 256u) {
+            auto v61 = SCORE_BITS(base[v53]);
+            auto v63 = (v61 & v15);
+            auto v64 = uint(cutoff);
+            auto v62 = (v63 == v64);
+            if (v62) {
+                auto v66 = (v61 >> v16);
+                auto v65 = (v66 & 255u);
+                atomic_fetch_add_explicit(histogram+v65,1u,memory_order_relaxed);
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v68 = (255u - lane);
-        auto v53 = atomic_load_explicit(histogram+v68,memory_order_relaxed);
-        auto v54 = simd_prefix_exclusive_sum(v53);
-        auto v70 = (lane % 32u);
-        auto v69 = (v70 == 31u);
-        if (v69) {
-            auto v71 = (lane / 32u);
-            auto v72 = (v54 + v53);
-            counts[v71]=uint2(v72,0u);
+        auto v69 = (255u - lane);
+        auto v54 = atomic_load_explicit(histogram+v69,memory_order_relaxed);
+        auto v55 = simd_prefix_exclusive_sum(v54);
+        auto v71 = (lane % 32u);
+        auto v70 = (v71 == 31u);
+        if (v70) {
+            auto v72 = (lane / 32u);
+            auto v73 = (v55 + v54);
+            counts[v72]=uint2(v73,0u);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v55 = 0u;
+        auto v56 = 0u;
         while (true) {
-            auto v76 = v55;
-            auto v77 = (lane / 32u);
-            auto v75 = (v76 < v77);
-            if (v75) {
-                auto v78 = v54;
-                auto v79 = counts[v55].x;
-                v54 = (v78 + v79);
-                v55 = (v55 + 1u);
+            auto v77 = v56;
+            auto v78 = (lane / 32u);
+            auto v76 = (v77 < v78);
+            if (v76) {
+                auto v79 = v55;
+                auto v80 = counts[v56].x;
+                v55 = (v79 + v80);
+                v56 = (v56 + 1u);
             } else {
                 break;
             }
         }
-        auto v56 = uint(needed);
+        auto v57 = uint(needed);
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v81 = (v54 < v56);
-        if (v81) {
-            auto v83 = (v54 + v53);
-            auto v82 = (v56 <= v83);
-            if (v82) {
-                auto v85 = uint(cutoff);
-                auto v87 = (255u - lane);
-                auto v86 = (v87 << v15);
-                auto v84 = (v85 | v86);
-                auto v88 = (v56 - v54);
-                cutoff=v84,needed=v88;
+        auto v82 = (v55 < v57);
+        if (v82) {
+            auto v84 = (v55 + v54);
+            auto v83 = (v57 <= v84);
+            if (v83) {
+                auto v86 = uint(cutoff);
+                auto v88 = (255u - lane);
+                auto v87 = (v88 << v16);
+                auto v85 = (v86 | v87);
+                auto v89 = (v57 - v55);
+                cutoff=v85,needed=v89;
             }
         }
-        auto v90 = v14;
-        auto v91 = (255u << v15);
-        v14 = (v90 | v91);
+        auto v91 = v15;
+        auto v92 = (255u << v16);
+        v15 = (v91 | v92);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    auto v16 = 0u;
     auto v17 = 0u;
     auto v18 = 0u;
-    for (; v18 < v10; v18 += 256u) {
-        auto v101 = (v10 - 1u);
-        auto v100 = (v101 - v18);
-        auto v94 = (v100 - lane);
-        auto v95 = 0u;
+    auto v19 = 0u;
+    for (; v19 < v11; v19 += 256u) {
+        auto v102 = (v11 - 1u);
+        auto v101 = (v102 - v19);
+        auto v95 = (v101 - lane);
         auto v96 = 0u;
-        auto v102 = (v94 < v10);
-        if (v102) {
-            auto v103 = as_type<uint>(abs(base[v94]));
-            auto v105 = uint(cutoff);
-            auto v104 = (v103 > v105);
-            if (v104) {
-                v95 = 1u;
-            }
-            auto v107 = uint(cutoff);
-            auto v106 = (v103 == v107);
-            if (v106) {
+        auto v97 = 0u;
+        auto v103 = (v95 < v11);
+        if (v103) {
+            auto v104 = SCORE_BITS(base[v95]);
+            auto v106 = uint(cutoff);
+            auto v105 = (v104 > v106);
+            if (v105) {
                 v96 = 1u;
             }
+            auto v108 = uint(cutoff);
+            auto v107 = (v104 == v108);
+            if (v107) {
+                v97 = 1u;
+            }
         }
-        auto v97 = simd_prefix_exclusive_sum(v95);
         auto v98 = simd_prefix_exclusive_sum(v96);
-        auto v109 = (lane % 32u);
-        auto v108 = (v109 == 31u);
-        if (v108) {
-            auto v110 = (lane / 32u);
-            auto v111 = (v97 + v95);
+        auto v99 = simd_prefix_exclusive_sum(v97);
+        auto v110 = (lane % 32u);
+        auto v109 = (v110 == 31u);
+        if (v109) {
+            auto v111 = (lane / 32u);
             auto v112 = (v98 + v96);
-            counts[v110]=uint2(v111,v112);
+            auto v113 = (v99 + v97);
+            counts[v111]=uint2(v112,v113);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        v97 = (v97 + v16);
         v98 = (v98 + v17);
-        auto v99 = 0u;
+        v99 = (v99 + v18);
+        auto v100 = 0u;
         #pragma clang loop unroll(full)
-        for (; v99 < 8u; v99 += 1u) {
-            auto v117 = v99;
-            auto v118 = (lane / 32u);
-            auto v116 = (v117 < v118);
-            if (v116) {
-                auto v119 = v97;
-                auto v120 = counts[v99].x;
-                v97 = (v119 + v120);
-                auto v121 = v98;
-                auto v122 = counts[v99].y;
-                v98 = (v121 + v122);
+        for (; v100 < 8u; v100 += 1u) {
+            auto v118 = v100;
+            auto v119 = (lane / 32u);
+            auto v117 = (v118 < v119);
+            if (v117) {
+                auto v120 = v98;
+                auto v121 = counts[v100].x;
+                v98 = (v120 + v121);
+                auto v122 = v99;
+                auto v123 = counts[v100].y;
+                v99 = (v122 + v123);
             }
-            auto v123 = v16;
-            auto v124 = counts[v99].x;
-            v16 = (v123 + v124);
-            auto v125 = v17;
-            auto v126 = counts[v99].y;
-            v17 = (v125 + v126);
+            auto v124 = v17;
+            auto v125 = counts[v100].x;
+            v17 = (v124 + v125);
+            auto v126 = v18;
+            auto v127 = counts[v100].y;
+            v18 = (v126 + v127);
         }
-        auto v127 = (v95 != 0u);
-        if (v127) {
-            auto v128 = (511u - v97);
-            EMIT(v128,v94);
+        auto v128 = (v96 != 0u);
+        if (v128) {
+            auto v130 = (take - 1u);
+            auto v129 = (v130 - v98);
+            EMIT(v129,v95);
         }
-        auto v130 = (v96 != 0u);
-        if (v130) {
-            auto v132 = v98;
-            auto v133 = uint(needed);
-            auto v131 = (v132 < v133);
-            if (v131) {
-                auto v136 = uint(needed);
-                auto v135 = (v136 - 1u);
-                auto v134 = (v135 - v98);
-                EMIT(v134,v94);
+        auto v132 = (v97 != 0u);
+        if (v132) {
+            auto v134 = v99;
+            auto v135 = uint(needed);
+            auto v133 = (v134 < v135);
+            if (v133) {
+                auto v138 = uint(needed);
+                auto v137 = (v138 - 1u);
+                auto v136 = (v137 - v99);
+                EMIT(v136,v95);
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 #undef EMIT
+#undef SCORE_BITS
 }
 kernel void choose_partition(device const float* scores, device const int& start, device const uint& capacity, device uint* selected, uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]], uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+constexpr uint take=512;
+#define SCORE_BITS(x) as_type<uint>(abs(x))
 uint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;
 constexpr uint tx=0,tiles=1,tile=1,local_pass=0,merge_pass=0;
 auto base=scores;
@@ -2718,213 +2732,215 @@ threadgroup atomic_uint histogram[256];
     threadgroup uint cutoff,needed;
     threadgroup uint2 counts[8];
     uint dst,first;
-    auto v20 = (uint(start) + row);
-    auto v19 = (v20 + 1u);
-    auto v9 = (v19 / 4u);
-    auto v10 = v9;
-    auto v21 = (capacity / 4u);
-    auto v11 = (row * v21);
-    auto v12 = (row * 512u);
-    auto v13 = 0u;
-    auto v22 = (local_pass != 0u);
-    if (v22) {
-        v13 = (tx * tile);
-        auto v23 = (v13 >= v9);
-        if (v23) {
+    auto v21 = (uint(start) + row);
+    auto v20 = (v21 + 1u);
+    auto v10 = (v20 / 4u);
+    auto v11 = v10;
+    auto v22 = (capacity / 4u);
+    auto v12 = (row * v22);
+    auto v13 = (row * take);
+    auto v14 = 0u;
+    auto v23 = (local_pass != 0u);
+    if (v23) {
+        v14 = (tx * tile);
+        auto v24 = (v14 >= v10);
+        if (v24) {
             return;
         }
-        v10 = (v9 - v13);
-        auto v24 = (v10 > tile);
-        if (v24) {
-            v10 = tile;
+        v11 = (v10 - v14);
+        auto v25 = (v11 > tile);
+        if (v25) {
+            v11 = tile;
         }
-        auto v26 = (row * tiles);
-        auto v25 = (v26 + tx);
-        v12 = (v25 * 512u);
-        v11 = (v11 + v13);
+        auto v27 = (row * tiles);
+        auto v26 = (v27 + tx);
+        v13 = (v26 * take);
+        v12 = (v12 + v14);
     }
-    auto v27 = (merge_pass != 0u);
-    if (v27) {
-        auto v28 = (v9 % tile);
-        auto v29 = (v28 > 512u);
-        if (v29) {
-            v28 = 512u;
+    auto v28 = (merge_pass != 0u);
+    if (v28) {
+        auto v29 = (v10 % tile);
+        auto v30 = (v29 > take);
+        if (v30) {
+            v29 = take;
         }
-        auto v31 = (v9 / tile);
-        auto v30 = (v31 * 512u);
-        v10 = (v30 + v28);
-        auto v36 = (capacity / 4u);
-        auto v35 = (v36 + tile);
-        auto v34 = (v35 - 1u);
-        auto v33 = (v34 / tile);
-        auto v32 = (row * v33);
-        v11 = (v32 * 512u);
-        auto v37 = v11;
-        v13 = v37;
+        auto v32 = (v10 / tile);
+        auto v31 = (v32 * take);
+        v11 = (v31 + v29);
+        auto v37 = (capacity / 4u);
+        auto v36 = (v37 + tile);
+        auto v35 = (v36 - 1u);
+        auto v34 = (v35 / tile);
+        auto v33 = (row * v34);
+        v12 = (v33 * take);
+        auto v38 = v12;
+        v14 = v38;
     }
-    base+=v11,dst=v12,first=v13;
-    auto v40 = v10;
-    auto v41 = (512u + local_pass);
-    auto v39 = (v40 < v41);
-    if (v39) {
-        auto v42 = 512u;
-        auto v44 = (local_pass != 0u);
-        if (v44) {
-            auto v45 = v10;
-            v42 = v45;
+    base+=v12,dst=v13,first=v14;
+    auto v41 = v11;
+    auto v42 = (take + local_pass);
+    auto v40 = (v41 < v42);
+    if (v40) {
+        auto v43 = take;
+        auto v45 = (local_pass != 0u);
+        if (v45) {
+            auto v46 = v11;
+            v43 = v46;
         }
-        auto v43 = lane;
-        for (; v43 < v42; v43 += 256u) {
-            EMIT(v43,v43);
+        auto v44 = lane;
+        for (; v44 < v43; v44 += 256u) {
+            EMIT(v44,v44);
         }
         return;
     }
-    auto v48 = (lane == 0u);
-    if (v48) {
-        cutoff=0u,needed=512u;
+    auto v49 = (lane == 0u);
+    if (v49) {
+        cutoff=0u,needed=take;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    auto v14 = 0u;
-    auto v15 = 32u;
-    while (v15 > 0u) {
-        v15 = (v15 - 8u);
+    auto v15 = 0u;
+    auto v16 = 32u;
+    while (v16 > 0u) {
+        v16 = (v16 - 8u);
         atomic_store_explicit(histogram+lane,0u,memory_order_relaxed);
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v52 = lane;
-        for (; v52 < v10; v52 += 256u) {
-            auto v60 = as_type<uint>(abs(base[v52]));
-            auto v62 = (v60 & v14);
-            auto v63 = uint(cutoff);
-            auto v61 = (v62 == v63);
-            if (v61) {
-                auto v65 = (v60 >> v15);
-                auto v64 = (v65 & 255u);
-                atomic_fetch_add_explicit(histogram+v64,1u,memory_order_relaxed);
+        auto v53 = lane;
+        for (; v53 < v11; v53 += 256u) {
+            auto v61 = SCORE_BITS(base[v53]);
+            auto v63 = (v61 & v15);
+            auto v64 = uint(cutoff);
+            auto v62 = (v63 == v64);
+            if (v62) {
+                auto v66 = (v61 >> v16);
+                auto v65 = (v66 & 255u);
+                atomic_fetch_add_explicit(histogram+v65,1u,memory_order_relaxed);
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v68 = (255u - lane);
-        auto v53 = atomic_load_explicit(histogram+v68,memory_order_relaxed);
-        auto v54 = simd_prefix_exclusive_sum(v53);
-        auto v70 = (lane % 32u);
-        auto v69 = (v70 == 31u);
-        if (v69) {
-            auto v71 = (lane / 32u);
-            auto v72 = (v54 + v53);
-            counts[v71]=uint2(v72,0u);
+        auto v69 = (255u - lane);
+        auto v54 = atomic_load_explicit(histogram+v69,memory_order_relaxed);
+        auto v55 = simd_prefix_exclusive_sum(v54);
+        auto v71 = (lane % 32u);
+        auto v70 = (v71 == 31u);
+        if (v70) {
+            auto v72 = (lane / 32u);
+            auto v73 = (v55 + v54);
+            counts[v72]=uint2(v73,0u);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v55 = 0u;
+        auto v56 = 0u;
         while (true) {
-            auto v76 = v55;
-            auto v77 = (lane / 32u);
-            auto v75 = (v76 < v77);
-            if (v75) {
-                auto v78 = v54;
-                auto v79 = counts[v55].x;
-                v54 = (v78 + v79);
-                v55 = (v55 + 1u);
+            auto v77 = v56;
+            auto v78 = (lane / 32u);
+            auto v76 = (v77 < v78);
+            if (v76) {
+                auto v79 = v55;
+                auto v80 = counts[v56].x;
+                v55 = (v79 + v80);
+                v56 = (v56 + 1u);
             } else {
                 break;
             }
         }
-        auto v56 = uint(needed);
+        auto v57 = uint(needed);
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        auto v81 = (v54 < v56);
-        if (v81) {
-            auto v83 = (v54 + v53);
-            auto v82 = (v56 <= v83);
-            if (v82) {
-                auto v85 = uint(cutoff);
-                auto v87 = (255u - lane);
-                auto v86 = (v87 << v15);
-                auto v84 = (v85 | v86);
-                auto v88 = (v56 - v54);
-                cutoff=v84,needed=v88;
+        auto v82 = (v55 < v57);
+        if (v82) {
+            auto v84 = (v55 + v54);
+            auto v83 = (v57 <= v84);
+            if (v83) {
+                auto v86 = uint(cutoff);
+                auto v88 = (255u - lane);
+                auto v87 = (v88 << v16);
+                auto v85 = (v86 | v87);
+                auto v89 = (v57 - v55);
+                cutoff=v85,needed=v89;
             }
         }
-        auto v90 = v14;
-        auto v91 = (255u << v15);
-        v14 = (v90 | v91);
+        auto v91 = v15;
+        auto v92 = (255u << v16);
+        v15 = (v91 | v92);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    auto v16 = 0u;
     auto v17 = 0u;
     auto v18 = 0u;
-    for (; v18 < v10; v18 += 256u) {
-        auto v101 = (v10 - 1u);
-        auto v100 = (v101 - v18);
-        auto v94 = (v100 - lane);
-        auto v95 = 0u;
+    auto v19 = 0u;
+    for (; v19 < v11; v19 += 256u) {
+        auto v102 = (v11 - 1u);
+        auto v101 = (v102 - v19);
+        auto v95 = (v101 - lane);
         auto v96 = 0u;
-        auto v102 = (v94 < v10);
-        if (v102) {
-            auto v103 = as_type<uint>(abs(base[v94]));
-            auto v105 = uint(cutoff);
-            auto v104 = (v103 > v105);
-            if (v104) {
-                v95 = 1u;
-            }
-            auto v107 = uint(cutoff);
-            auto v106 = (v103 == v107);
-            if (v106) {
+        auto v97 = 0u;
+        auto v103 = (v95 < v11);
+        if (v103) {
+            auto v104 = SCORE_BITS(base[v95]);
+            auto v106 = uint(cutoff);
+            auto v105 = (v104 > v106);
+            if (v105) {
                 v96 = 1u;
             }
+            auto v108 = uint(cutoff);
+            auto v107 = (v104 == v108);
+            if (v107) {
+                v97 = 1u;
+            }
         }
-        auto v97 = simd_prefix_exclusive_sum(v95);
         auto v98 = simd_prefix_exclusive_sum(v96);
-        auto v109 = (lane % 32u);
-        auto v108 = (v109 == 31u);
-        if (v108) {
-            auto v110 = (lane / 32u);
-            auto v111 = (v97 + v95);
+        auto v99 = simd_prefix_exclusive_sum(v97);
+        auto v110 = (lane % 32u);
+        auto v109 = (v110 == 31u);
+        if (v109) {
+            auto v111 = (lane / 32u);
             auto v112 = (v98 + v96);
-            counts[v110]=uint2(v111,v112);
+            auto v113 = (v99 + v97);
+            counts[v111]=uint2(v112,v113);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        v97 = (v97 + v16);
         v98 = (v98 + v17);
-        auto v99 = 0u;
+        v99 = (v99 + v18);
+        auto v100 = 0u;
         #pragma clang loop unroll(full)
-        for (; v99 < 8u; v99 += 1u) {
-            auto v117 = v99;
-            auto v118 = (lane / 32u);
-            auto v116 = (v117 < v118);
-            if (v116) {
-                auto v119 = v97;
-                auto v120 = counts[v99].x;
-                v97 = (v119 + v120);
-                auto v121 = v98;
-                auto v122 = counts[v99].y;
-                v98 = (v121 + v122);
+        for (; v100 < 8u; v100 += 1u) {
+            auto v118 = v100;
+            auto v119 = (lane / 32u);
+            auto v117 = (v118 < v119);
+            if (v117) {
+                auto v120 = v98;
+                auto v121 = counts[v100].x;
+                v98 = (v120 + v121);
+                auto v122 = v99;
+                auto v123 = counts[v100].y;
+                v99 = (v122 + v123);
             }
-            auto v123 = v16;
-            auto v124 = counts[v99].x;
-            v16 = (v123 + v124);
-            auto v125 = v17;
-            auto v126 = counts[v99].y;
-            v17 = (v125 + v126);
+            auto v124 = v17;
+            auto v125 = counts[v100].x;
+            v17 = (v124 + v125);
+            auto v126 = v18;
+            auto v127 = counts[v100].y;
+            v18 = (v126 + v127);
         }
-        auto v127 = (v95 != 0u);
-        if (v127) {
-            auto v128 = (511u - v97);
-            EMIT(v128,v94);
+        auto v128 = (v96 != 0u);
+        if (v128) {
+            auto v130 = (take - 1u);
+            auto v129 = (v130 - v98);
+            EMIT(v129,v95);
         }
-        auto v130 = (v96 != 0u);
-        if (v130) {
-            auto v132 = v98;
-            auto v133 = uint(needed);
-            auto v131 = (v132 < v133);
-            if (v131) {
-                auto v136 = uint(needed);
-                auto v135 = (v136 - 1u);
-                auto v134 = (v135 - v98);
-                EMIT(v134,v94);
+        auto v132 = (v97 != 0u);
+        if (v132) {
+            auto v134 = v99;
+            auto v135 = uint(needed);
+            auto v133 = (v134 < v135);
+            if (v133) {
+                auto v138 = uint(needed);
+                auto v137 = (v138 - 1u);
+                auto v136 = (v137 - v99);
+                EMIT(v136,v95);
             }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 #undef EMIT
+#undef SCORE_BITS
 }
 kernel void partition_index(device const uint* selected, device const uint& start, device const uint& buckets, device const uint& words, device uint* index, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]){
 threadgroup atomic_uint bits[2048],counts[4];
@@ -3183,6 +3199,536 @@ auto acc=make_filled_simdgroup_matrix<float,8,8>(0.f);
                 y[v57] = half(v50);
             }
         }
+    }
+}
+kernel void pack_draft(device const uchar* weights, device const half* scales, device uchar* packed, device half* scaled, uint i [[thread_position_in_grid]]){
+
+    auto v1 = 0u;
+    auto v2 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v2 < 2u; v2 += 1u) {
+        auto v7 = (6u * i);
+        auto v8 = (3u * v2);
+        auto v4 = (v7 + v8);
+        auto v10 = uint(weights[v4]);
+        auto v13 = (v4 + 1u);
+        auto v12 = uint(weights[v13]);
+        auto v11 = (v12 << 8u);
+        auto v9 = (v10 | v11);
+        auto v16 = (v4 + 2u);
+        auto v15 = uint(weights[v16]);
+        auto v14 = (v15 << 16u);
+        auto v5 = (v9 | v14);
+        auto v6 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v6 < 4u; v6 += 1u) {
+            auto v20 = (6u * v6);
+            auto v19 = (v5 >> v20);
+            auto v18 = (v19 & 63u);
+            auto v21 = v1;
+            auto v24 = (v18 + 4u);
+            auto v23 = (v24 / 9u);
+            auto v26 = (v2 * 12u);
+            auto v27 = (v6 * 3u);
+            auto v25 = (v26 + v27);
+            auto v22 = (v23 << v25);
+            v1 = (v21 | v22);
+        }
+    }
+    auto v28 = (i * 3u);
+    auto v29 = (v1 & 255u);
+    packed[v28]=uchar(v29);
+    auto v32 = (i * 3u);
+    auto v31 = (v32 + 1u);
+    auto v34 = (v1 >> 8u);
+    auto v33 = (v34 & 255u);
+    packed[v31]=uchar(v33);
+    auto v37 = (i * 3u);
+    auto v36 = (v37 + 2u);
+    auto v38 = (v1 >> 16u);
+    packed[v36]=uchar(v38);
+    auto v41 = (i % 8u);
+    auto v40 = (v41 == 0u);
+    if (v40) {
+        auto v42 = (i / 8u);
+        scaled[v42]=half(float(scales[v42])*as_type<float>(1091567616u));
+    }
+}
+kernel void coarse_local(device const half* scores, device half* candidates, device uint* ids, uint2 group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint2 grid [[threadgroups_per_grid]]){
+constexpr uint take=64,capacity=248320*4,start=capacity-1,tile=248320/64;
+#define SCORE_BITS(x) (as_type<uint>(float(x)) ^ (float(x)<0.0f ? 0xffffffffu : 0x80000000u))
+uint row=group.y,tx=group.x,tiles=grid.x;
+constexpr uint local_pass=1,merge_pass=0;
+auto base=scores;
+#define EMIT(slot,id) {candidates[dst+(slot)]=base[id];ids[dst+(slot)]=first+(id);}
+threadgroup atomic_uint histogram[256];
+    threadgroup uint cutoff,needed;
+    threadgroup uint2 counts[8];
+    uint dst,first;
+    auto v21 = (uint(start) + row);
+    auto v20 = (v21 + 1u);
+    auto v10 = (v20 / 4u);
+    auto v11 = v10;
+    auto v22 = (capacity / 4u);
+    auto v12 = (row * v22);
+    auto v13 = (row * take);
+    auto v14 = 0u;
+    auto v23 = (local_pass != 0u);
+    if (v23) {
+        v14 = (tx * tile);
+        auto v24 = (v14 >= v10);
+        if (v24) {
+            return;
+        }
+        v11 = (v10 - v14);
+        auto v25 = (v11 > tile);
+        if (v25) {
+            v11 = tile;
+        }
+        auto v27 = (row * tiles);
+        auto v26 = (v27 + tx);
+        v13 = (v26 * take);
+        v12 = (v12 + v14);
+    }
+    auto v28 = (merge_pass != 0u);
+    if (v28) {
+        auto v29 = (v10 % tile);
+        auto v30 = (v29 > take);
+        if (v30) {
+            v29 = take;
+        }
+        auto v32 = (v10 / tile);
+        auto v31 = (v32 * take);
+        v11 = (v31 + v29);
+        auto v37 = (capacity / 4u);
+        auto v36 = (v37 + tile);
+        auto v35 = (v36 - 1u);
+        auto v34 = (v35 / tile);
+        auto v33 = (row * v34);
+        v12 = (v33 * take);
+        auto v38 = v12;
+        v14 = v38;
+    }
+    base+=v12,dst=v13,first=v14;
+    auto v41 = v11;
+    auto v42 = (take + local_pass);
+    auto v40 = (v41 < v42);
+    if (v40) {
+        auto v43 = take;
+        auto v45 = (local_pass != 0u);
+        if (v45) {
+            auto v46 = v11;
+            v43 = v46;
+        }
+        auto v44 = lane;
+        for (; v44 < v43; v44 += 256u) {
+            EMIT(v44,v44);
+        }
+        return;
+    }
+    auto v49 = (lane == 0u);
+    if (v49) {
+        cutoff=0u,needed=take;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v15 = 0u;
+    auto v16 = 32u;
+    while (v16 > 0u) {
+        v16 = (v16 - 8u);
+        atomic_store_explicit(histogram+lane,0u,memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v53 = lane;
+        for (; v53 < v11; v53 += 256u) {
+            auto v61 = SCORE_BITS(base[v53]);
+            auto v63 = (v61 & v15);
+            auto v64 = uint(cutoff);
+            auto v62 = (v63 == v64);
+            if (v62) {
+                auto v66 = (v61 >> v16);
+                auto v65 = (v66 & 255u);
+                atomic_fetch_add_explicit(histogram+v65,1u,memory_order_relaxed);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v69 = (255u - lane);
+        auto v54 = atomic_load_explicit(histogram+v69,memory_order_relaxed);
+        auto v55 = simd_prefix_exclusive_sum(v54);
+        auto v71 = (lane % 32u);
+        auto v70 = (v71 == 31u);
+        if (v70) {
+            auto v72 = (lane / 32u);
+            auto v73 = (v55 + v54);
+            counts[v72]=uint2(v73,0u);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v56 = 0u;
+        while (true) {
+            auto v77 = v56;
+            auto v78 = (lane / 32u);
+            auto v76 = (v77 < v78);
+            if (v76) {
+                auto v79 = v55;
+                auto v80 = counts[v56].x;
+                v55 = (v79 + v80);
+                v56 = (v56 + 1u);
+            } else {
+                break;
+            }
+        }
+        auto v57 = uint(needed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v82 = (v55 < v57);
+        if (v82) {
+            auto v84 = (v55 + v54);
+            auto v83 = (v57 <= v84);
+            if (v83) {
+                auto v86 = uint(cutoff);
+                auto v88 = (255u - lane);
+                auto v87 = (v88 << v16);
+                auto v85 = (v86 | v87);
+                auto v89 = (v57 - v55);
+                cutoff=v85,needed=v89;
+            }
+        }
+        auto v91 = v15;
+        auto v92 = (255u << v16);
+        v15 = (v91 | v92);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    auto v17 = 0u;
+    auto v18 = 0u;
+    auto v19 = 0u;
+    for (; v19 < v11; v19 += 256u) {
+        auto v102 = (v11 - 1u);
+        auto v101 = (v102 - v19);
+        auto v95 = (v101 - lane);
+        auto v96 = 0u;
+        auto v97 = 0u;
+        auto v103 = (v95 < v11);
+        if (v103) {
+            auto v104 = SCORE_BITS(base[v95]);
+            auto v106 = uint(cutoff);
+            auto v105 = (v104 > v106);
+            if (v105) {
+                v96 = 1u;
+            }
+            auto v108 = uint(cutoff);
+            auto v107 = (v104 == v108);
+            if (v107) {
+                v97 = 1u;
+            }
+        }
+        auto v98 = simd_prefix_exclusive_sum(v96);
+        auto v99 = simd_prefix_exclusive_sum(v97);
+        auto v110 = (lane % 32u);
+        auto v109 = (v110 == 31u);
+        if (v109) {
+            auto v111 = (lane / 32u);
+            auto v112 = (v98 + v96);
+            auto v113 = (v99 + v97);
+            counts[v111]=uint2(v112,v113);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        v98 = (v98 + v17);
+        v99 = (v99 + v18);
+        auto v100 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v100 < 8u; v100 += 1u) {
+            auto v118 = v100;
+            auto v119 = (lane / 32u);
+            auto v117 = (v118 < v119);
+            if (v117) {
+                auto v120 = v98;
+                auto v121 = counts[v100].x;
+                v98 = (v120 + v121);
+                auto v122 = v99;
+                auto v123 = counts[v100].y;
+                v99 = (v122 + v123);
+            }
+            auto v124 = v17;
+            auto v125 = counts[v100].x;
+            v17 = (v124 + v125);
+            auto v126 = v18;
+            auto v127 = counts[v100].y;
+            v18 = (v126 + v127);
+        }
+        auto v128 = (v96 != 0u);
+        if (v128) {
+            auto v130 = (take - 1u);
+            auto v129 = (v130 - v98);
+            EMIT(v129,v95);
+        }
+        auto v132 = (v97 != 0u);
+        if (v132) {
+            auto v134 = v99;
+            auto v135 = uint(needed);
+            auto v133 = (v134 < v135);
+            if (v133) {
+                auto v138 = uint(needed);
+                auto v137 = (v138 - 1u);
+                auto v136 = (v137 - v99);
+                EMIT(v136,v95);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+#undef EMIT
+#undef SCORE_BITS
+}
+kernel void coarse_merge(device const half* candidates, device const uint* ids, device int* selected, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]]){
+constexpr uint take=64,capacity=248320*4,start=capacity-1,tile=248320/64;
+#define SCORE_BITS(x) (as_type<uint>(float(x)) ^ (float(x)<0.0f ? 0xffffffffu : 0x80000000u))
+constexpr uint tx=0,tiles=1,local_pass=0,merge_pass=1;
+auto base=candidates;
+if(lane==0){selected[0]=0;selected[1]=take;}
+#define EMIT(slot,id) selected[2+dst+(slot)]=ids[first+(id)]
+threadgroup atomic_uint histogram[256];
+    threadgroup uint cutoff,needed;
+    threadgroup uint2 counts[8];
+    uint dst,first;
+    auto v21 = (uint(start) + row);
+    auto v20 = (v21 + 1u);
+    auto v10 = (v20 / 4u);
+    auto v11 = v10;
+    auto v22 = (capacity / 4u);
+    auto v12 = (row * v22);
+    auto v13 = (row * take);
+    auto v14 = 0u;
+    auto v23 = (local_pass != 0u);
+    if (v23) {
+        v14 = (tx * tile);
+        auto v24 = (v14 >= v10);
+        if (v24) {
+            return;
+        }
+        v11 = (v10 - v14);
+        auto v25 = (v11 > tile);
+        if (v25) {
+            v11 = tile;
+        }
+        auto v27 = (row * tiles);
+        auto v26 = (v27 + tx);
+        v13 = (v26 * take);
+        v12 = (v12 + v14);
+    }
+    auto v28 = (merge_pass != 0u);
+    if (v28) {
+        auto v29 = (v10 % tile);
+        auto v30 = (v29 > take);
+        if (v30) {
+            v29 = take;
+        }
+        auto v32 = (v10 / tile);
+        auto v31 = (v32 * take);
+        v11 = (v31 + v29);
+        auto v37 = (capacity / 4u);
+        auto v36 = (v37 + tile);
+        auto v35 = (v36 - 1u);
+        auto v34 = (v35 / tile);
+        auto v33 = (row * v34);
+        v12 = (v33 * take);
+        auto v38 = v12;
+        v14 = v38;
+    }
+    base+=v12,dst=v13,first=v14;
+    auto v41 = v11;
+    auto v42 = (take + local_pass);
+    auto v40 = (v41 < v42);
+    if (v40) {
+        auto v43 = take;
+        auto v45 = (local_pass != 0u);
+        if (v45) {
+            auto v46 = v11;
+            v43 = v46;
+        }
+        auto v44 = lane;
+        for (; v44 < v43; v44 += 256u) {
+            EMIT(v44,v44);
+        }
+        return;
+    }
+    auto v49 = (lane == 0u);
+    if (v49) {
+        cutoff=0u,needed=take;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v15 = 0u;
+    auto v16 = 32u;
+    while (v16 > 0u) {
+        v16 = (v16 - 8u);
+        atomic_store_explicit(histogram+lane,0u,memory_order_relaxed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v53 = lane;
+        for (; v53 < v11; v53 += 256u) {
+            auto v61 = SCORE_BITS(base[v53]);
+            auto v63 = (v61 & v15);
+            auto v64 = uint(cutoff);
+            auto v62 = (v63 == v64);
+            if (v62) {
+                auto v66 = (v61 >> v16);
+                auto v65 = (v66 & 255u);
+                atomic_fetch_add_explicit(histogram+v65,1u,memory_order_relaxed);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v69 = (255u - lane);
+        auto v54 = atomic_load_explicit(histogram+v69,memory_order_relaxed);
+        auto v55 = simd_prefix_exclusive_sum(v54);
+        auto v71 = (lane % 32u);
+        auto v70 = (v71 == 31u);
+        if (v70) {
+            auto v72 = (lane / 32u);
+            auto v73 = (v55 + v54);
+            counts[v72]=uint2(v73,0u);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v56 = 0u;
+        while (true) {
+            auto v77 = v56;
+            auto v78 = (lane / 32u);
+            auto v76 = (v77 < v78);
+            if (v76) {
+                auto v79 = v55;
+                auto v80 = counts[v56].x;
+                v55 = (v79 + v80);
+                v56 = (v56 + 1u);
+            } else {
+                break;
+            }
+        }
+        auto v57 = uint(needed);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        auto v82 = (v55 < v57);
+        if (v82) {
+            auto v84 = (v55 + v54);
+            auto v83 = (v57 <= v84);
+            if (v83) {
+                auto v86 = uint(cutoff);
+                auto v88 = (255u - lane);
+                auto v87 = (v88 << v16);
+                auto v85 = (v86 | v87);
+                auto v89 = (v57 - v55);
+                cutoff=v85,needed=v89;
+            }
+        }
+        auto v91 = v15;
+        auto v92 = (255u << v16);
+        v15 = (v91 | v92);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    auto v17 = 0u;
+    auto v18 = 0u;
+    auto v19 = 0u;
+    for (; v19 < v11; v19 += 256u) {
+        auto v102 = (v11 - 1u);
+        auto v101 = (v102 - v19);
+        auto v95 = (v101 - lane);
+        auto v96 = 0u;
+        auto v97 = 0u;
+        auto v103 = (v95 < v11);
+        if (v103) {
+            auto v104 = SCORE_BITS(base[v95]);
+            auto v106 = uint(cutoff);
+            auto v105 = (v104 > v106);
+            if (v105) {
+                v96 = 1u;
+            }
+            auto v108 = uint(cutoff);
+            auto v107 = (v104 == v108);
+            if (v107) {
+                v97 = 1u;
+            }
+        }
+        auto v98 = simd_prefix_exclusive_sum(v96);
+        auto v99 = simd_prefix_exclusive_sum(v97);
+        auto v110 = (lane % 32u);
+        auto v109 = (v110 == 31u);
+        if (v109) {
+            auto v111 = (lane / 32u);
+            auto v112 = (v98 + v96);
+            auto v113 = (v99 + v97);
+            counts[v111]=uint2(v112,v113);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        v98 = (v98 + v17);
+        v99 = (v99 + v18);
+        auto v100 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v100 < 8u; v100 += 1u) {
+            auto v118 = v100;
+            auto v119 = (lane / 32u);
+            auto v117 = (v118 < v119);
+            if (v117) {
+                auto v120 = v98;
+                auto v121 = counts[v100].x;
+                v98 = (v120 + v121);
+                auto v122 = v99;
+                auto v123 = counts[v100].y;
+                v99 = (v122 + v123);
+            }
+            auto v124 = v17;
+            auto v125 = counts[v100].x;
+            v17 = (v124 + v125);
+            auto v126 = v18;
+            auto v127 = counts[v100].y;
+            v18 = (v126 + v127);
+        }
+        auto v128 = (v96 != 0u);
+        if (v128) {
+            auto v130 = (take - 1u);
+            auto v129 = (v130 - v98);
+            EMIT(v129,v95);
+        }
+        auto v132 = (v97 != 0u);
+        if (v132) {
+            auto v134 = v99;
+            auto v135 = uint(needed);
+            auto v133 = (v134 < v135);
+            if (v133) {
+                auto v138 = uint(needed);
+                auto v137 = (v138 - 1u);
+                auto v136 = (v137 - v99);
+                EMIT(v136,v95);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+#undef EMIT
+#undef SCORE_BITS
+}
+kernel void verify_tokens(device const uint* pairs, device const int* tokens, device uint* ids, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]]){
+threadgroup uint winners[4];
+    auto v2 = as_type<float>(pairs[2*(lane)+1]);
+    auto v3 = simd_max(v2);
+    auto v4 = 4294967295u;
+    auto v6 = (v2 == v3);
+    if (v6) {
+        auto v7 = pairs[2*(lane)];
+        v4 = v7;
+    }
+    auto v5 = simd_min(v4);
+    auto v9 = (lane % 32u);
+    auto v8 = (v9 == 0u);
+    if (v8) {
+        auto v10 = (lane / 32u);
+        winners[v10]=v5;
+        auto v12 = (lane / 32u);
+        ids[v12]=v5;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v15 = (lane == 0u);
+    if (v15) {
+        auto v16 = 1u;
+        for (; v16 < threads / 32u; v16 += 1u) {
+            auto v20 = (v16 - 1u);
+            auto v19 = winners[v20];
+            auto v21 = uint(tokens[v16]);
+            auto v18 = (v19 != v21);
+            if (v18) {
+                break;
+            }
+        }
+        ids[threads / 32u]=v16;
     }
 }
 )msl");
@@ -3861,6 +4407,45 @@ inline Dispatch top_token(size_t rows){
     step.groups={rows,1u,1u}; step.threads={1024u,1u,1u};
     return step;
 }
+inline Dispatch pack_draft(size_t rows){
+    static auto pipeline=library().pipeline("pack_draft");
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(in(0u));
+    step.bindings.push_back(in(1u));
+    step.bindings.push_back(out(0u));
+    step.bindings.push_back(out(1u));
+    step.groups={rows,1u,1u}; step.threads={256u,1u,1u};
+    return step;
+}
+inline Dispatch coarse_project(const NS::SharedPtr<MTL::ComputePipelineState>& pipeline, size_t columns){
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(in(0u));
+    step.bindings.push_back(in(1u));
+    step.bindings.push_back(in(2u));
+    step.bindings.push_back(in(3u));
+    step.bindings.push_back(tmp(0u));
+    auto v6 = (columns / 8u);
+    step.groups={v6,1u,1u}; step.threads={64u,1u,1u};
+    return step;
+}
+inline Dispatch coarse_local(){
+    static auto pipeline=library().pipeline("coarse_local");
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(tmp(0u));
+    step.bindings.push_back(tmp(1u));
+    step.bindings.push_back(tmp(2u));
+    step.groups={64u,1u,1u}; step.threads={256u,1u,1u};
+    return step;
+}
+inline Dispatch coarse_merge(){
+    static auto pipeline=library().pipeline("coarse_merge");
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(tmp(1u));
+    step.bindings.push_back(tmp(2u));
+    step.bindings.push_back(out(0u));
+    step.groups={1u,1u,1u}; step.threads={256u,1u,1u};
+    return step;
+}
 inline Dispatch draft_project(const NS::SharedPtr<MTL::ComputePipelineState>& pipeline, size_t columns){
     Dispatch step{pipeline,{},{},{}};
     step.bindings.push_back(in(0u));
@@ -3927,11 +4512,26 @@ inline Dispatch mix_up(const NS::SharedPtr<MTL::ComputePipelineState>& pipeline,
     step.groups={1u,columns,rows}; step.threads={lanes,1u,1u};
     return step;
 }
-inline Dispatch head_top(const NS::SharedPtr<MTL::ComputePipelineState>& pipeline, size_t rows){
+inline Dispatch verify_tokens(size_t rows){
+    static auto pipeline=library().pipeline("verify_tokens");
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(tmp(4u));
+    step.bindings.push_back(in(11u));
+    step.bindings.push_back(out(0u));
+    auto v4 = (rows * 32u);
+    step.groups={1u,1u,1u}; step.threads={v4,1u,1u};
+    return step;
+}
+inline Dispatch head_top(const NS::SharedPtr<MTL::ComputePipelineState>& pipeline, size_t rows, size_t parts){
     Dispatch step{pipeline,{},{},{}};
     step.bindings.push_back(tmp(3u));
-    step.bindings.push_back(out(0u));
-    step.groups={rows,1u,1u}; step.threads={1024u,1u,1u};
+    auto v3 = (parts == 1u);
+    if (v3) {
+        step.bindings.push_back(out(0u));
+    } else {
+        step.bindings.push_back(tmp(4u));
+    }
+    step.groups={rows,parts,1u}; step.threads={1024u,1u,1u};
     return step;
 }
 inline Dispatch prompt_matrix(const NS::SharedPtr<MTL::ComputePipelineState>& pipeline, size_t rows, size_t columns){

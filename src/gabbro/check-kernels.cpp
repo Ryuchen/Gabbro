@@ -653,7 +653,11 @@ static void check_prompt_gemm(){
 static void check_ple(const Weights& w){
     vector<int> ids{248319,813,493,1527,248044,328,9};
     for(int i=0;i<512;i++) ids.push_back(i*479);
+    const auto initial=ids;
+    ids.insert(ids.end(),initial.begin(),initial.end());
     auto packed=w.read_rows(ids,77,31);
+    if(packed.prev!=ids.back() || packed.older!=ids[ids.size()-2] || packed.hits<16*(int(initial.size())-2))
+        throw runtime_error("PLE duplicate or history mismatch");
     auto cached=w.read_rows(ids,77,31);
     if(!cached.hits || packed.w!=cached.w || packed.s!=cached.s || packed.b!=cached.b)
         throw runtime_error("PLE cache changed packed rows");
@@ -1721,6 +1725,20 @@ int main(int argc,char** argv){
             auto mixed=mx::mean(mx::reshape(gates,streams.shape())*streams,1);
             check("draft final mixer",text.mix(p,h,false).first,mixed);
             auto reference=reference_projection(w,w.head,mixed);
+            auto candidates=native::coarse_selection(w,mixed);
+            mx::eval(candidates);
+            auto layout=candidates.data<int>();
+            if(layout[0]!=0 || layout[1]!=64 || set<int>(layout+2,layout+66).size()!=64)
+                throw runtime_error("Invalid coarse draft selection");
+            for(int i=2;i<66;++i)
+                if(layout[i]<0 || layout[i]>=248320) throw runtime_error("Invalid coarse draft ID");
+            auto approx=mx::quantized_matmul(mixed,w.coarse_head[0],w.coarse_head[1],w.at(w.head+".biases"),true,64,3);
+            auto selected=mx::take(approx,A(layout+2,{64},mx::int32),1);
+            check("draft coarse top 64",mx::sort(selected,1),mx::sort(mx::topk(approx,64,1),1));
+            auto rescored=native::draft_head(w,mixed,candidates,64);
+            auto gathered=mx::take(reference,A(layout+2,{64},mx::int32),1);
+            check("draft exact rescore",rescored[0],gathered);
+            check("draft rescored ID",rescored[1],A({layout[2+mx::argmax(gathered,1).item<uint32_t>()]}));
             for(int prefix:{65536,81920,248320}){
                 vector<int> layout{prefix,prefix};
                 auto expected=rows(mx::transpose(reference),0,prefix);
@@ -1892,6 +1910,16 @@ int main(int argc,char** argv){
             auto actual=projection.run(w,hidden);
             if(projection.logits || memcmp(ids.data<uint32_t>(),actual,ids.nbytes()))
                 throw runtime_error("Native target head mismatch for "+to_string(hidden.shape(0))+" rows");
+            int n=hidden.shape(0);
+            for(int keep=1;n>1 && keep<=n;++keep){
+                vector<int> input(n,0);
+                for(int i=1;i<n;++i) input[i]=ids.data<uint32_t>()[i-1];
+                if(keep<n) input[keep]^=1;
+                A window(input.begin(),{n},mx::int32);
+                auto verified=projection.run(w,hidden,true,&window);
+                if(verified[n]!=unsigned(keep) || memcmp(ids.data<uint32_t>(),verified,ids.nbytes()))
+                    throw runtime_error("GPU verification changed tokens or prefix length");
+            }
             if(projection.run(w,hidden,false) || projection.ids ||
                memcmp(logits.data<uint16_t>(),projection.logits->data<uint16_t>(),logits.nbytes()))
                 throw runtime_error("Sampling projection changed logits");

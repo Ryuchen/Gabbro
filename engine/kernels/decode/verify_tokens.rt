@@ -1,0 +1,32 @@
+unsafe extern "Rattle" {
+    safe fn score(i: u32) -> f32;
+    safe fn token(i: u32) -> u32;
+    safe fn max_float(x: f32) -> f32;
+    safe fn min_uint(x: u32) -> u32;
+    safe fn publish(row: u32, id: u32);
+    safe fn winner(row: u32) -> u32;
+    safe fn sync_group();
+    safe fn draft_id(i: u32) -> u32;
+    safe fn save(i: u32, id: u32);
+}
+
+pub fn verify_tokens(t: u32, rows: u32) {
+    let value = score(t);
+    let best = max_float(value);
+    let mut id = 4294967295u32;
+    if value == best { id = token(t); }
+    let selected = min_uint(id);
+    if t % 32 == 0 {
+        publish(t / 32, selected);
+        save(t / 32, selected);
+    }
+    sync_group();
+    if t == 0 {
+        let mut keep = 1;
+        while keep < rows {
+            if winner(keep - 1) != draft_id(keep) { break; }
+            keep = keep + 1;
+        }
+        save(rows, keep);
+    }
+}

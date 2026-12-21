@@ -321,7 +321,10 @@ async function check(){
     const checkBranch=async(body,cold)=>{
       const result=await infer(body,{"X-Gabbro-Cache-Store":"off"})
       assert.equal(result.metrics.cached_tokens,shared.length)
+      assert(result.metrics.gpu_windows>0)
       assert(result.metrics.drafted>0)
+      assert.equal(result.metrics.mtp_trials[0],result.metrics.gpu_windows)
+      assert.equal(result.metrics.mtp_hits.reduce((a,b)=>a+b),result.metrics.accepted)
       assert.deepEqual(result.token_ids,cold.token_ids)
     }
     await checkBranch(left,coldLeft)
@@ -363,6 +366,12 @@ async function check(){
       assert.equal(lookup.metrics.lookup_accepted,candidate===42?lookup.metrics.lookup_drafted:0)
       assert.deepEqual(lookup.token_ids,serial.token_ids)
     }
+    const repeated={...sampling,prompt:[1,2,3],logit_bias:{42:100},max_tokens:32}
+    const copied=await infer({...repeated,mtp_depth:3,adaptive_mtp:false})
+    assert.deepEqual(copied.token_ids,Array(repeated.max_tokens).fill(42))
+    assert(copied.metrics.history_drafted>0)
+    assert.equal(copied.metrics.history_drafted,copied.metrics.lookup_accepted)
+    assert.equal(copied.metrics.mtp_hits.reduce((a,b)=>a+b),copied.metrics.accepted-copied.metrics.lookup_accepted)
     console.log("PASS adaptive, cost and accepted or rejected prompt continuations match serial sampling")
     if(fs.existsSync(path.join(root,"dflash2/model.safetensors"))){
       const result=await infer({...sampling,dflash_enabled:true,mtp_depth:3,adaptive_mtp:false})

@@ -177,9 +177,17 @@ struct Stats {
     int lookup_drafted=0,lookup_accepted=0,radix_rows=0;
     double ttft=0,total=0;
     int rounds[4]={};
+    int mtp_trials[3]={},mtp_hits[3]={};
+    int gpu_windows=0,coarse_drafts=0,history_drafted=0;
     double draft_s=0,verify_s=0;
     string timing_fields() const {
+        auto depths=[](const int* counts){
+            return "["+to_string(counts[0])+","+to_string(counts[1])+","+to_string(counts[2])+"]";
+        };
         return string("\"dflash_active\":")+(external_draft?"true,":"false,")+"\"drafted\":"+to_string(drafted)+",\"accepted\":"+to_string(accepted)+
+            ",\"mtp_trials\":"+depths(mtp_trials)+",\"mtp_hits\":"+depths(mtp_hits)+
+            ",\"gpu_windows\":"+to_string(gpu_windows)+",\"coarse_drafts\":"+to_string(coarse_drafts)+
+            ",\"history_drafted\":"+to_string(history_drafted)+
             ",\"draft_wall_ms\":"+to_string(draft_s*1000)+",\"verify_wall_ms\":"+to_string(verify_s*1000)+
             ",\"depth_counts\":["+to_string(rounds[0])+","+to_string(rounds[1])+","+
             to_string(rounds[2])+","+to_string(rounds[3])+"]";
@@ -208,6 +216,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     auto send_token=[&](int id){
         stats.captures=s.captures;stats.replays=s.replays;stats.fused=s.fused;
         stats.radix_rows=s.radix_rows;
+        stats.coarse_drafts=head.coarse;
         stats.hot_hits=s.hot_hits;stats.overlaps=s.overlaps;
 
         stats.generated++;
@@ -319,7 +328,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                 policy=DepthPolicy(0);
             };
             auto propose_flash=[&](int count){flash->propose(weights,input,count);};
-            auto lookup_prompt=[&](int limit){return unsigned(lookup.propose(input,limit));};
+            auto lookup_prompt=[&](int limit){return unsigned(lookup.propose(input,limit,stats.history_drafted));};
             auto defer_draft=[&]{
                 delayed.insert(delayed.end(),next.begin(),next.end());
                 states.push_back(*hidden);
@@ -375,18 +384,26 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         double draft_time;
         int prev;
         optional<A> target;
-        optional<A> scores;
+        optional<A> scores,window;
+        unsigned verified=0;
+        bool cost=use_cost,adaptive=options.adaptive,adapted=!weights.adapters.empty(),greedy=options.greedy();
         auto target_rows=[&]{
             draft_time=seconds(cycle);
             stats.rounds[input.size()-1]++;
             prev=s.prev;
-            target=s.forward(input,input.size()>1);
+            bool fused=greedy && !adapted && input.size()>1 && options.thinking_budget<0;
+            target=s.forward(input,input.size()>1,{},fused?&window:nullptr);
             next.clear();
             return unsigned(input.size());
         };
         auto head_ids=[&]{
-            auto ids=native::Head::get(weights).run(weights,*target);
-            next.assign(ids,ids+input.size());
+            auto ids=native::Head::get(weights).run(weights,*target,true,window?&*window:nullptr);
+            if(window){
+                verified=ids[input.size()];
+                if(!verified || verified>input.size()) throw runtime_error("Invalid verified prefix");
+                ++stats.gpu_windows;
+            }
+            next.assign(ids,ids+(window?verified:input.size()));
         };
         auto head_scores=[&]{
             auto& projection=native::Head::get(weights);
@@ -400,6 +417,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         };
         auto adapter_scores=[&]{scores=s.predict(*target,weights.root);};
         auto confirm_window=[&]{
+            if(verified) return verified;
             unsigned keep=options.generation_window(input,scores,next);
             next.resize(keep);
             return keep;
@@ -410,6 +428,10 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             stats.lookup_accepted+=accepted;
         };
         auto observe_rows=[&](int drafted){head.observe(next,drafted,!weights.adapters.empty());};
+        auto record_depth=[&](unsigned index,unsigned hit){
+            stats.mtp_trials[index]++;
+            stats.mtp_hits[index]+=hit;
+        };
         auto record_acceptance=[&](int drafted,int accepted){
             stats.drafted+=drafted;
             stats.accepted+=accepted;
@@ -430,7 +452,6 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             current=next[row];
             return send_token(current);
         };
-        bool cost=use_cost,adaptive=options.adaptive,adapted=!weights.adapters.empty(),greedy=options.greedy();
 #include "rattle/decode_round.inc"
     };
 #include "rattle/generation_loop.inc"

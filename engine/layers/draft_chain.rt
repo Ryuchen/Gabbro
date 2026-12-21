@@ -16,6 +16,7 @@ pub fn draft_chain(count: u32, proposed: u32, priced: u32) {
         publish_draft();
         return;
     }
+    if count > 1 && priced == 0 { publish_draft(); }
     let mut survival = 1.0f64;
     let mut expected = 1.0f64;
     let mut i = 0;

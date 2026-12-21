@@ -4,7 +4,7 @@ unsafe extern "Rattle" {
     safe fn up_projection(rows: u32);
     safe fn project_tokens(rows: u32, reduce: u32);
     safe fn save_scores(slot: u32, hidden: u32, partial: u32, projection: u32);
-    safe fn save_head(slot: u32, hidden: u32, partial: u32, projection: u32);
+    safe fn save_head(slot: u32, hidden: u32, partial: u32, projection: u32, parts: u32);
     safe fn save_layer(slot: u32, hidden: u32, partial: u32);
 }
 
@@ -20,7 +20,8 @@ pub fn mix_programs(head: u32, limit: u32) {
             project_tokens(n, 0);
             save_scores(n - 1, hidden, partial, projection);
             project_tokens(n, 1);
-            save_head(n - 1, hidden, partial, projection);
+            save_head(n - 1, hidden, partial, projection, 1);
+            if n > 1 { save_head(n - 1, hidden, partial, projection, 32); }
         } else {
             save_layer(n - 1, hidden, partial);
         }

@@ -8,7 +8,7 @@ struct DraftHead {
     vector<int> recent,extra;
     optional<A> selection;
     unsigned credit=rattle::model::draft_credit;
-    int prefix=0,distinct=0;
+    int prefix=0,distinct=0,coarse=0;
     int requested=rattle::rattle_draft_vocab(credit,0,0,0);
     size_t refresh=0;
 
@@ -50,6 +50,11 @@ struct DraftHead {
         auto mix_adapted=[&]{return session.mix("mtp.hyper_connection_mixer.",hidden,false).first;};
         auto extra_count=[&]{return extra.size();};
         auto distinct_count=[&]{return distinct;};
+        auto coarse_draft=[&](const A& x,int count){
+            ++coarse;
+            auto candidates=native::coarse_selection(session.w,x);
+            return native::draft_head(session.w,x,candidates,count)[1];
+        };
         auto project_shortlist=[&](const A& x,int count){return native::draft_head(session.w,x,*selection,count);};
         auto shortlist_item=[](const vector<A>& result,unsigned slot){return result.at(slot);};
 #include "rattle/draft_predict.inc"
@@ -119,8 +124,12 @@ struct DepthPolicy:DraftEstimates {
 // Hashes only narrow the search. Check every token before proposing a
 // continuation, then let the target decide how much of it to commit.
 class PromptLookup {
-    const vector<int>& source;
-    unordered_map<uint64_t,vector<int>> ends;
+    struct Index {
+        unordered_map<uint64_t,vector<int>> ends;
+        unsigned indexed=0;
+    };
+    const vector<int>& prompt;
+    Index original,history;
     vector<int> emitted;
     static uint64_t key(const vector<int>& tokens,unsigned end,unsigned minimum){
         uint64_t code=0;
@@ -129,16 +138,14 @@ class PromptLookup {
 #include "rattle/prompt_key.inc"
         return code;
     }
-public:
-    explicit PromptLookup(const vector<int>& prompt):source(prompt){}
-    void append(int token){emitted.push_back(token);}
-    int propose(vector<int>& window,int limit){
+    int match(const vector<int>& source,Index& index,vector<int>& window,int limit){
+        auto& [ends,indexed]=index;
+        auto mark_indexed=[&](unsigned end){indexed=end;};
         size_t n=emitted.size(),size=source.size();
-        bool indexed=!ends.empty();
         auto index_source=[&](unsigned end,unsigned minimum){
             ends[key(source,end,minimum)].push_back(end);
         };
-        auto it=ends.end();
+        decltype(ends)::const_iterator it;
         auto find_matches=[&](unsigned minimum){
             it=ends.find(key(emitted,n,minimum));
             return it==ends.end()?0:it->second.size();
@@ -148,5 +155,15 @@ public:
         auto source_token=[&](unsigned i){return source[i];};
         auto append_token=[&](int id){window.push_back(id);};
 #include "rattle/prompt_match.inc"
+    }
+public:
+    explicit PromptLookup(const vector<int>& prompt):prompt(prompt){}
+    void append(int token){emitted.push_back(token);}
+    int propose(vector<int>& window,int limit,int& history_drafted){
+        int count=match(prompt,original,window,limit);
+        if(count) return count;
+        count=match(emitted,history,window,limit);
+        history_drafted+=count;
+        return count;
     }
 };

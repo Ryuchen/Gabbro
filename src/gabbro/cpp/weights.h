@@ -5,6 +5,8 @@
 #include "lora.h"
 #include <cstring>
 #include <future>
+#include <dispatch/dispatch.h>
+#include <mach/vm_page_size.h>
 
 struct Weights {
     static void pack_projections(unordered_map<string,A>& arrays,const string& target,
@@ -79,6 +81,7 @@ struct Weights {
         int rows,weight_width,parameter_width,hidden,prev,older,hits;
     };
     mutable vector<HotRow> hot;
+    mutable vector<A> coarse_head;
 
 
     const A& at(const string& name) const {
@@ -568,19 +571,61 @@ struct Weights {
         auto cached_key=[&](unsigned i){return hot[i].key;};
         auto parts_count=ends.size();
         auto part_end=[&](unsigned part){return ends[part];};
-        auto fill_slot=[&](unsigned i,uint64_t index,unsigned part,size_t weights,size_t params){
-            auto& slot=hot[i];
+        auto load=[&](HotRow& slot,uint64_t index,unsigned part,size_t weights,size_t params){
             auto& table=parts[part];
             memcpy(slot.weights,table.weights+weights,sizeof(slot.weights));
             memcpy(slot.scales,table.scales+params,sizeof(slot.scales));
             memcpy(slot.biases,table.biases+params,sizeof(slot.biases));
             slot.key=index;
         };
+        auto fill_slot=[&](unsigned i,uint64_t index,unsigned part,size_t weights,size_t params){
+            load(hot[i],index,part,weights,params);
+        };
         auto copy_slot=[&](unsigned i,size_t weights,size_t params){
-            auto& slot=hot[i];
+            const auto& slot=hot[i];
             memcpy(packed.w.data()+weights,slot.weights,sizeof(slot.weights));
             memcpy(packed.s.data()+params,slot.scales,sizeof(slot.scales));
             memcpy(packed.b.data()+params,slot.biases,sizeof(slot.biases));
+        };
+        struct Miss {
+            uint64_t index;
+            unsigned slot,part,row,dst,source;
+        };
+        vector<Miss> misses;
+        vector<unsigned> runs;
+        vector<HotRow> fetched;
+        auto queue_row=[&](unsigned slot,uint64_t index,unsigned part,unsigned row,unsigned dst){
+            misses.push_back({index,slot,part,row,dst,0});
+        };
+        auto order_rows=[&]{
+            sort(misses.begin(),misses.end(),[](const Miss& a,const Miss& b){return a.index<b.index;});
+            return misses.size();
+        };
+        auto row_key=[&](unsigned i){return misses[i].index;};
+        auto row_page=[&](unsigned i){
+            const auto& m=misses[i];
+            return uintptr_t(parts[m.part].weights+64ull*m.row)/vm_page_size;
+        };
+        auto start_run=[&](unsigned i){runs.push_back(i);};
+        auto assign_row=[&](unsigned i,unsigned source){misses[i].source=source;};
+        auto fetch_runs=[&]{
+            runs.push_back(misses.size());
+            fetched.resize(misses.size());
+            auto fetch=[&](size_t group){
+                for(unsigned i=runs[group];i<runs[group+1];++i){
+                    const auto& m=misses[i];
+                    if(m.source==i) load(fetched[i],m.index,m.part,64ull*m.row,8ull*m.row);
+                }
+            };
+            dispatch_apply_f(runs.size()-1,DISPATCH_APPLY_AUTO,&fetch,[](void* context,size_t group){
+                (*static_cast<decltype(fetch)*>(context))(group);
+            });
+        };
+        auto scatter_rows=[&]{
+            for(const auto& m:misses){
+                hot[m.slot]=fetched[m.source];
+                copy_slot(m.slot,16ull*m.dst,4ull*m.dst);
+            }
         };
         auto publish_history=[&](unsigned last,unsigned before,unsigned hits){
             packed.prev=last;

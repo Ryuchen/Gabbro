@@ -561,6 +561,26 @@
       "put_output": ["unit u32 f32", "out[{0}]=half({1})"]
     }
   },
+  "pack_draft": {
+    "params": {"i": "i"},
+    "operations": {
+      "read_byte": ["u32 u32", "uint(weights[{0}])"],
+      "write_byte": ["unit u32 u32", "packed[{0}]=uchar({1})"],
+      "scale_group": ["unit u32 f32", "scaled[{0}]=half(float(scales[{0}])*{1})"]
+    }
+  },
+  "verify_tokens": {
+    "params": {"t": "lane", "rows": "threads / 32u"},
+    "storage": "threadgroup uint winners[4];",
+    "operations": {
+      "score": ["f32 u32", "as_type<float>(pairs[2*({0})+1])"],
+      "token": ["u32 u32", "pairs[2*({0})]"],
+      "publish": ["unit u32 u32", "winners[{0}]={1}"],
+      "winner": ["u32 u32", "winners[{0}]"],
+      "draft_id": ["u32 u32", "uint(tokens[{0}])"],
+      "save": ["unit u32 u32", "ids[{0}]={1}"]
+    }
+  },
   "draft_confidence": {
     "params": {
       "t": "t",
@@ -807,7 +827,8 @@
       "tx": "tx",
       "tiles": "tiles",
       "local_pass": "local_pass",
-      "merge_pass": "merge_pass"
+      "merge_pass": "merge_pass",
+      "take": "take"
     },
     "storage": "threadgroup atomic_uint histogram[256];\n    threadgroup uint cutoff,needed;\n    threadgroup uint2 counts[8];\n    uint dst,first;",
     "operations": {
@@ -817,7 +838,7 @@
       "clear_bin": ["unit u32", "atomic_store_explicit(histogram+{0},0u,memory_order_relaxed)"],
       "increment": ["unit u32", "atomic_fetch_add_explicit(histogram+{0},1u,memory_order_relaxed)"],
       "bin_size": ["u32 u32", "atomic_load_explicit(histogram+{0},memory_order_relaxed)"],
-      "score_bits": ["u32 u32", "as_type<uint>(abs(base[{0}]))"],
+      "score_bits": ["u32 u32", "SCORE_BITS(base[{0}])"],
       "prefix": ["u32 u32", "simd_prefix_exclusive_sum({0})"],
       "save_count": ["unit u32 u32 u32", "counts[{0}]=uint2({1},{2})"],
       "above": ["u32 u32", "counts[{0}].x"],
