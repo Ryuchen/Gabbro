@@ -18,7 +18,7 @@ unsafe extern "Rattle" {
 }
 
 pub fn hyper_connection(h: u32, n: u32, inject: u32, adapted: u32, target: u32, decode: u32) -> u32 {
-    if n <= 4 && adapted == 0 && target == 1 {
+    if (n <= 4 || decode == 1) && adapted == 0 && target == 1 {
         if decode == 1 { return short_mix(h, inject); }
         return short_mix(dense_input(h), inject);
     }

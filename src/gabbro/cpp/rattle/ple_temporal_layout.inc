@@ -1,7 +1,7 @@
-// Rattle-Metal ple_temporal_layout.rt SHA-256 8d031cd036d3f50ec0d16f071ca426305b96efcf28ca2311eb5a5d0d3090294b
+// Rattle-Metal ple_temporal_layout.rt SHA-256 221e52174108ae440154c3d6206538f4b57c0178ec662360e5ea3d6eb15883f9
 {
     rattle::Slots<std::vector<A>, 2> rt_list;
-    const unsigned rt_args[] = {unsigned(n)};
+    const unsigned rt_args[] = {unsigned(n), unsigned(verify)};
     auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned rt1, unsigned rt2, unsigned, unsigned, unsigned) -> unsigned {
         switch (rt_op) {
         case 0: normalize(rt0); return 0;

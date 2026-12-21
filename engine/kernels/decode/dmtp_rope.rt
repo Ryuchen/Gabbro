@@ -1,0 +1,38 @@
+unsafe extern "Rattle" {
+    safe fn raw(i: u32) -> f32;
+    safe fn scale_at(i: u32) -> f32;
+    safe fn store_rot(i: u32, x: f32);
+    safe fn cosine(pos: u32, i: u32) -> f32;
+    safe fn sine(pos: u32, i: u32) -> f32;
+    safe fn sum_float(x: f32) -> f32;
+    safe fn inverse_root(x: f32) -> f32;
+}
+
+pub fn dmtp_rope(lane: u32, head: u32, row: u32, start: u32, heads: u32) {
+    let mut base = (row * heads + head) * 256;
+    let mut gamma = 0;
+    if heads != 16 {
+        base = row * heads * 512 + head / 2 * 1024 + head % 2 * 256;
+        gamma = head / 2 * 256;
+    }
+    let mut ss = 0.0f32;
+    let mut i = lane;
+    while i < 256 {
+        let x = raw(base + i);
+        ss = ss + x * x;
+        if heads != 16 { store_rot(base + 512 + i, raw(base + 512 + i)); }
+        i = i + 32;
+    }
+    let inv = inverse_root(sum_float(ss) / 256.0f32 + 0.000001f32);
+    let x = raw(base + lane) * inv * (1.0f32 + scale_at(gamma + lane));
+    let y = raw(base + 32 + lane) * inv * (1.0f32 + scale_at(gamma + 32 + lane));
+    let c = cosine(start + row, lane);
+    let s = sine(start + row, lane);
+    store_rot(base + lane, x * c - y * s);
+    store_rot(base + 32 + lane, x * s + y * c);
+    i = lane + 64;
+    while i < 256 {
+        store_rot(base + i, raw(base + i) * inv * (1.0f32 + scale_at(gamma + i)));
+        i = i + 32;
+    }
+}

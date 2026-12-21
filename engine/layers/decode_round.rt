@@ -3,6 +3,7 @@ unsafe extern "Rattle" {
     safe fn adaptive_depth() -> u32;
     safe fn available_depth(limit: u32) -> u32;
     safe fn propose_tokens(requested: u32, available: u32) -> u32;
+    safe fn joint_window() -> u32;
     safe fn block_rows() -> u32;
     safe fn target_rows(first: u32, end: u32);
     safe fn matches_boundary(end: u32) -> u32;
@@ -41,7 +42,7 @@ pub fn decode_round(left: u32, depth: u32, cost: u32, adaptive: u32,
     let mut more = 1;
     while more == 1 {
         let mut end = first + 4;
-        if end > rows { end = rows; }
+        if end > rows || joint_window() == 1 { end = rows; }
         target_rows(first, end);
         if adapted == 1 {
             if greedy == 1 { adapter_ids(); } else { adapter_scores(); }

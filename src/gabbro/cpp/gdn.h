@@ -61,7 +61,7 @@ inline A accepted_history(const A& previous,const A& qkv,int keep){
 }
 
 inline A recover_state(const A& initial,const A& k,const A& decay,const A& factors,int keep){
-    static thread_local array<shared_ptr<Plan>,3> plans;
+    static thread_local array<shared_ptr<Plan>,rattle::model::verification_rows-1> plans;
     auto plan=row_program(plans,keep,[&]{
         Library lib(rattle::msl::recover_state(keep));
         return program::recover_state(lib.pipeline(rattle::msl::entry::recover_state));
@@ -72,7 +72,7 @@ inline A recover_state(const A& initial,const A& k,const A& decay,const A& facto
 inline vector<A> recurrent(const A& qkv,const A& previous,const A& conv,const A& log_a,
                            const A& a,const A& bias,const A& b,const A& initial,const A& z,const A& weight){
     int n=qkv.shape(0);
-    static thread_local array<shared_ptr<Plan>,rattle::model::decode_rows> plans;
+    static thread_local array<shared_ptr<Plan>,rattle::model::verification_rows> plans;
     shared_ptr<Plan>* plan=nullptr;
     auto program_slot=[&](unsigned slot){plan=&plans.at(slot);return !*plan;};
     vector<gbr::Shape> shapes;

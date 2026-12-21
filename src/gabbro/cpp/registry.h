@@ -20,12 +20,15 @@ struct Engine {
     }
     void prepare_draft(Sampling& options){
         options.cost_aware=options.strategy=="cost";
-        if(!options.dflash){
+        if(!options.dflash && !options.dmtp){
             flash.reset();
             return;
         }
         if(!options.depth) throw invalid_argument("DFlash2 needs a positive verification depth");
-        if(!flash) flash=make_unique<FlashWeights>(options.flash_path);
+        if(!flash || flash->dmtp!=options.dmtp){
+            auto path=options.draft_directory/(options.dmtp?"dmtp":"dflash2")/"model.safetensors";
+            flash=make_unique<FlashWeights>(path.string(),options.dmtp);
+        }
         options.flash_weights=flash.get();
     }
     AneUsage usage() const {return projection?projection->usage:AneUsage{};}

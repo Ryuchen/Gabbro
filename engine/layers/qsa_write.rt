@@ -8,7 +8,7 @@ unsafe extern "Rattle" {
 pub fn qsa_write(total: u32, inputs: u32, reuse: u32) {
     if reuse == 1 { reuse_storage(); }
     else { allocate_storage(); }
-    let capacity = total - 8;
+    let capacity = total - 16;
     if inputs == 5 { encode(capacity, 3, 4, 1); }
     else { encode(capacity, 2, 2, 0); }
     dispatch(capacity, 1, 128);

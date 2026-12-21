@@ -15,5 +15,5 @@ pub fn qsa_index(capacity: u32, present: u32, transform: u32) -> u32 {
         bind_scale();
         bind_frequency();
     }
-    output(8 + capacity / 4, 128)
+    output(16 + capacity / 4, 128)
 }

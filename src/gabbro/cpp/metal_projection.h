@@ -19,7 +19,7 @@ inline array<A,4> gdn_inputs8(const Weights& w,const string& prefix,const A& x){
         return x.shape()==gbr::Shape{n,width} && x.dtype()==gbr::float16 && x.flags().row_contiguous;
     };
     auto invalid_input=[]{throw invalid_argument("Unexpected GDN decode input");};
-    static thread_local array<shared_ptr<Plan>,rattle::model::decode_rows> plans;
+    static thread_local array<shared_ptr<Plan>,rattle::model::verification_rows> plans;
     shared_ptr<Plan>* plan=nullptr;
     auto select_plan=[&](unsigned slot){plan=&plans.at(slot);return bool(*plan);};
     auto prepare=[&](int input,int output,int bits,int group){

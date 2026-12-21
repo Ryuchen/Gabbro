@@ -51,7 +51,7 @@ struct Cache {
 // All recurrent, PLE and attention state belongs to one generation.
 struct Session {
     bool packed_kv=false;
-    bool capture_flash=false;
+    bool capture_flash=false,capture_dmtp=false;
     vector<A> flash_layers;
     function<void(const vector<A>&)> prepare_flash;
     const Weights& w;
@@ -61,7 +61,7 @@ struct Session {
     struct LayerPlan {
         unique_ptr<replay::Graph> projections,body;
     };
-    LayerPlan graphs[depth][rattle::model::decode_rows];
+    LayerPlan graphs[depth][rattle::model::verification_rows];
     int captures=0,replays=0,fused=0,hot_hits=0,overlaps=0;
 
     optional<A> ple_state,position;
@@ -77,7 +77,8 @@ struct Session {
     explicit Session(const Weights& weights):w(weights){}
 
     bool decode_window(int n) const {
-        return rattle::rattle_decode_window(unsigned(offset), unsigned(prompt_length), unsigned(n), unsigned(verifying));
+        return rattle::rattle_decode_window(unsigned(offset), unsigned(prompt_length), unsigned(n), unsigned(verifying),
+                                            capture_dmtp?rattle::model::verification_rows:rattle::model::decode_rows);
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
         int n=h.shape(0);
@@ -127,7 +128,7 @@ struct Session {
             return native::ple_gate(x,k,v,w.prepared.at(p+"norm_query.weight"),w.prepared.at(p+"norm_key.weight"));
         };
         auto temporal=[&](const A& x,const A& gated,const A& old){
-            return native::ple_convolution(x,gated,w.prepared.at(p+"norm_conv.weight"),old,w.at(p+"conv1d.weight"));
+            return native::ple_convolution(x,gated,w.prepared.at(p+"norm_conv.weight"),old,w.at(p+"conv1d.weight"),verify);
         };
         auto checkpoint=[&](const vector<A>& out,unsigned slot){windows.push_back(out.at(slot));};
         auto save_prefix=[&](const vector<A>& out,unsigned slot){ple_state=out.at(slot);};
@@ -215,6 +216,7 @@ struct Session {
     optional<A> selection(const string& p,const A& qk,Cache& cache,int offset,int capacity,const optional<A>& pos){
         bool multimodal=vision!=nullptr;
         unsigned start=offset,n=qk.shape(0);
+        bool joint=capture_dmtp && verifying;
         int len=offset+qk.shape(0);
         auto& scale=w.prepared.at(p+"k_layernorm.weight");
         auto append_index=[&](const A& input,int cut,int axis,unsigned slot){
@@ -264,6 +266,7 @@ struct Session {
         auto start=position_input(pos,offset);
         bool reserve=rattle::rattle_kv_reserve(pos.has_value(),verifying,offset),packed=packed_kv;
         unsigned n=query.shape(0);
+        bool joint=capture_dmtp && verifying;
         auto rotary_query=[&](const A& x){return rotary_norm<rattle::model::query_heads,rattle::model::query_row,rattle::model::query_pitch>(x,w.prepared.at(p+"q_norm.weight"),offset,start);};
         auto rotary_key=[&](const A& x){return rotary_norm<rattle::model::kv_heads,rattle::model::kv_row,rattle::model::kv_pitch>(x,w.prepared.at(p+"k_norm.weight"),offset,start);};
         auto value_heads=[&](const A& x,int count,int width){return heads(x,count,width);};
@@ -585,8 +588,13 @@ struct Session {
                 };
                 return ple(w.root+"layers."+to_string(i)+".ple.",h,embedding(pending.valid()));
             };
-            auto run_layer=[&](unsigned i,const A& h){return layer(w.root+"layers."+to_string(i)+".",i,h);};
-            auto flash_tap=[&](unsigned i){return w.blocks[i].flash;};
+            auto run_layer=[&](unsigned i,const A& h){
+                auto name=w.root+"layers."+to_string(i)+".";
+                if(capture_dmtp && i%10==1)
+                    flash_layers.push_back(mix(name+"attn_hyper_connection.",h).first);
+                return layer(name,i,h);
+            };
+            auto flash_tap=[&](unsigned i){return capture_dmtp?i+1==depth:bool(w.blocks[i].flash);};
             auto capture_hidden=[&](const A& h){
                 flash_layers.push_back(mix(w.root+"hyper_connection_mixer.",h,false).first);
                 if(flash_layers.size()==5 && offset<prompt_length) prepare_flash(flash_layers);

@@ -52,7 +52,7 @@ struct IndexWrite final:gbr::Primitive {
     }
 };
 
-// Eight raw rows cover a partial block plus rollback of a four-row window.
+// The tail ring must retain a partial four-token block across an eight-row rollback.
 inline A append_index(const optional<A>& previous,const A& rows,const A& start,int capacity,const A* scale=nullptr){
     static auto op=make_shared<IndexWrite>();
     bool present=previous.has_value(),transform=scale!=nullptr;

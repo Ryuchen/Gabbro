@@ -1,4 +1,4 @@
-// Rattle-Metal readout_layout.rt SHA-256 4191b1a068c5362d90e7f3263c2e42e56889b1a63592dcf01eff7d773305c10c
+// Rattle-Metal readout_layout.rt SHA-256 13d48e82c15e42e7c8854f1a08239b7f78279945f947005bfa26f3e34a2d1b57
 {
     const unsigned rt_args[] = {unsigned(n), unsigned(draft)};
     auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned, unsigned, unsigned, unsigned, unsigned) -> unsigned {

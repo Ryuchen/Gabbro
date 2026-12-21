@@ -65,7 +65,7 @@ static int fingerprint(const char* model){
                     end[2]=s.offset+n;
                     digest(label+" keys",gbr::slice(cache.keys.value(),{0,0,0,0},end));
                     digest(label+" values",gbr::slice(cache.values.value(),{0,0,0,0},end));
-                    digest(label+" index",rows(cache.index.value(),0,8+(s.offset+n)/4));
+                    digest(label+" index",rows(cache.index.value(),0,16+(s.offset+n)/4));
                 }
                 input=hidden;
             }
@@ -1295,14 +1295,19 @@ int main(int argc,char** argv){
         {
             auto cache=native::append_index(nullopt,rows(x,0,split_at),A(0),x.shape(0));
             cache=native::append_index(cache,rows(x,split_at,x.shape(0)),A(split_at),x.shape(0));
-            check("QSA incremental",rows(cache,8,cache.shape(0)),native::pool_keys(x));
+            check("QSA incremental",rows(cache,16,cache.shape(0)),native::pool_keys(x));
         }
         if(count==2052){
             auto cache=native::append_index(nullopt,rows(x,0,2051),A(0),2176);
             cache=native::append_index(cache,rows(x,0,3),A(2051),2176);
             mx::eval(cache);
             cache=native::append_index(cache,rows(x,2051,2052),A(2051),2176);
-            check("QSA replace rejected block",rows(cache,8,8+blocks),native::pool_keys(x));
+            check("QSA replace rejected block",rows(cache,16,16+blocks),native::pool_keys(x));
+            auto wide=native::append_index(nullopt,rows(x,0,2050),A(0),2176);
+            wide=native::append_index(wide,rows(x,0,8),A(2050),2176);
+            mx::eval(wide);
+            wide=native::append_index(wide,rows(x,2050,2052),A(2050),2176);
+            check("QSA wide rollback",rows(wide,16,16+blocks),native::pool_keys(x));
         }
         {
             auto scale=mx::arange(1,129,mx::float32)/A(128.f);
@@ -1310,7 +1315,7 @@ int main(int argc,char** argv){
             cache=native::append_index(cache,rows(x,split_at,count),A(split_at),count,&scale);
             auto norm=native::rms(native::pool_keys(x),scale);
             auto rotated=native::rope(mx::reshape(norm,{1,1,blocks,128}),native::rope_frequencies(),A(0),4);
-            check("QSA persisted RoPE",rows(cache,8,8+blocks),mx::reshape(rotated,{blocks,128}));
+            check("QSA persisted RoPE",rows(cache,16,16+blocks),mx::reshape(rotated,{blocks,128}));
         }
         check("QSA pooled keys",native::pool_keys(x),fp16(mx::mean(fp32(raw),1)));
     }
@@ -1598,7 +1603,7 @@ int main(int argc,char** argv){
         check_ple(w);
         check_prompt_gemm();
         check_expert_projections(w);
-        for(int n:{1,2,3,4,5,9,10,129,2048}){
+        for(int n:{1,2,3,4,5,8,9,10,129,2048}){
             auto p=w.root+"layers.1.ple.";
             auto h=rnd({n,8192}),emb=rnd({n,2048});
             auto key=reference_projection(w,p+"key_proj",emb,n>1 && n<=4);
@@ -1614,10 +1619,14 @@ int main(int argc,char** argv){
             auto prefix=rnd({9,8192});
             auto& norm=w.prepared.at(p+"norm_conv.weight");
             auto& filter=w.at(p+"conv1d.weight");
-            auto out=native::ple_convolution(h,gated,norm,prefix,filter);
+            auto out=native::ple_convolution(h,gated,norm,prefix,filter,false);
             auto seq=mx::concatenate({prefix,mx::reshape(hc::grouped_norm(gated,norm),h.shape())},0);
             auto y=mx::conv1d(mx::expand_dims(seq,0),filter,1,0,3,8192);
             check("PLE history",out[1],n>4?rows(seq,n,n+9):seq);
+            if(n>4 && n<=8){
+                auto verify=native::ple_convolution(h,gated,norm,prefix,filter,true);
+                check("PLE rollback history",verify[1],seq);
+            }
             check("PLE temporal",out[0],h+(gated+silu(mx::squeeze(y,0))));
         }
         for(int n:{1,2,3,4}){
@@ -1712,7 +1721,7 @@ int main(int argc,char** argv){
                 check("draft attention "+to_string(n),y,expected);
                 check("draft keys",mx::slice(*actual.keys,{0,0,0,0},{1,2,pos,256}),*ref.keys);
                 check("draft values",mx::slice(*actual.values,{0,0,0,0},{1,2,pos,256}),*ref.values);
-                check("draft index",rows(*actual.index,0,8+pos/4),*ref.index);
+                check("draft index",rows(*actual.index,0,16+pos/4),*ref.index);
             }
         }
         {

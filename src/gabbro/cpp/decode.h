@@ -47,8 +47,8 @@ struct Sampling {
     double warm_interval=0;
     int warm_window=rattle::model::warm_window;
     int thinking_default=-1,thinking_budget=-1;
-    string flash_path;
-    bool dflash=false;
+    filesystem::path draft_directory;
+    bool dflash=false,dmtp=false;
     const FlashWeights* flash_weights=nullptr;
     string strategy=rattle::model::default_strategy;
     double temperature=0,top_p=1,min_p=0,presence=0,frequency=0,repetition=1;
@@ -177,7 +177,8 @@ struct Stats {
     int lookup_drafted=0,lookup_accepted=0,radix_rows=0;
     double ttft=0,total=0;
     int rounds[8]={};
-    int flash_width=0,flash_segments=0;
+    int flash_width=0,flash_segments=0,dmtp_rounds=0,mtp_rounds=0;
+    bool dmtp=false;
     int mtp_trials[3]={},mtp_hits[3]={};
     int gpu_windows=0,coarse_drafts=0,history_drafted=0;
     double draft_s=0,verify_s=0;
@@ -187,7 +188,8 @@ struct Stats {
         };
         string counts;
         for(int i=0;i<(external_draft?8:4);i++) counts+=(i?",":"")+to_string(rounds[i]);
-        return "\"dflash_width\":"+to_string(flash_width)+",\"dflash_segments\":"+to_string(flash_segments)+","+string("\"dflash_active\":")+(external_draft?"true,":"false,")+"\"drafted\":"+to_string(drafted)+",\"accepted\":"+to_string(accepted)+
+        return string("\"dmtp_active\":")+(dmtp?"true":"false")+",\"dmtp_rounds\":"+to_string(dmtp_rounds)+
+            ",\"mtp_rounds\":"+to_string(mtp_rounds)+",\"dflash_width\":"+to_string(flash_width)+",\"dflash_segments\":"+to_string(flash_segments)+","+string("\"dflash_active\":")+(external_draft && !dmtp?"true,":"false,")+"\"drafted\":"+to_string(drafted)+",\"accepted\":"+to_string(accepted)+
             ",\"mtp_trials\":"+depths(mtp_trials)+",\"mtp_hits\":"+depths(mtp_hits)+
             ",\"gpu_windows\":"+to_string(gpu_windows)+",\"coarse_drafts\":"+to_string(coarse_drafts)+
             ",\"history_drafted\":"+to_string(history_drafted)+
@@ -202,11 +204,14 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     Session s(weights);
     s.packed_kv=options.packed_kv;
     optional<FlashDraft> flash;
+    const bool dmtp=options.dmtp;
+    if(dmtp && (vision || !weights.adapters.empty())) throw invalid_argument("DMTP requires the unadapted text model");
     if(options.flash_weights){
         if(options.depth<1 || options.depth>7) throw invalid_argument("DFlash2 requires 1 to 7 proposals");
-        flash.emplace(*options.flash_weights,accelerator);
+        flash.emplace(*options.flash_weights,dmtp?nullptr:accelerator);
         s.prepare_flash=[&](const vector<A>& layers){flash->prepare(layers);};
         s.capture_flash=true;
+        s.capture_dmtp=dmtp;
         accelerator=nullptr;
     }
     s.accelerator=accelerator;
@@ -214,6 +219,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     s.vision=vision;
     Stats stats;
     stats.external_draft=flash.has_value();
+    stats.dmtp=dmtp;
     DraftHead head(prompt);
     PromptLookup lookup(prompt);
     auto start=Clock::now();
@@ -238,9 +244,9 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         bool constrained=bool(options.constrain),packed=s.packed_kv,multimodal=vision!=nullptr,accelerated=accelerator!=nullptr;
         auto shared_events=[]{return ane::ane_fw_events_available();};
         auto set_policy=[&](bool cost,bool shared,bool draft){
-            use_cost=cost;
+            use_cost=cost && !dmtp;
             s.shared_expert=shared;
-            mtp=draft;
+            mtp=draft || dmtp;
         };
         auto use_prefix=[&](bool speculative){
             if(!prefix) return;
@@ -320,7 +326,9 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         options.poll();
         burst_start=Clock::now();
     };
+    array<unsigned,2> micros{};
     auto next_round=[&](unsigned left){
+        bool parallel=false;
         auto cycle=Clock::now();
         auto cost_depth=[&](int left){return budget.choose(left);};
         auto adaptive_depth=[&]{return policy.choose();};
@@ -363,7 +371,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                 vector<A> guesses;
                 guesses.reserve(count);
                 bool priced=rattle::rattle_draft_pricing(use_cost,budget.probing,count,budget.cost[count]!=0);
-                optional<A> confidence;
+                optional<A> confidence,prediction;
                 auto hidden_rows=[&]{return d.shape(0);};
                 auto last_hidden=[&](int begin,int limit){d=rows(d,begin,limit);};
                 auto chain_position=[&]{return s.draft_offset;};
@@ -371,7 +379,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                     d=s.draft_rows(guesses.back(),d,s.draft_cache,offset);
                 };
                 auto queue_draft=[&](unsigned,bool measure){
-                    guesses.push_back(head.predict(s,d,measure?&confidence:nullptr));
+                    guesses.push_back(head.predict(s,d,measure?&confidence:nullptr,parallel?&prediction:nullptr));
                 };
                 auto confidence_value=[&]{
                     gbr::eval(vector<A>{guesses.back(),*confidence});
@@ -387,7 +395,18 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
                     return token;
                 };
 #include "rattle/draft_chain.inc"
+                if(parallel && input.back()!=248046 && input.back()!=248044){
+                    flash->continue_mtp(weights,head,input,available,*prediction);
+                    stats.flash_width=head.distinct;
+                }
             };
+            if(dmtp){
+                parallel=rattle::rattle_dmtp_route(stats.dmtp_rounds+stats.mtp_rounds,options.adaptive,
+                                                   available,micros[0],micros[1]);
+                unsigned end=s.draft_offset+next.size();
+                run_mtp(parallel?1:min(available,3u),0,s.draft_offset,end);
+                return 0u;
+            }
 #include "rattle/proposal_window.inc"
         };
         auto propose_tokens=[&](unsigned requested,unsigned available){
@@ -398,14 +417,15 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         optional<A> target;
         optional<A> scores,window;
         unsigned verified=0;
-        bool cost=use_cost,adaptive=options.adaptive,adapted=!weights.adapters.empty(),greedy=options.greedy();
+        bool cost=use_cost,adaptive=options.adaptive && !dmtp,adapted=!weights.adapters.empty(),greedy=options.greedy();
         vector<int> block,retained;
         int last_keep=0;
+        auto joint_window=[&]{return dmtp;};
         auto block_rows=[&]{
             draft_time=seconds(cycle);
             auto n=input.size();
             stats.rounds[n-1]++;
-            if(n>rattle::model::decode_rows) block.swap(input);
+            if(!dmtp && n>rattle::model::decode_rows) block.swap(input);
             return n;
         };
         auto matches_boundary=[&](unsigned end){return next.back()==block.at(end);};
@@ -468,11 +488,19 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             double elapsed=seconds(cycle);
             stats.draft_s+=draft_time;
             stats.verify_s+=elapsed-draft_time;
+            if(dmtp && drafted>0){
+                if(parallel) stats.dmtp_rounds++;
+                else stats.mtp_rounds++;
+                auto& us=micros[parallel];
+                unsigned sample=unsigned(elapsed*1e6/keep);
+                us=us?(us*3+sample)/4:sample;
+            }
+            hidden=rows(*target,0,last_keep);
+            if(dmtp) return;
             bool cost=use_cost;
             auto cost_sample=[&](int accepted){budget.record(drafted,accepted,elapsed);};
             auto depth_sample=[&](int accepted){policy.record(drafted,accepted,elapsed);};
 #include "rattle/draft_feedback.inc"
-            hidden=rows(*target,0,last_keep);
         };
         auto deliver_row=[&](unsigned row){
             current=next[row];

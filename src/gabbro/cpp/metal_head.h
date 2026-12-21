@@ -16,7 +16,7 @@ inline A top_tokens(const A& logits){
     auto slot=[&]{
 #include "rattle/readout_layout.inc"
     };
-    static thread_local shared_ptr<Plan> plans[rattle::model::decode_rows];
+    static thread_local shared_ptr<Plan> plans[rattle::model::verification_rows];
     auto& plan=plans[slot()];
     if(!plan) plan=make_shared<Plan>(vector<Dispatch>{
         program::top_token(n)

@@ -8,7 +8,7 @@ unsafe extern "Rattle" {
 
 pub fn gdn_bundle(n: u32) -> u32 {
     let input = 2048;
-    if n == 0 || n > 4 || valid_input(input) == 0 { invalid_input(); }
+    if n == 0 || n > 8 || valid_input(input) == 0 { invalid_input(); }
     let qkv = 8192;
     let z = 4096;
     let gates = 32;

@@ -14,16 +14,16 @@ unsafe extern "Rattle" {
     safe fn sparse_mask(score: u32) -> u32;
 }
 
-pub fn selection(qk: u32, start: u32, n: u32, multimodal: u32, capacity: u32) -> u32 {
+pub fn selection(qk: u32, start: u32, n: u32, multimodal: u32, capacity: u32, joint: u32) -> u32 {
     let index = append_index(qk, 512, 1, 1);
     if (start + n) / 4 <= 512 { return no_mask(); }
     let q = index_query(qk);
-    let mut keys = key_rows(index, 8, 8 + capacity / 4);
+    let mut keys = key_rows(index, 16, 16 + capacity / 4);
     if multimodal == 1 { keys = key_norm(keys); }
     keys = key_heads(keys, 128);
     if multimodal == 1 { keys = rotate_keys(keys); }
     let score = scores(q, keys);
-    if n <= 4 { return partition(score, partitions(start + n)); }
+    if n <= 4 || joint == 1 { return partition(score, partitions(start + n)); }
     count_rows(n);
     if start >= 2048 {
         if n >= 16 { return top_blocks(score, 512); }

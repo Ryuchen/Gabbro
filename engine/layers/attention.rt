@@ -17,7 +17,7 @@ unsafe extern "Rattle" {
     safe fn gate_heads(query: u32, y: u32) -> u32;
 }
 
-pub fn attention(query: u32, key: u32, value: u32, index: u32, n: u32, offset: u32, packed: u32) -> u32 {
+pub fn attention(query: u32, key: u32, value: u32, index: u32, n: u32, offset: u32, packed: u32, joint: u32) -> u32 {
     let q = rotary_query(query);
     let fresh = rotary_key(key);
     let mut keys = fresh;
@@ -27,7 +27,7 @@ pub fn attention(query: u32, key: u32, value: u32, index: u32, n: u32, offset: u
     if packed == 1 { values = pack_kv(values); }
     let v = append_values(values, 2);
     let mask = select_mask(index, k);
-    if n <= 4 { return gate_heads(query, small(q, k, v, mask)); }
+    if n <= 4 || joint == 1 { return gate_heads(query, small(q, k, v, mask)); }
     if n == 2048 {
         if offset == 0 { return gate_heads(query, full(q, fresh, value)); }
     }

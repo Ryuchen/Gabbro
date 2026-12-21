@@ -7,10 +7,10 @@ unsafe extern "Rattle" {
     safe fn prompt_window(height: u32, width: u32) -> u32;
     safe fn decode_window_result(slot: u32, height: u32, width: u32) -> u32;
 }
-pub fn ple_temporal_layout(n: u32) -> u32 {
+pub fn ple_temporal_layout(n: u32, verify: u32) -> u32 {
     let history = 9;
     let width = 8192;
-    if n > 4 {
+    if n > 4 && verify == 0 {
         normalize(0);
         materialize_norm();
         temporal(0);

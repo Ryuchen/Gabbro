@@ -389,6 +389,29 @@ async function check(){
       assert.deepEqual(adaptive.token_ids,sampled.token_ids)
       assert(adaptive.metrics.drafted>0)
     }
+    const conflict=await fetch(url+"/v1/completions",{method:"POST",headers,
+      body:JSON.stringify({...payload,dmtp_enabled:true,dflash_enabled:true,mtp_depth:7})})
+    assert.equal(conflict.status,400)
+    assert.match(await conflict.text(),/Choose either DMTP or DFlash2/)
+    if(fs.existsSync(path.join(root,"dmtp/model.safetensors"))){
+      const draft={...sampling,dmtp_enabled:true,mtp_depth:7,adaptive_mtp:false}
+      const block=await infer(draft)
+      assert.equal(block.metrics.dmtp_active,true)
+      assert.equal(block.metrics.dflash_active,false)
+      assert.deepEqual(block.token_ids,sampled.token_ids)
+      assert(block.metrics.depth_counts[7]>0)
+      assert.equal(block.metrics.dflash_segments,block.metrics.depth_counts.reduce((a,b)=>a+b))
+      const auto=await infer({...draft,adaptive_mtp:true})
+      assert.deepEqual(auto.token_ids,sampled.token_ids)
+      assert(auto.metrics.mtp_rounds>0 && auto.metrics.dmtp_rounds>0)
+      const prompt=Array.from({length:24},(_,i)=>`x${i} = ${i}\n`).join("")
+      const greedy={...payload,prompt,max_tokens:33,return_token_ids:true}
+      const serial=await infer(greedy)
+      const continued=await infer({...greedy,dmtp_enabled:true,mtp_depth:7,adaptive_mtp:false})
+      assert.deepEqual(continued.token_ids,serial.token_ids)
+      assert(continued.metrics.accepted>0)
+      console.log("PASS DMTP joint verification, seeded sampling and adaptive MTP routing")
+    }
     for(const budget of [0,2]){
       const r=await fetch(url+"/v1/chat/completions",{method:"POST",headers,body:JSON.stringify({
         model:id,messages:[{role:"user",content:"Compute 27*31."}],enable_thinking:true,

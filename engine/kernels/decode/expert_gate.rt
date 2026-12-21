@@ -99,18 +99,21 @@ pub fn expert_gate(block: u32, warp: u32, lane: u32, rows: u32) {
     let pos = token * 8 + slot;
     let expert = route(pos);
     if rows > 1 {
+        let base = pos / 32 * 32;
+        let local = pos % 32;
         let mut bit = 0u32;
-        if lane < rows * 8 {
-            if route(lane) == expert { bit = 1u32 << lane; }
+        if base + lane < rows * 8 {
+            if route(base + lane) == expert { bit = 1u32 << lane; }
         }
         let matches = sum_bits(bit);
-        let lower = matches & ((1u32 << pos) - 1);
+        let lower = matches & ((1u32 << local) - 1);
         let second = count_bits(lower) & 1;
-        let rest = matches - lower - (1u32 << pos);
+        let rest = matches - lower - (1u32 << local);
         if (second | rest) > 0 {
             let mut peer = 0u32;
             if second > 0 { peer = 31 - leading_zeroes(lower); }
             else { peer = trailing_zeroes(rest); }
+            peer = peer + base;
             let row = col + second;
             let first = expert * 1024 + row;
             project_pair(first, first + 512, input, lane, (peer / 8) * 2048);

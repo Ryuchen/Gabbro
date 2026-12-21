@@ -226,6 +226,10 @@ src/gabbro/build
 
 ### MTP 草稿模型
 
+DMTP 适用于未加载适配器的 Qwen4-35B-A3B 文本模型，主权重需包含 MTP。将 [Piggy12 的 BF16 草稿](https://huggingface.co/Piggy12/Qwen4-35B-A3B-dmtp) 中的 `model.safetensors` 放到服务可执行文件旁的 `dmtp/` 目录。该文件与 DFlash2 草稿不兼容。单个请求设置 `dmtp_enabled=true`，与 `dflash_enabled=true` 互斥，输入和输出合计不超过 262144 词元。
+
+DMTP 的 `mtp_depth` 范围为 2–7，默认 7。指定 `adaptive_mtp=false` 使用固定深度。开启自适应后，先分别采样原生 MTP 和 DMTP，依据每轮耗时除以实际输出词元数的移动平均值选路，定期重测另一条路线。剩余候选空间不足四个时自适应优先使用 MTP。指标 `dmtp_rounds` 和 `mtp_rounds` 记录 DMTP 请求内两条路线各自提出候选的轮数。两条路线共用已确认的历史，验证只提交连续匹配前缀和目标模型的下一个词元。DMTP 为纯 Metal 路径，按目标模型最后一层的完整上下文保存末层 KV。
+
 普通文本生成的草稿窗口为 1–4 行。每次将主模型已接受的 token 和隐藏状态写入持久草稿缓存，后续猜测只写临时分支。草稿位置由 `draft_offset` 和当前分支长度决定，不能复用主模型上一步的 RoPE 位置。多行输入直接按原始行跨度更新 KV 和索引。
 
 - `cpp/draft_projection.h` 先分别归一化词嵌入和隐藏状态。草稿宽投影从第 3 行开始使用 4 位 SIMD 矩阵乘法，每个 SIMD 组处理相隔 512 列的 128 列分段，按组号累加 FP32 部分和。窗口内的每个 token 有四路隐藏状态，所以单 token 的隐藏投影也使用矩阵路径。

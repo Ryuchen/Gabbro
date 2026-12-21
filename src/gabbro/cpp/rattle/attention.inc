@@ -1,4 +1,4 @@
-// Rattle-Metal attention.rt SHA-256 411e69938a3fe0afc61b597de94852737684178aad22f7973c5585144c25db59
+// Rattle-Metal attention.rt SHA-256 dedd888fd4988713838f53073810c48ccdf693b9926396764fe9c995a099a3d9
 {
     rattle::Slots<A, 23> rt_tensor;
     rattle::Slots<std::optional<A>, 1> rt_mask;
@@ -6,7 +6,7 @@
     rt_tensor.put(1, key);
     rt_tensor.put(2, value);
     rt_tensor.put(3, index);
-    const unsigned rt_args[] = {0, 1, 2, 3, unsigned(n), unsigned(offset), unsigned(packed)};
+    const unsigned rt_args[] = {0, 1, 2, 3, unsigned(n), unsigned(offset), unsigned(packed), unsigned(joint)};
     auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned rt1, unsigned rt2, unsigned rt3, unsigned, unsigned) -> unsigned {
         switch (rt_op) {
         case 0: return rt_tensor.put(4, rotary_query(rt_tensor.get(rt0)));

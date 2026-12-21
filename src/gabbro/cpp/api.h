@@ -68,7 +68,7 @@ struct Service {
     int64_t serial=0,log_count=0;
     Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services,const fs::path& directory,int port)
         :state((server_options.official?server_options.state_root:directory)/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state,directory.parent_path().parent_path()/"data/bench_corpora"),links(services),models(path,extra,mode,lazy),defaults(opts){
-        defaults.flash_path=(directory/"dflash2/model.safetensors").string();
+        defaults.draft_directory=directory;
         accuracy.data=directory/"eval-data";
         activity.job_control=[this](Http& c){
             if(c.path=="/admin/api/stats" && c.method=="GET"){
@@ -317,8 +317,10 @@ struct Service {
         auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):defaults.strategy;
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
         opts.strategy=strategy;
-        opts.dflash=flag(req,"dflash_enabled",defaults.dflash);
-        opts.depth=integer(req,"mtp_depth",defaults.depth,0,opts.dflash?7:3);
+        opts.dmtp=flag(req,"dmtp_enabled");
+        opts.dflash=flag(req,"dflash_enabled",!opts.dmtp && defaults.dflash);
+        if(opts.dmtp && opts.dflash) throw invalid_argument("Choose either DMTP or DFlash2");
+        opts.depth=integer(req,"mtp_depth",opts.dmtp?7:defaults.depth,opts.dmtp?2:0,(opts.dflash || opts.dmtp)?7:3);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
         opts.temperature=real_option(req,"temperature",0,0,2);
@@ -349,7 +351,7 @@ struct Service {
             if(tools || opts.temperature || get(req,"stop") || flag(req,"enable_thinking") ||
                flag(get(req,"chat_template_kwargs"),"enable_thinking"))
                 throw invalid_argument("Structured output requires greedy generation without tools, thinking or stop");
-            if(opts.dflash) throw invalid_argument("DFlash2 cannot verify structured output");
+            if(opts.dflash || opts.dmtp) throw invalid_argument("External drafts cannot verify structured output");
             grammar.emplace(tokenizer,format);
             opts.constrain=[&](const float* p,int n){return grammar->choose(p,n);};
         }
@@ -410,6 +412,7 @@ struct Service {
         if(ids.empty() || ids.size()+opts.limit>size_t(context))
             throw invalid_argument("Expected 1 to "+to_string(context)+" total tokens");
         bool return_ids=flag(req,"return_token_ids");
+        if(opts.dmtp && ids.size()+opts.limit>262144) throw invalid_argument("DMTP supports up to 262144 tokens");
         engine.prepare_draft(opts);
         if(return_ids && stream) throw invalid_argument("return_token_ids requires non-streaming output");
         string token_list;

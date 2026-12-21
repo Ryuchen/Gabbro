@@ -28,6 +28,6 @@ pub fn ple(h: u32, emb: u32, present: u32, n: u32, verify: u32, planned: u32) ->
     let gated = gate(h, key, value);
     let result = temporal(h, gated, prefix);
     if verify == 1 { checkpoint(result, 1); }
-    if n <= 4 { save_window(result, 1, n, n + 9); } else { save_prefix(result, 1); }
+    if n <= 4 || verify == 1 { save_window(result, 1, n, n + 9); } else { save_prefix(result, 1); }
     output(result, 0)
 }

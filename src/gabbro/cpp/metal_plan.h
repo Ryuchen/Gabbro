@@ -53,7 +53,7 @@ struct Dispatch {
 // One serial stream reuses this workspace. Recurrent state, checkpoints and
 // externally visible outputs must survive the next pass and never alias it.
 struct Workspace {
-    inline static const size_t capacity=rattle::rattle_mix_bytes(rattle::model::decode_rows,0);
+    inline static const size_t capacity=rattle::rattle_mix_bytes(rattle::model::verification_rows,0);
     NS::SharedPtr<MTL::Buffer> buffer;
     static size_t layout(size_t start,size_t limit,initializer_list<size_t> sizes,auto bind_region){
         size_t count=sizes.size(),used=start;

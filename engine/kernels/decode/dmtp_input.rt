@@ -1,0 +1,12 @@
+unsafe extern "Rattle" {
+    safe fn embedding(i: u32) -> f32;
+    safe fn condition(i: u32) -> f32;
+    safe fn store(i: u32, x: f32);
+}
+pub fn dmtp_input(i: u32) {
+    let row = i / 8192;
+    let col = i % 2048;
+    let mut x = embedding(row * 2048 + col);
+    if row == 1 { x = x + condition(col); }
+    store(i, x);
+}

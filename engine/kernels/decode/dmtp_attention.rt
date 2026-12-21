@@ -1,0 +1,81 @@
+unsafe extern "Rattle" {
+    safe fn dot8(q: u32, k: u32, history: u32) -> f32;
+    safe fn value_at(i: u32, history: u32) -> f32;
+    safe fn set_score(i: u32, x: f32);
+    safe fn score(i: u32) -> f32;
+    safe fn set_part(i: u32, x: f32);
+    safe fn part(i: u32) -> f32;
+    safe fn save_attention(i: u32, x: f32);
+    safe fn neg_inf() -> f32;
+    safe fn larger(x: f32, y: f32) -> f32;
+    safe fn max_float(x: f32) -> f32;
+    safe fn sum_float(x: f32) -> f32;
+    safe fn fast_exp(x: f32) -> f32;
+    safe fn sync_group();
+}
+
+pub fn dmtp_attention(t: u32, head: u32, row: u32, n: u32, layer: u32) {
+    let lane = t % 32;
+    let warp = t / 32;
+    let q = row * 4096 + head * 256;
+    let kv = head / 8 * 256;
+    let mut stride = 4096;
+    let mut off = layer * 1024;
+    let mut begin = 0;
+    if layer == 4 {
+        stride = 1024;
+        off = 0;
+    } else {
+        if n + row + 1 > 2048 { begin = n + row + 1 - 2048; }
+    }
+    let mut peak = neg_inf();
+    let mut mass = 0.0f32;
+    let mut acc = 0.0f32;
+    while begin < n + 8 {
+        let mut end = begin + 2048;
+        if end > n + 8 { end = n + 8; }
+        let mut high = peak;
+        let mut j = begin + warp;
+        while j < end {
+            let mut k = j * stride + off;
+            if j >= n { k = (j - n) * 1024; }
+            let v = sum_float(dot8(q + lane * 8, k + kv + lane * 8, (j < n) as u32)) * 0.0625f32;
+            if lane == 0 { set_score(j - begin, v); }
+            high = larger(high, v);
+            j = j + 16;
+        }
+        if lane == 0 { set_part(warp, high); }
+        sync_group();
+        let next = max_float(part(lane % 16));
+        let rescale = fast_exp(peak - next);
+        sync_group();
+        let mut sum = 0.0f32;
+        j = t;
+        while j < end - begin {
+            let p = fast_exp(score(j) - next);
+            set_score(j, p);
+            sum = sum + p;
+            j = j + 512;
+        }
+        let subtotal = sum_float(sum);
+        if lane == 0 { set_part(warp, subtotal); }
+        sync_group();
+        let mut partial = 0.0f32;
+        if lane < 16 { partial = part(lane); }
+        mass = mass * rescale + sum_float(partial);
+        peak = next;
+        acc = acc * rescale;
+        j = begin + t / 256;
+        while j < end {
+            let mut k = j * stride + off;
+            if j >= n { k = (j - n) * 1024; }
+            acc = acc + score(j - begin) * value_at(k + kv + 512 + t % 256, (j < n) as u32);
+            j = j + 2;
+        }
+        sync_group();
+        begin = end;
+    }
+    set_score(t, acc);
+    sync_group();
+    if t < 256 { save_attention(q + t, (score(t) + score(t + 256)) / mass); }
+}

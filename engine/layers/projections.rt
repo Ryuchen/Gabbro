@@ -8,7 +8,7 @@ unsafe extern "Rattle" {
 pub fn projections(x: u32, linear: u32, planned: u32, width: u32, eight_bit: u32, verify: u32) -> u32 {
     let mut first = 4;
     if linear == 1 {
-        if planned == 1 && width <= 4 && eight_bit == 1 { return packed_inputs(x); }
+        if planned == 1 && width <= 8 && eight_bit == 1 { return packed_inputs(x); }
         first = 0;
     }
     if planned == 1 {

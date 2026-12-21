@@ -101,6 +101,333 @@ inline half ple_silu(half x){
     auto v0 = (v2 * v1);
     return v0;
 }
+kernel void dmtp_conv(device const half* x, device const half* kernel_base, device const half* dyn, device const uint2& layout, device half* out, uint i [[thread_position_in_grid]]){
+
+    auto v3 = (i % 2048u);
+    auto v7 = (layout.x * 4096u);
+    auto v4 = (v7 + v3);
+    auto v10 = (i / 2048u);
+    auto v9 = (v10 * 512u);
+    auto v11 = (layout.x * 256u);
+    auto v8 = (v9 + v11);
+    auto v12 = (v3 / 16u);
+    auto v5 = (v8 + v12);
+    auto v14 = float(kernel_base[v4]);
+    auto v15 = float(dyn[v5]);
+    auto v13 = (v14 + v15);
+    auto v16 = float(x[i]);
+    auto v6 = (v13 * v16);
+    auto v17 = (i >= 2048u);
+    if (v17) {
+        auto v18 = v6;
+        auto v22 = (v4 + 2048u);
+        auto v21 = float(kernel_base[v22]);
+        auto v24 = (v5 + 128u);
+        auto v23 = float(dyn[v24]);
+        auto v20 = (v21 + v23);
+        auto v26 = (i - 2048u);
+        auto v25 = float(x[v26]);
+        auto v19 = (v20 * v25);
+        v6 = (v18 + v19);
+    }
+    auto v28 = (layout.x * layout.y);
+    auto v27 = (v28 == 1u);
+    if (v27) {
+        auto v29 = clamp(v6, -1000.0f, 1000.0f);
+        v6 = v29;
+    }
+    out[i]=half(v6);
+}
+kernel void dmtp_rope(device const half* x, device const half* gamma, device const uint2& layout, device half* out, uint tid [[thread_index_in_threadgroup]], uint3 group [[threadgroup_position_in_grid]]){
+
+    auto v15 = (group.y * layout.y);
+    auto v14 = (v15 + group.x);
+    auto v5 = (v14 * 256u);
+    auto v6 = 0u;
+    auto v16 = (layout.y != 16u);
+    if (v16) {
+        auto v19 = (group.y * layout.y);
+        auto v18 = (v19 * 512u);
+        auto v21 = (group.x / 2u);
+        auto v20 = (v21 * 1024u);
+        auto v17 = (v18 + v20);
+        auto v23 = (group.x % 2u);
+        auto v22 = (v23 * 256u);
+        v5 = (v17 + v22);
+        auto v24 = (group.x / 2u);
+        v6 = (v24 * 256u);
+    }
+    auto v7 = as_type<float>(0u);
+    auto v8 = tid;
+    for (; v8 < 256u; v8 += 32u) {
+        auto v27 = (v5 + v8);
+        auto v26 = float(x[v27]);
+        auto v28 = v7;
+        auto v29 = (v26 * v26);
+        v7 = (v28 + v29);
+        auto v30 = (layout.y != 16u);
+        if (v30) {
+            auto v32 = (v5 + 512u);
+            auto v31 = (v32 + v8);
+            auto v35 = (v5 + 512u);
+            auto v34 = (v35 + v8);
+            auto v33 = float(x[v34]);
+            out[v31]=half(v33);
+        }
+    }
+    auto v39 = simd_sum(v7);
+    auto v38 = (v39 / as_type<float>(1132462080u));
+    auto v37 = (v38 + as_type<float>(897988541u));
+    auto v9 = precise::rsqrt(v37);
+    auto v42 = (v5 + tid);
+    auto v41 = float(x[v42]);
+    auto v40 = (v41 * v9);
+    auto v45 = (v6 + tid);
+    auto v44 = float(gamma[v45]);
+    auto v43 = (as_type<float>(1065353216u) + v44);
+    auto v10 = (v40 * v43);
+    auto v49 = (v5 + 32u);
+    auto v48 = (v49 + tid);
+    auto v47 = float(x[v48]);
+    auto v46 = (v47 * v9);
+    auto v53 = (v6 + 32u);
+    auto v52 = (v53 + tid);
+    auto v51 = float(gamma[v52]);
+    auto v50 = (as_type<float>(1065353216u) + v51);
+    auto v11 = (v46 * v50);
+    auto v54 = (layout.x + group.y);
+    auto v12 = precise::cos(float(v54) * precise::pow(1.0e7f, -float(tid) / 32.0f));
+    auto v55 = (layout.x + group.y);
+    auto v13 = precise::sin(float(v55) * precise::pow(1.0e7f, -float(tid) / 32.0f));
+    auto v56 = (v5 + tid);
+    auto v58 = (v10 * v12);
+    auto v59 = (v11 * v13);
+    auto v57 = (v58 - v59);
+    out[v56]=half(v57);
+    auto v62 = (v5 + 32u);
+    auto v61 = (v62 + tid);
+    auto v64 = (v10 * v13);
+    auto v65 = (v11 * v12);
+    auto v63 = (v64 + v65);
+    out[v61]=half(v63);
+    v8 = (tid + 64u);
+    for (; v8 < 256u; v8 += 32u) {
+        auto v68 = (v5 + v8);
+        auto v72 = (v5 + v8);
+        auto v71 = float(x[v72]);
+        auto v70 = (v71 * v9);
+        auto v75 = (v6 + v8);
+        auto v74 = float(gamma[v75]);
+        auto v73 = (as_type<float>(1065353216u) + v74);
+        auto v69 = (v70 * v73);
+        out[v68]=half(v69);
+    }
+}
+kernel void dmtp_attention(device const half* q, device const half* history, device const half* current, device const uint2& layout, device half* out, uint tid [[thread_index_in_threadgroup]], uint3 group [[threadgroup_position_in_grid]]){
+threadgroup float scores[2048],partial[16];
+    auto v5 = (tid % 32u);
+    auto v6 = (tid / 32u);
+    auto v15 = (group.y * 4096u);
+    auto v16 = (group.x * 256u);
+    auto v7 = (v15 + v16);
+    auto v17 = (group.x / 8u);
+    auto v8 = (v17 * 256u);
+    auto v9 = 4096u;
+    auto v10 = (layout.y * 1024u);
+    auto v11 = 0u;
+    auto v18 = (layout.y == 4u);
+    if (v18) {
+        v9 = 1024u;
+        v10 = 0u;
+    } else {
+        auto v21 = (layout.x + group.y);
+        auto v20 = (v21 + 1u);
+        auto v19 = (v20 > 2048u);
+        if (v19) {
+            auto v23 = (layout.x + group.y);
+            auto v22 = (v23 + 1u);
+            v11 = (v22 - 2048u);
+        }
+    }
+    auto v12 = -INFINITY;
+    auto v13 = as_type<float>(0u);
+    auto v14 = as_type<float>(0u);
+    while (true) {
+        auto v25 = v11;
+        auto v26 = (layout.x + 8u);
+        auto v24 = (v25 < v26);
+        if (v24) {
+            auto v27 = (v11 + 2048u);
+            auto v36 = v27;
+            auto v37 = (layout.x + 8u);
+            auto v35 = (v36 > v37);
+            if (v35) {
+                v27 = (layout.x + 8u);
+            }
+            auto v28 = v12;
+            auto v29 = (v11 + v6);
+            for (; v29 < v27; v29 += 16u) {
+                auto v41 = (v29 * v9);
+                auto v39 = (v41 + v10);
+                auto v42 = (v29 >= layout.x);
+                if (v42) {
+                    auto v43 = (v29 - layout.x);
+                    v39 = (v43 * 1024u);
+                }
+                auto v47 = (v5 * 8u);
+                auto v46 = (v7 + v47);
+                auto v49 = (v39 + v8);
+                auto v50 = (v5 * 8u);
+                auto v48 = (v49 + v50);
+                auto v52 = (v29 < layout.x);
+                auto v45 = (dot(float4(*((device const half4*)(q+v46))),float4(*((device const half4*)((uint(v52)?history:current)+v48)))) + dot(float4(*((device const half4*)(q+v46+4))),float4(*((device const half4*)((uint(v52)?history:current)+v48+4)))));
+                auto v44 = simd_sum(v45);
+                auto v40 = (v44 * as_type<float>(1031798784u));
+                auto v53 = (v5 == 0u);
+                if (v53) {
+                    auto v54 = (v29 - v11);
+                    scores[v54]=v40;
+                }
+                auto v56 = max(v28,v40);
+                v28 = v56;
+            }
+            auto v57 = (v5 == 0u);
+            if (v57) {
+                partial[v6]=v28;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v61 = (v5 % 16u);
+            auto v60 = float(partial[v61]);
+            auto v30 = simd_max(v60);
+            auto v62 = (v12 - v30);
+            auto v31 = metal::fast::exp(v62);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v32 = as_type<float>(0u);
+            v29 = tid;
+            while (true) {
+                auto v65 = v29;
+                auto v66 = (v27 - v11);
+                auto v64 = (v65 < v66);
+                if (v64) {
+                    auto v69 = float(scores[v29]);
+                    auto v68 = (v69 - v30);
+                    auto v67 = metal::fast::exp(v68);
+                    scores[v29]=v67;
+                    v32 = (v32 + v67);
+                    v29 = (v29 + 512u);
+                } else {
+                    break;
+                }
+            }
+            auto v33 = simd_sum(v32);
+            auto v71 = (v5 == 0u);
+            if (v71) {
+                partial[v6]=v33;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v34 = as_type<float>(0u);
+            auto v74 = (v5 < 16u);
+            if (v74) {
+                auto v75 = float(partial[v5]);
+                v34 = v75;
+            }
+            auto v76 = (v13 * v31);
+            auto v77 = simd_sum(v34);
+            v13 = (v76 + v77);
+            v12 = v30;
+            v14 = (v14 * v31);
+            auto v78 = v11;
+            auto v79 = (tid / 256u);
+            v29 = (v78 + v79);
+            for (; v29 < v27; v29 += 2u) {
+                auto v82 = (v29 * v9);
+                auto v81 = (v82 + v10);
+                auto v83 = (v29 >= layout.x);
+                if (v83) {
+                    auto v84 = (v29 - layout.x);
+                    v81 = (v84 * 1024u);
+                }
+                auto v85 = v14;
+                auto v88 = (v29 - v11);
+                auto v87 = float(scores[v88]);
+                auto v92 = (v81 + v8);
+                auto v91 = (v92 + 512u);
+                auto v93 = (tid % 256u);
+                auto v90 = (v91 + v93);
+                auto v95 = (v29 < layout.x);
+                auto v89 = float((uint(v95)?history:current)[v90]);
+                auto v86 = (v87 * v89);
+                v14 = (v85 + v86);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            auto v97 = v27;
+            v11 = v97;
+        } else {
+            break;
+        }
+    }
+    scores[tid]=v14;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    auto v100 = (tid < 256u);
+    if (v100) {
+        auto v101 = (v7 + tid);
+        auto v104 = float(scores[tid]);
+        auto v106 = (tid + 256u);
+        auto v105 = float(scores[v106]);
+        auto v103 = (v104 + v105);
+        auto v102 = (v103 / v13);
+        out[v101]=half(v102);
+    }
+}
+kernel void dmtp_history(device const half* old, device const half* fresh, device const uint4& layout, device half* out, uint i [[thread_position_in_grid]]){
+
+    auto v5 = (layout.x * layout.y);
+    auto v4 = (i < v5);
+    if (v4) {
+        auto v6 = float(old[i]);
+        out[i]=half(v6);
+    } else {
+        auto v11 = (i / layout.y);
+        auto v10 = (v11 - layout.x);
+        auto v8 = (v10 + layout.z);
+        auto v9 = 0u;
+        auto v12 = (layout.y == 1024u);
+        if (v12) {
+            v9 = 4096u;
+        }
+        auto v16 = (v8 * 5120u);
+        auto v15 = (v16 + v9);
+        auto v17 = (i % layout.y);
+        auto v14 = (v15 + v17);
+        auto v13 = float(fresh[v14]);
+        out[i]=half(v13);
+    }
+}
+kernel void dmtp_input(device const half* a, device const half* b, device half* out, uint i [[thread_position_in_grid]]){
+
+    auto v1 = (i / 8192u);
+    auto v2 = (i % 2048u);
+    auto v5 = (v1 * 2048u);
+    auto v4 = (v5 + v2);
+    auto v3 = float(a[v4]);
+    auto v6 = (v1 == 1u);
+    if (v6) {
+        auto v7 = v3;
+        auto v8 = float(b[v2]);
+        v3 = (v7 + v8);
+    }
+    out[i]=half(v3);
+}
+kernel void dmtp_gate(device const half* a, device const half* b, device half* out, uint i [[thread_position_in_grid]]){
+
+    auto v2 = float(a[i]);
+    auto v6 = float(b[i]);
+    auto v5 = (as_type<float>(0u) - v6);
+    auto v4 = metal::fast::exp(v5);
+    auto v3 = (as_type<float>(1065353216u) + v4);
+    auto v1 = (v2 / v3);
+    out[i]=half(v1);
+}
 kernel void flash_capture(device const half* a, device const half* b, device const half* c, device const half* d, device const half* e, device half* out, uint i [[thread_position_in_grid]]){
 
     auto v3 = (i / 2048u);
@@ -1423,72 +1750,67 @@ threadgroup float2 squares[16]; threadgroup half sums[16];
         gated[v82]=half(v83);
     }
 }
-kernel void ple_temporal(device const half* h, device const half* gated, device const half* x, device const half* previous, device const half* weights, device half* y, device half* window, uint2 gid [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]){
+kernel void ple_temporal(device const half* h, device const half* gated, device const half* x, device const half* previous, device const half* weights, device const uint& first, device half* y, device half* window, uint2 gid [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]){
 
-    auto v8 = (gid.y * 8192u);
-    auto v3 = (v8 + gid.x);
-    auto v4 = 0u;
-    auto v9 = (grid.y > 4u);
-    if (v9) {
-        v4 = grid.y;
-    }
-    auto v10 = (gid.y == 0u);
-    if (v10) {
-        auto v11 = v4;
-        for (; v11 < 9u; v11 += 1u) {
-            auto v15 = (v11 - v4);
-            auto v14 = (v15 * 8192u);
-            auto v13 = (v14 + gid.x);
-            auto v18 = (v11 * 8192u);
-            auto v17 = (v18 + gid.x);
-            auto v16 = float(previous[v17]);
-            window[v13]=half(v16);
+    auto v7 = (gid.y * 8192u);
+    auto v3 = (v7 + gid.x);
+    auto v8 = (gid.y == 0u);
+    if (v8) {
+        auto v9 = uint(first);
+        for (; v9 < 9u; v9 += 1u) {
+            auto v13 = (v9 - uint(first));
+            auto v12 = (v13 * 8192u);
+            auto v11 = (v12 + gid.x);
+            auto v16 = (v9 * 8192u);
+            auto v15 = (v16 + gid.x);
+            auto v14 = float(previous[v15]);
+            window[v11]=half(v14);
         }
     }
-    auto v21 = (gid.y + 9u);
-    auto v20 = (v21 >= v4);
-    if (v20) {
-        auto v25 = (gid.y + 9u);
-        auto v24 = (v25 - v4);
-        auto v23 = (v24 * 8192u);
-        auto v22 = (v23 + gid.x);
-        auto v26 = float(x[v3]);
-        window[v22]=half(v26);
+    auto v19 = (gid.y + 9u);
+    auto v18 = (v19 >= uint(first));
+    if (v18) {
+        auto v23 = (gid.y + 9u);
+        auto v22 = (v23 - uint(first));
+        auto v21 = (v22 * 8192u);
+        auto v20 = (v21 + gid.x);
+        auto v24 = float(x[v3]);
+        window[v20]=half(v24);
     }
-    auto v5 = as_type<float>(0u);
-    auto v6 = 0u;
+    auto v4 = as_type<float>(0u);
+    auto v5 = 0u;
     #pragma clang loop unroll(full)
-    for (; v6 < 4u; v6 += 1u) {
-        auto v31 = (v6 * 3u);
-        auto v29 = (gid.y + v31);
-        auto v30 = as_type<float>(0u);
-        auto v32 = (v29 < 9u);
-        if (v32) {
-            auto v35 = (v29 * 8192u);
-            auto v34 = (v35 + gid.x);
-            auto v33 = float(previous[v34]);
-            v30 = v33;
+    for (; v5 < 4u; v5 += 1u) {
+        auto v29 = (v5 * 3u);
+        auto v27 = (gid.y + v29);
+        auto v28 = as_type<float>(0u);
+        auto v30 = (v27 < 9u);
+        if (v30) {
+            auto v33 = (v27 * 8192u);
+            auto v32 = (v33 + gid.x);
+            auto v31 = float(previous[v32]);
+            v28 = v31;
         } else {
-            auto v39 = (v29 - 9u);
-            auto v38 = (v39 * 8192u);
-            auto v37 = (v38 + gid.x);
-            auto v36 = float(x[v37]);
-            v30 = v36;
+            auto v37 = (v27 - 9u);
+            auto v36 = (v37 * 8192u);
+            auto v35 = (v36 + gid.x);
+            auto v34 = float(x[v35]);
+            v28 = v34;
         }
-        auto v40 = v5;
-        auto v42 = v30;
-        auto v45 = (gid.x * 4u);
-        auto v44 = (v45 + v6);
-        auto v43 = float(weights[v44]);
-        auto v41 = (v42 * v43);
-        v5 = (v40 + v41);
+        auto v38 = v4;
+        auto v40 = v28;
+        auto v43 = (gid.x * 4u);
+        auto v42 = (v43 + v5);
+        auto v41 = float(weights[v42]);
+        auto v39 = (v40 * v41);
+        v4 = (v38 + v39);
     }
-    auto v46 = float(gated[v3]);
-    auto v47 = float(ple_silu(half(v5)));
-    auto v7 = float(half(v46) + half(v47));
-    auto v49 = float(h[v3]);
-    auto v48 = (v49 + v7);
-    y[v3]=half(v48);
+    auto v44 = float(gated[v3]);
+    auto v45 = float(ple_silu(half(v4)));
+    auto v6 = float(half(v44) + half(v45));
+    auto v47 = float(h[v3]);
+    auto v46 = (v47 + v6);
+    y[v3]=half(v46);
 }
 kernel void draft_norm(device const half* x, device const float* scale, device const uint2& layout, device half* out, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]]){
 constexpr uint grouped=0; uint width=layout.x,first=layout.y;
@@ -4486,7 +4808,7 @@ threadgroup atomic_uint histogram[256];
 #undef SCORE_BITS
 }
 kernel void verify_tokens(device const uint* pairs, device const int* tokens, device uint* ids, uint row [[threadgroup_position_in_grid]], uint lane [[thread_index_in_threadgroup]], uint threads [[threads_per_threadgroup]]){
-threadgroup uint winners[4];
+threadgroup uint winners[8];
     auto v2 = as_type<float>(pairs[2*(lane)+1]);
     auto v3 = simd_max(v2);
     auto v4 = 4294967295u;
@@ -4522,6 +4844,69 @@ threadgroup uint winners[4];
 }
 )msl");
     return lib;
+}
+inline Dispatch dmtp_conv(size_t rows){
+    static auto pipeline=library().pipeline("dmtp_conv");
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(in(0u));
+    step.bindings.push_back(in(1u));
+    step.bindings.push_back(in(2u));
+    step.bindings.push_back(in(3u));
+    step.bindings.push_back(out(0u));
+    auto v6 = (rows * 8u);
+    step.groups={v6,1u,1u}; step.threads={256u,1u,1u};
+    return step;
+}
+inline Dispatch dmtp_rope(size_t heads, size_t rows){
+    static auto pipeline=library().pipeline("dmtp_rope");
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(in(0u));
+    step.bindings.push_back(in(1u));
+    step.bindings.push_back(in(2u));
+    step.bindings.push_back(out(0u));
+    step.groups={heads,rows,1u}; step.threads={32u,1u,1u};
+    return step;
+}
+inline Dispatch dmtp_attention(size_t rows){
+    static auto pipeline=library().pipeline("dmtp_attention");
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(in(0u));
+    step.bindings.push_back(in(1u));
+    step.bindings.push_back(in(2u));
+    step.bindings.push_back(in(3u));
+    step.bindings.push_back(out(0u));
+    step.groups={16u,rows,1u}; step.threads={512u,1u,1u};
+    return step;
+}
+inline Dispatch dmtp_history(size_t rows, size_t width){
+    static auto pipeline=library().pipeline("dmtp_history");
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(in(0u));
+    step.bindings.push_back(in(1u));
+    step.bindings.push_back(in(2u));
+    step.bindings.push_back(out(0u));
+    auto v7 = (width / 256u);
+    auto v6 = (rows * v7);
+    step.groups={v6,1u,1u}; step.threads={256u,1u,1u};
+    return step;
+}
+inline Dispatch dmtp_input(){
+    static auto pipeline=library().pipeline("dmtp_input");
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(in(0u));
+    step.bindings.push_back(in(1u));
+    step.bindings.push_back(out(0u));
+    step.groups={256u,1u,1u}; step.threads={256u,1u,1u};
+    return step;
+}
+inline Dispatch dmtp_gate(){
+    static auto pipeline=library().pipeline("dmtp_gate");
+    Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(in(0u));
+    step.bindings.push_back(in(1u));
+    step.bindings.push_back(out(0u));
+    step.groups={128u,1u,1u}; step.threads={256u,1u,1u};
+    return step;
 }
 inline Dispatch flash_capture(size_t rows){
     static auto pipeline=library().pipeline("flash_capture");
@@ -4865,6 +5250,7 @@ inline Dispatch ple_temporal(size_t rows, size_t fused){
     }
     step.bindings.push_back(in(3u));
     step.bindings.push_back(in(4u));
+    step.bindings.push_back(in(5u));
     step.bindings.push_back(out(0u));
     step.bindings.push_back(out(1u));
     step.groups={32u,rows,1u}; step.threads={256u,1u,1u};

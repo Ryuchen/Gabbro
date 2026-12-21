@@ -1,4 +1,164 @@
 {
+  "dmtp_conv": {
+    "params": {
+      "i": "i",
+      "side": "layout.x",
+      "mlp": "layout.y"
+    },
+    "operations": {
+      "activation": [
+        "f32 u32",
+        "float(x[{0}])"
+      ],
+      "coefficient": [
+        "f32 u32",
+        "float(kernel_base[{0}])"
+      ],
+      "delta": [
+        "f32 u32",
+        "float(dyn[{0}])"
+      ],
+      "publish": [
+        "unit u32 f32",
+        "out[{0}]=half({1})"
+      ],
+      "clamp_mlp": [
+        "f32 f32",
+        "clamp({0}, -1000.0f, 1000.0f)"
+      ]
+    }
+  },
+  "dmtp_rope": {
+    "params": {
+      "lane": "tid",
+      "head": "group.x",
+      "row": "group.y",
+      "start": "layout.x",
+      "heads": "layout.y"
+    },
+    "operations": {
+      "raw": [
+        "f32 u32",
+        "float(x[{0}])"
+      ],
+      "scale_at": [
+        "f32 u32",
+        "float(gamma[{0}])"
+      ],
+      "store_rot": [
+        "unit u32 f32",
+        "out[{0}]=half({1})"
+      ],
+      "cosine": [
+        "f32 u32 u32",
+        "precise::cos(float({0}) * precise::pow(1.0e7f, -float({1}) / 32.0f))"
+      ],
+      "sine": [
+        "f32 u32 u32",
+        "precise::sin(float({0}) * precise::pow(1.0e7f, -float({1}) / 32.0f))"
+      ]
+    }
+  },
+  "dmtp_attention": {
+    "params": {
+      "t": "tid",
+      "head": "group.x",
+      "row": "group.y",
+      "n": "layout.x",
+      "layer": "layout.y"
+    },
+    "storage": "threadgroup float scores[2048],partial[16];",
+    "operations": {
+      "value_at": [
+        "f32 u32 u32",
+        "float(({1}?history:current)[{0}])"
+      ],
+      "set_score": [
+        "unit u32 f32",
+        "scores[{0}]={1}"
+      ],
+      "score": [
+        "f32 u32",
+        "float(scores[{0}])"
+      ],
+      "set_part": [
+        "unit u32 f32",
+        "partial[{0}]={1}"
+      ],
+      "part": [
+        "f32 u32",
+        "float(partial[{0}])"
+      ],
+      "save_attention": [
+        "unit u32 f32",
+        "out[{0}]=half({1})"
+      ],
+      "dot8": [
+        "f32 u32 u32 u32",
+        "(dot(float4(*((device const half4*)(q+{0}))),float4(*((device const half4*)(({2}?history:current)+{1})))) + dot(float4(*((device const half4*)(q+{0}+4))),float4(*((device const half4*)(({2}?history:current)+{1}+4)))))"
+      ]
+    }
+  },
+  "dmtp_history": {
+    "params": {
+      "i": "i",
+      "retained": "layout.x",
+      "width": "layout.y",
+      "first": "layout.z"
+    },
+    "operations": {
+      "cached": [
+        "f32 u32",
+        "float(old[{0}])"
+      ],
+      "projected": [
+        "f32 u32",
+        "float(fresh[{0}])"
+      ],
+      "append": [
+        "unit u32 f32",
+        "out[{0}]=half({1})"
+      ]
+    }
+  },
+  "dmtp_input": {
+    "params": {
+      "i": "i"
+    },
+    "operations": {
+      "embedding": [
+        "f32 u32",
+        "float(a[{0}])"
+      ],
+      "condition": [
+        "f32 u32",
+        "float(b[{0}])"
+      ],
+      "store": [
+        "unit u32 f32",
+        "out[{0}]=half({1})"
+      ]
+    }
+  },
+  "dmtp_gate": {
+    "params": {
+      "i": "i"
+    },
+    "operations": {
+      "attention": [
+        "f32 u32",
+        "float(a[{0}])"
+      ],
+      "gate": [
+        "f32 u32",
+        "float(b[{0}])"
+      ],
+      "store": [
+        "unit u32 f32",
+        "out[{0}]=half({1})"
+      ]
+    }
+  },
   "flash_capture": {
     "params": {
       "i": "i"
@@ -660,7 +820,7 @@
   },
   "verify_tokens": {
     "params": {"t": "lane", "rows": "threads / 32u"},
-    "storage": "threadgroup uint winners[4];",
+    "storage": "threadgroup uint winners[8];",
     "operations": {
       "score": ["f32 u32", "as_type<float>(pairs[2*({0})+1])"],
       "token": ["u32 u32", "pairs[2*({0})]"],
@@ -823,7 +983,7 @@
     "params": {
       "row": "gid.y",
       "col": "gid.x",
-      "rows": "grid.y"
+      "first": "uint(first)"
     },
     "operations": {
       "stop_lane": ["unit", "return"],

@@ -27,7 +27,7 @@ inline string mix_program(int down,int up,int inject){
                             rattle::msl::hc_down,window.down_rows,rattle::msl::hc_up);
 }
 
-using MixPlans=array<shared_ptr<Plan>,rattle::model::decode_rows>;
+using MixPlans=array<shared_ptr<Plan>,rattle::model::verification_rows>;
 
 inline void compile_mix(const Library& lib,bool inject,MixPlans& plans,MixPlans* scores,MixPlans* verification=nullptr){
     auto single=lib.pipeline(rattle::msl::entry::hc_down_single);

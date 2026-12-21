@@ -9,7 +9,7 @@ unsafe extern "Rattle" {
 
 pub fn head_output(greedy: u32, n: u32) {
     let rows = 248320;
-    if n == 0 || n > 4 || valid_input(8192) == 0 || valid_head(2048, rows, 64, 6) == 0 { invalid_head(); }
+    if n == 0 || n > 8 || valid_input(8192) == 0 || valid_head(2048, rows, 64, 6) == 0 { invalid_head(); }
     bind_head();
     if greedy == 1 { evaluate_ids(n - 1); }
     else { evaluate_scores(rows, n - 1); }

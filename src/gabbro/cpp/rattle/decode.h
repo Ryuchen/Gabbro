@@ -238,7 +238,7 @@ threadgroup half pooled[128]; half values[4];
     if (v12) {
         v10 = (v10 + v8);
     }
-    auto v14 = (8u + v10);
+    auto v14 = (16u + v10);
     auto v13 = (v14 * 128u);
     auto v11 = (v13 + col);
     auto v15 = (v10 < v8);
@@ -262,7 +262,7 @@ threadgroup half pooled[128]; half values[4];
                 auto v28 = (v22 < start);
                 if (v28) {
                     auto v29 = v21;
-                    auto v33 = (v22 % 8u);
+                    auto v33 = (v22 % 16u);
                     auto v32 = (v33 * 128u);
                     auto v31 = (v32 + col);
                     auto v30 = float(old[v31]);
@@ -358,11 +358,11 @@ threadgroup half pooled[128]; half values[4];
     if (v88) {
         auto v89 = 0u;
         #pragma clang loop unroll(full)
-        for (; v89 < 8u; v89 += 1u) {
+        for (; v89 < 16u; v89 += 1u) {
             auto v94 = (v9 - 1u);
             auto v97 = (v9 - 1u);
             auto v96 = (v97 - v89);
-            auto v95 = (v96 % 8u);
+            auto v95 = (v96 % 16u);
             auto v91 = (v94 - v95);
             auto v98 = (v89 * 128u);
             auto v92 = (v98 + col);
@@ -1611,68 +1611,74 @@ float2 pair[2];
     auto v12 = rhs[v11];
     auto v100 = (uint(M) > 1u);
     if (v100) {
-        auto v101 = 0u;
-        auto v107 = (uint(M) * 8u);
-        auto v106 = (thread_index_in_simdgroup < v107);
-        if (v106) {
-            auto v109 = rhs[thread_index_in_simdgroup];
-            auto v108 = (v109 == v12);
-            if (v108) {
-                v101 = (1u << thread_index_in_simdgroup);
+        auto v108 = (v11 / 32u);
+        auto v101 = (v108 * 32u);
+        auto v102 = (v11 % 32u);
+        auto v103 = 0u;
+        auto v110 = (v101 + thread_index_in_simdgroup);
+        auto v111 = (uint(M) * 8u);
+        auto v109 = (v110 < v111);
+        if (v109) {
+            auto v114 = (v101 + thread_index_in_simdgroup);
+            auto v113 = rhs[v114];
+            auto v112 = (v113 == v12);
+            if (v112) {
+                v103 = (1u << thread_index_in_simdgroup);
             }
         }
-        auto v102 = simd_sum(v101);
-        auto v111 = (1u << v11);
-        auto v110 = (v111 - 1u);
-        auto v103 = (v102 & v110);
-        auto v112 = popcount(v103);
-        auto v104 = (v112 & 1u);
-        auto v113 = (v102 - v103);
-        auto v114 = (1u << v11);
-        auto v105 = (v113 - v114);
-        auto v116 = (v104 | v105);
-        auto v115 = (v116 > 0u);
-        if (v115) {
-            auto v117 = 0u;
-            auto v120 = (v104 > 0u);
-            if (v120) {
-                auto v121 = clz(v103);
-                v117 = (31u - v121);
+        auto v104 = simd_sum(v103);
+        auto v116 = (1u << v102);
+        auto v115 = (v116 - 1u);
+        auto v105 = (v104 & v115);
+        auto v117 = popcount(v105);
+        auto v106 = (v117 & 1u);
+        auto v118 = (v104 - v105);
+        auto v119 = (1u << v102);
+        auto v107 = (v118 - v119);
+        auto v121 = (v106 | v107);
+        auto v120 = (v121 > 0u);
+        if (v120) {
+            auto v122 = 0u;
+            auto v125 = (v106 > 0u);
+            if (v125) {
+                auto v126 = clz(v105);
+                v122 = (31u - v126);
             } else {
-                auto v122 = ctz(v105);
-                v117 = v122;
+                auto v127 = ctz(v107);
+                v122 = v127;
             }
-            auto v118 = (v10 + v104);
-            auto v123 = (v12 * 1024u);
-            auto v119 = (v123 + v118);
-            auto v124 = (v119 + 512u);
-            auto v126 = (v117 / 8u);
-            auto v125 = (v126 * 2048u);
-            project<BITS,ROUTED_GROUP,T,K,1,1>((device const uchar*)w,scales,biases,v119,(device const uchar*)w,scales,biases,v124,x+v6,thread_index_in_simdgroup,pair,x+v125);
+            v122 = (v122 + v101);
+            auto v123 = (v10 + v106);
+            auto v128 = (v12 * 1024u);
+            auto v124 = (v128 + v123);
+            auto v129 = (v124 + 512u);
+            auto v131 = (v122 / 8u);
+            auto v130 = (v131 * 2048u);
+            project<BITS,ROUTED_GROUP,T,K,1,1>((device const uchar*)w,scales,biases,v124,(device const uchar*)w,scales,biases,v129,x+v6,thread_index_in_simdgroup,pair,x+v130);
             result[0]=pair[0][0u],result[1]=pair[1][0u];
-            auto v131 = (v9 * 512u);
-            auto v130 = (v7 + v131);
-            auto v129 = (v130 + v118);
-            swiglu_store<T,1>(result,y+v129,thread_index_in_simdgroup);
-            result[0]=pair[0][1u],result[1]=pair[1][1u];
-            auto v137 = (v117 / 8u);
-            auto v136 = (v137 * 4609u);
-            auto v139 = (v117 % 8u);
-            auto v138 = (v139 * 512u);
-            auto v135 = (v136 + v138);
-            auto v134 = (v135 + v118);
+            auto v136 = (v9 * 512u);
+            auto v135 = (v7 + v136);
+            auto v134 = (v135 + v123);
             swiglu_store<T,1>(result,y+v134,thread_index_in_simdgroup);
+            result[0]=pair[0][1u],result[1]=pair[1][1u];
+            auto v142 = (v122 / 8u);
+            auto v141 = (v142 * 4609u);
+            auto v144 = (v122 % 8u);
+            auto v143 = (v144 * 512u);
+            auto v140 = (v141 + v143);
+            auto v139 = (v140 + v123);
+            swiglu_store<T,1>(result,y+v139,thread_index_in_simdgroup);
             return;
         }
     }
-    auto v141 = (v12 * 1024u);
-    auto v13 = (v141 + v10);
-    auto v142 = (v13 + 512u);
-    project<BITS,ROUTED_GROUP,T,K,RPS,RPS>((device const uchar*)w,scales,biases,v13,(device const uchar*)w,scales,biases,v142,x+v6,thread_index_in_simdgroup,result);
-    auto v146 = (v9 * 512u);
-    auto v145 = (v7 + v146);
-    auto v144 = (v145 + v10);
-    swiglu_store<T,RPS>(result,y+v144,thread_index_in_simdgroup);
+    auto v146 = (v12 * 1024u);
+    auto v13 = (v146 + v10);
+    auto v147 = (v13 + 512u);
+    project<BITS,ROUTED_GROUP,T,K,RPS,RPS>((device const uchar*)w,scales,biases,v13,(device const uchar*)w,scales,biases,v147,x+v6,thread_index_in_simdgroup,result);
+    auto v151 = (v9 * 512u);
+    auto v150 = (v7 + v151);
+    auto v149 = (v150 + v10);
+    swiglu_store<T,RPS>(result,y+v149,thread_index_in_simdgroup);
 
             }
             template<int rows>

@@ -40,7 +40,7 @@ struct DraftHead {
         };
 #include "rattle/draft_shortlist.inc"
     }
-    A predict(const Session& session,const A& hidden,optional<A>* confidence){
+    A predict(const Session& session,const A& hidden,optional<A>* confidence,optional<A>* prediction=nullptr){
         bool adapted=!session.w.adapters.empty();
         auto length=recent.size();
         bool measure=confidence!=nullptr;
@@ -48,7 +48,11 @@ struct DraftHead {
         auto top_draft=native::top_tokens<true>;
         auto measure_confidence=[&](const A& logits,int width){*confidence=native::draft_confidence(logits,width);};
         auto rebuild=[&](int n){build_selection(n);};
-        auto mix_native=[&]{return native::draft_mix(session.w,"mtp.hyper_connection_mixer.",hidden,false).first;};
+        auto mix_native=[&]{
+            auto mixed=native::draft_mix(session.w,"mtp.hyper_connection_mixer.",hidden,false).first;
+            if(prediction) *prediction=mixed;
+            return mixed;
+        };
         auto mix_adapted=[&]{return session.mix("mtp.hyper_connection_mixer.",hidden,false).first;};
         auto extra_count=[&]{return extra.size();};
         auto distinct_count=[&]{return distinct;};

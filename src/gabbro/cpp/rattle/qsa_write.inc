@@ -1,4 +1,4 @@
-// Rattle-Metal qsa_write.rt SHA-256 c6a4df4ef3c74b077249d32feee6c48995969488de823e03596df1ebe13da124
+// Rattle-Metal qsa_write.rt SHA-256 f7c1b42b4c82c812a687eaddc69c42c4004af0ebbd229564168b9af2102bf9b3
 {
     const unsigned rt_args[] = {unsigned(total), unsigned(inputs), unsigned(reuse)};
     auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned rt1, unsigned rt2, unsigned rt3, unsigned, unsigned) -> unsigned {

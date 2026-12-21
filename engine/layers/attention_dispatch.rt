@@ -13,7 +13,10 @@ pub fn attention_dispatch(rows: u32, blocks: u32, indexed: u32) {
         let stats = count * 512;
         bind_scan(stats + count * 8, stats);
         if indexed == 1 { scan_grid(8, rows, blocks / 4, 32, 8, 1); }
-        else { scan_grid(2, 1, blocks, 32, 8, rows); }
+        else {
+            if rows > 4 { scan_grid(2, rows, blocks, 32, 8, 1); }
+            else { scan_grid(2, 1, blocks, 32, 8, rows); }
+        }
         synchronize();
         bind_finish();
     } else {

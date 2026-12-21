@@ -25,7 +25,7 @@ pub fn experts(x: u32, n: u32, target: u32, decode: u32, adapted: u32, offload: 
         if planned == 1 { logits = route_step(x); }
         else { logits = route_logits(x); }
     }
-    if target == 1 && n <= 4 {
+    if target == 1 && (n <= 4 || planned == 1) {
         if planned == 1 { return fused_experts(x, logits); }
         return fused_experts(dense_input(x), logits);
     }

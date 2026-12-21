@@ -1,4 +1,4 @@
-// Rattle-Metal qsa_index.rt SHA-256 f15901716d822a046a4a0ab1e211e07598dd236ddbce2a95f70d13cc53fb6da9
+// Rattle-Metal qsa_index.rt SHA-256 9cc639ca12243b55019de5cf2721006b0be09bdf7ef85e3bd6a9d0b87f399cbd
 {
     rattle::Slots<A, 1> rt_tensor;
     const unsigned rt_args[] = {unsigned(capacity), unsigned(present), unsigned(transform)};

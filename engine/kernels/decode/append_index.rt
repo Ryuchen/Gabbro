@@ -24,7 +24,7 @@ pub fn append_index(group: u32, col: u32, start: u32, count: u32, stride: u32, r
     let end = start + count;
     let mut block = group;
     if reuse != 0 { block = block + first; }
-    let dst = (8 + block) * 128 + col;
+    let dst = (16 + block) * 128 + col;
     if block < first {
         put_key(dst, past(dst));
         return;
@@ -34,7 +34,7 @@ pub fn append_index(group: u32, col: u32, start: u32, count: u32, stride: u32, r
         let mut t = block * 4;
         while t < block * 4 + 4 {
             if t < start {
-                total = total + past((t % 8) * 128 + col);
+                total = total + past((t % 16) * 128 + col);
             } else {
                 total = total + input_at((t - start) * stride + col);
             }
@@ -81,8 +81,8 @@ pub fn append_index(group: u32, col: u32, start: u32, count: u32, stride: u32, r
     // The first block owns the tail ring and may reuse its input buffer.
     if block == first {
         let mut i = 0u32;
-        while i < 8 {
-            let t = end - 1 - ((end - 1 - i) % 8);
+        while i < 16 {
+            let t = end - 1 - ((end - 1 - i) % 16);
             let at = i * 128 + col;
             let mut value = 0.0f32;
             if t < end {

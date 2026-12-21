@@ -1,4 +1,4 @@
-// Rattle-Metal gdn_bundle.rt SHA-256 57db4d5408f824087e5b3c86ba7f37f5db390422ee9131a84a4d49a53f280e6c
+// Rattle-Metal gdn_bundle.rt SHA-256 1f426b201916dd48ad7e573e574cf1f43e823845284ee49135afae73ad3c82ef
 {
     rattle::Slots<std::array<A,4>, 1> rt_projections;
     const unsigned rt_args[] = {unsigned(n)};

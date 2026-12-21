@@ -34,7 +34,7 @@ inline vector<A> expert_inputs(const Weights& weights,const string& p,const A& x
 
 namespace native {
 inline A router(const A& x,const A& weight){
-    static thread_local array<shared_ptr<Plan>,rattle::model::decode_rows> plans;
+    static thread_local array<shared_ptr<Plan>,rattle::model::verification_rows> plans;
     int n=x.shape(0);
     auto plan=row_program(plans,n,[&]{return program::router_gemv(n);});
     return A({n,rattle::model::experts},gbr::float16,plan,{x,weight});
@@ -61,7 +61,7 @@ inline A experts(const Weights& w,const string& prefix,const A& x,const A& logit
                  const optional<pair<A,A>>& residual=nullopt){
     int n=x.shape(0);
     int bits=w.formats.at(prefix+rattle::model::packed_experts).second;
-    static thread_local array<array<shared_ptr<Plan>,rattle::model::decode_rows>,2> plans[2];
+    static thread_local array<array<shared_ptr<Plan>,rattle::model::verification_rows>,2> plans[2];
     auto layout=[&](unsigned rows,bool residual){
         shared_ptr<Plan>* slot=nullptr;
         auto has_plan=[&](bool inject,unsigned precision,unsigned row){

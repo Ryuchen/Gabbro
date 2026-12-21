@@ -222,6 +222,7 @@ pub fn ple_temporal(rows: u32, fused: u32) {
     else { bind_input(2); }
     bind_input(3);
     bind_input(4);
+    bind_input(5);
     bind_output(0);
     bind_output(1);
     launch(32, rows, 1, 256, 1, 1);
@@ -988,4 +989,52 @@ pub fn flash_select() {
     bind_input(9);
     bind_output(0);
     launch(1, 1, 1, 512, 1, 1);
+}
+
+pub fn dmtp_rope(heads: u32, rows: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_output(0);
+    launch(heads, rows, 1, 32, 1, 1);
+}
+
+pub fn dmtp_attention(rows: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_input(3);
+    bind_output(0);
+    launch(16, rows, 1, 512, 1, 1);
+}
+
+pub fn dmtp_history(rows: u32, width: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_output(0);
+    launch(rows * (width / 256), 1, 1, 256, 1, 1);
+}
+
+pub fn dmtp_input() {
+    bind_input(0);
+    bind_input(1);
+    bind_output(0);
+    launch(256, 1, 1, 256, 1, 1);
+}
+
+pub fn dmtp_gate() {
+    bind_input(0);
+    bind_input(1);
+    bind_output(0);
+    launch(128, 1, 1, 256, 1, 1);
+}
+
+pub fn dmtp_conv(rows: u32) {
+    bind_input(0);
+    bind_input(1);
+    bind_input(2);
+    bind_input(3);
+    bind_output(0);
+    launch(rows * 8, 1, 1, 256, 1, 1);
 }

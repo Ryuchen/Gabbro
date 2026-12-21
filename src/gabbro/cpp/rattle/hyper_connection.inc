@@ -1,4 +1,4 @@
-// Rattle-Metal hyper_connection.rt SHA-256 d35f15ce59efa27482c5b7e6681c767c8fc2e49ccb2110d2c31ad8885dd60730
+// Rattle-Metal hyper_connection.rt SHA-256 5d6c3c51433340da7578d3527ce6c2af96391c265dd14d3cf21c9776d43b6a3d
 {
     rattle::Slots<A, 13> rt_tensor;
     rattle::Slots<std::pair<A,A>, 6> rt_pair;

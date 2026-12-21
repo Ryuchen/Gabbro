@@ -1,9 +1,9 @@
-// Rattle-Metal selection.rt SHA-256 f7d01c49e4a13d65a1e2e025a78d36f39f1188a4c6eaea280bf7833aa540969b
+// Rattle-Metal selection.rt SHA-256 2b30ba797669d888ac18a43ce26364a130ea42af09bd0b6216ae2149d0d1876a
 {
     rattle::Slots<A, 8> rt_tensor;
     rattle::Slots<std::optional<A>, 4> rt_mask;
     rt_tensor.put(0, qk);
-    const unsigned rt_args[] = {0, unsigned(start), unsigned(n), unsigned(multimodal), unsigned(capacity)};
+    const unsigned rt_args[] = {0, unsigned(start), unsigned(n), unsigned(multimodal), unsigned(capacity), unsigned(joint)};
     auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned rt1, unsigned rt2, unsigned rt3, unsigned, unsigned) -> unsigned {
         switch (rt_op) {
         case 0: return rt_tensor.put(1, append_index(rt_tensor.get(rt0), rt1, rt2, rt3));
