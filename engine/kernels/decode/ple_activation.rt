@@ -12,5 +12,5 @@ unsafe extern "Rattle" {
 pub fn ple_activation() -> f32 {
     let x = dot_value() / divisor_value();
     let magnitude = root(larger(absolute(x), narrow(0.000001f32)));
-    sigmoid(sign_value(x) * magnitude)
+    sigmoid(narrow(sign_value(x) * magnitude))
 }

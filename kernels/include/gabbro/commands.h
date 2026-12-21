@@ -175,7 +175,7 @@ inline void execute(const Tensors& values,bool wait,bool decode=false){
             commands.checkpoint(decode);
             stack.pop_back();
         };
-#include "rattle/graph_visit.inc"
+#include "rattle/graph_execute.inc"
         commands.submit(wait);
     }catch(...){
         commands.drain();

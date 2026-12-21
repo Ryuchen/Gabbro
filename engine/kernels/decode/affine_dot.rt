@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Adapted from Gabbro's oMLX affine projection helpers.
 unsafe extern "Rattle" {
+    safe fn fused_multiply_add(a: f32, b: f32, c: f32) -> f32;
     safe fn weight_byte(index: u32) -> u32;
     safe fn weight_word(index: u32) -> u32;
     safe fn scaled_input(index: u32) -> f32;
@@ -62,5 +63,5 @@ pub fn affine_dot(width: u32, bits: u32) -> f32 {
             }
         }
     }
-    scale_value() * acc + input_sum() * bias_value()
+    fused_multiply_add(scale_value(), acc, input_sum() * bias_value())
 }

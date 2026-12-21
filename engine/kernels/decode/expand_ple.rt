@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 unsafe extern "Rattle" {
+    safe fn fused_multiply_add(a: f32, b: f32, c: f32) -> f32;
     safe fn packed_byte(x0: u32) -> u32;
     safe fn write_value(x0: u32, x1: f32);
     safe fn scale(index: u32) -> f32;
@@ -13,6 +14,6 @@ unsafe extern "Rattle" {
 pub fn expand_ple(i: u32) {
     let code = (packed_byte(i / 2) >> ((i % 2) * 4)) & 15;
     let param = i / 32;
-    let x = bfloat_value(scale(param) * byte_value(code) + bias(param));
+    let x = bfloat_value(fused_multiply_add(scale(param), byte_value(code), bias(param)));
     write_value(i, half_value(x) * multiplier());
 }

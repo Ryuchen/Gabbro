@@ -7,8 +7,8 @@ inline A ple_gate(const A& h,const A& keys,const A& values,const A& query_scale,
     int n=h.shape(0);
     auto plan=row_program(plans,n,[&]{return program::ple_gate(n);});
     // A literal divisor contracts to a rounded reciprocal before the FP16 division.
-    static const uint16_t bits=rattle::rattle_ple_divisor(rattle::model::hidden);
-    static const A divisor(&bits,{},gbr::float16);
+    static const auto value=bit_cast<gbr::float16_t>(uint16_t(rattle::rattle_ple_divisor(rattle::model::hidden)));
+    static const A divisor(&value,{},gbr::float16);
     return A(h.shape(),gbr::float16,plan,{h,keys,values,query_scale,key_scale,divisor});
 }
 

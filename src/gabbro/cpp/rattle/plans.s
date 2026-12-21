@@ -3126,6 +3126,140 @@ L_ane_shared_return:
 
 .text
 .p2align 2
+.globl _rattle_ane_shared_tiles
+_rattle_ane_shared_tiles:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #96
+    str x0, [sp, #0]
+    str x2, [sp, #8]
+    ldr w9, [x1, #0]
+    str w9, [sp, #16]
+    ldr w9, [x1, #4]
+    str w9, [sp, #24]
+    ldr w9, [x1, #8]
+    str w9, [sp, #32]
+    movz w9, #0
+    str w9, [sp, #40]
+    movz w9, #0
+    str w9, [sp, #48]
+L_ane_shared_tiles_3:
+    ldr w9, [sp, #40]
+    ldr w10, [sp, #16]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #56]
+    ldr w9, [sp, #56]
+    cbz w9, L_ane_shared_tiles_5_else
+    ldr w9, [sp, #16]
+    ldr w10, [sp, #40]
+    subs w9, w9, w10
+    b.lo L_ane_shared_tiles_trap
+    str w9, [sp, #64]
+    ldr w9, [sp, #64]
+    ldr w10, [sp, #24]
+    cmp x9, x10
+    cset w9, hi
+    str w9, [sp, #72]
+    ldr w9, [sp, #72]
+    cbz w9, L_ane_shared_tiles_8_else
+    ldr w9, [sp, #24]
+    str w9, [sp, #64]
+    b L_ane_shared_tiles_8
+L_ane_shared_tiles_8_else:
+L_ane_shared_tiles_8:
+    ldr w2, [sp, #40]
+    ldr w3, [sp, #64]
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #0
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_ane_shared_tiles_return
+    ldr w9, [sp, #40]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #80]
+    ldr w9, [sp, #80]
+    cbz w9, L_ane_shared_tiles_14_else
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #1
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_ane_shared_tiles_return
+    b L_ane_shared_tiles_14
+L_ane_shared_tiles_14_else:
+L_ane_shared_tiles_14:
+    ldr w2, [sp, #40]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #2
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_ane_shared_tiles_return
+    ldr w9, [sp, #48]
+    movz w10, #1
+    adds w9, w9, w10
+    b.hs L_ane_shared_tiles_trap
+    str w9, [sp, #48]
+    ldr w9, [sp, #48]
+    ldr w10, [sp, #32]
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #88]
+    ldr w9, [sp, #88]
+    cbz w9, L_ane_shared_tiles_21_else
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #3
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_ane_shared_tiles_return
+    movz w9, #0
+    str w9, [sp, #48]
+    b L_ane_shared_tiles_21
+L_ane_shared_tiles_21_else:
+L_ane_shared_tiles_21:
+    ldr w9, [sp, #40]
+    ldr w10, [sp, #64]
+    adds w9, w9, w10
+    b.hs L_ane_shared_tiles_trap
+    str w9, [sp, #40]
+    b L_ane_shared_tiles_5
+L_ane_shared_tiles_5_else:
+    b L_ane_shared_tiles_2
+L_ane_shared_tiles_5:
+    b L_ane_shared_tiles_3
+L_ane_shared_tiles_2:
+    b L_ane_shared_tiles_return
+L_ane_shared_tiles_trap:
+    brk #1
+L_ane_shared_tiles_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
 .globl _rattle_ane_surface
 _rattle_ane_surface:
     stp x29, x30, [sp, #-16]!
@@ -17714,6 +17848,129 @@ L_graph_consume_1:
 L_graph_consume_trap:
     brk #1
 L_graph_consume_return:
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+.text
+.p2align 2
+.globl _rattle_graph_execute
+_rattle_graph_execute:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #96
+    str x0, [sp, #0]
+    str x2, [sp, #8]
+    ldr w9, [x1, #0]
+    str w9, [sp, #16]
+    movz w9, #0
+    str w9, [sp, #24]
+L_graph_execute_2:
+    ldr w9, [sp, #24]
+    ldr w10, [sp, #16]
+    cmp x9, x10
+    cset w9, lo
+    str w9, [sp, #32]
+    ldr w9, [sp, #32]
+    cbz w9, L_graph_execute_4_else
+    ldr w2, [sp, #24]
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #0
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_graph_execute_return
+    str w0, [sp, #40]
+L_graph_execute_7:
+    ldr w9, [sp, #40]
+    movz w10, #0
+    cmp x9, x10
+    cset w9, hi
+    str w9, [sp, #48]
+    ldr w9, [sp, #48]
+    cbz w9, L_graph_execute_9_else
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #1
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_graph_execute_return
+    str w0, [sp, #56]
+    ldr w9, [sp, #56]
+    movz w10, #1
+    cmp x9, x10
+    cset w9, eq
+    str w9, [sp, #64]
+    ldr w9, [sp, #64]
+    cbz w9, L_graph_execute_12_else
+    ldr w9, [sp, #40]
+    str w9, [sp, #72]
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #2
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_graph_execute_return
+    str w0, [sp, #80]
+    ldr w9, [sp, #72]
+    ldr w10, [sp, #80]
+    adds w9, w9, w10
+    b.hs L_graph_execute_trap
+    str w9, [sp, #40]
+    b L_graph_execute_12
+L_graph_execute_12_else:
+    mov w2, wzr
+    mov w3, wzr
+    mov w4, wzr
+    mov w5, wzr
+    mov w6, wzr
+    mov w7, wzr
+    ldr x0, [sp, #0]
+    mov w1, #3
+    ldr x16, [sp, #8]
+    blr x16
+    cbnz x1, L_graph_execute_return
+    ldr w9, [sp, #40]
+    movz w10, #1
+    subs w9, w9, w10
+    b.lo L_graph_execute_trap
+    str w9, [sp, #40]
+L_graph_execute_12:
+    b L_graph_execute_9
+L_graph_execute_9_else:
+    b L_graph_execute_6
+L_graph_execute_9:
+    b L_graph_execute_7
+L_graph_execute_6:
+    ldr w9, [sp, #24]
+    movz w10, #1
+    adds w9, w9, w10
+    b.hs L_graph_execute_trap
+    str w9, [sp, #24]
+    b L_graph_execute_4
+L_graph_execute_4_else:
+    b L_graph_execute_1
+L_graph_execute_4:
+    b L_graph_execute_2
+L_graph_execute_1:
+    b L_graph_execute_return
+L_graph_execute_trap:
+    brk #1
+L_graph_execute_return:
     mov sp, x29
     ldp x29, x30, [sp], #16
     ret

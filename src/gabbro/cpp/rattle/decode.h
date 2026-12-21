@@ -1246,13 +1246,12 @@ METAL_FUNC F expert_product(const device uint8_t* weights,const device T* scales
             }
         }
     }
-    auto v220 = scale;
-    auto v221 = dot;
-    auto v219 = (v220 * v221);
-    auto v223 = sum;
-    auto v224 = bias;
-    auto v222 = (v223 * v224);
-    auto v5 = (v219 + v222);
+    auto v219 = scale;
+    auto v220 = dot;
+    auto v222 = sum;
+    auto v223 = bias;
+    auto v221 = (v222 * v223);
+    auto v5 = metal::fma(v219, v220, v221);
     return v5;
 
 }
@@ -1482,22 +1481,22 @@ float2 pair[2];
                         }
                         auto v48 = v26;
                         auto v50 = gate[v26];
-                        auto v53 = float(sg_s[v24]);
-                        auto v52 = (v53 * v37);
+                        auto v52 = float(sg_s[v24]);
+                        auto v53 = v37;
                         auto v55 = v36;
                         auto v56 = float(sg_b[v24]);
                         auto v54 = (v55 * v56);
-                        auto v51 = (v52 + v54);
+                        auto v51 = metal::fma(v52, v53, v54);
                         auto v49 = (v50 + v51);
                         gate[v48]=v49;
                         auto v58 = v26;
                         auto v60 = up[v26];
-                        auto v63 = float(su_s[v24]);
-                        auto v62 = (v63 * v38);
+                        auto v62 = float(su_s[v24]);
+                        auto v63 = v38;
                         auto v65 = v36;
                         auto v66 = float(su_b[v24]);
                         auto v64 = (v65 * v66);
-                        auto v61 = (v62 + v64);
+                        auto v61 = metal::fma(v62, v63, v64);
                         auto v59 = (v60 + v61);
                         up[v58]=v59;
                     }
@@ -3274,12 +3273,12 @@ inline float hc_qdot(const device uint8_t* w, const thread float* xt, float scal
             }
         }
     }
-    auto v130 = scale;
-    auto v129 = (v130 * v3);
+    auto v129 = scale;
+    auto v130 = v3;
     auto v132 = sum;
     auto v133 = bias;
     auto v131 = (v132 * v133);
-    auto v2 = (v129 + v131);
+    auto v2 = metal::fma(v129, v130, v131);
     return v2;
 
 }
@@ -4131,28 +4130,26 @@ float4 vectors[2]={float4(0),float4(0)};
         auto v28 = stats[v6].x;
         auto v27 = (v28 - v5);
         auto v24 = metal::fast::exp(v27);
-        auto v30 = vectors[0u];
-        auto v32 = *(device const float4*)(partials+v23);
-        auto v31 = (v24 * v32);
-        auto v29 = (v30 + v31);
+        auto v30 = *(device const float4*)(partials+v23);
+        auto v31 = vectors[0u];
+        auto v29 = metal::fma(v24, v30, v31);
         vectors[0u]=v29;
-        auto v35 = vectors[1u];
-        auto v38 = (v23 + 4u);
-        auto v37 = *(device const float4*)(partials+v38);
-        auto v36 = (v24 * v37);
-        auto v34 = (v35 + v36);
-        vectors[1u]=v34;
+        auto v35 = (v23 + 4u);
+        auto v34 = *(device const float4*)(partials+v35);
+        auto v36 = vectors[1u];
+        auto v33 = metal::fma(v24, v34, v36);
+        vectors[1u]=v33;
     }
-    auto v40 = (row * 256u);
-    auto v41 = (lane * 8u);
-    auto v9 = (v40 + v41);
-    auto v43 = vectors[0u];
-    auto v42 = (v43 * v8);
-    *(device half4*)(out+v9)=half4(v42);
-    auto v45 = (v9 + 4u);
-    auto v47 = vectors[1u];
-    auto v46 = (v47 * v8);
-    *(device half4*)(out+v45)=half4(v46);
+    auto v38 = (row * 256u);
+    auto v39 = (lane * 8u);
+    auto v9 = (v38 + v39);
+    auto v41 = vectors[0u];
+    auto v40 = (v41 * v8);
+    *(device half4*)(out+v9)=half4(v40);
+    auto v43 = (v9 + 4u);
+    auto v45 = vectors[1u];
+    auto v44 = (v45 * v8);
+    *(device half4*)(out+v43)=half4(v44);
 
         }
 )msl";

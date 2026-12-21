@@ -1362,7 +1362,7 @@ array AneLinearModel::project_shared(const array &x, const array &scale,
         std::make_shared<SharedExpertTile>(stream, shared_from_this(), slot, false, first), inputs);
   };
   auto complete_group = [&] { eval(*result); };
-#include "rattle/ane_shared.inc"
+#include "rattle/ane_shared_tiles.inc"
   return *result;
 }
 

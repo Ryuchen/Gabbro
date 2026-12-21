@@ -89,8 +89,9 @@ inline half ple_activation(half dot,half divisor){
     auto v7 = half(as_type<float>(897988541u));
     auto v5 = max(v6,v7);
     auto v2 = precise::sqrt(v5);
-    auto v9 = sign(v1);
-    auto v8 = (v9 * v2);
+    auto v10 = sign(v1);
+    auto v9 = (v10 * v2);
+    auto v8 = half(v9);
     auto v0 = gabbro_mlx_sigmoid(v8);
     return v0;
 }
@@ -247,16 +248,15 @@ kernel void expand_ple(device const uchar* data, device const bfloat* scales, de
     auto v4 = (v5 >> v7);
     auto v1 = (v4 & 15u);
     auto v2 = (i / 32u);
-    auto v11 = scales[v2];
-    auto v12 = uchar(v1);
-    auto v10 = (v11 * v12);
-    auto v13 = biases[v2];
-    auto v9 = (v10 + v13);
+    auto v10 = float(scales[v2]);
+    auto v11 = float(v1);
+    auto v12 = float(biases[v2]);
+    auto v9 = metal::fma(v10, v11, v12);
     auto v3 = float(bfloat(v9));
-    auto v15 = half(v3);
-    auto v16 = multiplier[0];
-    auto v14 = (v15 * v16);
-    y[i]=half(v14);
+    auto v14 = half(v3);
+    auto v15 = multiplier[0];
+    auto v13 = (v14 * v15);
+    y[i]=half(v13);
 }
 kernel void hc_activate(device const half* down, device half* activated, uint3 thread_position_in_grid [[thread_position_in_grid]]){
 
@@ -1239,8 +1239,8 @@ uint3 pos = thread_position_in_grid;
     auto v9 = float(b[v3]);
     auto v32 = abs(v9);
     auto v31 = float(precise::exp(half(v32)));
-    auto v30 = float(half(as_type<float>(1065353216u)) + half(v31));
-    auto v10 = float(half(as_type<float>(1065353216u)) / half(v30));
+    auto v30 = (as_type<float>(1065353216u) + v31);
+    auto v10 = (as_type<float>(1065353216u) / v30);
     auto v11 = (as_type<float>(1065353216u) - v10);
     auto v33 = (v9 < as_type<float>(0u));
     if (v33) {
@@ -1395,8 +1395,8 @@ uint3 pos = thread_position_in_grid;
     auto v9 = float(b[v3]);
     auto v32 = abs(v9);
     auto v31 = float(precise::exp(half(v32)));
-    auto v30 = float(half(as_type<float>(1065353216u)) + half(v31));
-    auto v10 = float(half(as_type<float>(1065353216u)) / half(v30));
+    auto v30 = (as_type<float>(1065353216u) + v31);
+    auto v10 = (as_type<float>(1065353216u) / v30);
     auto v11 = (as_type<float>(1065353216u) - v10);
     auto v33 = (v9 < as_type<float>(0u));
     if (v33) {

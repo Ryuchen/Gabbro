@@ -35,8 +35,8 @@ pub fn merge_qkv(row: u32, lane: u32, parts: u32) {
     while i < end {
         let src = i * 256 + lane * 8;
         let factor = fast_exp(peak_at(i) - peak);
-        save_vector(0, accumulated(0) + factor * read_vector(src));
-        save_vector(1, accumulated(1) + factor * read_vector(src + 4));
+        save_vector(0, fused_multiply_add(factor, read_vector(src), accumulated(0)));
+        save_vector(1, fused_multiply_add(factor, read_vector(src + 4), accumulated(1)));
         i = i + 1;
     }
     let dst = row * 256 + lane * 8;

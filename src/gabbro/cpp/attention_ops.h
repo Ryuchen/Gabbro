@@ -5,7 +5,8 @@
 namespace native {
 inline const A& rope_frequencies(){
     constexpr auto& bits=rattle::model::rope_bits;
-    static const A freq(begin(bits),gbr::Shape{int(size(bits))},gbr::float32);
+    static constexpr auto values=bit_cast<array<float,size(bits)>>(bits);
+    static const A freq(values.begin(),gbr::Shape{int(values.size())},gbr::float32);
     return freq;
 }
 

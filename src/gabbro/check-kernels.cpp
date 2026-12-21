@@ -882,8 +882,18 @@ int main(int argc,char** argv){
         shape[shape.size()-2]=2;
         auto right=mx::reshape(mx::arange(shape.size()==3?48:16,mx::uint32),shape);
         mx::eval(left,right);
-        check("packed projections",Weights::pack_projections({left,right}),mx::concatenate({left,right},-2));
-        check("four packed projections",Weights::pack_projections({left,right,right,left}),
+        auto pack=[&](initializer_list<string> names){
+            unordered_map<string,A> parts;
+            for(auto& name:names) for(auto suffix:rattle::model::weight_suffixes)
+                parts.emplace(name+suffix,name.starts_with("left")?left:right);
+            bool routed=shape.size()==3;
+            Weights::pack_projections(parts,"packed",names,routed);
+            for(auto& name:names) for(auto suffix:rattle::model::weight_suffixes)
+                if(parts.contains(name+suffix)==routed) throw runtime_error("Unexpected projection lifetime");
+            return parts.at("packed.weight");
+        };
+        check("packed projections",pack({"left","right"}),mx::concatenate({left,right},-2));
+        check("four packed projections",pack({"left","right","right2","left2"}),
               mx::concatenate({left,right,right,left},-2));
     }
     {

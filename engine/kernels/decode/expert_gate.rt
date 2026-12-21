@@ -57,8 +57,8 @@ pub fn expert_gate(block: u32, warp: u32, lane: u32, rows: u32) {
                             du = fused_multiply_add(a, up_weight(j), du);
                             j = j + 1;
                         }
-                        store_gate(t, gate(t) + (gate_scale(group) * dg + sum * gate_bias(group)));
-                        store_up(t, up(t) + (up_scale(group) * du + sum * up_bias(group)));
+                        store_gate(t, gate(t) + fused_multiply_add(gate_scale(group), dg, sum * gate_bias(group)));
+                        store_up(t, up(t) + fused_multiply_add(up_scale(group), du, sum * up_bias(group)));
                         t = t + 1;
                     }
                     col = col + 256;

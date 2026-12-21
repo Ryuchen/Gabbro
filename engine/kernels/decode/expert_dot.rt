@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // D30 splits fields at byte boundaries before accumulating the FP32 dot.
 unsafe extern "Rattle" {
+    safe fn fused_multiply_add(a: f32, b: f32, c: f32) -> f32;
     safe fn locate(offset: u32, index: u32);
     safe fn read_three();
     safe fn read_four();
@@ -62,5 +63,5 @@ pub fn expert_dot(bits: u32, width: u32, group: u32, row: u32, col: u32) -> f32 
             i = i + 1;
         }
     }
-    scale_value() * dot_value() + sum_value() * bias_value()
+    fused_multiply_add(scale_value(), dot_value(), sum_value() * bias_value())
 }

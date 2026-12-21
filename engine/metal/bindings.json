@@ -447,9 +447,9 @@
     },
     "operations": {
       "packed_byte": ["u32 u32", "uint(data[{0}])"],
-      "scale": ["f32 u32", "scales[{0}]"],
-      "bias": ["f32 u32", "biases[{0}]"],
-      "byte_value": ["f32 u32", "uchar({0})"],
+      "scale": ["f32 u32", "float(scales[{0}])"],
+      "bias": ["f32 u32", "float(biases[{0}])"],
+      "byte_value": ["f32 u32", "float({0})"],
       "bfloat_value": ["f32 f32", "float(bfloat({0}))"],
       "half_value": ["f32 f32", "half({0})"],
       "multiplier": ["f32", "multiplier[0]"],

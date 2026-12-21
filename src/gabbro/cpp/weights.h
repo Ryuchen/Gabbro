@@ -7,7 +7,8 @@
 #include <future>
 
 struct Weights {
-    void pack_projections(const string& target,initializer_list<string> sources,bool routed){
+    static void pack_projections(unordered_map<string,A>& arrays,const string& target,
+                                 initializer_list<string> sources,bool routed){
         constexpr auto& suffixes=rattle::model::weight_suffixes;
         auto count=sources.size();
         string suffix;
@@ -390,7 +391,7 @@ struct Weights {
             auto pack_gdn=[&](unsigned qkv,unsigned z,unsigned a,unsigned b){
                 auto prefix=root+"layers."+to_string(i)+".linear_attn.";
                 auto key=[&](unsigned slot){return prefix+rattle::model::projection_names[slot];};
-                pack_projections(prefix+rattle::model::packed_gdn,{key(qkv),key(z),key(a),key(b)},false);
+                pack_projections(arrays,prefix+rattle::model::packed_gdn,{key(qkv),key(z),key(a),key(b)},false);
             };
             auto check_router=[&](int experts,int width){
                 auto& router=at(mlp+"gate.weight");
@@ -404,7 +405,7 @@ struct Weights {
             auto pack_experts=[&](unsigned left,unsigned right){
                 auto both=mlp+rattle::model::packed_experts;
                 auto first=expert_key(left);
-                pack_projections(both,{first,expert_key(right)},true);
+                pack_projections(arrays,both,{first,expert_key(right)},true);
                 formats.emplace(both,formats.at(first));
             };
 #include "rattle/weight_layout.inc"
@@ -450,7 +451,7 @@ struct Weights {
             auto [group,bits]=formats.at(down);
             auto [other_group,other_bits]=formats.at(inject);
             if(!rattle::rattle_pack_hc(draft,group,bits,other_group,other_bits)) return;
-            pack_projections(both,{down,inject},false);
+            pack_projections(arrays,both,{down,inject},false);
             formats.emplace(both,formats.at(down));
         };
 #include "rattle/weight_schedule.inc"
