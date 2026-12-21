@@ -500,11 +500,16 @@ struct Session {
         return native::ple_rows(w,packed);
     }
 
-    A forward(const vector<int>& ids,bool verify=false){
+    future<Weights::Packed> prefetch_ple(const vector<int>& ids){
+        overlaps++;
+        return async(launch::async,[this,&ids,p=prev,o=older]{return w.read_rows(ids,p,o);});
+    }
+
+    A forward(const vector<int>& ids,bool verify=false,future<Weights::Packed> pending={}){
         verifying=verify;
         int n=int(ids.size()),end=offset+n;
         position.emplace(offset);
-        validate_ids(ids,"Invalid embedding ID");
+        if(!pending.valid()) validate_ids(ids,"Invalid embedding ID");
         A tokens(ids.begin(),{n},gbr::int32);
         bool decode=decode_window(n);
         ModelPlan* plan=nullptr;
@@ -565,11 +570,8 @@ struct Session {
             fused+=depth;
             return out.front();
         };
-        future<Weights::Packed> pending;
-        auto overlap_ple=[&]{
-            pending=async(launch::async,[this,&ids,p=prev,o=older]{return w.read_rows(ids,p,o);});
-            overlaps++;
-        };
+        bool prefetched=pending.valid();
+        auto overlap_ple=[&]{pending=prefetch_ple(ids);};
         auto stack=[&](const A& input){
             auto inject_ple=[&](unsigned i,const A& h){
                 auto recorded_input=[&](unsigned slot){return inputs[slot];};

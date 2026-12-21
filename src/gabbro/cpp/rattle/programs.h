@@ -3929,8 +3929,8 @@ inline Dispatch mix_up(const NS::SharedPtr<MTL::ComputePipelineState>& pipeline,
 }
 inline Dispatch head_top(const NS::SharedPtr<MTL::ComputePipelineState>& pipeline, size_t rows){
     Dispatch step{pipeline,{},{},{}};
+    step.bindings.push_back(tmp(3u));
     step.bindings.push_back(out(0u));
-    step.bindings.push_back(out(1u));
     step.groups={rows,1u,1u}; step.threads={1024u,1u,1u};
     return step;
 }
@@ -4200,13 +4200,18 @@ inline Dispatch affine_pair(const NS::SharedPtr<MTL::ComputePipelineState>& pipe
     step.groups={columns,rows,1u}; step.threads={64u,1u,1u};
     return step;
 }
-inline Dispatch affine_head(const NS::SharedPtr<MTL::ComputePipelineState>& pipeline, size_t rows, size_t columns){
+inline Dispatch affine_head(const NS::SharedPtr<MTL::ComputePipelineState>& pipeline, size_t rows, size_t columns, size_t candidates){
     Dispatch step{pipeline,{},{},{}};
     step.bindings.push_back(tmp(2u));
     step.bindings.push_back(in(8u));
     step.bindings.push_back(in(9u));
     step.bindings.push_back(in(10u));
-    step.bindings.push_back(out(0u));
+    auto v7 = (candidates == 1u);
+    if (v7) {
+        step.bindings.push_back(tmp(3u));
+    } else {
+        step.bindings.push_back(out(0u));
+    }
     step.groups={columns,rows,1u}; step.threads={64u,1u,1u};
     return step;
 }

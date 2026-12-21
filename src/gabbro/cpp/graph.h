@@ -229,6 +229,7 @@ struct Graph {
     auto bind_constants = [&] { inputs.insert(inputs.end(), constants.begin(), constants.end()); };
     auto export_results = [&] {
       auto computed_count = v.size();
+      if (computed_count != result.size()) output.reserve(result.size());
       auto export_all = [&] { output = std::move(v); };
       auto export_constant = [&](size_t i) { output.push_back(constants[i]); };
       auto export_input = [&](size_t i) { output.push_back(args[i]); };
@@ -259,7 +260,8 @@ struct Graph {
     auto run_many = [&](size_t node) {
       auto &op = ops[node];
       auto out = A::make_arrays(op.shapes, op.types, op.primitive, inputs);
-      v.insert(v.end(), std::make_move_iterator(out.begin()), std::make_move_iterator(out.end()));
+      if (lowered) v = std::move(out);
+      else v.insert(v.end(), std::make_move_iterator(out.begin()), std::make_move_iterator(out.end()));
     };
 #include "rattle/graph_replay.inc"
     return output;

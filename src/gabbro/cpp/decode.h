@@ -239,10 +239,18 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     int depth=setup(options.depth,options.adaptive,options.cost_aware);
     stats.cached=s.offset;
     auto prefill=[&](unsigned size,unsigned chunk,unsigned cached){
-        auto forward_prompt=[&](unsigned begin,unsigned end){
+        vector<int> staging;
+        future<Weights::Packed> pending;
+        auto forward_prompt=[&](unsigned begin,unsigned end,unsigned next_end){
             if(options.poll) options.poll();
             MemoryBudget::current().check("Prefill");
-            hidden=s.forward({prompt.begin()+begin,prompt.begin()+end});
+            if(!pending.valid()) staging.assign(prompt.begin()+begin,prompt.begin()+end);
+            hidden=s.forward(staging,false,std::move(pending));
+            if(next_end>end){
+                staging.assign(prompt.begin()+end,prompt.begin()+next_end);
+                Session::validate_ids(staging,"Invalid embedding ID");
+                pending=s.prefetch_ple(staging);
+            }
             gbr::eval(*hidden);
         };
         auto commit_prompt=[&](int n){flash->commit(s.flash_layers,n);};
@@ -266,7 +274,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
             auto stage_tokens=[&](unsigned first,unsigned last){next.assign(prompt.begin()+first,prompt.begin()+last);};
             auto append_current=[&]{next.push_back(current);};
             auto advance_draft=[&](int last){
-                gbr::eval(s.draft(next,*hidden,s.draft_cache,s.draft_offset));
+                gbr::async_eval({s.draft(next,*hidden,s.draft_cache,s.draft_offset)});
                 s.draft_offset=last;
             };
 #include "rattle/draft_seed.inc"

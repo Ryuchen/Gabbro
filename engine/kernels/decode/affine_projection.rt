@@ -1,16 +1,31 @@
 unsafe extern "Rattle" {
     safe fn load_row(x0: u32, x1: u32);
+    safe fn set_selected(i: u32, id: u32);
+    safe fn selected(i: u32) -> u32;
     safe fn selection_at(index: u32) -> u32;
     safe fn dot(row: u32, offset: u32, group: u32) -> f32;
     safe fn save(row: u32, index: u32, value: f32);
     safe fn sum_float(x0: f32) -> f32;
     safe fn accumulated(x0: u32, x1: u32) -> f32;
+    safe fn neg_inf() -> f32;
+    safe fn round_half(value: f32) -> f32;
+    safe fn put_winner(index: u32, value: f32, offset: u32);
     safe fn put_logit(x0: u32, x1: f32);
 }
 
-pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: u32, inputs: u32, outputs: u32, bits: u32, group_size: u32, tile: u32, cols: u32, draft: u32) {
+pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: u32, inputs: u32, outputs: u32, bits: u32, group_size: u32, tile: u32, cols: u32, draft: u32, reduce: u32) {
     let base = (xgroup * 2 + simd) * cols;
     if base >= outputs { return; }
+    let mut i = 0;
+    if draft == 1 {
+        let prefix = selection_at(0);
+        while i < cols {
+            let mut row = base + i;
+            if row >= prefix { row = selection_at(2 + row - prefix); }
+            set_selected(i, row);
+            i = i + 1;
+        }
+    }
     let mut k = lane * width;
     while k < inputs {
         let mut r = 0;
@@ -22,10 +37,7 @@ pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: 
         while i < cols {
             let mut row = base + i;
             if row >= outputs { row = outputs - 1; }
-            if draft == 1 {
-                let prefix = selection_at(0);
-                if row >= prefix { row = selection_at(2 + row - prefix); }
-            }
+            if draft == 1 { row = selected(i); }
             let g = row * (inputs / group_size) + k / group_size;
             let offset = row * (inputs * bits / 8) + k * bits / 8;
             r = 0;
@@ -39,13 +51,28 @@ pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: 
     }
     let mut r = 0;
     while r < tile {
+        let mut best = neg_inf();
+        let mut winner = 0;
         let mut i = 0;
         while i < cols {
             let value = sum_float(accumulated(r, i));
             if lane == 0 {
-                if base + i < outputs { put_logit((ygroup * tile + r) * outputs + base + i, value); }
+                if reduce == 1 {
+                    let score = round_half(value);
+                    if score > best {
+                        best = score;
+                        winner = i;
+                    }
+                } else if base + i < outputs {
+                    put_logit((ygroup * tile + r) * outputs + base + i, value);
+                }
             }
             i = i + 1;
+        }
+        if reduce == 1 {
+            if lane == 0 {
+                put_winner(((ygroup * tile + r) * outputs + base) / cols, best, winner);
+            }
         }
         r = r + 1;
     }

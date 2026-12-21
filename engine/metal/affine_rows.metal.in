@@ -9,6 +9,9 @@
 #define HC_ACTIVATE
 #endif
 #endif
+#if @uint(candidates)
+#define TOP_SPAN columns
+#endif
 #if @uint(draft)
 #define DRAFT_ROWS 1
 #endif
@@ -33,6 +36,12 @@ inline constexpr int affine_width(){
 #endif
                      uint3 group [[threadgroup_position_in_grid]],
                      uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
+#ifdef TOP_SPAN
+    static_assert(OUTPUTS%columns==0);
+    constexpr uint candidates=1;
+#else
+    constexpr uint candidates=0;
+#endif
     constexpr int pack=hc_pack_factor<BITS>();
     constexpr int width=affine_width<BITS,INPUTS,pack>();
 #ifdef HC_PAIR

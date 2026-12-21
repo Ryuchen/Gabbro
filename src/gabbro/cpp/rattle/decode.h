@@ -1,7 +1,7 @@
 #pragma once
 #include <string>
 namespace rattle::msl {
-inline std::string affine_rows(unsigned activate, const std::string& activation, unsigned pair, unsigned draft, const std::string& projection, unsigned inputs, unsigned outputs, unsigned group_size, unsigned bits, unsigned tile, unsigned columns){
+inline std::string affine_rows(unsigned activate, const std::string& activation, unsigned pair, unsigned candidates, unsigned draft, const std::string& projection, unsigned inputs, unsigned outputs, unsigned group_size, unsigned bits, unsigned tile, unsigned columns){
     return R"msl(// SPDX-License-Identifier: Apache-2.0
 // Adapted from oMLX 0.8.6rc2 hc_fused.py and hc_projection.py.
 #include <metal_stdlib>
@@ -12,6 +12,9 @@ inline std::string affine_rows(unsigned activate, const std::string& activation,
 #else
 #define HC_ACTIVATE
 #endif
+#endif
+#if )msl" + std::to_string(candidates) + R"msl(
+#define TOP_SPAN columns
 #endif
 #if )msl" + std::to_string(draft) + R"msl(
 #define DRAFT_ROWS 1
@@ -66,6 +69,12 @@ kernel void affine_rows(device const half* x,device const uchar* weights,
 #endif
                      uint3 group [[threadgroup_position_in_grid]],
                      uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
+#ifdef TOP_SPAN
+    static_assert(OUTPUTS%columns==0);
+    constexpr uint candidates=1;
+#else
+    constexpr uint candidates=0;
+#endif
     constexpr int pack=hc_pack_factor<BITS>();
     constexpr int width=affine_width<BITS,INPUTS,pack>();
 #ifdef HC_PAIR
@@ -76,6 +85,7 @@ kernel void affine_rows(device const half* x,device const uchar* weights,
 #define store_projection(i,v) logits[i]=half(v)
 #endif
 
+uint selected[columns];
 float acc[TILE][columns]={}, v[TILE][width], sum[TILE];
 #ifdef DRAFT_ROWS
 constexpr uint draft=1;
@@ -84,91 +94,126 @@ constexpr uint draft=1;
 constexpr uint draft=0;
 #define selection_at(i) 0u
 #endif
-    auto v16 = (group.x * 2u);
-    auto v15 = (v16 + simd);
-    auto v12 = (v15 * uint(columns));
-    auto v17 = (v12 >= uint(OUTPUTS));
-    if (v17) {
+    auto v18 = (group.x * 2u);
+    auto v17 = (v18 + simd);
+    auto v13 = (v17 * uint(columns));
+    auto v19 = (v13 >= uint(OUTPUTS));
+    if (v19) {
         return;
     }
-    auto v13 = (lane * width);
-    while (v13 < uint(INPUTS)) {
-        auto v19 = 0u;
-        #pragma clang loop unroll(full)
-        for (; v19 < uint(TILE); v19 += 1u) {
-            auto v22 = v19;
-            auto v26 = (group.y * uint(TILE));
-            auto v25 = (v26 + v19);
-            auto v24 = (v25 * uint(INPUTS));
-            auto v23 = (v24 + v13);
-            sum[v22]=hc_load_vector<half,width,BITS>(x+v23,v[v22]);
-        }
-        auto v20 = 0u;
-        #pragma clang loop unroll(full)
-        for (; v20 < uint(columns); v20 += 1u) {
-            auto v29 = (v12 + v20);
-            auto v32 = (v29 >= uint(OUTPUTS));
-            if (v32) {
-                v29 = (uint(OUTPUTS) - 1u);
-            }
-            auto v33 = (draft == 1u);
-            if (v33) {
-                auto v34 = selection_at(0u);
-                auto v35 = (v29 >= v34);
-                if (v35) {
-                    auto v38 = (2u + v29);
-                    auto v37 = (v38 - v34);
-                    auto v36 = selection_at(v37);
-                    v29 = v36;
-                }
-            }
-            auto v40 = v29;
-            auto v41 = (uint(INPUTS) / uint(GS));
-            auto v39 = (v40 * v41);
-            auto v42 = (v13 / uint(GS));
-            auto v30 = (v39 + v42);
-            auto v44 = v29;
-            auto v46 = (uint(INPUTS) * uint(BITS));
-            auto v45 = (v46 / 8u);
-            auto v43 = (v44 * v45);
-            auto v48 = (v13 * uint(BITS));
-            auto v47 = (v48 / 8u);
-            auto v31 = (v43 + v47);
-            v19 = 0u;
-            #pragma clang loop unroll(full)
-            for (; v19 < uint(TILE); v19 += 1u) {
-                auto v50 = v19;
-                auto v51 = v20;
-                auto v53 = acc[v19][v20];
-                auto v54 = hc_qdot<width,BITS>(weights+v31,v[v19],scales[v30],biases[v30],sum[v19]);
-                auto v52 = (v53 + v54);
-                acc[v50][v51]=v52;
-            }
-        }
-        auto v56 = v13;
-        auto v57 = (32u * width);
-        v13 = (v56 + v57);
-    }
     auto v14 = 0u;
-    #pragma clang loop unroll(full)
-    for (; v14 < uint(TILE); v14 += 1u) {
-        auto v59 = 0u;
+    auto v20 = (draft == 1u);
+    if (v20) {
+        auto v21 = selection_at(0u);
+        for (; v14 < uint(columns); v14 += 1u) {
+            auto v23 = (v13 + v14);
+            auto v24 = (v23 >= v21);
+            if (v24) {
+                auto v27 = (2u + v23);
+                auto v26 = (v27 - v21);
+                auto v25 = selection_at(v26);
+                v23 = v25;
+            }
+            selected[v14]=v23;
+        }
+    }
+    auto v15 = (lane * width);
+    while (v15 < uint(INPUTS)) {
+        auto v30 = 0u;
         #pragma clang loop unroll(full)
-        for (; v59 < uint(columns); v59 += 1u) {
-            auto v62 = acc[v14][v59];
-            auto v61 = simd_sum(v62);
-            auto v63 = (lane == 0u);
-            if (v63) {
-                auto v65 = (v12 + v59);
-                auto v64 = (v65 < uint(OUTPUTS));
-                if (v64) {
-                    auto v70 = (group.y * uint(TILE));
-                    auto v69 = (v70 + v14);
-                    auto v68 = (v69 * uint(OUTPUTS));
-                    auto v67 = (v68 + v12);
-                    auto v66 = (v67 + v59);
-                    store_projection(v66, v61);
+        for (; v30 < uint(TILE); v30 += 1u) {
+            auto v33 = v30;
+            auto v37 = (group.y * uint(TILE));
+            auto v36 = (v37 + v30);
+            auto v35 = (v36 * uint(INPUTS));
+            auto v34 = (v35 + v15);
+            sum[v33]=hc_load_vector<half,width,BITS>(x+v34,v[v33]);
+        }
+        auto v31 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v31 < uint(columns); v31 += 1u) {
+            auto v40 = (v13 + v31);
+            auto v43 = (v40 >= uint(OUTPUTS));
+            if (v43) {
+                v40 = (uint(OUTPUTS) - 1u);
+            }
+            auto v44 = (draft == 1u);
+            if (v44) {
+                auto v45 = selected[v31];
+                v40 = v45;
+            }
+            auto v47 = v40;
+            auto v48 = (uint(INPUTS) / uint(GS));
+            auto v46 = (v47 * v48);
+            auto v49 = (v15 / uint(GS));
+            auto v41 = (v46 + v49);
+            auto v51 = v40;
+            auto v53 = (uint(INPUTS) * uint(BITS));
+            auto v52 = (v53 / 8u);
+            auto v50 = (v51 * v52);
+            auto v55 = (v15 * uint(BITS));
+            auto v54 = (v55 / 8u);
+            auto v42 = (v50 + v54);
+            v30 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v30 < uint(TILE); v30 += 1u) {
+                auto v57 = v30;
+                auto v58 = v31;
+                auto v60 = acc[v30][v31];
+                auto v61 = hc_qdot<width,BITS>(weights+v42,v[v30],scales[v41],biases[v41],sum[v30]);
+                auto v59 = (v60 + v61);
+                acc[v57][v58]=v59;
+            }
+        }
+        auto v63 = v15;
+        auto v64 = (32u * width);
+        v15 = (v63 + v64);
+    }
+    auto v16 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v16 < uint(TILE); v16 += 1u) {
+        auto v66 = -INFINITY;
+        auto v67 = 0u;
+        auto v68 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v68 < uint(columns); v68 += 1u) {
+            auto v71 = acc[v16][v68];
+            auto v70 = simd_sum(v71);
+            auto v72 = (lane == 0u);
+            if (v72) {
+                auto v73 = (candidates == 1u);
+                if (v73) {
+                    auto v74 = float(half(v70));
+                    auto v75 = (v74 > v66);
+                    if (v75) {
+                        v66 = v74;
+                        auto v76 = v68;
+                        v67 = v76;
+                    }
+                } else {
+                    auto v78 = (v13 + v68);
+                    auto v77 = (v78 < uint(OUTPUTS));
+                    if (v77) {
+                        auto v83 = (group.y * uint(TILE));
+                        auto v82 = (v83 + v16);
+                        auto v81 = (v82 * uint(OUTPUTS));
+                        auto v80 = (v81 + v13);
+                        auto v79 = (v80 + v68);
+                        store_projection(v79, v70);
+                    }
                 }
+            }
+        }
+        auto v85 = (candidates == 1u);
+        if (v85) {
+            auto v86 = (lane == 0u);
+            if (v86) {
+                auto v91 = (group.y * uint(TILE));
+                auto v90 = (v91 + v16);
+                auto v89 = (v90 * uint(OUTPUTS));
+                auto v88 = (v89 + v13);
+                auto v87 = (v88 / uint(columns));
+                store_projection(2u*(v87),v66),store_projection(2u*(v87)+1u,v67);
             }
         }
     }
@@ -1289,6 +1334,7 @@ METAL_FUNC void project(
         auto v16 = (lane * uint(width));
         auto v13 = (v15 + v16);
         auto v14 = 0u;
+        #pragma clang loop unroll(full)
         for (; v14 < uint(width); v14 += 1u) {
             auto v18 = v14;
             auto v19 = (v13 + v14);
@@ -1794,8 +1840,10 @@ kernel void gdn_inputs8(device const half* x,
     device half* qkv,device half* z,device half* a,device half* b,
     uint3 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
     uint simd [[simdgroup_index_in_threadgroup]]){
+    constexpr uint candidates=0;
 #define store_projection(i,v) store_gdn(qkv,z,a,b,i,v)
 
+uint selected[columns];
 float acc[TILE][columns]={}, v[TILE][width], sum[TILE];
 #ifdef DRAFT_ROWS
 constexpr uint draft=1;
@@ -1804,91 +1852,126 @@ constexpr uint draft=1;
 constexpr uint draft=0;
 #define selection_at(i) 0u
 #endif
-    auto v16 = (group.x * 2u);
-    auto v15 = (v16 + simd);
-    auto v12 = (v15 * uint(columns));
-    auto v17 = (v12 >= uint(OUTPUTS));
-    if (v17) {
+    auto v18 = (group.x * 2u);
+    auto v17 = (v18 + simd);
+    auto v13 = (v17 * uint(columns));
+    auto v19 = (v13 >= uint(OUTPUTS));
+    if (v19) {
         return;
     }
-    auto v13 = (lane * width);
-    while (v13 < uint(INPUTS)) {
-        auto v19 = 0u;
-        #pragma clang loop unroll(full)
-        for (; v19 < uint(TILE); v19 += 1u) {
-            auto v22 = v19;
-            auto v26 = (group.y * uint(TILE));
-            auto v25 = (v26 + v19);
-            auto v24 = (v25 * uint(INPUTS));
-            auto v23 = (v24 + v13);
-            sum[v22]=hc_load_vector<half,width,BITS>(x+v23,v[v22]);
-        }
-        auto v20 = 0u;
-        #pragma clang loop unroll(full)
-        for (; v20 < uint(columns); v20 += 1u) {
-            auto v29 = (v12 + v20);
-            auto v32 = (v29 >= uint(OUTPUTS));
-            if (v32) {
-                v29 = (uint(OUTPUTS) - 1u);
-            }
-            auto v33 = (draft == 1u);
-            if (v33) {
-                auto v34 = selection_at(0u);
-                auto v35 = (v29 >= v34);
-                if (v35) {
-                    auto v38 = (2u + v29);
-                    auto v37 = (v38 - v34);
-                    auto v36 = selection_at(v37);
-                    v29 = v36;
-                }
-            }
-            auto v40 = v29;
-            auto v41 = (uint(INPUTS) / uint(GS));
-            auto v39 = (v40 * v41);
-            auto v42 = (v13 / uint(GS));
-            auto v30 = (v39 + v42);
-            auto v44 = v29;
-            auto v46 = (uint(INPUTS) * uint(BITS));
-            auto v45 = (v46 / 8u);
-            auto v43 = (v44 * v45);
-            auto v48 = (v13 * uint(BITS));
-            auto v47 = (v48 / 8u);
-            auto v31 = (v43 + v47);
-            v19 = 0u;
-            #pragma clang loop unroll(full)
-            for (; v19 < uint(TILE); v19 += 1u) {
-                auto v50 = v19;
-                auto v51 = v20;
-                auto v53 = acc[v19][v20];
-                auto v54 = hc_qdot<width,BITS>(weights+v31,v[v19],scales[v30],biases[v30],sum[v19]);
-                auto v52 = (v53 + v54);
-                acc[v50][v51]=v52;
-            }
-        }
-        auto v56 = v13;
-        auto v57 = (32u * width);
-        v13 = (v56 + v57);
-    }
     auto v14 = 0u;
-    #pragma clang loop unroll(full)
-    for (; v14 < uint(TILE); v14 += 1u) {
-        auto v59 = 0u;
+    auto v20 = (draft == 1u);
+    if (v20) {
+        auto v21 = selection_at(0u);
+        for (; v14 < uint(columns); v14 += 1u) {
+            auto v23 = (v13 + v14);
+            auto v24 = (v23 >= v21);
+            if (v24) {
+                auto v27 = (2u + v23);
+                auto v26 = (v27 - v21);
+                auto v25 = selection_at(v26);
+                v23 = v25;
+            }
+            selected[v14]=v23;
+        }
+    }
+    auto v15 = (lane * width);
+    while (v15 < uint(INPUTS)) {
+        auto v30 = 0u;
         #pragma clang loop unroll(full)
-        for (; v59 < uint(columns); v59 += 1u) {
-            auto v62 = acc[v14][v59];
-            auto v61 = simd_sum(v62);
-            auto v63 = (lane == 0u);
-            if (v63) {
-                auto v65 = (v12 + v59);
-                auto v64 = (v65 < uint(OUTPUTS));
-                if (v64) {
-                    auto v70 = (group.y * uint(TILE));
-                    auto v69 = (v70 + v14);
-                    auto v68 = (v69 * uint(OUTPUTS));
-                    auto v67 = (v68 + v12);
-                    auto v66 = (v67 + v59);
-                    store_projection(v66, v61);
+        for (; v30 < uint(TILE); v30 += 1u) {
+            auto v33 = v30;
+            auto v37 = (group.y * uint(TILE));
+            auto v36 = (v37 + v30);
+            auto v35 = (v36 * uint(INPUTS));
+            auto v34 = (v35 + v15);
+            sum[v33]=hc_load_vector<half,width,BITS>(x+v34,v[v33]);
+        }
+        auto v31 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v31 < uint(columns); v31 += 1u) {
+            auto v40 = (v13 + v31);
+            auto v43 = (v40 >= uint(OUTPUTS));
+            if (v43) {
+                v40 = (uint(OUTPUTS) - 1u);
+            }
+            auto v44 = (draft == 1u);
+            if (v44) {
+                auto v45 = selected[v31];
+                v40 = v45;
+            }
+            auto v47 = v40;
+            auto v48 = (uint(INPUTS) / uint(GS));
+            auto v46 = (v47 * v48);
+            auto v49 = (v15 / uint(GS));
+            auto v41 = (v46 + v49);
+            auto v51 = v40;
+            auto v53 = (uint(INPUTS) * uint(BITS));
+            auto v52 = (v53 / 8u);
+            auto v50 = (v51 * v52);
+            auto v55 = (v15 * uint(BITS));
+            auto v54 = (v55 / 8u);
+            auto v42 = (v50 + v54);
+            v30 = 0u;
+            #pragma clang loop unroll(full)
+            for (; v30 < uint(TILE); v30 += 1u) {
+                auto v57 = v30;
+                auto v58 = v31;
+                auto v60 = acc[v30][v31];
+                auto v61 = hc_qdot<width,BITS>(weights+v42,v[v30],scales[v41],biases[v41],sum[v30]);
+                auto v59 = (v60 + v61);
+                acc[v57][v58]=v59;
+            }
+        }
+        auto v63 = v15;
+        auto v64 = (32u * width);
+        v15 = (v63 + v64);
+    }
+    auto v16 = 0u;
+    #pragma clang loop unroll(full)
+    for (; v16 < uint(TILE); v16 += 1u) {
+        auto v66 = -INFINITY;
+        auto v67 = 0u;
+        auto v68 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v68 < uint(columns); v68 += 1u) {
+            auto v71 = acc[v16][v68];
+            auto v70 = simd_sum(v71);
+            auto v72 = (lane == 0u);
+            if (v72) {
+                auto v73 = (candidates == 1u);
+                if (v73) {
+                    auto v74 = float(half(v70));
+                    auto v75 = (v74 > v66);
+                    if (v75) {
+                        v66 = v74;
+                        auto v76 = v68;
+                        v67 = v76;
+                    }
+                } else {
+                    auto v78 = (v13 + v68);
+                    auto v77 = (v78 < uint(OUTPUTS));
+                    if (v77) {
+                        auto v83 = (group.y * uint(TILE));
+                        auto v82 = (v83 + v16);
+                        auto v81 = (v82 * uint(OUTPUTS));
+                        auto v80 = (v81 + v13);
+                        auto v79 = (v80 + v68);
+                        store_projection(v79, v70);
+                    }
                 }
+            }
+        }
+        auto v85 = (candidates == 1u);
+        if (v85) {
+            auto v86 = (lane == 0u);
+            if (v86) {
+                auto v91 = (group.y * uint(TILE));
+                auto v90 = (v91 + v16);
+                auto v89 = (v90 * uint(OUTPUTS));
+                auto v88 = (v89 + v13);
+                auto v87 = (v88 / uint(columns));
+                store_projection(2u*(v87),v66),store_projection(2u*(v87)+1u,v67);
             }
         }
     }
@@ -3082,6 +3165,7 @@ inline float hc_load_vector(const device T* x, thread float* xt) {
     }
     auto v4 = as_type<float>(0u);
     auto v5 = 0u;
+    #pragma clang loop unroll(full)
     while (v5 < uint(N)) {
         auto v10 = (uint(bits) == 8u);
         if (v10) {
@@ -3120,6 +3204,7 @@ inline float hc_qdot(const device uint8_t* w, const thread float* xt, float scal
     auto v6 = (1u << uint(bits));
     auto v4 = (v6 - 1u);
     auto v5 = 0u;
+    #pragma clang loop unroll(full)
     while (v5 < uint(N)) {
         auto v8 = (uint(bits) == 8u);
         if (v8) {
@@ -3303,6 +3388,7 @@ inline float hc_load_vector_tg(const threadgroup T* x, thread float* xt) {
     }
     auto v4 = as_type<float>(0u);
     auto v5 = 0u;
+    #pragma clang loop unroll(full)
     while (v5 < uint(N)) {
         auto v10 = (uint(bits) == 8u);
         if (v10) {

@@ -190,6 +190,7 @@
     }
   },
   "expert_project": {
+    "unroll": ["width"],
     "params": {
       "k": "uint(K)",
       "width": "uint(width)",
@@ -905,6 +906,7 @@
     }
   },
   "affine_load": {
+    "unroll": ["width"],
     "params": {
       "width": "uint(N)",
       "bits": "uint(bits)"
@@ -916,6 +918,7 @@
     }
   },
   "affine_dot": {
+    "unroll": ["width"],
     "params": {
       "width": "uint(N)",
       "bits": "uint(bits)"
@@ -1104,15 +1107,19 @@
       "group_size": "uint(GS)",
       "tile": "uint(TILE)",
       "cols": "uint(columns)",
-      "draft": "draft"
+      "draft": "draft",
+      "reduce": "candidates"
     },
-    "storage": "float acc[TILE][columns]={}, v[TILE][width], sum[TILE];\n#ifdef DRAFT_ROWS\nconstexpr uint draft=1;\n#define selection_at(i) uint(selection[i])\n#else\nconstexpr uint draft=0;\n#define selection_at(i) 0u\n#endif",
+    "storage": "uint selected[columns];\nfloat acc[TILE][columns]={}, v[TILE][width], sum[TILE];\n#ifdef DRAFT_ROWS\nconstexpr uint draft=1;\n#define selection_at(i) uint(selection[i])\n#else\nconstexpr uint draft=0;\n#define selection_at(i) 0u\n#endif",
     "operations": {
       "load_row": ["unit u32 u32", "sum[{0}]=hc_load_vector<half,width,BITS>(x+{1},v[{0}])"],
       "selection_at": ["u32 u32", "selection_at({0})"],
       "dot": ["f32 u32 u32 u32", "hc_qdot<width,BITS>(weights+{1},v[{0}],scales[{2}],biases[{2}],sum[{0}])"],
       "save": ["unit u32 u32 f32", "acc[{0}][{1}]={2}"],
       "accumulated": ["f32 u32 u32", "acc[{0}][{1}]"],
+      "set_selected": ["unit u32 u32", "selected[{0}]={1}"],
+      "selected": ["u32 u32", "selected[{0}]"],
+      "put_winner": ["unit u32 f32 u32", "store_projection(2u*({0}),{1}),store_projection(2u*({0})+1u,{2})"],
       "put_logit": ["unit u32 f32", "store_projection({0}, {1})"]
     }
   },

@@ -1,4 +1,4 @@
-// Rattle-Metal affine_layout.rt SHA-256 c3f5b5bb42efe96081ed27a16221a748452b8952248dbe97d29c9c83ef458960
+// Rattle-Metal affine_layout.rt SHA-256 4c16c526e4fa6ab1fbd1db600052f2e3c8741917d9894d630ff17c7b452564bb
 {
     rattle::Slots<AffineLayout, 1> rt_affine;
     const unsigned rt_args[] = {unsigned(inputs), unsigned(outputs), unsigned(bits), unsigned(group), unsigned(n)};

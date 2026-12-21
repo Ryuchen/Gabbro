@@ -40,7 +40,7 @@ inline Dispatch affine_dispatch(int inputs,int outputs,int bits,int group,int n,
     auto& kernel=kernels[{inputs,outputs,bits,group,tile,int(store)}];
     if(!kernel){
         Library lib(rattle::msl::affine_rows(store!=AffineStore::Plain,program::activation,
-                    store==AffineStore::Pair,false,rattle::msl::projection_math,inputs,outputs,group,bits,tile,columns));
+                    store==AffineStore::Pair,false,false,rattle::msl::projection_math,inputs,outputs,group,bits,tile,columns));
         kernel=lib.pipeline(rattle::msl::entry::affine_rows);
     }
     return dispatch(kernel,rows,groups);

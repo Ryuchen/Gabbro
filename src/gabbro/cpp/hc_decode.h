@@ -6,6 +6,7 @@
 #include "metal_plan.h"
 
 #include "affine_rows.h"
+#include "top_token.h"
 
 namespace native {
 struct MixLayout {
@@ -32,7 +33,7 @@ inline void compile_mix(const Library& lib,bool inject,MixPlans& plans,MixPlans*
     auto single=lib.pipeline(rattle::msl::entry::hc_down_single);
     auto down=lib.pipeline(rattle::msl::entry::hc_down),up=lib.pipeline(rattle::msl::entry::hc_up);
     bool head=scores!=nullptr;
-    auto top=head?lib.pipeline("top_token"):decltype(up){};
+    size_t candidates=0;
     auto limit=plans.size();
     vector<Dispatch> steps;
     MixLayout layout{};
@@ -44,16 +45,26 @@ inline void compile_mix(const Library& lib,bool inject,MixPlans& plans,MixPlans*
     auto up_projection=[&](unsigned n){
         steps.push_back(program::mix_up(up,inject,head,n,layout.up_groups,layout.up_threads));
     };
-    auto project_tokens=[&](int n){
-        steps.push_back(affine_dispatch(rattle::model::hidden,rattle::model::vocabulary,rattle::model::head_bits,
-                                        rattle::model::head_group,n,program::affine_head));
+    auto project_tokens=[&](int n,bool reduce){
+        using namespace rattle::model;
+        auto [tile,columns,groups,rows]=affine_layout(hidden,vocabulary,head_bits,head_group,n);
+        Library projection(rattle::msl::affine_rows(false,"",false,reduce,false,rattle::msl::projection_math,
+                           hidden,vocabulary,head_group,head_bits,tile,columns)+(reduce?top_token_source:""));
+        steps.push_back(program::affine_head(projection.pipeline(rattle::msl::entry::affine_rows),rows,groups,reduce));
+        if(reduce){
+            candidates=size_t(n)*vocabulary/columns*sizeof(uint32_t);
+            steps.push_back(program::head_top(projection.pipeline("top_token"),n));
+        }
     };
     auto save_scores=[&](unsigned slot,size_t hidden,size_t partial,size_t projection){
         scores->at(slot)=make_shared<Plan>(steps,initializer_list<size_t>{hidden,partial,projection});
+        steps.pop_back();
     };
-    auto select_token=[&](unsigned n){steps.push_back(program::head_top(top,n));};
     auto save_head=[&](unsigned slot,size_t hidden,size_t partial,size_t projection){
-        plans.at(slot)=make_shared<Plan>(std::move(steps),initializer_list<size_t>{hidden,partial,projection});
+        vector<size_t> offsets;
+        auto bytes=Workspace::layout(0,SIZE_MAX,{hidden,partial,projection,candidates},
+                                    [&](size_t start){offsets.push_back(start);});
+        plans.at(slot)=make_shared<Plan>(std::move(steps),std::move(offsets),bytes,true);
     };
     auto save_layer=[&](unsigned slot,size_t hidden,size_t partial){
         plans.at(slot)=make_shared<Plan>(std::move(steps),initializer_list<size_t>{hidden,partial});

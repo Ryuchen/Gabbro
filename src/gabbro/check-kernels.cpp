@@ -122,7 +122,20 @@ static int fingerprint(const char* model){
             return true;
         },nullptr,depth?&prefix:nullptr);
         puts("");
-        if(!depth) continue;
+        if(!depth){
+            options.chunk=64;
+            options.limit=1;
+            vector<int> first;
+            auto split=generate(w,prompt,options,[&](int token){first.push_back(token);return true;});
+            Session serial(w);
+            serial.prompt_length=prompt.size();
+            for(int end:{64,128,192,255})
+                gbr::eval(serial.forward({prompt.begin()+serial.offset,prompt.begin()+end}));
+            auto logits=serial.predict(serial.forward({prompt.back()}),w.root);
+            if(first!=vector<int>{options.sample(logits)} || split.overlaps!=4)
+                throw runtime_error("Chunked PLE changed the first token or missed a prefetch");
+            continue;
+        }
         if(cold.drafted==0 || prefix.probe(prompt,true)!=prompt.size() || prefix.probe(prompt,false))
             throw runtime_error("Missing or misplaced speculative checkpoint");
         vector<int> interrupted;
@@ -904,6 +917,19 @@ int main(int argc,char** argv){
         }
         auto logits=A(data.begin(),{4,248320},mx::float16);
         check("tied top tokens",native::top_tokens(logits),mx::argmax(logits,1));
+        for(int span:{2,4}){
+            vector<float> winners(4*248320/span*2);
+            for(int i=0;i<4;i++) for(int id:{2047+i,16384+i}){
+                int start=(i*248320+id)/span*2;
+                winners[start]=3;
+                winners[start+1]=id%span;
+            }
+            auto step=native::program::top_token(4);
+            step.kernel=native::Library("#define TOP_SPAN "+to_string(span)+"\n"+top_token_source).pipeline("top_token");
+            auto plan=make_shared<native::Plan>(vector<native::Dispatch>{step},initializer_list<size_t>{});
+            A packed(winners.begin(),{4,248320/span,2},mx::float16);
+            check("tied candidate tokens",A({4},mx::uint32,plan,{packed}),mx::argmax(logits,1));
+        }
         Sampling sampling;
         auto last=rows(logits,3,4);
         if(sampling.sample(last)!=2050) throw runtime_error("Wrong greedy token");
@@ -1864,8 +1890,7 @@ int main(int argc,char** argv){
             auto ids=mx::argmax(logits,1);
             mx::eval(logits,ids);
             auto actual=projection.run(w,hidden);
-            if(memcmp(logits.data<uint16_t>(),projection.logits->data<uint16_t>(),logits.nbytes()) ||
-               memcmp(ids.data<uint32_t>(),actual,ids.nbytes()))
+            if(projection.logits || memcmp(ids.data<uint32_t>(),actual,ids.nbytes()))
                 throw runtime_error("Native target head mismatch for "+to_string(hidden.shape(0))+" rows");
             if(projection.run(w,hidden,false) || projection.ids ||
                memcmp(logits.data<uint16_t>(),projection.logits->data<uint16_t>(),logits.nbytes()))

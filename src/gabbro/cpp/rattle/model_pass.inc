@@ -1,7 +1,7 @@
-// Rattle-Metal model_pass.rt SHA-256 1df019fbed959f4d73e85a8b46dddc33be5786ae1d8dc5bf2272699caaf4d4a8
+// Rattle-Metal model_pass.rt SHA-256 3623a77a5aafe05325ea7c0dada864c842a770035bfad0212b9401690dba66df
 {
     rattle::Slots<A, 2> rt_tensor;
-    const unsigned rt_args[] = {unsigned(width), unsigned(record), unsigned(reuse)};
+    const unsigned rt_args[] = {unsigned(width), unsigned(record), unsigned(reuse), unsigned(prefetched)};
     auto rt_call = [&](unsigned rt_op, unsigned rt0, unsigned, unsigned, unsigned, unsigned, unsigned) -> unsigned {
         switch (rt_op) {
         case 0: bind_graph(); return 0;

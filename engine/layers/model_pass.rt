@@ -8,7 +8,7 @@ unsafe extern "Rattle" {
     safe fn advance_offset();
 }
 
-pub fn model_pass(width: u32, record: u32, reuse: u32) -> u32 {
+pub fn model_pass(width: u32, record: u32, reuse: u32, prefetched: u32) -> u32 {
     if record == 1 {
         bind_graph();
         if reuse == 1 {
@@ -17,7 +17,7 @@ pub fn model_pass(width: u32, record: u32, reuse: u32) -> u32 {
             return result;
         }
     }
-    if width >= 32 { overlap_ple(); }
+    if width >= 32 && prefetched == 0 { overlap_ple(); }
     let hidden = run_stack();
     if width <= 4 { count_fused(); }
     if record == 1 { save_graph(hidden); }

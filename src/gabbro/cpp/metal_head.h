@@ -40,7 +40,7 @@ inline A draft_confidence(const A& logits,int count){
 // selection holds prefix length, total length and optional out-of-prefix IDs.
 // Rank by shortlist position so ties match the original concatenated argmax.
 inline vector<A> draft_head(const Weights& w,const A& x,const A& selection,int count){
-    static Library lib(rattle::msl::affine_rows(false,"",false,true,rattle::msl::projection_math,
+    static Library lib(rattle::msl::affine_rows(false,"",false,false,true,rattle::msl::projection_math,
         rattle::model::hidden,rattle::model::vocabulary,rattle::model::head_group,rattle::model::head_bits,
         rattle::model::draft_tile,rattle::model::draft_columns)+top_token_source);
     static auto project=lib.pipeline(rattle::msl::entry::affine_rows),top=lib.pipeline("top_token");
@@ -65,7 +65,7 @@ struct Head {
     MixPlans plans,scores_only;
     optional<A> logits,ids;
     explicit Head(pair<int,int> bits){
-        Library lib(mix_program(bits.first,bits.second,0)+top_token_source);
+        Library lib(mix_program(bits.first,bits.second,0));
         compile_mix(lib,false,plans,&scores_only);
     }
     static Head& get(const Weights& w){
@@ -103,11 +103,10 @@ struct Head {
             logits.emplace(gbr::Shape{n,rows},gbr::float16,scores_only[slot],std::move(args));
             eval_decode({*logits});
         };
-        auto evaluate_ids=[&](int rows,unsigned slot,unsigned score,unsigned token){
-            auto results=A::make_arrays({{n,rows},{n}},{gbr::float16,gbr::uint32},plans[slot],args);
-            eval_decode(results);
-            logits=results.at(score);
-            ids=results.at(token);
+        auto evaluate_ids=[&](unsigned slot){
+            logits.reset();
+            ids.emplace(gbr::Shape{n},gbr::uint32,plans[slot],std::move(args));
+            eval_decode({*ids});
         };
 #include "rattle/head_output.inc"
         return ids?ids->data<uint32_t>():nullptr;

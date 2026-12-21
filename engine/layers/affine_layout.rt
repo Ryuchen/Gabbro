@@ -5,7 +5,7 @@ unsafe extern "Rattle" {
 pub fn affine_layout(inputs: u32, outputs: u32, bits: u32, group: u32, n: u32) -> u32 {
     let mut tile = 1;
     if inputs >= 2048 && outputs >= 2048 && group == 64 && n <= 4 {
-        if bits == 5 || bits == 6 || bits == 8 { tile = n; }
+        if bits == 4 || bits == 5 || bits == 6 || bits == 8 { tile = n; }
     }
     let mut cols = 4;
     if tile > 1 { cols = 2; }
