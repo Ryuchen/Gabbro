@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from oMLX 0.8.6rc2 hc_fused.py.
 unsafe extern "Rattle" {
     safe fn load_row(x0: u32, x1: u32);
     safe fn set_selected(i: u32, id: u32);
@@ -13,7 +15,7 @@ unsafe extern "Rattle" {
     safe fn put_logit(x0: u32, x1: f32);
 }
 
-pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: u32, inputs: u32, outputs: u32, bits: u32, group_size: u32, tile: u32, cols: u32, draft: u32, reduce: u32) {
+pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: u32, inputs: u32, outputs: u32, bits: u32, group_size: u32, tile: u32, cols: u32, draft: u32, reduce: u32, nrows: u32) {
     let base = (xgroup * 2 + simd) * cols;
     if base >= outputs { return; }
     let mut i = 0;
@@ -26,10 +28,13 @@ pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: 
             i = i + 1;
         }
     }
+    let mut rmax = tile;
+    let left = nrows - ygroup * tile;
+    if left < rmax { rmax = left; }
     let mut k = lane * width;
     while k < inputs {
         let mut r = 0;
-        while r < tile {
+        while r < rmax {
             load_row(r, (ygroup * tile + r) * inputs + k);
             r = r + 1;
         }
@@ -41,7 +46,7 @@ pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: 
             let g = row * (inputs / group_size) + k / group_size;
             let offset = row * (inputs * bits / 8) + k * bits / 8;
             r = 0;
-            while r < tile {
+            while r < rmax {
                 save(r, i, accumulated(r, i) + dot(r, offset, g));
                 r = r + 1;
             }
@@ -50,7 +55,7 @@ pub fn affine_projection(xgroup: u32, ygroup: u32, lane: u32, simd: u32, width: 
         k = k + 32 * width;
     }
     let mut r = 0;
-    while r < tile {
+    while r < rmax {
         let mut best = neg_inf();
         let mut winner = 0;
         let mut i = 0;

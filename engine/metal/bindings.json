@@ -1378,8 +1378,9 @@
       "tile": "uint(TILE)",
       "cols": "uint(columns)",
       "draft": "draft",
-      "reduce": "candidates"
-    },
+      "reduce": "candidates",
+      "nrows": "uint(NROWS)"
+      },
     "storage": "uint selected[columns];\nfloat acc[TILE][columns]={}, v[TILE][width], sum[TILE];\n#ifdef DRAFT_ROWS\nconstexpr uint draft=1;\n#define selection_at(i) uint(selection[i])\n#else\nconstexpr uint draft=0;\n#define selection_at(i) 0u\n#endif",
     "operations": {
       "load_row": ["unit u32 u32", "sum[{0}]=hc_load_vector<half,width,BITS>(x+{1},v[{0}])"],

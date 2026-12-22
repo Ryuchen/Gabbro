@@ -2169,7 +2169,7 @@ L_affine_dimensions_return:
 _rattle_affine_layout:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
-    sub sp, sp, #208
+    sub sp, sp, #224
     str x0, [sp, #0]
     str x2, [sp, #8]
     ldr w9, [x1, #0]
@@ -2217,75 +2217,76 @@ L_affine_layout_9:
 L_affine_layout_14_else:
     b L_affine_layout_2
 L_affine_layout_14:
-    ldr w9, [sp, #48]
-    movz w10, #4
-    cmp x9, x10
-    cset w9, ls
-    str w9, [sp, #88]
-    ldr w9, [sp, #88]
-    cbz w9, L_affine_layout_19_else
-    b L_affine_layout_19
-L_affine_layout_19_else:
-    b L_affine_layout_2
-L_affine_layout_19:
     ldr w9, [sp, #32]
     movz w10, #4
     cmp x9, x10
     cset w9, eq
-    str w9, [sp, #96]
-    ldr w9, [sp, #96]
-    cbz w9, L_affine_layout_32_else
-    b L_affine_layout_32
-L_affine_layout_32_else:
-    b L_affine_layout_30
-L_affine_layout_32:
-    b L_affine_layout_29
-L_affine_layout_30:
+    str w9, [sp, #88]
+    ldr w9, [sp, #88]
+    cbz w9, L_affine_layout_27_else
+    b L_affine_layout_27
+L_affine_layout_27_else:
+    b L_affine_layout_25
+L_affine_layout_27:
+    b L_affine_layout_24
+L_affine_layout_25:
     ldr w9, [sp, #32]
     movz w10, #5
     cmp x9, x10
     cset w9, eq
-    str w9, [sp, #104]
-    ldr w9, [sp, #104]
-    cbz w9, L_affine_layout_39_else
-    b L_affine_layout_39
-L_affine_layout_39_else:
-    b L_affine_layout_28
-L_affine_layout_39:
-L_affine_layout_29:
-    b L_affine_layout_27
-L_affine_layout_28:
+    str w9, [sp, #96]
+    ldr w9, [sp, #96]
+    cbz w9, L_affine_layout_34_else
+    b L_affine_layout_34
+L_affine_layout_34_else:
+    b L_affine_layout_23
+L_affine_layout_34:
+L_affine_layout_24:
+    b L_affine_layout_22
+L_affine_layout_23:
     ldr w9, [sp, #32]
     movz w10, #6
     cmp x9, x10
     cset w9, eq
-    str w9, [sp, #112]
-    ldr w9, [sp, #112]
-    cbz w9, L_affine_layout_47_else
-    b L_affine_layout_47
-L_affine_layout_47_else:
-    b L_affine_layout_26
-L_affine_layout_47:
-L_affine_layout_27:
-    b L_affine_layout_25
-L_affine_layout_26:
+    str w9, [sp, #104]
+    ldr w9, [sp, #104]
+    cbz w9, L_affine_layout_42_else
+    b L_affine_layout_42
+L_affine_layout_42_else:
+    b L_affine_layout_21
+L_affine_layout_42:
+L_affine_layout_22:
+    b L_affine_layout_20
+L_affine_layout_21:
     ldr w9, [sp, #32]
     movz w10, #8
     cmp x9, x10
     cset w9, eq
-    str w9, [sp, #120]
-    ldr w9, [sp, #120]
-    cbz w9, L_affine_layout_55_else
-    b L_affine_layout_55
-L_affine_layout_55_else:
-    b L_affine_layout_24
-L_affine_layout_55:
-L_affine_layout_25:
+    str w9, [sp, #112]
+    ldr w9, [sp, #112]
+    cbz w9, L_affine_layout_50_else
+    b L_affine_layout_50
+L_affine_layout_50_else:
+    b L_affine_layout_19
+L_affine_layout_50:
+L_affine_layout_20:
     ldr w9, [sp, #48]
     str w9, [sp, #56]
-    b L_affine_layout_23
-L_affine_layout_24:
-L_affine_layout_23:
+    b L_affine_layout_18
+L_affine_layout_19:
+L_affine_layout_18:
+    ldr w9, [sp, #56]
+    movz w10, #4
+    cmp x9, x10
+    cset w9, hi
+    str w9, [sp, #120]
+    ldr w9, [sp, #120]
+    cbz w9, L_affine_layout_60_else
+    movz w9, #4
+    str w9, [sp, #56]
+    b L_affine_layout_60
+L_affine_layout_60_else:
+L_affine_layout_60:
     b L_affine_layout_1
 L_affine_layout_2:
 L_affine_layout_1:
@@ -2330,13 +2331,23 @@ L_affine_layout_69:
     str w9, [sp, #184]
     ldr w9, [sp, #48]
     ldr w10, [sp, #56]
+    adds w9, w9, w10
+    b.hs L_affine_layout_trap
+    str w9, [sp, #192]
+    ldr w9, [sp, #192]
+    movz w10, #1
+    subs w9, w9, w10
+    b.lo L_affine_layout_trap
+    str w9, [sp, #200]
+    ldr w9, [sp, #200]
+    ldr w10, [sp, #56]
     cbz w10, L_affine_layout_trap
     udiv w9, w9, w10
-    str w9, [sp, #192]
+    str w9, [sp, #208]
     ldr w2, [sp, #152]
     ldr w3, [sp, #160]
     ldr w4, [sp, #184]
-    ldr w5, [sp, #192]
+    ldr w5, [sp, #208]
     mov w6, wzr
     mov w7, wzr
     ldr x0, [sp, #0]
@@ -2344,8 +2355,8 @@ L_affine_layout_69:
     ldr x16, [sp, #8]
     blr x16
     cbnz x1, L_affine_layout_return
-    str w0, [sp, #200]
-    ldr w0, [sp, #200]
+    str w0, [sp, #216]
+    ldr w0, [sp, #216]
     b L_affine_layout_return
 L_affine_layout_trap:
     brk #1

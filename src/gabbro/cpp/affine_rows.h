@@ -5,6 +5,7 @@
 #include "metal_plan.h"
 
 namespace native {
+inline constexpr unsigned unbounded_rows=~0u;
 inline bool affine_dimensions(const A& weight,const A& scales,const A& biases,int k,int group,int bits,bool decode){
     int n=weight.shape(0);
     auto packed_shape=[&](int columns){
@@ -36,11 +37,11 @@ enum class AffineStore { Plain, Activate, Pair };
 inline Dispatch affine_dispatch(int inputs,int outputs,int bits,int group,int n,decltype(program::affine)* dispatch,
                                 AffineStore store=AffineStore::Plain){
     auto [tile,columns,groups,rows]=affine_layout(inputs,outputs,bits,group,n);
-    static thread_local map<array<int,6>,NS::SharedPtr<MTL::ComputePipelineState>> kernels;
-    auto& kernel=kernels[{inputs,outputs,bits,group,tile,int(store)}];
+    static thread_local map<array<int,7>,NS::SharedPtr<MTL::ComputePipelineState>> kernels;
+    auto& kernel=kernels[{inputs,outputs,bits,group,tile,int(store),n}];
     if(!kernel){
         Library lib(rattle::msl::affine_rows(store!=AffineStore::Plain,program::activation,
-                    store==AffineStore::Pair,false,false,rattle::msl::projection_math,inputs,outputs,group,bits,tile,columns));
+                    store==AffineStore::Pair,false,false,rattle::msl::projection_math,inputs,outputs,group,bits,tile,columns,n));
         kernel=lib.pipeline(rattle::msl::entry::affine_rows);
     }
     return dispatch(kernel,rows,groups);

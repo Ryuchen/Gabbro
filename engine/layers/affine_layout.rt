@@ -4,11 +4,12 @@ unsafe extern "Rattle" {
 
 pub fn affine_layout(inputs: u32, outputs: u32, bits: u32, group: u32, n: u32) -> u32 {
     let mut tile = 1;
-    if inputs >= 2048 && outputs >= 2048 && group == 64 && n <= 4 {
+    if inputs >= 2048 && outputs >= 2048 && group == 64 {
         if bits == 4 || bits == 5 || bits == 6 || bits == 8 { tile = n; }
+        if tile > 4 { tile = 4; }
     }
     let mut cols = 4;
     if tile > 1 { cols = 2; }
     let span = cols * 2;
-    schedule(tile, cols, (outputs + span - 1) / span, n / tile)
+    schedule(tile, cols, (outputs + span - 1) / span, (n + tile - 1) / tile)
 }

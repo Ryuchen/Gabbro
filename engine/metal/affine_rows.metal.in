@@ -16,7 +16,7 @@
 #define DRAFT_ROWS 1
 #endif
 @source(projection)
-constant constexpr int INPUTS=@uint(inputs),OUTPUTS=@uint(outputs),GS=@uint(group_size),BITS=@uint(bits),TILE=@uint(tile),columns=@uint(columns);
+constant constexpr int INPUTS=@uint(inputs),OUTPUTS=@uint(outputs),GS=@uint(group_size),BITS=@uint(bits),TILE=@uint(tile),columns=@uint(columns),NROWS=@uint(nrows);
 #ifdef HC_PAIR
 inline void store_pair(device half* activated,device half* injection,uint i,float v){
 @body(hc_pair)

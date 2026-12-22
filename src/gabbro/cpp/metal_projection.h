@@ -24,7 +24,7 @@ inline array<A,4> gdn_inputs8(const Weights& w,const string& prefix,const A& x){
     auto select_plan=[&](unsigned slot){plan=&plans.at(slot);return bool(*plan);};
     auto prepare=[&](int input,int output,int bits,int group){
         auto [tile,columns,groups,rows]=affine_layout(input,output,bits,group,n);
-        Library lib(rattle::msl::gdn_inputs8(rattle::msl::projection_math,tile,columns));
+        Library lib(rattle::msl::gdn_inputs8(rattle::msl::projection_math,tile,columns,n));
         *plan=make_shared<Plan>(vector<Dispatch>{
             program::gdn_inputs8(lib.pipeline(rattle::msl::entry::gdn_inputs8),rows,groups)
         },initializer_list<size_t>{});

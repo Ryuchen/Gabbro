@@ -42,7 +42,7 @@ inline A draft_confidence(const A& logits,int count){
 inline vector<A> draft_head(const Weights& w,const A& x,const A& selection,int count){
     static Library lib(rattle::msl::affine_rows(false,"",false,false,true,rattle::msl::projection_math,
         rattle::model::hidden,rattle::model::vocabulary,rattle::model::head_group,rattle::model::head_bits,
-        rattle::model::draft_tile,rattle::model::draft_columns)+top_token_source);
+        rattle::model::draft_tile,rattle::model::draft_columns,unbounded_rows)+top_token_source);
     static auto project=lib.pipeline(rattle::msl::entry::affine_rows),top=lib.pipeline("top_token");
     static thread_local map<int,shared_ptr<Plan>> plans;
     auto& plan=plans[count];
@@ -71,7 +71,7 @@ inline A coarse_selection(const Weights& w,const A& x){
     }
     static auto plan=[]{
         Library lib(rattle::msl::affine_rows(false,"",false,false,false,rattle::msl::projection_math,
-                                             hidden,vocabulary,head_group,3,draft_tile,draft_columns));
+                                             hidden,vocabulary,head_group,3,draft_tile,draft_columns,unbounded_rows));
         vector<Dispatch> steps{
             program::coarse_project(lib.pipeline(rattle::msl::entry::affine_rows),vocabulary),
             program::coarse_local(),program::coarse_merge()

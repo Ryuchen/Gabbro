@@ -1,5 +1,6 @@
 #pragma once
 #include "proposals.h"
+#include "affine_rows.h"
 
 struct FlashWeights {
     unordered_map<string,A> data;
@@ -224,7 +225,7 @@ struct FlashDraft {
             weights.tensor("candidate_selector.successor_codebook",{248320,256}),A({anchor,count})});
         static Library lib(rattle::msl::affine_rows(false,"",false,false,true,rattle::msl::projection_math,
             rattle::model::hidden,rattle::model::vocabulary,rattle::model::head_group,rattle::model::head_bits,
-            rattle::model::draft_tile,rattle::model::draft_columns));
+            rattle::model::draft_tile,rattle::model::draft_columns,native::unbounded_rows));
         static auto project_head=lib.pipeline(rattle::msl::entry::affine_rows);
         vector<Dispatch> steps{
             program::flash_project(project_head,total,count),

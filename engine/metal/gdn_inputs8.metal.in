@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 @source(projection)
-constant constexpr int TILE=@uint(tile),columns=@uint(columns);
+constant constexpr int TILE=@uint(tile),columns=@uint(columns),NROWS=@uint(nrows);
 constant constexpr int INPUTS=@model(hidden),OUTPUTS=@model(gdn_outputs),GS=@model(gdn_group),BITS=@model(gdn_bits),width=@model(gdn_vector);
 inline void store_gdn(device half* qkv,device half* z,device half* a,device half* b,uint index,float value){
 @body(gdn_projection)

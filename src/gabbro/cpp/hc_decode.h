@@ -50,7 +50,7 @@ inline void compile_mix(const Library& lib,bool inject,MixPlans& plans,MixPlans*
         using namespace rattle::model;
         auto [tile,columns,groups,rows]=affine_layout(hidden,vocabulary,head_bits,head_group,n);
         Library projection(rattle::msl::affine_rows(false,"",false,reduce,false,rattle::msl::projection_math,
-                           hidden,vocabulary,head_group,head_bits,tile,columns)+(reduce?top_token_source:""));
+                           hidden,vocabulary,head_group,head_bits,tile,columns,n)+(reduce?top_token_source:""));
         steps.push_back(program::affine_head(projection.pipeline(rattle::msl::entry::affine_rows),rows,groups,reduce));
         if(reduce){
             candidates=size_t(n)*vocabulary/columns*sizeof(uint32_t);
