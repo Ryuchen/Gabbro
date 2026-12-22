@@ -76,8 +76,8 @@ NSString *ane_compile_cache_root_directory() {
 
 // ~/Library/Caches/gabbro/ane/v1/<os-build>/<identifier>. The private ANE
 // runtime keys its compiled-program cache by this descriptor content hash.
-// oMLX only needs a matching cross-process lock; it must not assign this path
-// as the in-memory model URL (#3124).
+// The runtime only needs a matching cross-process lock; this path must not be
+// assigned as the in-memory model URL.
 NSString *ane_compile_cache_lock_entry(NSString *identifier) {
   NSString *os_build =
       [[NSProcessInfo processInfo] operatingSystemVersionString];
@@ -196,7 +196,7 @@ struct AneLoadResult {
 // by macOS 27, so both cache modes retain the historical temporary staging
 // path. With caching enabled, compiledModelExists probes Apple's persistent
 // cache directly; a hit skips materialization and compilation. A restored
-// program whose load fails is purged and recompiled exactly once. oMLX owns
+// program whose load fails is purged and recompiled exactly once. This path owns
 // only temporary MIL and weight inputs, deleting them on unload as before.
 AneLoadResult
 load_or_compile_ane_model(id model, NSString *identifier,

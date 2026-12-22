@@ -223,7 +223,7 @@ async function check(){
   const headers={Authorization:"Bearer fake-token","Content-Type":"application/json"}
   const device=await fetch(url+"/admin/api/device-info",{headers})
   assert.equal(device.status,200)
-  assert.deepEqual(await device.json(),{chip_name:"M1",chip_variant:"Max",memory_gb:64,gpu_cores:24,cpu_cores:10,owner_hash:null})
+  assert.deepEqual(await device.json(),{chip_name:"M1",chip_variant:"Max",memory_gb:64,gpu_cores:24,cpu_cores:10})
   const list=await (await fetch(url+"/v1/models",{headers})).json()
   for(const host of ["127.0.0.1","[::1]"]){
     const r=await run("/usr/bin/curl",["-qksSf","--noproxy","*","https://"+host+":"+tls+"/health"],{env,timeout:5000})

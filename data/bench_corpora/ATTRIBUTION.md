@@ -3,10 +3,12 @@
 The files in this directory are bundled only as deterministic throughput
 benchmark inputs. Runtime code never downloads corpus content.
 
-- `code_python.txt` is a snapshot of production Python source from oMLX,
-  licensed under Apache-2.0.
-- `code_mixed.txt` is a snapshot of Python, Swift, JavaScript/Jinja, C++, and
-  Metal source from oMLX, licensed under Apache-2.0.
+- `code_python.txt` is a snapshot of the CPython 3.13.11 standard library
+  (`Lib/`, excluding test directories), licensed under the Python Software
+  Foundation License.
+- `code_mixed.txt` is a snapshot of CPython 3.13.11 Python (`Lib/`) and C
+  (`Objects/`, `Python/`, `Parser/`) source, licensed under the Python
+  Software Foundation License.
 - `novel_ko.txt` contains the body text of the 33 works in the
   [KNoTE dataset](https://github.com/AKS-DHLAB/KNoTE), pinned to commit
   `add4f9dd99db7e322018d9993c86aadd8e8f4335`. KNoTE is licensed under
@@ -18,5 +20,6 @@ benchmark inputs. Runtime code never downloads corpus content.
   *I Am a Cat*, distributed by [Aozora Bunko](https://www.aozora.gr.jp/).
   Both works are public domain.
 
-`manifest.json` records source details, byte sizes, SHA-256 hashes, and token
-counts measured with representative Qwen3.6 and DeepSeek V4 tokenizers.
+`manifest.json` records source details, byte sizes, SHA-256 hashes, and, for
+the novel corpora, token counts measured with representative Qwen3.6 and
+DeepSeek V4 tokenizers.

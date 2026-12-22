@@ -1,16 +1,16 @@
-# oQ: oMLX Quantization
+# oQ Quantization
 
 oQ makes a full-precision model smaller. It comes in three grades.
 
 | Grade | Format | Runs in | Choose it for |
 |---|---|---|---|
-| oQ | MLX affine | oMLX, mlx-lm, mlx-vlm, other MLX apps | Quick builds, widest compatibility |
+| oQ | MLX affine | mlx-lm, mlx-vlm, other MLX apps | Quick builds, widest compatibility |
 | oQe (enhanced) | MLX affine, better rounding | Same as oQ | Better quality, still standard MLX |
-| oQh (high precision) | oQh trellis codes | oMLX only | Best quality per size at low bits |
+| oQh (high precision) | oQh trellis codes | Trellis-capable engines only | Best quality per size at low bits |
 
 - oQ and oQe are standard MLX models. Any MLX app can load them.
 - oQh is more accurate than oQe at the same size, most of all at 2 to 3.5 bits.
-- Only oMLX can run oQh.
+- Only trellis-capable engines can run oQh.
 
 All grades are mixed precision. oQ measures each layer and gives more bits to the layers that need them. The total size stays close to the level you pick.
 
@@ -76,11 +76,11 @@ The file stays the size of the plan. Building takes longer than oQe.
 
 ### Calibration data
 
-All calibration data ships with oMLX. Nothing is downloaded. It covers code, chat, tool calling, reasoning, and English, Korean, Chinese, Japanese, German, French and Spanish text. Sampling uses a fixed seed, so runs are repeatable.
+All calibration data ships with the quantizer. Nothing is downloaded. It covers code, chat, tool calling, reasoning, and English, Korean, Chinese, Japanese, German, French and Spanish text. Sampling uses a fixed seed, so runs are repeatable.
 
 ## oQh
 
-oQh stores weights as trellis codes. oMLX's own engine, built for Apple GPUs, handles them:
+oQh stores weights as trellis codes. A dedicated engine, built for Apple GPUs, handles them:
 
 - A Metal tile search encodes the weights.
 - Metal kernels decode them in decode, prefill and MoE.
@@ -110,7 +110,7 @@ KL divergence from the original on general text (FLORES). Lower is better. Same 
 | Option | What it does |
 |---|---|
 | oQ Level | Size and quality level |
-| Precision | oQ, oQe (default) or oQh. oQh runs only in oMLX |
+| Precision | oQ, oQe (default) or oQh. oQh runs only in trellis-capable engines |
 | Text Only | Drops the vision encoder |
 | Preserve MTP weights | Keeps MTP heads for Lightning MTP. On by default when the model has them. Adds `-mtp` |
 | Keep original Engram tables | DeepSeek V4.1 and Qwen4 (qwen4_exp/qwen4_moe). Keeps the Engram tables, or the Qwen4 n-gram PLE table, at original precision. Adds `-ngram` |

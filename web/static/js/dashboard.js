@@ -210,16 +210,15 @@
                 embedding_audio_max_seconds: null,
             },
             savingModelSettings: false,
-            settingsApply: { open: false, mode: 'optimal', phase: 'input', recipeText: '', result: null, candidates: null, error: '' },
+            settingsApply: { open: false, phase: 'confirm', result: null, error: '' },
             loadingGenDefaults: false,
             loraAdapters: [],
             // Profile / template / preset state
             profiles: [],                // per-model profiles for selectedModel
             templates: [],               // global templates
-            presets: [],                 // curated presets (bundled + remote refresh)
+            presets: [],                 // curated presets (bundled)
             profileFields: { universal: [], model_specific: [] },  // loaded from /api/profile-fields
             profileScope: 'model',       // 'preset' | 'global' | 'model'
-            refreshingPresets: false,
             activeProfileName: null,     // currently-active profile for the form
             profilesDrift: false,        // true if form values differ from active profile
             _applySeq: 0,               // monotonic counter for apply race guard
@@ -498,11 +497,6 @@
             benchShowText: false,
             benchCopied: false,
             benchTip: null,
-            benchDeviceInfo: null,
-            benchUploadResults: [],
-            benchUploadDone: null,
-            benchUploading: false,
-            benchUploadSkipped: null,  // { reason, features } from the upload_skipped event
             benchUploadFlags: [],      // [{key, label}] acceleration active during the run
             benchDrafter: null,
             benchUnattached: [],
@@ -734,7 +728,6 @@
                     this.stopManagerStatusRefresh();
                 }
                 if (value === 'bench') {
-                    if (!this.benchDeviceInfo) await this.loadBenchDeviceInfo();
                     await this.loadBenchState();
                     await this.loadAccState();
                     await this.loadCtxBenchState();
@@ -1746,15 +1739,6 @@
             },
 
             async loadPresets() {
-                // Use localStorage cache if present, otherwise fall back to the bundled file.
-                const cached = localStorage.getItem('gabbro_preset_cache');
-                if (cached) {
-                    try {
-                        const parsed = JSON.parse(cached);
-                        this.presets = parsed.presets || [];
-                        return;
-                    } catch (e) { /* corrupted, fall through */ }
-                }
                 try {
                     const r = await fetch('/admin/static/gabbro_preset.json');
                     if (r.ok) {
@@ -1763,25 +1747,6 @@
                     }
                 } catch (e) {
                     console.error('Failed to load bundled presets:', e);
-                }
-            },
-
-            async refreshPresets() {
-                if (this.refreshingPresets) return;
-                this.refreshingPresets = true;
-                try {
-                    const r = await fetch('/admin/api/presets/refresh', { method: 'POST' });
-                    if (r.ok) {
-                        const data = await r.json();
-                        this.presets = data.presets || [];
-                        localStorage.setItem('gabbro_preset_cache', JSON.stringify(data));
-                    } else if (r.status === 401) {
-                        window.location.href = '/admin';
-                    }
-                } catch (e) {
-                    console.error('Preset refresh failed:', e);
-                } finally {
-                    this.refreshingPresets = false;
                 }
             },
 
@@ -2588,20 +2553,10 @@
                 }
             },
 
-            // Snapshot actions in the settings modal header. All three go
-            // through server endpoints that decode, validate and persist, so
-            // the form is rebuilt from the returned settings.
-            openSettingsApply(mode) {
-                this.settingsApply = {
-                    open: true,
-                    mode,
-                    phase: mode === 'recipe' ? 'input' : (mode === 'reset' ? 'confirm' : 'loading'),
-                    recipeText: '',
-                    result: null,
-                    candidates: null,
-                    error: '',
-                };
-                if (mode === 'optimal') this.loadOptimalCandidates();
+            // Snapshot reset goes through the server, which decodes, validates
+            // and persists; the form is rebuilt from the returned settings.
+            openSettingsApply() {
+                this.settingsApply = { open: true, phase: 'confirm', result: null, error: '' };
             },
 
             closeSettingsApply() {
@@ -2640,86 +2595,12 @@
                 }
             },
 
-            async loadOptimalCandidates() {
-                const data = await this._settingsActionRequest('GET', 'optimal');
-                if (!data) return;
-                this.settingsApply.result = data;
-                if (!data.found) {
-                    this.settingsApply.phase = 'none';
-                    return;
-                }
-                this.settingsApply.candidates = data;
-                this.settingsApply.phase = 'choose';
-            },
-
-            async applyOptimalCandidate(benchmarkId) {
-                const data = await this._settingsActionRequest('POST', 'optimal', { benchmark_id: benchmarkId });
-                if (!data) return;
-                this.settingsApply.result = data;
-                await this._applySettingsResponse(data);
-                this.settingsApply.phase = 'done';
-            },
-
             async runSettingsApply() {
-                const mode = this.settingsApply.mode;
-                const data = mode === 'recipe'
-                    ? await this._settingsActionRequest('POST', 'recipe', { recipe: this.settingsApply.recipeText.trim() })
-                    : await this._settingsActionRequest('POST', 'reset');
+                const data = await this._settingsActionRequest('POST', 'reset');
                 if (!data) return;
                 this.settingsApply.result = data;
                 await this._applySettingsResponse(data);
                 this.settingsApply.phase = 'done';
-            },
-
-            settingsApplyTitle() {
-                const mode = this.settingsApply.mode;
-                if (mode === 'reset') return window.t('modal.model_settings.actions.reset');
-                if (mode === 'recipe') return window.t('modal.model_settings.actions.apply_title_recipe');
-                return window.t('modal.model_settings.actions.apply_title_optimal');
-            },
-
-            settingsApplyLoadingText() {
-                const mode = this.settingsApply.mode;
-                if (mode === 'reset') return window.t('modal.model_settings.actions.loading_reset');
-                if (mode === 'recipe') return window.t('modal.model_settings.actions.loading_recipe');
-                return this.settingsApply.candidates
-                    ? window.t('modal.model_settings.actions.loading_apply')
-                    : window.t('modal.model_settings.actions.loading_optimal');
-            },
-
-            settingsApplyDoneText() {
-                const mode = this.settingsApply.mode;
-                const result = this.settingsApply.result;
-                if (mode === 'reset') return window.t('modal.model_settings.actions.done_reset');
-                if (result && result.changed === false) return window.t('modal.model_settings.actions.no_change');
-                return mode === 'recipe'
-                    ? window.t('modal.model_settings.actions.done_recipe')
-                    : window.t('modal.model_settings.actions.done_optimal');
-            },
-
-            settingsApplyGroups() {
-                const c = this.settingsApply.candidates;
-                if (!c) return [];
-                return [
-                    { key: 'pp', label: window.t('modal.model_settings.actions.group_pp'), items: c.by_pp || [] },
-                    { key: 'tg', label: window.t('modal.model_settings.actions.group_tg'), items: c.by_tg || [] },
-                ].filter(g => g.items.length);
-            },
-
-            settingsApplyJson() {
-                const result = this.settingsApply.result;
-                return result && result.applied ? JSON.stringify(result.applied, null, 2) : '';
-            },
-
-            settingsApplyStats(item) {
-                if (!item || item.pp_tps == null) return '';
-                const parts = [`PP ${Number(item.pp_tps).toFixed(1)} tok/s`];
-                if (item.tg_tps != null) parts.push(`TG ${Number(item.tg_tps).toFixed(1)} tok/s`);
-                if (item.memory_gb != null) parts.push(`${item.memory_gb} GB`);
-                if (item.quantization) parts.push(item.quantization);
-                if (item.omlx_version) parts.push(`oMLX ${item.omlx_version}`);
-                if (item.created_at) parts.push(String(item.created_at).slice(0, 10));
-                return parts.join(' · ');
             },
 
             async _applySettingsResponse(data) {
@@ -4051,11 +3932,6 @@
                     return;
                 }
 
-                // Load device info if not loaded yet
-                if (!this.benchDeviceInfo) {
-                    this.loadBenchDeviceInfo();
-                }
-
                 const body = JSON.stringify({
                     model_id: this.benchModelId,
                     context_profile: this.benchContextProfile,
@@ -4101,10 +3977,6 @@
                 this.benchBatchResults = [];
                 this.benchError = '';
                 this.benchBenchId = null;
-                this.benchUploadResults = [];
-                this.benchUploadDone = null;
-                this.benchUploading = false;
-                this.benchUploadSkipped = null;
                 this.benchUploadFlags = [];
                 this.benchDrafter = null;
                 this.benchUnattached = [];
@@ -4252,43 +4124,18 @@
                                 }
                             }
                         } else if (data.type === 'done') {
-                            // Benchmark tests done, uploading starts
-                            this.benchUploading = true;
-                            this.benchProgress = {
-                                phase: 'upload',
-                                message: window.t('bench.uploading_community'),
-                                current: 0,
-                                total: 0,
-                            };
-                            this.loadModels();
-                        } else if (data.type === 'upload') {
-                            // Dedupe on replay: upload entries are unique by context_length.
-                            const exists = this.benchUploadResults.some(
-                                r => r.context_length === data.data.context_length
-                            );
-                            if (!exists) {
-                                this.benchUploadResults = [...this.benchUploadResults, data.data];
+                            // On failure the server follows with an error event
+                            // carrying the detail; keep the stream open for it.
+                            if (data.status === 'failed') {
+                                this.loadModels();
+                            } else {
+                                this.benchRunning = false;
+                                this.benchProgress = null;
+                                es.close();
+                                this.benchEventSource = null;
+                                this.loadModels();
+                                this._benchFollowQueue();
                             }
-                        } else if (data.type === 'upload_done') {
-                            this.benchUploadDone = data.data;
-                            this.benchUploading = false;
-                            this.benchRunning = false;
-                            this.benchProgress = null;
-                            es.close();
-                            this.benchEventSource = null;
-                            this._benchFollowQueue();
-                        } else if (data.type === 'upload_skipped') {
-                            this.benchUploadSkipped = {
-                                reason: data.reason || 'external_endpoint',
-                                features: data.features || [],
-                            };
-                            this.benchUploading = false;
-                            this.benchRunning = false;
-                            this.benchProgress = null;
-                            es.close();
-                            this.benchEventSource = null;
-                            this.loadModels();
-                            this._benchFollowQueue();
                         } else if (data.type === 'error') {
                             this.benchError = data.message;
                             this.benchRunning = false;
@@ -4698,17 +4545,6 @@
                 }
             },
 
-            async loadBenchDeviceInfo() {
-                try {
-                    const resp = await fetch('/admin/api/device-info');
-                    if (resp.ok) {
-                        this.benchDeviceInfo = await resp.json();
-                    }
-                } catch (err) {
-                    console.error('Failed to load device info:', err);
-                }
-            },
-
             async loadBenchState() {
                 // Discover an in-progress throughput run on tab/page load so
                 // a second tab (or a refresh) can attach to its SSE stream
@@ -4801,15 +4637,6 @@
                 return window.t(keys[profile] || keys.code_python);
             },
 
-            benchUploadSkippedLabel(reason) {
-                const keys = {
-                    external_endpoint: 'bench.upload_skipped.reason_external',
-                    custom_generation_length: 'bench.upload_skipped.reason_custom_generation_length',
-                    lora_adapter: 'bench.upload_skipped.reason_lora_adapter',
-                };
-                return window.t(keys[reason] || 'bench.upload_skipped.reason_default');
-            },
-
             // User clicked "View live" on the banner — clear the stale
             // result display, attach to the active run. The replay-on-
             // subscribe stream re-delivers every event so the new bench
@@ -4824,9 +4651,6 @@
                 this.benchRunning = true;
                 this.benchSingleResults = [];
                 this.benchBatchResults = [];
-                this.benchUploadResults = [];
-                this.benchUploadDone = null;
-                this.benchUploadSkipped = null;
                 this.benchUploadFlags = [];
                 this.benchDrafter = null;
                 this.benchUnattached = [];
@@ -4849,7 +4673,6 @@
                 this.mainTab = 'bench';
                 this.syncTabStateToUrl();
                 if (tab === 'throughput') {
-                    this.loadBenchDeviceInfo();
                     this.loadBenchState();
                 }
                 if (tab === 'context') {

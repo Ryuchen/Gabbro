@@ -1,6 +1,6 @@
 # Gabbro 0.9.2 · M1 Max 本地 C++ 推理服务
 
-[项目首页](../../README.md) · [累计改动与实测](../../README.zh.md) · [接口覆盖表](routes.csv)
+[项目首页](../../README.md) · [累计改动与实测](../../README.zh.md)
 
 当前服务面向本机 Mac Studio 的 Apple M1 Max、10 核 CPU、24 核 GPU 和 64 GiB 统一内存。支持 Qwen4-35B-A3B-oQ3e-mtp 和 Qwen4-35B-A3B-oQ4e-mtp。每次处理一个请求，单进程只保留一个活跃模型。启动、分词、视觉编码、预填充、解码和接口处理都不调用 Python。
 

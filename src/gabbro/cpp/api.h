@@ -35,7 +35,6 @@ struct Resources {
 #include "maintenance.h"
 #include "global_settings.h"
 #include "catalogue.h"
-#include "recipes.h"
 #include "search.h"
 #include "upload.h"
 #include "context_bench.h"
@@ -116,15 +115,9 @@ struct Service {
             if(uploads.busy()){client.error("Upload still running","409 Conflict");return;}
             maintenance.restart(client,depot);return;
         }
-        if(client.path=="/admin/api/presets/refresh" && client.method=="POST"){
-            maintenance.submit(activity.incoming,[]{
-                return dump(Transfer::meta("https://omlx.ai/assets/omlx_preset.json").get());
-            });return;
-        }
         if(client.path=="/v1/models" || client.path=="/admin/api/models" || client.path=="/admin/api/hf/models"){
             state.discover(models,depot);
         }
-        if(Recipes::route(client,state,models,maintenance,activity.incoming)) return;
         if(Catalogue::remove(client,models,depot,state)) return;
         if(client.method=="GET" && (client.path.starts_with("/admin/api/hf/") || client.path.starts_with("/admin/api/ms/")) &&
            (client.path.ends_with("/search") || client.path.ends_with("/recommended"))){

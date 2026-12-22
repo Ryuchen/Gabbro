@@ -1,6 +1,6 @@
 # Admin API
 
-Gabbro serves Qwen4-35B-A3B with oQ3e or oQ4e weights on the M1 Max. The endpoints below describe the upstream API for reference. See the [native route list](../src/gabbro/routes.csv) for local coverage.
+Gabbro serves Qwen4-35B-A3B with oQ3e or oQ4e weights on the M1 Max. The endpoints below describe the admin API exposed by the service.
 
 ## Authentication
 
