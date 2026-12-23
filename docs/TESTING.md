@@ -172,6 +172,17 @@ or count bound buffer sizes as hardware reads.
 4. 单测 Burst Decode 时固定深度，检查流式事件顺序和取消请求。单测保温时固定空闲时长，分别记录空闲能耗与下一条请求的首 token 延迟。保温窗口设得比卸载期限更长，验证模型仍按时卸载。
 5. 开启 `mtp_sampling="rejection"`，固定深度、非零温度和种子，重复请求并核对 ID。草稿采样也消耗随机数，跨模式比较应检查概率分布。`check-kernels.cpp` 用已知分布检查接受和残差抽样，覆盖目标分布截断后候选概率为零的情形。
 
+### 配置对照与质量代价
+
+`src/gabbro/check-quality.cjs` 连接运行中的服务，在两种请求配置下发送相同固定语料切片，比较完整 token ID 序列和逐位置 logprob 分布。它报告首个分歧位置、前缀一致率、两配置共享 top-k 支撑上重归一化的 KL、选中 token 的 logprob 漂移和各自墙钟时间；输出不一致时退出码非零，`--allow-diff` 降级为仅记录。提示词默认取 `data/bench_corpora/novel_en.txt` 前 2,875 字节和 `code_python.txt` 前 3,730 字节，与首页基准方法一致；`--prompts` 接受自定义 `文件:偏移:长度`。这把上文第 1 条手动检查从「ID 是否一致」扩展到「分布偏移多少」。
+
+```sh
+node src/gabbro/check-quality.cjs --port 18092 \
+  --a '{"mtp_depth":0,"adaptive_mtp":false}' --b '{"mtp_depth":3,"adaptive_mtp":false}'
+```
+
+读结果时有三个限制。第一，分布比较止于首个分歧位置，之后文本无关，不计入统计。第二，墙钟时间包含服务空闲后的模型重载和 logprobs 上报路径本身，仅作参考；速度对照应另行使用不带 logprobs 的既有性能工具测量。第三，KL 在 `top_logprobs`（默认 5）处截断，只度量两配置头部候选共享支撑内的分布差异，不是全词表 KL。
+
 ### 单会话 KV 审计
 
 `src/gabbro/profile-decode "$MODEL" --kv 4096 8192` 使用固定合成输入，首个输出计入 Prefill，后续 8191 次贪心生成计入 Decode。为固定工作量，遇到结束符仍继续生成，不能用于评判回答质量。阶段行依次给出 token 数、起止单调时钟纳秒、系统和 GPU DRAM 字节、进程归因能量 nJ、CPU 毫秒和读盘字节。
