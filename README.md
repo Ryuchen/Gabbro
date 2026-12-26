@@ -7,7 +7,7 @@
 
 Gabbro runs Qwen4-35B-A3B locally on a Mac Studio. It serves one generation at a time, with a browser dashboard and an OpenAI-compatible HTTP API. The two performance questions that guide development are how soon the first token arrives and how quickly the rest follow.
 
-[Quick start](#quick-start) · [Inference engine](#inference-engine) · [Speculative decoding](#speculative-decoding) · [M1 Max results](#m1-max-results) · [Validation](#validation) · [Source map](#source-map)
+[Quick start](#quick-start) · [Inference engine](#inference-engine) · [Speculative decoding](#speculative-decoding) · [Gabbro vs. oMLX 0.8.9](#gabbro-vs-omlx-089) · [Earlier results](#m1-max-results) · [Validation](#validation) · [Source map](#source-map)
 
 ## Gabbro 1.0.0
 
@@ -152,9 +152,88 @@ Enable only one external draft per request. Both disable prefix reuse and reject
 
 For fixed three-candidate DMTP, add `"dmtp_enabled": true` to the example request, keep `mtp_depth` at 3 and change `adaptive_mtp` to `false`. For adaptive DMTP, set the depth to 7 and enable `adaptive_mtp`. When at least four candidate slots are available, the router samples both paths, compares moving averages of time per emitted token and periodically probes the other path. With three or fewer slots it chooses native MTP. Inspect `dmtp_rounds` and `mtp_rounds` in a non-streaming response to see how often each path proposed candidates.
 
+## Gabbro vs. oMLX 0.8.9
+
+**With four simultaneous 4,096-token prompts, Gabbro finished the batch in 25.92 seconds and oMLX in 30.52 seconds.** Each request generated one token. Gabbro delivered both the first and last replies earlier in all six rounds.
+
+The test compared [Gabbro `9bc6d208`](https://github.com/Ryuchen/Gabbro/commit/9bc6d20861b43b60d7f01439e3f1047fbadc85e9) on `develop` with the oMLX 0.8.9 app on a 64 GiB M1 Max Mac Studio. Both engines loaded the same `Qwen4-35B-A3B-oQ4e-mtp` weights from a T1000 SSD.
+
+Rates and latencies are medians of 12 measurements per engine after warmup. Each percentage compares Gabbro's rate with oMLX's using unrounded medians. Background builds and a virtual machine shared the Mac during testing.
+
+### Prefill throughput and first reply
+
+The client sent all requests in a batch together and waited for one token per request without streaming. Input throughput is the total prompt token count divided by the time until the last reply, including queueing and HTTP overhead.
+
+| Requests × input tokens | Gabbro tok/s | oMLX tok/s | Change | Gabbro first reply (s) | oMLX first reply (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 × 256 | 551.18 | 414.65 | +32.9% | 0.51 | 0.73 |
+| 1 × 1,024 | 683.45 | 530.31 | +28.9% | 1.50 | 1.93 |
+| 2 × 1,024 | 686.42 | 518.26 | +32.4% | 1.50 | 1.97 |
+| 4 × 1,024 | 697.19 | 559.72 | +24.6% | 1.55 | 1.95 |
+| 8 × 1,024 | 701.76 | 556.01 | +26.2% | 1.55 | 2.00 |
+| 4 × 2,048 | 669.45 | 579.28 | +15.6% | 3.13 | 3.53 |
+| 8 × 2,048 | 662.58 | 569.54 | +16.3% | 3.19 | 3.53 |
+| 4 × 4,096 | 631.99 | 537.25 | +17.6% | 6.70 | 7.61 |
+
+### Streaming completions
+
+Each request generated 33 tokens. Output throughput includes prefill and covers the entire batch. The client measured the time until any stream returned its first nonempty text chunk.
+
+| Requests × input tokens | Gabbro tok/s | oMLX tok/s | Change | Gabbro first text (s) | oMLX first text (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 × 256 | 26.58 | 28.70 | -7.4% | 0.55 | 0.69 |
+| 4 × 1,024 | 14.90 | 11.31 | +31.8% | 1.52 | 1.97 |
+| 8 × 1,024 | 14.25 | 11.81 | +20.7% | 1.57 | 1.95 |
+| 4 × 2,048 | 8.52 | 6.75 | +26.2% | 3.25 | 3.59 |
+
+With four 256-token prompts, Gabbro returned the first text sooner. The last stream started later, at 4.27 seconds versus 3.36 seconds on oMLX. Each engine led in batch throughput in three of the six rounds.
+
+### Single-request decode
+
+Both engines received 1,024-token prompts. The client divided the remaining 64 or 128 tokens by the time between the first text chunk and the end of the stream. Fixed MTP depth 3 allows up to three proposals in a four-token verification window.
+
+| Prompt | Output tokens | Mode | Gabbro tok/s | oMLX tok/s | Change |
+| --- | ---: | --- | ---: | ---: | ---: |
+| English | 65 | Serial | 48.36 | 47.75 | +1.3% |
+| English | 65 | MTP, fixed depth 3 | 53.54 | 40.56 | +32.0% |
+| English | 129 | Serial | 44.65 | 43.10 | +3.6% |
+| English | 129 | MTP, fixed depth 3 | 46.88 | 39.87 | +17.6% |
+| Python | 129 | Serial | 43.54 | 48.04 | -9.4% |
+| Python | 129 | MTP, fixed depth 3 | 51.87 | 39.00 | +33.0% |
+
+All 48 responses in the 65-token English test contained identical text. The 1.3% gap in serial decoding was smaller than the variation between runs. With MTP, Gabbro decoded faster than oMLX in all six rounds. Median request time was 2.74 seconds on Gabbro and 3.59 seconds on oMLX.
+
+On that same prompt, enabling MTP raised Gabbro's median decode rate by 10.7% over its own serial rate. MTP beat serial decoding in four of six rounds. The two engines produced different text on the 129-token tests, so those rows compare speed at equal output lengths only.
+
+<details>
+<summary>Test conditions, run-to-run variation and peak memory</summary>
+
+The client sent 1,464 measured requests in 432 batches to `/v1/completions` on macOS 27.3. Only one engine ran at a time. Both used greedy sampling, disabled prefix caching, and allowed up to eight concurrent requests. The prefill and streaming tests used serial decoding. The prompts came from the [English and Python corpora](data/bench_corpora/).
+
+Each engine ran first in three of six paired rounds. After warmup, each service ran the cases in forward and reverse order. Round comparisons use the mean of those two runs. The medians include all timed runs. On the 65-token English test, serial decode ranged from 19.69 to 54.58 tok/s on Gabbro and 31.13 to 55.68 tok/s on oMLX.
+
+Gabbro memory-mapped the PLE tables. oMLX chose between memory mapping and keeping the tables resident based on available memory. The table gives the median peak process footprint in GiB, including warmup. The counts show how many launches used each mode.
+
+| Mode | Gabbro mapped | oMLX mapped | oMLX resident |
+| --- | ---: | ---: | ---: |
+| Serial | 23.41 (6 runs) | 24.18 (2 runs) | 36.05 (4 runs) |
+| MTP, fixed depth 3 | 22.48 (6 runs) | 22.99 (1 run) | 34.89 (5 runs) |
+
+The following medians use only rounds where oMLX kept the tables resident. Each row compares the same rounds for both engines. Background load also varied between rounds, so these comparisons cannot isolate the effect of memory placement.
+
+| Workload | Paired rounds | Gabbro tok/s | oMLX tok/s | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Prefill, 4 × 4,096 | 4 | 631.99 | 557.95 | +13.3% |
+| English, 65 tokens, serial | 4 | 43.06 | 49.94 | -13.8% |
+| English, 65 tokens, MTP depth 3 | 5 | 54.23 | 41.67 | +30.1% |
+
+Each engine led in serial decode in two of those four rounds.
+
+</details>
+
 ## Lightning MTP on M1 Max
 
-**Adaptive depth three was fastest in the policy comparison.** The table shows median decode tokens per second for 1,024-token prompts with 65 output tokens. Each follow-up configuration ran three times per prompt after warmup. Fixed depth seven used separate service runs. The other Gabbro policies alternated in one process.
+**Adaptive depth three was fastest in an earlier policy comparison.** The table shows median decode tokens per second for 1,024-token prompts with 65 output tokens. Each follow-up configuration ran three times per prompt after warmup. Fixed depth seven used separate service runs. The other Gabbro policies alternated in one process.
 
 | Greedy decoding | English | Python |
 | --- | ---: | ---: |
