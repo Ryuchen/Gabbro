@@ -66,6 +66,7 @@ struct Inference {
 
 struct Service {
     vector<pair<shared_ptr<Http>,Inference>> pending;
+    bool pack_next=false;
     Depot depot;
     Maintenance maintenance;
     Uploads uploads;
@@ -114,6 +115,7 @@ struct Service {
         if(!lazy) models.load(state.primary(models));
     }
     void serve(Http& client){
+        const bool queued=!Inbox::priority(client) && exchange(pack_next,false);
         if(server_options.headless&&!client.path.starts_with("/admin/api/")&&(client.path=="/"||client.path.starts_with("/admin")||client.path.starts_with("/chat")||client.path.starts_with("/static/"))){
             client.error("Not Found","404 Not Found");return;
         }
@@ -254,11 +256,11 @@ struct Service {
             return;
         }
         if(models.route(client) || store.route(client)) return;
-        auto job=infer(client);
+        auto job=infer(client,queued);
         job.check();
         if(!job.task.done()) pending.emplace_back(activity.incoming,std::move(job));
     }
-    Inference infer(Http& client){
+    Inference infer(Http& client,bool queued){
         ResponseProtocol wire(client,store);
         bool decision=client.path=="/v1/decisions" || client.path=="/v1/systemone";
         bool chat=wire.alternate() || client.path=="/v1/chat/completions";
@@ -291,7 +293,8 @@ struct Service {
         auto base_id=state.resolve(models,model_id,req);
         if(!models.paths.contains(base_id)){client.error("Unknown model","404 Not Found");co_return;}
         if(wire.alternate()) wire.prepare(req,model_id);
-        bool switch_model=!pending.empty() && base_id!=models.active;
+        const bool same_model=base_id==models.active;
+        bool switch_model=!pending.empty() && !same_model;
         if(switch_model) co_yield nullptr;
         auto& engine=models.load(base_id);
         auto& tokenizer=engine.tokenizer;
@@ -449,9 +452,9 @@ struct Service {
         string id=(chat?"chatcmpl-":"cmpl-")+to_string(getpid())+"-"+to_string(++serial);
         auto prefix=client.cache_read && server_options.cache && flag(req,"cache_prompt",true)?&engine.prefix:nullptr;
         PackedPrompt row{ids,opts,opts.packed_kv?nullptr:prefix,{},{}};
-        bool candidate=!switch_model && !wire.alternate() && media.spans.empty() && !opts.dmtp && !opts.dflash &&
+        bool candidate=same_model && !wire.alternate() && media.spans.empty() && !opts.dmtp && !opts.dflash &&
             ids.size()>2 && weights.adapters.empty() && opts.chunk<=2048 &&
-            (!pending.empty() || activity.inbox.waiting()) && row.cold();
+            (!pending.empty() || (queued && activity.inbox.waiting())) && row.cold();
         if(candidate) co_yield &row;
         else if(!switch_model && !pending.empty()) co_yield nullptr;
         engine.prepare_draft(opts);
@@ -558,7 +561,7 @@ struct Service {
                 (text.output.empty()?"null":json_quote(text.output))+",\"tool_calls\":"+call_list(calls)+"}";
             string optional_ids=return_ids?",\"token_ids\":["+token_list+"]":"";
             client.respond(choice(content,finish)+","+usage+","+metrics+optional_ids+"}");
-
         }
+        pack_next=activity.inbox.waiting()>0;
     }
 };

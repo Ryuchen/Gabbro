@@ -310,6 +310,15 @@ async function check(){
       assert.deepEqual(response.token_ids,serial[i].token_ids)
     }
     console.log("PASS packed prefill across unequal chunks, isolated MTP and serial token parity")
+    const burst=prompts.map(body=>infer(body))
+    const lead=await Promise.race(burst)
+    assert.equal(lead.metrics.packed_prefill_requests,0)
+    assert.equal(lead.metrics.packed_prefill_tokens,0)
+    for(const [i,response] of (await Promise.all(burst)).entries()){
+      if(response!==lead)assert.equal(response.metrics.packed_prefill_requests,prompts.length-1)
+      assert.deepEqual(response.token_ids,serial[i].token_ids)
+    }
+    console.log("PASS first completion runs alone and the queued pair shares prefill")
     const first=await infer(),second=await infer()
     assert.equal(first.metrics.cached_tokens,0)
     assert(second.metrics.cached_tokens>0)

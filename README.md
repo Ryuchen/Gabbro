@@ -95,7 +95,9 @@ Use the `GABBRO_` environment prefix, the `X-Gabbro-Cache` and `X-Gabbro-Cache-S
 
 ### Packed prefill
 
-Start the service with `--max-concurrent-requests 4` to let up to four queued text completions share prompt processing. The server takes adjacent requests for the same model without waiting for a batch. It packs token rows for embedding, residual updates and compatible expert computation. Projections retain the original reduction order. Each sequence has its own PLE history, recurrent state, attention positions, KV cache and draft state. The last prompt token and generation run per request in queue order.
+Start the service with `--max-concurrent-requests 4` to allow four waiting requests. After the queue drains, the first text completion runs on its own, even if several requests arrive together. Once it finishes, the server groups up to four adjacent, compatible requests already waiting for the same model. It never waits to fill a group. Four simultaneous requests typically run as one followed by three. A lone request always runs immediately when the model is free.
+
+The server packs token rows for embedding, residual updates and compatible expert computation. Projections retain the original reduction order. Each sequence has its own PLE history, recurrent state, attention positions, KV cache and draft state. The last prompt token and generation run per request in queue order.
 
 This applies to `/v1/completions` and `/v1/chat/completions` with at least three input tokens and a chunk size up to 2048. Cache hits, vision, adapters and external drafts retain their normal execution paths. In response metrics, `packed_prefill_requests` gives the initial group size and `packed_prefill_tokens` counts shared rows for this request. Both are zero for serial execution.
 
