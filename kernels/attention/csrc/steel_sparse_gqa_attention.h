@@ -51,7 +51,7 @@ struct Qwen4SparseDivOp {
 // token order without materializing an expanded 2,051-index tensor.
 // The 128-bit global K/V staging pattern is adapted from mlx-serve's MIT
 // ``msv_attn_p256`` kernel (Copyright 2026 David Dalcu); the query-specific
-// direct-index/GQA organization and Steel MMA implementation are oMLX-specific.
+// direct-index/GQA organization and Steel MMA implementation are specific to this kernel.
 // clang-format off
 template <
     typename T,

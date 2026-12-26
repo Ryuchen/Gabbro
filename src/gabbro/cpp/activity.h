@@ -30,7 +30,6 @@ struct Activity {
             status=state;error=detail;
             publish("{\"type\":\"done\",\"status\":"+json_quote(state)+",\"error\":"+json_quote(detail)+"}");
             if(state=="failed") publish("{\"type\":\"error\",\"message\":"+json_quote(detail)+"}");
-            else publish(R"({"type":"upload_skipped","reason":"native"})");
             streams.clear();
         }
     };

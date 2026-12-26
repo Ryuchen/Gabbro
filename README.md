@@ -7,46 +7,7 @@
 
 Gabbro runs Qwen4-35B-A3B locally on a Mac Studio. It serves one generation at a time, with a browser dashboard and an OpenAI-compatible HTTP API. The two performance questions that guide development are how soon the first token arrives and how quickly the rest follow.
 
-[Gabbro vs oMLX](#gabbro-vs-omlx-087) · [Quick start](#quick-start) · [Inference engine](#inference-engine) · [Speculative decoding](#speculative-decoding) · [M1 Max results](#m1-max-results) · [Validation](#validation) · [Source map](#source-map)
-
-## Gabbro vs oMLX 0.8.7
-
-On a 1,024-token English prompt, Gabbro delivered **34.0% higher prefill throughput**, **12.8% faster single-token decoding** and **19.4% faster four-token MTP decoding** than oMLX 0.8.7. All three builds ran on the same M1 Max with 64 GiB using the same Qwen4-35B-A3B-oQ4e-mtp weights and returned identical text for this prompt in both modes.
-
-| English, 1,024 input and 65 output tokens | Previous Gabbro | Gabbro with Lightning MTP | oMLX 0.8.7 | Gabbro vs oMLX |
-| --- | ---: | ---: | ---: | ---: |
-| Serial prefill (tok/s) | 665.13 | 677.86 | 505.68 | +34.0% |
-| Single-token decode (tok/s) | 62.97 | 64.89 | 57.54 | +12.8% |
-| Four-token MTP window (tok/s) | 78.37 | 79.55 | 66.62 | +19.4% |
-| Time to first token, serial (s) | 1.540 | 1.511 | 2.025 | -25.4% |
-| Full request, MTP (s) | 2.326 | 2.329 | 3.066 | -24.1% |
-| Peak process footprint, MTP (GiB) | 23.44 | 23.44 | 34.81 | -32.7% |
-
-The comparison used the previous `develop` build [`be062f10`](https://github.com/Ryuchen/Gabbro/commit/be062f10b3d721e2f5a953aead8e7cbd88f1dbf8), the Lightning MTP build [`f0c38985`](https://github.com/Ryuchen/Gabbro/commit/f0c38985f7e213ff940e7a48c26640379db3171b) and the official oMLX CLI. Each value is the median of five requests after warmup. MTP used three proposals plus one known token. Serial runs disabled drafting.
-
-**Compared with the previous Gabbro build**, four-token decode throughput rose 1.5% on English and 1.1% on Python. The timing ranges overlap and both builds accepted the same number of proposals. These results do not establish a repeatable speedup over the previous build. [Depth and sampling measurements](#lightning-mtp-on-m1-max) explain why the default ceiling stays at three.
-
-<details>
-<summary>Six workloads, output checks and measurement method</summary>
-
-Each throughput cell lists **previous Gabbro / Gabbro with Lightning MTP / oMLX 0.8.7**, in tokens per second. Both Gabbro builds produced identical token IDs for every matched workload. The last column compares Gabbro and oMLX text.
-
-| Input | Mode | Prefill | Decode | Returned text |
-| --- | --- | ---: | ---: | --- |
-| English 1,024 | Serial | 665.13 / 677.86 / 505.68 | 62.97 / 64.89 / 57.54 | Identical |
-| Python 1,024 | Serial | 653.20 / 681.90 / 497.13 | 63.86 / 66.51 / 57.38 | Different |
-| English 4,096 | Serial | 654.36 / 684.83 / 503.79 | — | Different |
-| English 8,192 | Serial | 663.52 / 677.18 / 484.98 | — | Whitespace only |
-| English 1,024 | MTP | 679.62 / 685.76 / 496.20 | 78.37 / 79.55 / 66.62 | Identical |
-| Python 1,024 | MTP | 658.01 / 668.56 / 490.59 | 74.55 / 75.36 / 63.44 | Different |
-
-- **Setup.** All three builds ran separately on the same 24-core GPU Mac Studio with macOS 27.3 and the same seven weight shards. Each served one non-streaming request at a time through `/v1/completions`, with greedy sampling, repetition penalty 1 and prefix caching disabled. All 90 measured requests had zero cached tokens.
-- **Inputs.** Use the first 2,875, 13,722 or 29,324 UTF-8 bytes of [Moby-Dick](data/bench_corpora/novel_en.txt) for the three English lengths and the first 3,730 bytes of [Python source](data/bench_corpora/code_python.txt) for the code prompt. Preserve whitespace. Output checks compare returned text because oMLX did not supply token IDs. Rows with different text measure throughput at equal lengths only.
-- **Execution.** Gabbro used memory-mapped PLE tables and the Apple Neural Engine for the MTP prompt projection only. oMLX kept PLE resident and used Lightning MTP for the speculative runs. These choices affect both throughput and footprint. The comparison covers the complete services.
-- **Timing.** The second pass reversed the order of the builds within each decode mode. After one warmup per workload in each pass, the first pass contributed three samples and the second contributed two. Prefill includes the first token. Decode counts the remaining 64 tokens over the server-reported generation interval. Longer prompts generated just nine tokens, so their decode rates are omitted. HTTP time covers the full local request and response.
-- **Resources.** The client sampled process footprint every 50 ms. For 8,192 input tokens, Gabbro used 24.10 GiB at peak versus 34.99 GiB for oMLX. Process CPU time was 4.18 vs 0.91 seconds. System-wide DRAM traffic was 8.5% higher during Gabbro requests (1,723 vs 1,588 GiB per request), including background activity. The OS page cache was never cleared between runs.
-
-</details>
+[Quick start](#quick-start) · [Inference engine](#inference-engine) · [Speculative decoding](#speculative-decoding) · [M1 Max results](#m1-max-results) · [Validation](#validation) · [Source map](#source-map)
 
 ## Status on develop
 
@@ -115,7 +76,7 @@ curl -fsS -N http://127.0.0.1:8000/v1/chat/completions \
   }'
 ```
 
-Use `http://127.0.0.1:8000/v1` as the client base URL. See the [route matrix](src/gabbro/routes.csv) for API coverage. The [developer launcher](src/gabbro/serve) uses port `18092` by default and accepts different options. See the [native service manual](src/gabbro/README.md).
+Use `http://127.0.0.1:8000/v1` as the client base URL. The [developer launcher](src/gabbro/serve) uses port `18092` by default and accepts different options. See the [native service manual](src/gabbro/README.md).
 
 <details>
 <summary>Upgrading from v0.9.1</summary>
@@ -177,7 +138,7 @@ For fixed three-candidate DMTP, add `"dmtp_enabled": true` to the example reques
 
 ## Lightning MTP on M1 Max
 
-**Adaptive depth three was fastest in the policy comparison.** The table shows median decode tokens per second for 1,024-token prompts with 65 output tokens. Each follow-up configuration ran three times per prompt after warmup. Fixed depth seven used separate service runs. The other Gabbro policies alternated in one process, so their medians differ from the five-run comparison above.
+**Adaptive depth three was fastest in the policy comparison.** The table shows median decode tokens per second for 1,024-token prompts with 65 output tokens. Each follow-up configuration ran three times per prompt after warmup. Fixed depth seven used separate service runs. The other Gabbro policies alternated in one process.
 
 | Greedy decoding | English | Python |
 | --- | ---: | ---: |
@@ -185,9 +146,8 @@ For fixed three-candidate DMTP, add `"dmtp_enabled": true` to the example reques
 | **Gabbro, adaptive up to 3** | **79.46** | **78.19** |
 | Gabbro, adaptive up to 7 | 69.60 | 69.64 |
 | Gabbro, fixed 7 | 47.33 | 41.25 |
-| oMLX 0.8.7, fixed 7 | 53.06 | 43.97 |
 
-On English, seven proposals raised output from 3.05 to 4.27 tokens per round. Verification time per round rose from about 32 to 78 ms. At fixed depth seven, Gabbro trailed oMLX by 10.8% on English and 6.2% on Python.
+On English, seven proposals raised output from 3.05 to 4.27 tokens per round. Verification time per round rose from about 32 to 78 ms.
 
 ### Positive-temperature sampling
 
@@ -269,6 +229,6 @@ The DMTP measurements cover one Mac and one quantization. The maximum context le
 
 ## History and license
 
-Gabbro grew out of the native branch of [oMLX](https://github.com/jundot/omlx) and is maintained independently. Parts of the Qwen4 design draw on [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX). See the [research notes in Chinese](README.zh.md) and [project history](HISTORY.md) for earlier experiments and configurations.
+Gabbro is maintained independently. Parts of the Qwen4 design draw on [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX). See the [research notes in Chinese](README.zh.md) and [project history](HISTORY.md) for earlier experiments and configurations.
 
 [Contributing](docs/CONTRIBUTING.md) · [Apache License 2.0](LICENSE) · [Notices](NOTICE) · [Third-party components](third_party)

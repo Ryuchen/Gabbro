@@ -4,7 +4,7 @@
 
 # oMLX Native · 在 M1 Max 上运行本地大模型
 
-[下载 v0.8.7r4](https://github.com/Ryuchen/Gabbro/releases/tag/v0.8.7r4) · [累计改动与实测](README.zh.md) · [原生服务手册](src/gabbro/README.md) · [接口覆盖表](src/gabbro/routes.csv) · [上游 oMLX](https://github.com/jundot/omlx)
+[下载 v0.8.7r4](https://github.com/Ryuchen/Gabbro/releases/tag/v0.8.7r4) · [累计改动与实测](README.zh.md) · [原生服务手册](src/gabbro/README.md)
 
 这是 [Ryuchen/omlx](https://github.com/Ryuchen/Gabbro) 的原生推理分支。它把 Qwen4 的模型加载、分词、预填充、逐 token 生成、缓存和 HTTP 服务放在同一个 C++20 进程中，用 MLX 和 Metal 执行模型计算。你可以直接在浏览器里聊天，也可以把现有客户端指向本机的 OpenAI 兼容接口。
 
@@ -27,9 +27,8 @@
 |---|---|---|
 | 在本机运行原生服务 | [独立包](https://github.com/Ryuchen/Gabbro/releases/tag/v0.8.7r4) | Apple Silicon，预编译包要求 macOS 27.2 或更新版本。运行时无需 Python |
 | 研究单请求推理、修改 Metal 内核 | [原生源码](src/gabbro/) 和 [构建说明](README.zh.md#从源码构建) | 重点验证 Qwen4-35B-A3B-oQ3e-mtp。专用优化按设备和权重布局启用 |
-| 使用更多模型架构、连续批处理或通用服务器 | [保留的 Python 实现](omlx/) 和 [上游中文指南](https://github.com/Ryuchen/Gabbro/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md) | 使用独立的 Python 环境。它与原生服务有不同的命令入口、模型覆盖和调度方式 |
 
-原生服务一次生成一个请求，同一进程只保留一个活跃模型。库中仍有上游 Python 代码、Web 模板和 macOS 应用。启动哪个入口决定实际使用的引擎。
+原生服务一次生成一个请求，同一进程只保留一个活跃模型。
 
 ## 从独立包开始
 
@@ -356,7 +355,7 @@ D33 再加入 C++ 协程与构图回放，输出长度改为 256，合并 Decode
 | 评测与诊断 | 五套吞吐语料、13 个非代码数据集、评测队列、逐题结果、ANE 对照、MTP 校准。代码题仍需独立执行环境 | [datasets.h](src/gabbro/cpp/datasets.h) · [accuracy.h](src/gabbro/cpp/accuracy.h) · [ane_tuning.h](src/gabbro/cpp/ane_tuning.h) |
 | 集成与部署 | 本地 MCP 工具、搜索、API 密钥与会话、TLS、IPv4/IPv6、客户端启动器、托管安装识别、诊断和集群检查 | [integrations.h](src/gabbro/cpp/integrations.h) · [HTTP](src/gabbro/cpp/http.h) · [CLI](src/gabbro/cpp/cli/) |
 
-[接口覆盖表](src/gabbro/routes.csv) 以固定上游版本为参照，列出 147 条部分覆盖、45 条未迁移的路由。原生向量接口读取末位置的归一化隐藏向量，重排以 Qwen4 对标签的条件概率评分。两者的语义与专门训练的检索模型有区别。工具、音频事件、集群命令和模型格式的具体限制写在[操作手册](src/gabbro/README.md)。
+原生向量接口读取末位置的归一化隐藏向量，重排以 Qwen4 对标签的条件概率评分。两者的语义与专门训练的检索模型有区别。工具、音频事件、集群命令和模型格式的具体限制写在[操作手册](src/gabbro/README.md)。
 
 ### 发布记录
 
@@ -492,7 +491,7 @@ curl -fsS http://127.0.0.1:18092/v1/completions \
 
 - [MLX](https://github.com/ml-explore/mlx) and [mlx-lm](https://github.com/ml-explore/mlx-lm) by Apple
 - [mlx-vlm](https://github.com/Neywa-Labs/mlx-vlm) - Vision-language model inference on Apple Silicon
-- [vllm-mlx](https://github.com/waybarrios/vllm-mlx) - oMLX started from vllm-mlx v0.1.0 and evolved significantly with multi-model serving, tiered KV caching, VLM with full paged cache support, an admin panel, and a macOS menu bar app
+- [vllm-mlx](https://github.com/waybarrios/vllm-mlx) - Earliest upstream of this project's code lineage (v0.1.0)
 - [venvstacks](https://venvstacks.lmstudio.ai) - Portable Python environment layering for the macOS app bundle
 - [mlx-embeddings](https://github.com/Blaizzy/mlx-embeddings) - Embedding model support for Apple Silicon
 - [dflash-mlx](https://github.com/bstnxbt/dflash-mlx) - Block diffusion speculative decoding on Apple Silicon
