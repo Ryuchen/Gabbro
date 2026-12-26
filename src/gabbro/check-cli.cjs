@@ -292,6 +292,24 @@ async function check(){
     const payload={model:id,mtp_depth:0,prompt:"Paris is the capital of",temperature:0,max_tokens:5}
     const infer=async(body=payload,extra={})=>{const r=await fetch(url+"/v1/completions",{method:"POST",headers:{...headers,...extra},body:JSON.stringify(body)})
       const data=await r.json();assert(r.ok,JSON.stringify(data));return data}
+    const prompts=[1093,1042,67].map((length,index)=>({
+      ...payload,mtp_depth:index===1?0:3,return_token_ids:true,cache_prompt:false,
+      prompt:Array.from({length},(_,i)=>2000+index*3000+i)
+    }))
+    const serial=[]
+    for(const body of prompts)serial.push(await infer(body))
+    const blocker=await fetch(url+"/v1/completions",{method:"POST",headers,
+      body:JSON.stringify({...prompts[0],return_token_ids:false,stream:true})})
+    assert.equal(blocker.status,200)
+    const packed=await Promise.all(prompts.map(body=>infer(body)))
+    assert.match(await blocker.text(),/data: \[DONE\]/)
+    for(const [i,response] of packed.entries()){
+      assert.equal(response.metrics.packed_prefill_requests,prompts.length)
+      assert.equal(response.metrics.packed_prefill_tokens,prompts[i].prompt.length-1)
+      assert.equal(response.metrics.cached_tokens,0)
+      assert.deepEqual(response.token_ids,serial[i].token_ids)
+    }
+    console.log("PASS packed prefill across unequal chunks, isolated MTP and serial token parity")
     const first=await infer(),second=await infer()
     assert.equal(first.metrics.cached_tokens,0)
     assert(second.metrics.cached_tokens>0)

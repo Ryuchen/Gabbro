@@ -226,9 +226,81 @@ struct Stats {
     bool stopped=false;
 };
 
+inline void seed_prompt(Session& s,const vector<int>& prompt,const A& hidden,unsigned position,int current,vector<int>& next){
+    rattle::Range range;
+    bool exact=rattle::resume(prompt.size(),position,s.draft_offset,range);
+    auto [begin,end]=range;
+    auto stage_tokens=[&](unsigned first,unsigned last){next.assign(prompt.begin()+first,prompt.begin()+last);};
+    auto append_current=[&]{next.push_back(current);};
+    auto advance_draft=[&](int last){
+        gbr::async_eval({s.draft(next,hidden,s.draft_cache,s.draft_offset)});
+        s.draft_offset=last;
+    };
+#include "rattle/draft_seed.inc"
+}
+
+struct PackedPrompt {
+    const vector<int>& ids;
+    const Sampling& options;
+    Prefix* prefix;
+    unique_ptr<Session> state;
+    optional<A> hidden;
+    int requests=0,tokens=0;
+    double elapsed=0;
+
+    bool speculative() const {return options.depth && !options.constrain;}
+    bool cold() const {
+        return !prefix || (!prefix->probe(ids,speculative()) && !prefix->disk_probe(ids,speculative()));
+    }
+    static void run(const Weights& weights,vector<PackedPrompt*> group,const function<void()>& poll){
+        auto start=Clock::now();
+        for(auto* row:group){
+            row->requests=int(group.size());
+            row->state=make_unique<Session>(weights);
+            row->state->prompt_length=int(row->ids.size());
+            row->state->packed_kv=row->options.packed_kv;
+        }
+        while(group.size()>1){
+            poll();
+            MemoryBudget::current().check("Packed prefill");
+            auto width=[](auto* row){return min(row->options.chunk,row->state->prompt_length-1-row->state->offset);};
+            stable_sort(group.begin(),group.end(),[&](auto* a,auto* b){return width(a)>width(b);});
+            Session batch(weights);
+            vector<int> input;
+            for(auto* row:group){
+                auto& s=*row->state;
+                if(row->hidden && row->speculative()){
+                    vector<int> next;
+                    seed_prompt(s,row->ids,*row->hidden,s.offset,-1,next);
+                }
+                int end=s.offset+width(row);
+                int begin=int(input.size());
+                input.insert(input.end(),row->ids.begin()+s.offset,row->ids.begin()+end);
+                batch.segments.push_back({s,begin,int(input.size())});
+            }
+            batch.prompt_length=int(input.size());
+            auto hidden=batch.forward(input);
+            gbr::eval(hidden);
+            for(size_t i=0;i<group.size();++i){
+                auto* row=group[i];
+                auto [s,begin,end]=batch.segments[i];
+                s.offset+=end-begin;
+                row->tokens=s.offset;
+                row->hidden=rows(hidden,begin,end);
+                if(row->prefix && row->options.store_prefix &&
+                   rattle::rattle_checkpoint(s.offset,s.prompt_length,row->options.chunk))
+                    row->prefix->save(s,row->ids,*row->hidden,row->speculative());
+                row->elapsed=seconds(start);
+            }
+            erase_if(group,[](auto* row){return row->tokens+1>=int(row->ids.size());});
+        }
+    }
+};
+
 template<class Emit>
-Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr,DraftProjection* accelerator=nullptr){
-    Session s(weights);
+Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options,Emit emit,const Vision* vision=nullptr,Prefix* prefix=nullptr,DraftProjection* accelerator=nullptr,PackedPrompt* packed_prompt=nullptr){
+    Session local_session(weights);
+    Session& s=packed_prompt?*packed_prompt->state:local_session;
     s.packed_kv=options.packed_kv;
     optional<FlashDraft> flash;
     const bool dmtp=options.dmtp;
@@ -252,6 +324,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     DraftHead head(prompt);
     PromptLookup lookup(prompt);
     auto start=Clock::now();
+    if(packed_prompt) start-=chrono::duration_cast<Clock::duration>(chrono::duration<double>(packed_prompt->elapsed));
     auto send_token=[&](int id){
         stats.captures=s.captures;stats.replays=s.replays;stats.fused=s.fused;
         stats.radix_rows=s.radix_rows;
@@ -267,6 +340,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     };
     int size=int(prompt.size()),current=-1;
     optional<A> hidden;
+    if(packed_prompt) hidden=std::move(packed_prompt->hidden);
     vector<int> next;
     bool use_cost=false,mtp=false,store=false,external=bool(flash);
     auto setup=[&](int requested,bool adaptive,bool cost_aware){
@@ -279,7 +353,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
         };
         auto use_prefix=[&](bool speculative){
             if(!prefix) return;
-            hidden=prefix->restore(s,prompt,speculative);
+            if(!packed_prompt) hidden=prefix->restore(s,prompt,speculative);
             store=options.store_prefix;
         };
 #include "rattle/generation_setup.inc"
@@ -287,7 +361,7 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
     int depth=setup(options.depth,options.adaptive,options.cost_aware);
     stats.wide=!flash && depth>3;
     stats.rejection=mtp && !flash && options.temperature>0 && options.mtp_sampling=="rejection";
-    stats.cached=s.offset;
+    stats.cached=packed_prompt?0:s.offset;
     auto prefill=[&](unsigned size,unsigned chunk,unsigned cached){
         vector<int> staging;
         future<Weights::Packed> pending;
@@ -318,20 +392,11 @@ Stats generate(const Weights& weights,const vector<int>& prompt,Sampling options
 #include "rattle/prompt_token.inc"
         };
         auto seed_draft=[&](unsigned position){
-            rattle::Range range;
-            bool exact=rattle::resume(size,position,s.draft_offset,range);
-            auto [begin,end]=range;
-            auto stage_tokens=[&](unsigned first,unsigned last){next.assign(prompt.begin()+first,prompt.begin()+last);};
-            auto append_current=[&]{next.push_back(current);};
-            auto advance_draft=[&](int last){
-                gbr::async_eval({s.draft(next,*hidden,s.draft_cache,s.draft_offset)});
-                s.draft_offset=last;
-            };
-#include "rattle/draft_seed.inc"
+            seed_prompt(s,prompt,*hidden,position,current,next);
         };
 #include "rattle/prefill.inc"
     };
-    if(!prefill(size,options.chunk,stats.cached)){
+    if(!prefill(size,options.chunk,s.offset)){
         if(flash) flash->finish();
         stats.total=seconds(start);
         return stats;

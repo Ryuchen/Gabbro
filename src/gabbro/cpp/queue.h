@@ -59,6 +59,15 @@ struct Inbox {
         queued_bytes-=c->body.size();
         return c;
     }
+    shared_ptr<Http> take_completion(){
+        lock_guard guard(lock);
+        if(!control.empty() || work.empty()) return {};
+        auto c=work.front();
+        if(c->method!="POST" || (c->path!="/v1/completions" && c->path!="/v1/chat/completions")) return {};
+        work.pop_front();
+        queued_bytes-=c->body.size();
+        return c;
+    }
     size_t waiting(){
         lock_guard guard(lock);
         return work.size()-dashboard_reads;

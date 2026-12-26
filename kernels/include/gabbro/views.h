@@ -79,8 +79,15 @@ inline Tensor transpose(const Tensor& x,const Shape& order){
 struct Materialize final:Primitive {
     const char* name()const override{return "Materialize";}
     void eval_gpu(const Tensors& inputs,Tensors& outputs)override{
-        auto& x=inputs[0];
         auto& y=outputs[0];
+        y.set_data(allocator::malloc(y.nbytes()));
+        size_t offset=0;
+        for(const auto& x:inputs){
+            copy(x,y,offset);
+            offset+=x.nbytes();
+        }
+    }
+    void copy(const Tensor& x,Tensor& y,size_t offset){
         static auto kernel=[]{
             NS::Error* error=nullptr;
             auto src=metal::string(rattle::msl::materialize);
@@ -91,8 +98,7 @@ struct Materialize final:Primitive {
             if(!pipe) throw std::runtime_error(error->localizedDescription()->utf8String());
             return pipe;
         }();
-        y.set_data(allocator::malloc(y.nbytes()));
-        bool empty=y.size()==0;
+        bool empty=x.size()==0;
         int rank=x.ndim();
         bool same=x.dtype()==y.dtype(),half_input=x.dtype()==float16;
         std::vector<uint32_t> dims{uint32_t(rank),uint32_t(x.itemsize())};
@@ -105,13 +111,24 @@ struct Materialize final:Primitive {
             auto& e=metal::get_command_encoder(stream());
             e.set_compute_pipeline_state(kernel.get());
             e.set_input_array(x,src);
-            e.set_output_array(y,dst);
+            e.set_output_array(y,dst,offset);
             e.set_bytes(dims.data(),dims.size(),layout);
             e.dispatch_threads({x.size(),1,1},{threads,1,1});
         };
 #include "rattle/materialize_layout.inc"
     }
 };
+inline Tensor concatenate(const Tensors& inputs,int axis){
+    auto shape=inputs.at(0).shape();
+    auto dtype=inputs[0].dtype();
+    shape[0]=0;
+    for(auto& x:inputs){
+        if(axis!=0 || x.ndim()!=2 || x.shape(1)!=shape[1] || x.dtype()!=dtype)
+            throw std::invalid_argument("Incompatible packed rows");
+        shape[0]+=x.shape(0);
+    }
+    return Tensor(shape,dtype,std::make_shared<Materialize>(),inputs);
+}
 inline Tensor convert(const Tensor& x,Dtype dtype,bool copy){
     auto source=x.dtype().code,target=dtype.code;
     constexpr auto half=Dtype::F16,single=Dtype::F32;

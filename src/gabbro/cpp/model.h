@@ -1,4 +1,5 @@
 #pragma once
+#include <span>
 #include "ane.h"
 #include "gdn.h"
 #include "gdn_prompt.h"
@@ -50,6 +51,18 @@ struct Cache {
 
 // All recurrent, PLE and attention state belongs to one generation.
 struct Session {
+    struct Segment {
+        Session& state;
+        int begin,end;
+    };
+    vector<Segment> segments;
+    template<class F>
+    A per_sequence(F compute) const {
+        vector<A> outputs;
+        for(auto [state,begin,end]:segments)
+            outputs.push_back(compute(state,begin,end));
+        return gbr::concatenate(outputs,0);
+    }
     bool packed_kv=false;
     bool capture_flash=false,capture_dmtp=false,wide_verification=false;
     vector<A> flash_layers;
@@ -82,6 +95,16 @@ struct Session {
     }
     pair<A,A> mix(const string& p,const A& h,bool inject=true) const {
         int n=h.shape(0);
+        // Projection reduction order depends on the original sequence length.
+        if(!segments.empty()){
+            vector<A> gates;
+            auto values=per_sequence([&](Session& s,int begin,int end){
+                auto [value,scale]=s.mix(p,rows(h,begin,end));
+                gates.push_back(gbr::reshape(scale,{end-begin,-1}));
+                return value;
+            });
+            return {values,gbr::reshape(gbr::concatenate(gates,0),{n,rattle::model::streams,1})};
+        }
         bool adapted=!w.adapters.empty(),target=p.starts_with(w.root);
         bool decode=decode_window(n);
         auto dense_input=[](const A& input){return gbr::contiguous(input);};
@@ -289,12 +312,19 @@ struct Session {
         auto gate_heads=native::attention_gate;
 #include "rattle/attention.inc"
     }
-    A moe(const string& p,const A& x,bool offload=false,const optional<pair<A,A>>& residual=nullopt) const {
+    A moe(const string& p,const A& x,bool offload=false,const optional<pair<A,A>>& residual=nullopt,
+          span<const Segment> packed={}) const {
         unsigned n=x.shape(0);
+        auto project=[&](const A& input,auto apply){
+            if(packed.empty()) return apply(input);
+            vector<A> parts;
+            for(auto [s,begin,end]:packed) parts.push_back(apply(rows(input,begin,end)));
+            return gbr::concatenate(parts,0);
+        };
         bool target=p.starts_with(w.root),decode=decode_window(n),adapted=!w.adapters.empty();
         auto route_adapter=[&](const A& input){return w.linear(p+"gate",input,verifying);};
         auto route_step=[&](const A& input){return native::router(input,w.at(p+"gate.weight"));};
-        auto route_logits=[&](const A& input){return native::prompt_router(input,w.at(p+"gate.weight"));};
+        auto route_logits=[&](const A& input){return project(input,[&](const A& part){return native::prompt_router(part,w.at(p+"gate.weight"));});};
         auto dense_input=[](const A& input){return gbr::contiguous(input);};
         auto fused_experts=[&](const A& input,const A& logits){
             return native::experts(w,p,input,logits,residual);
@@ -306,11 +336,11 @@ struct Session {
         auto shared_ane=[&](const A& input,const vector<A>& routed,unsigned slot){
             return native::expert_swiglu(accelerator->project_shared(w,input,routed.at(slot)));
         };
-        auto gate_projection=[&](const A& input){return w.linear(p+"shared_expert.gate_proj",input);};
-        auto up_projection=[&](const A& input){return w.linear(p+"shared_expert.up_proj",input);};
+        auto gate_projection=[&](const A& input){return project(input,[&](const A& part){return w.linear(p+"shared_expert.gate_proj",part);});};
+        auto up_projection=[&](const A& input){return project(input,[&](const A& part){return w.linear(p+"shared_expert.up_proj",part);});};
         auto shared_activation=native::expert_swiglu;
-        auto shared_down=[&](const A& gated){return w.linear(p+"shared_expert.down_proj",gated);};
-        auto shared_gate=[&](const A& input){return w.linear(p+"shared_expert_gate",input);};
+        auto shared_down=[&](const A& gated){return project(gated,[&](const A& part){return w.linear(p+"shared_expert.down_proj",part);});};
+        auto shared_gate=[&](const A& input){return project(input,[&](const A& part){return w.linear(p+"shared_expert_gate",part);});};
         auto combine_experts=native::combine_routes;
 #include "rattle/experts.inc"
     }
@@ -425,14 +455,44 @@ struct Session {
         auto mix_attention=[&](const A& input){return mix(p+"attn_hyper_connection.",input);};
         auto mix_mlp=[&](const A& input){return mix(p+"mlp_hyper_connection.",input);};
         auto mixed_scale=[](const pair<A,A>& mixed){return mixed.second;};
-        auto run_gdn=[&](const pair<A,A>& mixed){return recurrent(p+"linear_attn.",mixed.first,cache,checkpoints);};
+        auto run_gdn=[&](const pair<A,A>& mixed){
+            auto name=p+"linear_attn.";
+            if(segments.empty()) return recurrent(name,mixed.first,cache,checkpoints);
+            return per_sequence([&](Session& s,int start,int end){
+                return s.recurrent(name,::rows(mixed.first,start,end),s.layers[i],checkpoints);
+            });
+        };
         auto run_attention=[&](const A& input,const pair<A,A>& mixed){
+            if(!segments.empty()){
+                vector<A> parts;
+                for(auto [s,start,end]:segments)
+                    parts.push_back(s.attend_range(p+"self_attn.",::rows(mixed.first,start,end),s.layers[i],s.offset));
+                return native::chunk_residual(input,parts,mixed.second);
+            }
             return attention_residual(p+"self_attn.",mixed.first,cache,input,mixed.second,offset);
         };
         auto fused_output=[&](const A& hidden,const pair<A,A>& mixed){
             return moe(p+"mlp.",mixed.first,false,pair{hidden,mixed.second});
         };
-        auto expert_branch=[&](const pair<A,A>& mixed){return moe(p+"mlp.",mixed.first);};
+        auto expert_branch=[&](const pair<A,A>& mixed){
+            auto name=p+"mlp.";
+            if(segments.empty()) return moe(name,mixed.first);
+            // Preserve the matrix, row and fused expert paths selected by expert_layout and experts.
+            size_t count=0;
+            for(auto [s,start,end]:segments){
+                if(end-start<=4 || (end-start<128 && end>=128)) break;
+                ++count;
+            }
+            if(count==segments.size()) return moe(name,mixed.first,false,nullopt,segments);
+            vector<A> outputs;
+            if(count){
+                auto prefix=span(segments).first(count);
+                outputs.push_back(moe(name,::rows(mixed.first,0,prefix.back().end),false,nullopt,prefix));
+            }
+            for(auto [s,start,end]:span(segments).subspan(count))
+                outputs.push_back(s.moe(name,::rows(mixed.first,start,end)));
+            return gbr::concatenate(outputs,0);
+        };
         auto& plan=graphs[i][window];
         auto& program=plan.body;
         vector<A> args;
@@ -576,9 +636,15 @@ struct Session {
             return out.front();
         };
         bool prefetched=pending.valid();
-        auto overlap_ple=[&]{pending=prefetch_ple(ids);};
+        auto overlap_ple=[&]{if(segments.empty()) pending=prefetch_ple(ids);};
         auto stack=[&](const A& input){
             auto inject_ple=[&](unsigned i,const A& h){
+                auto name=w.root+"layers."+to_string(i)+".ple.";
+                if(!segments.empty()) return per_sequence([&](Session& s,int start,int end){
+                    vector<int> tokens(ids.begin()+start,ids.begin()+end);
+                    auto embedding=s.prepare_ple(w.read_rows(tokens,s.prev,s.older));
+                    return s.ple(name,rows(h,start,end),embedding);
+                });
                 auto recorded_input=[&](unsigned slot){return inputs[slot];};
                 auto submit_hidden=[&]{gbr::async_eval({h});};
                 auto pending_input=[&]{return prepare_ple(pending.get());};
@@ -586,7 +652,7 @@ struct Session {
                 auto embedding=[&](bool pending){
 #include "rattle/ple_input.inc"
                 };
-                return ple(w.root+"layers."+to_string(i)+".ple.",h,embedding(pending.valid()));
+                return ple(name,h,embedding(pending.valid()));
             };
             auto run_layer=[&](unsigned i,const A& h){
                 auto name=w.root+"layers."+to_string(i)+".";

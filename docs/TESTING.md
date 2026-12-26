@@ -129,7 +129,7 @@ make check-all METAL_CPP=/path/to/metal-cpp MLX_SDK=/path/to/mlx-sdk MODEL=/path
 
 ## Qwen4 Lightning MTP verification on M1 Max
 
-For the current oQ4e comparison, see [Gabbro vs oMLX 0.8.7](../README.md#gabbro-vs-omlx-087).
+The [archived oQ4e comparison with oMLX 0.8.7](https://github.com/Ryuchen/Gabbro/blob/abedcd82/README.md#gabbro-vs-omlx-087) used the pre-1.0 code corpus.
 
 This earlier comparison used oMLX 0.8.6rc2 and Gabbro v0.9.0,
 one greedy request, embedded drafts, fixed depth two, FP16 activations,
@@ -161,6 +161,7 @@ or count bound buffer sizes as hardware reads.
 | `check-kernels.cpp` | Attention 验证窗口 | 在上下文上限内遍历所有合法起点和深度 0～3。每行与串行计算使用相同的分区数，窗口取允许的最大长度 |
 | `check-kernels.cpp` | MTP 回滚 | 2～4 行窗口部分接受后，改走与拒绝位置不同的分支。历史位置、PLE 和串行一致，连续三步 logits 及后续 GDN 状态逐元素相等 |
 | `check-kernels.cpp` | 前缀树 | 从两种 token 组成的 1～3 位序列中依次插入三个不同快照，遍历插入顺序。长度 0～5 的查询与线性扫描命中同一快照 |
+| `check-cli.cjs` | 合批预填充 | 同时提交 1093、1042 和 67 个 token，混合启用与关闭 MTP，检查每条的合批行数、缓存统计和串行输出 ID |
 | `check-cli.cjs` | 部分前缀恢复 | 两条分支按 A、B、A 顺序只读复用 1024 个 token，重启后从 SSD 恢复 B。每次命中长度准确，输出 ID 与各自禁用缓存时一致 |
 | `check-cli.cjs` | 草稿策略 | 固定种子，以深度 0 为参考，比较自适应、成本调度和提示词续写候选被接受或拒绝时的完整输出 ID，并检查相应路径确实执行 |
 
@@ -174,7 +175,7 @@ or count bound buffer sizes as hardware reads.
 
 ### 配置对照与质量代价
 
-`src/gabbro/check-quality.cjs` 连接运行中的服务，在两种请求配置下发送相同固定语料切片，比较完整 token ID 序列和逐位置 logprob 分布。它报告首个分歧位置、前缀一致率、两配置共享 top-k 支撑上重归一化的 KL、选中 token 的 logprob 漂移和各自墙钟时间；输出不一致时退出码非零，`--allow-diff` 降级为仅记录。提示词默认取 `data/bench_corpora/novel_en.txt` 前 2,875 字节和 `code_python.txt` 前 3,730 字节，与首页基准方法一致；`--prompts` 接受自定义 `文件:偏移:长度`。这把上文第 1 条手动检查从「ID 是否一致」扩展到「分布偏移多少」。
+`src/gabbro/check-quality.cjs` 连接运行中的服务，在两种请求配置下发送相同固定语料切片，比较完整 token ID 序列和逐位置 logprob 分布。它报告首个分歧位置、前缀一致率、两配置共享 top-k 支撑上重归一化的 KL、选中 token 的 logprob 漂移和各自墙钟时间；输出不一致时退出码非零，`--allow-diff` 降级为仅记录。提示词默认取 `data/bench_corpora/novel_en.txt` 前 2,875 字节和 `code_python.txt` 前 3,730 字节，从 1.0 开始代码语料换为 CPython 3.13.11，相同字节长度对应的 token 可能不同；`--prompts` 接受自定义 `文件:偏移:长度`。这把上文第 1 条手动检查从「ID 是否一致」扩展到「分布偏移多少」。
 
 ```sh
 node src/gabbro/check-quality.cjs --port 18092 \

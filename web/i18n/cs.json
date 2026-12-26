@@ -1102,7 +1102,7 @@
   "logs.view.raw": "Text",
   "bench.section_label": "Benchmark",
   "bench.heading": "Benchmark výkonu",
-  "bench.description": "Změří rychlost inference u serializovaných a paralelních (Continuous Batching) požadavků. Před benchmarkem budou vysunuty všechny ostatní modely.",
+  "bench.description": "Měří rychlost zpracování vstupu a generování pro jednotlivé požadavky. Před testem se ostatní modely uvolní z paměti.",
   "bench.config.section_label": "Konfigurace",
   "bench.config.model": "Model",
   "bench.config.model_placeholder": "Vyberte model…",

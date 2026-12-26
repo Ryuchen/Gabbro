@@ -1102,7 +1102,7 @@
   "logs.view.raw": "Texte",
   "bench.section_label": "Benchmark",
   "bench.heading": "Benchmark de performance",
-  "bench.description": "Mesurez la vitesse d'inférence pour les requêtes uniques et le traitement par lot continu. Tous les autres modèles seront déchargés avant le benchmarking.",
+  "bench.description": "Mesure la vitesse de traitement de l’entrée et de génération pour une requête à la fois. Les autres modèles sont déchargés avant le test.",
   "bench.config.section_label": "Configuration",
   "bench.config.model": "Modèle",
   "bench.config.model_placeholder": "Sélectionnez un modèle...",

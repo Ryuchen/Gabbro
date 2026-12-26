@@ -119,27 +119,54 @@ int main(int argc,char** argv){
                 continue;
             }
             auto last=service.models.last_used;
-            auto& client=*connection;
-            service.activity.incoming=connection;
-            try{
+            exception_ptr failure;
+            auto handle=[&](const shared_ptr<Http>& connection,Inference* job){
+                auto& client=*connection;
+                service.activity.incoming=connection;
                 try{
-                    if(server_options.log=="trace"||server_options.log=="debug"){
-                        auto line=client.method+" "+client.path+"\n";
-                        cerr<<line;
-                        if(server_options.file_logging)ofstream(server_options.log_file,ios::app)<<line;
+                    try{
+                        if(job){
+                            if(failure && job->task.promise().prompt) rethrow_exception(failure);
+                            job->task.resume();
+                            job->check();
+                        }else{
+                            if(server_options.log=="trace"||server_options.log=="debug"){
+                                auto line=client.method+" "+client.path+"\n";
+                                cerr<<line;
+                                if(server_options.file_logging)ofstream(server_options.log_file,ios::app)<<line;
+                            }
+                            service.serve(client);
+                        }
                     }
-                    service.serve(client);
-                }
-                catch(const Cancelled&){
-                    if(client.started){client.event("{\"error\":{\"message\":\"Request aborted\"}}");client.event("[DONE]");}
-                    else client.error("Request aborted","409 Conflict");
-                }
-                catch(const invalid_argument& e){client.error(e.what(),"400 Bad Request");}
-                catch(const exception& e){cerr<<e.what()<<endl;client.error("Inference failed","500 Internal Server Error");}
-            }catch(const Disconnected&){}
+                    catch(const Cancelled&){
+                        if(client.started){client.event("{\"error\":{\"message\":\"Request aborted\"}}");client.event("[DONE]");}
+                        else client.error("Request aborted","409 Conflict");
+                    }
+                    catch(const invalid_argument& e){client.error(e.what(),"400 Bad Request");}
+                    catch(const exception& e){cerr<<e.what()<<endl;client.error("Inference failed","500 Internal Server Error");}
+                }catch(const Disconnected&){}
+                service.activity.incoming.reset();
+                service.activity.current.reset();
+            };
+            handle(connection,nullptr);
+            auto& pending=service.pending;
+            while(!pending.empty() && pending.size()<4 && pending.back().second.task.promise().prompt){
+                auto next=service.activity.inbox.take_completion();
+                if(!next) break;
+                auto count=pending.size();
+                handle(next,nullptr);
+                if(pending.size()==count) break;
+            }
+            vector<PackedPrompt*> group;
+            for(auto& item:pending)
+                if(auto row=item.second.task.promise().prompt) group.push_back(row);
+            if(group.size()>1){
+                try{PackedPrompt::run(service.models.current->weights,std::move(group),[&]{service.activity.pump();});}
+                catch(...){failure=current_exception();}
+            }
+            for(auto& [client,job]:pending) handle(client,&job);
+            pending.clear();
             if(service.models.last_used!=last) service.models.last_used=Clock::now();
-            service.activity.incoming.reset();
-            service.activity.current.reset();
         }
     }catch(const cli::Usage& e){cerr<<"gabbro: error: "<<e.what()<<endl;return 2;}catch(const exception& e){cerr<<e.what()<<endl;return 1;}
 }

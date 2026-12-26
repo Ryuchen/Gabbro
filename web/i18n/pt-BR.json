@@ -1102,7 +1102,7 @@
   "logs.view.raw": "Texto",
   "bench.section_label": "Benchmark",
   "bench.heading": "Benchmark de Desempenho",
-  "bench.description": "Meça a velocidade de inferência para requisições únicas e batching contínuo. Todos os outros modelos serão descarregados antes do benchmark.",
+  "bench.description": "Mede a velocidade de processamento da entrada e de geração para uma solicitação por vez. Antes do teste, os outros modelos são removidos da memória.",
   "bench.config.section_label": "Configuração",
   "bench.config.model": "Modelo",
   "bench.config.model_placeholder": "Selecione um modelo...",

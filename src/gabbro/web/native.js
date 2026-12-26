@@ -1,11 +1,10 @@
-// Adapt the upstream dashboard only where the native server has different capabilities.
 (() => {
-    const upstream = window.dashboard
+    const dashboard = window.dashboard
     const zh = document.documentElement.lang.startsWith('zh')
     const label = (cn, en) => zh ? cn : en
     window.dashboard = function () {
-        const panel = upstream()
-        // The upstream form submits every field, including unsupported defaults.
+        const panel = dashboard()
+        // The settings form submits every field, including unsupported defaults.
         // Block edits we cannot persist instead of reporting a successful save.
         const supported = new Set(['model.model_dirs','scheduler.prefill_priority','auth.api_key','usage.usage_history','sampling.max_tokens',
             'sampling.max_context_window','sampling.temperature','sampling.repetition_penalty',
@@ -66,19 +65,6 @@
                 }
             }
             return evaluate.call(this)
-        }
-        const start = panel.startBenchmark
-        panel.startBenchmark = function () {
-            if (Object.values(this.benchBatchSizes).some(Boolean)) {
-                if (!confirm(label('原生引擎只支持单请求测试。取消批处理选项并继续？',
-                                   'The native engine supports single requests only. Deselect batches and continue?'))) return
-                for (const size in this.benchBatchSizes) this.benchBatchSizes[size] = false
-            }
-            return start.call(this)
-        }
-        const skipped = panel.benchUploadSkippedLabel
-        panel.benchUploadSkippedLabel = function (reason) {
-            return reason === 'native' ? label('本次测试结果仅保存在本机。', 'Results stay on this Mac.') : skipped.call(this, reason)
         }
         return panel
     }

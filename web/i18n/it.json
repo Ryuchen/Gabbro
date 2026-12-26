@@ -1102,7 +1102,7 @@
   "logs.view.raw": "Grezzo",
   "bench.section_label": "Benchmark",
   "bench.heading": "Benchmark delle prestazioni",
-  "bench.description": "Misura la velocità di inferenza per richieste singole e batching continuo. Prima del benchmark tutti gli altri modelli vengono rilasciati.",
+  "bench.description": "Misura la velocità di elaborazione del prompt e di generazione per una richiesta alla volta. Prima del test gli altri modelli vengono rimossi dalla memoria.",
   "bench.config.section_label": "Configurazione",
   "bench.config.model": "Modello",
   "bench.config.model_placeholder": "Seleziona un modello...",

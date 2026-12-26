@@ -497,7 +497,7 @@
             benchShowText: false,
             benchCopied: false,
             benchTip: null,
-            benchUploadFlags: [],      // [{key, label}] acceleration active during the run
+            benchFeatures: [],      // [{key, label}] acceleration active during the run
             benchDrafter: null,
             benchUnattached: [],
             // { bench_id, model_id } when the server reports a running bench
@@ -3977,7 +3977,7 @@
                 this.benchBatchResults = [];
                 this.benchError = '';
                 this.benchBenchId = null;
-                this.benchUploadFlags = [];
+                this.benchFeatures = [];
                 this.benchDrafter = null;
                 this.benchUnattached = [];
                 this.benchRunExternal = null;
@@ -4012,8 +4012,6 @@
                         this.benchRunning = false;
                         this.benchQueue = data.queue || [];
                         await this.loadBenchState();
-                        // The previous run may still be uploading, so the
-                        // queued run has no SSE stream yet; follow it here.
                         if (!this.benchRunning) this._benchFollowQueue();
                         return;
                     }
@@ -4099,7 +4097,7 @@
                                 total: data.total,
                             };
                         } else if (data.type === 'features') {
-                            this.benchUploadFlags = data.features || [];
+                            this.benchFeatures = data.features || [];
                             this.benchDrafter = data.drafter || null;
                             this.benchUnattached = data.unattached || [];
                         } else if (data.type === 'result') {
@@ -4651,7 +4649,7 @@
                 this.benchRunning = true;
                 this.benchSingleResults = [];
                 this.benchBatchResults = [];
-                this.benchUploadFlags = [];
+                this.benchFeatures = [];
                 this.benchDrafter = null;
                 this.benchUnattached = [];
                 this.benchProgress = null;
@@ -4910,22 +4908,6 @@
                                     if (!exists) {
                                         data.data._showCategories = false;
                                         this.accAllResults.push(data.data);
-                                    }
-                                }
-                                break;
-                            case 'upload':
-                                // Community upload outcome for one suite. Idempotent
-                                // on replay: keyed to the same (model_id, benchmark)
-                                // as its result card. Array reassign for reactivity.
-                                {
-                                    const idx = this.accAllResults.findIndex(
-                                        r => r.model_id === data.data.model_id
-                                          && r.benchmark === data.data.benchmark
-                                    );
-                                    if (idx >= 0) {
-                                        const updated = { ...this.accAllResults[idx], upload: data.data };
-                                        this.accAllResults.splice(idx, 1, updated);
-                                        this.accAllResults = [...this.accAllResults];
                                     }
                                 }
                                 break;

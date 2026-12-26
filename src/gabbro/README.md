@@ -1,4 +1,4 @@
-# Gabbro 0.9.2 · M1 Max 本地 C++ 推理服务
+# Gabbro 1.0.0 · M1 Max 本地 C++ 推理服务
 
 [项目首页](../../README.md) · [累计改动与实测](../../README.zh.md)
 
@@ -15,7 +15,7 @@
 - `serve` 默认监听本机 8000 端口。项目入口默认使用 `.dev/cpp/home/.gabbro`，可用 `--base-path` 或 `GABBRO_BASE_PATH` 覆盖。未配置模型目录时，项目入口会读取 `.dev/cpp/default-model` 和 `.dev/cpp/models`。用 `--model-dir` 指定包含模型子目录的父目录，多个目录用逗号分隔。启动按需加载模型。
 - 参数优先于环境变量，环境变量优先于 settings.json。显式的非敏感 CLI 设置会写入该文件。API 密钥和 headless 开关仅在当前进程生效。非回环地址需要启用密钥验证。启用 TLS 后，HTTP 仅绑定 127.0.0.1，HTTPS 使用配置的地址。建议将测试和常用配置分到不同的 `--base-path`。
 - `launch list` 只检查工具。执行 `launch TOOL` 会启动对应客户端，某些客户端会在其配置目录中写入服务地址、模型和访问密钥。不要把未信任的文件传给 `--mcp-config`，配置中的 stdio 命令会按需运行。
-- 原生引擎仍然串行执行生成任务，`--max-concurrent-requests` 控制等待队列。内存保护使用各档预留量和自定义上限。SSD 保存整个前缀检查点，缓存目录下的 native-v1 与上游分页缓存分开。
+- `--max-concurrent-requests` 控制等待队列。设为 4 后，同一模型已排队的文本请求最多四条合并预填充，逐条解码。已有前缀、外部草稿、多模态、适配器和超出 2048 的分块走原流程。内存保护使用各档预留量和自定义上限。SSD 保存整个前缀检查点，缓存目录下的 native-v1 与上游分页缓存分开。
 - 外部工具的首次安装、登录、权限和交互仍由客户端负责。原生 OpenClaw 集成设置工具配置档，保留用户已有的执行审批策略。MCP 支持 stdio 和 HTTP 请求响应，未覆盖旧版独立 SSE 传输。原生 CLI 并不扩展模型架构支持范围。
 
 重新构建可运行 `src/gabbro/build`。除 metal-cpp 头文件外，构建需要 OpenSSL 3 和 yaml-cpp 0.8，可以通过 `OPENSSL_ROOT`、`YAML_CPP_ROOT` 指向本地前缀。构建脚本只在项目内放置所需文件。运行 `make check MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp` 验证命令、临时服务、推理和跨进程缓存。

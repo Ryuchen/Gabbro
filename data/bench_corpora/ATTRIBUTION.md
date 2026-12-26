@@ -5,7 +5,7 @@ benchmark inputs. Runtime code never downloads corpus content.
 
 - `code_python.txt` is a snapshot of the CPython 3.13.11 standard library
   (`Lib/`, excluding test directories), licensed under the Python Software
-  Foundation License.
+  Foundation License. See the [license text](../../third_party/licenses/LICENSE.cpython).
 - `code_mixed.txt` is a snapshot of CPython 3.13.11 Python (`Lib/`) and C
   (`Objects/`, `Python/`, `Parser/`) source, licensed under the Python
   Software Foundation License.

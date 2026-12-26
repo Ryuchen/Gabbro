@@ -1102,7 +1102,7 @@
   "logs.view.raw": "Rohtext",
   "bench.section_label": "Benchmark",
   "bench.heading": "Performance-Benchmark",
-  "bench.description": "Misst die Inferenzgeschwindigkeit für einzelne Anfragen und kontinuierliche Batch-Verarbeitung. Alle anderen Modelle werden vor dem Benchmark entladen.",
+  "bench.description": "Misst die Geschwindigkeit der Eingabeverarbeitung und Textgenerierung für einzelne Anfragen. Vor dem Test werden andere Modelle entladen.",
   "bench.config.section_label": "Konfiguration",
   "bench.config.model": "Modell",
   "bench.config.model_placeholder": "Wählen Sie ein Modell aus...",

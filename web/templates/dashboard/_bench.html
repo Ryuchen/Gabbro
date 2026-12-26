@@ -179,11 +179,11 @@
                         </div>
                     </div>
 
-                    <div x-show="benchUploadFlags.length || benchUnattached.length" x-cloak
+                    <div x-show="benchFeatures.length || benchUnattached.length" x-cloak
                          class="bg-white rounded-2xl border border-neutral-200 px-6 py-4 mb-6 space-y-2">
-                        <div x-show="benchUploadFlags.length" class="flex flex-wrap items-center gap-2">
+                        <div x-show="benchFeatures.length" class="flex flex-wrap items-center gap-2">
                             <span class="text-xs text-neutral-500" x-text="t('bench.upload.flags_label')"></span>
-                            <template x-for="f in benchUploadFlags" :key="f.key">
+                            <template x-for="f in benchFeatures" :key="f.key">
                                 <span class="badge bg-emerald-50 text-emerald-700"
                                       x-text="f.label"></span>
                             </template>

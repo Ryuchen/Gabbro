@@ -9,7 +9,13 @@ Gabbro runs Qwen4-35B-A3B locally on a Mac Studio. It serves one generation at a
 
 [Quick start](#quick-start) · [Inference engine](#inference-engine) · [Speculative decoding](#speculative-decoding) · [M1 Max results](#m1-max-results) · [Validation](#validation) · [Source map](#source-map)
 
-## Status on develop
+## Gabbro 1.0.0
+
+[Download the macOS ARM64 release](https://github.com/Ryuchen/Gabbro/releases/tag/v1.0.0). The archive includes the native service, dashboard and local benchmark inputs. Supply your own supported weights.
+
+Gabbro now manages its own settings and benchmark data. The dashboard no longer fetches remote presets, imports settings recipes or publishes benchmark results. Existing model files and locally saved settings stay in place. The code benchmarks use CPython 3.13.11. For comparisons made with the previous corpus, see the [archived oMLX 0.8.7 results](https://github.com/Ryuchen/Gabbro/blob/abedcd82/README.md#gabbro-vs-omlx-087).
+
+### Execution
 
 Rattle controls all 40 model layers, prompt processing, speculative verification, sampling, cache recovery and graph replay. [Rattle-Metal](https://github.com/Ryuchen/Rattle-Metal/tree/develop) compiles the execution plans to Darwin ARM64 and generates Metal kernels. The C++20 service owns the API, tensor storage and device resources. The repository includes the generated files, so a normal build needs no Rattle compiler. Inference runs without Python or MLX.
 
@@ -86,6 +92,12 @@ Use the `GABBRO_` environment prefix, the `X-Gabbro-Cache` and `X-Gabbro-Cache-S
 </details>
 
 ## Inference engine
+
+### Packed prefill
+
+Start the service with `--max-concurrent-requests 4` to let up to four queued text completions share prompt processing. The server takes adjacent requests for the same model without waiting for a batch. It packs token rows for embedding, residual updates and compatible expert computation. Projections retain the original reduction order. Each sequence has its own PLE history, recurrent state, attention positions, KV cache and draft state. The last prompt token and generation run per request in queue order.
+
+This applies to `/v1/completions` and `/v1/chat/completions` with at least three input tokens and a chunk size up to 2048. Cache hits, vision, adapters and external drafts retain their normal execution paths. In response metrics, `packed_prefill_requests` gives the initial group size and `packed_prefill_tokens` counts shared rows for this request. Both are zero for serial execution.
 
 ### Prefill
 

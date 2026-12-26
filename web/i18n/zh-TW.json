@@ -1102,7 +1102,7 @@
   "logs.view.raw": "原文",
   "bench.section_label": "基準測試",
   "bench.heading": "效能基準測試",
-  "bench.description": "測量單一請求和連續批次處理的推論速度。基準測試前將卸載其他模型。",
+  "bench.description": "測量單一請求的預填充和生成速度。測試前會卸載其他模型。",
   "bench.config.section_label": "設定",
   "bench.config.model": "模型",
   "bench.config.model_placeholder": "選擇模型...",

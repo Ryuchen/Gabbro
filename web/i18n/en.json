@@ -1109,7 +1109,7 @@
   "logs.view.raw": "Raw",
   "bench.section_label": "Benchmark",
   "bench.heading": "Performance Benchmark",
-  "bench.description": "Measure inference speed for single requests and continuous batching. All other models will be unloaded before benchmarking.",
+  "bench.description": "Measure prefill and generation speed for one request at a time. Other models are unloaded before the benchmark.",
   "bench.config.section_label": "Configuration",
   "bench.config.model": "Model",
   "bench.config.model_placeholder": "Select a model...",

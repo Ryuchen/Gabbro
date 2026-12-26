@@ -197,6 +197,8 @@ async function run(temp) {
         for(const [op,expected] of [['configure',true],['restore',false]])
             assert.equal((await request('claude-desktop/'+op,{})).configured,expected)
         assert.deepEqual(JSON.parse(fs.readFileSync(desktop)),{theme:'dark',deploymentMode:'1p'})
+        await request('models/'+model_id+'/settings/recipe',{},'POST',404)
+        await request('presets/refresh',{},'POST',404)
         assert.equal((await request('web-search/test',{provider:'brave'})).error.code,'missing_api_key')
         assert.deepEqual((await request('upload/tasks')).tasks,[])
         console.log('PASS desktop rollback and credential checks')

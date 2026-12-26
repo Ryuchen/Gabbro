@@ -1102,7 +1102,7 @@
   "logs.view.raw": "テキスト",
   "bench.section_label": "ベンチマーク",
   "bench.heading": "パフォーマンスベンチマーク",
-  "bench.description": "単一リクエストと連続バッチングの推論速度を測定します。ベンチマーク前に他のすべてのモデルがアンロードされます。",
+  "bench.description": "リクエストごとに入力処理と生成の速度を測定します。テスト前に他のモデルをメモリから解放します。",
   "bench.config.section_label": "設定",
   "bench.config.model": "モデル",
   "bench.config.model_placeholder": "モデルを選択...",
