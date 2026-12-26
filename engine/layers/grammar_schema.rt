@@ -1,0 +1,82 @@
+unsafe extern "Rattle" {
+    safe fn has_keyword() -> u32;
+    safe fn recognizes(i: u32) -> u32;
+    safe fn reject_keyword();
+    safe fn next_keyword();
+    safe fn constant_value();
+    safe fn choice_count() -> u32;
+    safe fn empty_enum();
+    safe fn begin_choices();
+    safe fn separator();
+    safe fn choice(index: u32);
+    safe fn end_choices();
+    safe fn read_type();
+    safe fn primitive(index: u32) -> u32;
+    safe fn emit_primitive(index: u32);
+    safe fn is_array() -> u32;
+    safe fn read_item() -> u32;
+    safe fn complex_array();
+    safe fn emit_array();
+    safe fn is_object() -> u32;
+    safe fn unsupported_type();
+    safe fn has_properties() -> u32;
+    safe fn has_required() -> u32;
+    safe fn property_count() -> u32;
+    safe fn required_count() -> u32;
+    safe fn missing_fields();
+    safe fn begin_object();
+    safe fn read_field(index: u32) -> u32;
+    safe fn duplicate_field();
+    safe fn field_separator();
+    safe fn emit_field();
+    safe fn end_object();
+}
+
+pub fn grammar_schema(constant: u32, choices: u32, primitives: u32, keywords: u32) {
+    while has_keyword() == 1 {
+        let mut index = 0;
+        while index < keywords {
+            if recognizes(index) == 1 { break; }
+            index = index + 1;
+        }
+        if index == keywords { reject_keyword(); }
+        next_keyword();
+    }
+    if constant == 1 { constant_value(); return; }
+    let mut i = 0;
+    if choices == 1 {
+        let n = choice_count();
+        if n == 0 { empty_enum(); }
+        begin_choices();
+        while i < n {
+            if i > 0 { separator(); }
+            choice(i);
+            i = i + 1;
+        }
+        end_choices();
+        return;
+    }
+    read_type();
+    while i < primitives {
+        if primitive(i) == 1 { emit_primitive(i); return; }
+        i = i + 1;
+    }
+    if is_array() == 1 {
+        if read_item() > 10000 { complex_array(); }
+        emit_array();
+        return;
+    }
+    if is_object() == 0 { unsupported_type(); }
+    if has_properties() == 0 || has_required() == 0 { missing_fields(); return; }
+    let count = property_count();
+    if count != required_count() { missing_fields(); return; }
+    begin_object();
+    i = 0;
+    while i < count {
+        if read_field(i) == 0 { duplicate_field(); }
+        if i > 0 { field_separator(); }
+        emit_field();
+        i = i + 1;
+    }
+    end_object();
+}

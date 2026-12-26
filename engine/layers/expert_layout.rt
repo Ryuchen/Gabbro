@@ -1,0 +1,35 @@
+unsafe extern "Rattle" {
+    safe fn order_tokens();
+    safe fn group_tokens();
+    safe fn layout_item(index: u32) -> u32;
+    safe fn row_product(input: u32, ids: u32, tokens: u32, gate: u32) -> u32;
+    safe fn blocks_at(first: u32, second: u32) -> u32;
+    safe fn matrix_gate(input: u32, tokens: u32, blocks: u32) -> u32;
+    safe fn matrix_down(input: u32, tokens: u32, blocks: u32) -> u32;
+    safe fn swiglu(input: u32) -> u32;
+    safe fn bind_output(output: u32);
+    safe fn bind_scores();
+    safe fn bind_inverse(index: u32);
+}
+
+pub fn expert_layout(x: u32, idx: u32, rows: u32) {
+    if rows >= 128 {
+        group_tokens();
+        let blocks = blocks_at(2, 3);
+        let tokens = layout_item(0);
+        let hidden = matrix_gate(x, tokens, blocks);
+        bind_output(matrix_down(hidden, tokens, blocks));
+    } else {
+        let mut ids = idx;
+        let mut tokens = idx;
+        if rows >= 16 {
+            order_tokens();
+            ids = layout_item(2);
+            tokens = layout_item(0);
+        }
+        let hidden = swiglu(row_product(x, ids, tokens, 1));
+        bind_output(row_product(hidden, ids, tokens, 0));
+    }
+    bind_scores();
+    if rows >= 16 { bind_inverse(1); }
+}

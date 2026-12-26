@@ -1,0 +1,26 @@
+unsafe extern "Rattle" {
+    safe fn edge_length(offset: u32) -> u32;
+    safe fn add_leaf(offset: u32);
+    safe fn common_length(offset: u32, limit: u32) -> u32;
+    safe fn split_edge(width: u32);
+    safe fn descend();
+    safe fn bind_snapshot();
+}
+
+pub fn prefix_insert(length: u32) {
+    let mut offset = 0;
+    while offset < length {
+        let width = edge_length(offset);
+        if width == 0 {
+            add_leaf(offset);
+            return;
+        }
+        let mut limit = length - offset;
+        if width < limit { limit = width; }
+        let matched = common_length(offset, limit);
+        if matched < width { split_edge(matched); }
+        descend();
+        offset = offset + matched;
+    }
+    bind_snapshot();
+}

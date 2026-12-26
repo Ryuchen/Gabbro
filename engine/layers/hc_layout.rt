@@ -1,0 +1,11 @@
+unsafe extern "Rattle" {
+    safe fn check_norm(size: u32);
+    safe fn projection(index: u32, input: u32, output: u32, group: u32);
+}
+
+pub fn hc_layout(inject: u32) {
+    check_norm(8192);
+    projection(0, 8192, 256, 64);
+    projection(1, 256, 8192, 64);
+    if inject == 1 { projection(2, 8192, 4, 64); }
+}

@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn projected() -> f32;
+    safe fn write_qkv(index: u32, value: f32);
+    safe fn write_z(index: u32, value: f32);
+    safe fn write_a(index: u32, value: f32);
+    safe fn write_b(index: u32, value: f32);
+}
+
+pub fn gdn_projection(index: u32) {
+    let value = projected();
+    let row = index / 12352;
+    let col = index % 12352;
+    if col < 8192 { write_qkv(row * 8192 + col, value); }
+    else if col < 12288 { write_z(row * 4096 + (col - 8192), value); }
+    else if col < 12320 { write_a(row * 32 + (col - 12288), value); }
+    else { write_b(row * 32 + (col - 12320), value); }
+}

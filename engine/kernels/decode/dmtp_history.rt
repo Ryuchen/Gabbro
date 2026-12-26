@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn cached(i: u32) -> f32;
+    safe fn projected(i: u32) -> f32;
+    safe fn append(i: u32, v: f32);
+}
+pub fn dmtp_history(i: u32, retained: u32, width: u32, first: u32) {
+    if i < retained * width { append(i, cached(i)); }
+    else {
+        let row = i / width - retained + first;
+        let mut offset = 0;
+        if width == 1024 { offset = 4096; }
+        append(i, projected(row * 5120 + offset + i % width));
+    }
+}

@@ -1,0 +1,19 @@
+unsafe extern "Rattle" {
+    safe fn export_all();
+    safe fn result_slot(index: u32) -> u64;
+    safe fn export_constant(index: u32);
+    safe fn export_input(index: u32);
+    safe fn export_tensor(index: u32);
+}
+
+pub fn graph_results(inputs: u32, outputs: u32, count: u32, computed_count: u32) {
+    if outputs == computed_count { export_all(); return; }
+    let mut i = 0;
+    while i < outputs {
+        let id = result_slot(i);
+        if id >= count as u64 { export_constant((0xffffffffffffffffu64 - id) as u32); }
+        else if id < inputs as u64 { export_input(id as u32); }
+        else { export_tensor((id as u32) - inputs); }
+        i = i + 1;
+    }
+}

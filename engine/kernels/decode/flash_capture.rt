@@ -1,0 +1,7 @@
+unsafe extern "Rattle" {
+    safe fn read_tap(layer: u32, i: u32) -> f32;
+    safe fn save_tap(i: u32, x: f32);
+}
+pub fn flash_capture(i: u32) {
+    save_tap(i, read_tap(i / 2048 % 5, i / 10240 * 2048 + i % 2048));
+}

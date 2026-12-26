@@ -1,0 +1,7 @@
+pub fn affine_width(bits: u32, inputs: u32, pack: u32) -> u32 {
+    let mut width = pack;
+    if bits != 2 {
+        if inputs % (64 * pack) == 0 { width = 2 * pack; }
+    }
+    width
+}

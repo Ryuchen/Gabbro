@@ -1,0 +1,23 @@
+unsafe extern "Rattle" {
+    safe fn slice_begin(axis: u32) -> u32;
+    safe fn extent(axis: u32) -> u32;
+    safe fn invalid_slice();
+    safe fn slice_end(axis: u32) -> u32;
+    safe fn axis_stride(axis: u32) -> u64;
+    safe fn set_extent(axis: u32, size: u32);
+    safe fn set_offset(value: u64);
+}
+
+pub fn tensor_slice(rank: u32) {
+    let mut offset = 0u64;
+    let mut i = 0;
+    while i < rank {
+        let start = slice_begin(i);
+        let end = slice_end(i);
+        if end > extent(i) || start > end { invalid_slice(); return; }
+        set_extent(i, end - start);
+        offset = offset + (start as u64) * axis_stride(i);
+        i = i + 1;
+    }
+    set_offset(offset);
+}

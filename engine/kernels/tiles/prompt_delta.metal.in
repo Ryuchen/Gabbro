@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from Gabbro's prompt and indexed attention Metal kernels.
+inline Tile tile_mm(Tile a, Tile b) {
+    Tile out;
+    simdgroup_multiply(out, a, b);
+    return out;
+}
+inline Tile scale_tile(Tile a, float x, float y) {
+@body(delta_scale)
+}
+inline Tile subtract(Tile a, Tile b) {
+@body(delta_subtract)
+}
+inline void update_state(thread Tile& a, float weight, Tile change) {
+@body(delta_state)
+}
+inline Tile read_rows(device const half* x, uint rows, uint r, uint c, uint transpose, uint stride) {
+    Tile tile;
+@body(delta_rows)
+    return tile;
+}
+kernel void prompt_delta(device const half* queries, device const half* keys,
+    device const half* values, device const float* decay, device const half* beta,
+    device const float* initial, constant uint& count, device half* output,
+    device float* final_state, uint3 pos [[thread_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]]) {
+    Tile state[@const(state_tiles)];
+    threadgroup float cache[@const(cache_lanes)];

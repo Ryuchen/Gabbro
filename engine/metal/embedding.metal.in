@@ -1,0 +1,20 @@
+#define STREAMS @uint(streams)
+#define BITS @uint(bits)
+#define GROUP @uint(group)
+#define Value @type(value)
+
+        #include <metal_stdlib>
+        using namespace metal;
+        @kernel token_streams(in int* ids,
+        #if BITS
+            in uchar* packed,in Value* scales,in Value* biases,
+        #else
+            in Value* dense,
+        #endif
+            out Value* streams,uint2 pos [[thread_position_in_grid]]){
+        #if BITS
+        @body(token_streams)
+        #else
+        @body(dense_streams)
+        #endif
+        }

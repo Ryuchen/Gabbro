@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn put_word(index: u32, value: u32);
+}
+
+pub fn random_seed(seed: u32, count: u32) {
+    let mut word = seed;
+    put_word(0, word);
+    let mut i = 1;
+    while i < count {
+        let value = (word ^ (word >> 30)) as u64;
+        word = ((1812433253u64 * value + (i as u64)) & 0xffffffffu64) as u32;
+        put_word(i, word);
+        i = i + 1;
+    }
+}

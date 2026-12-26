@@ -1,0 +1,24 @@
+unsafe extern "Rattle" {
+    safe fn launch_tile(first: u32, count: u32);
+    safe fn submit_routed();
+    safe fn merge_tile(first: u32);
+    safe fn complete_group();
+}
+
+pub fn ane_shared_tiles(rows: u32, width: u32, slots: u32) {
+    let mut first = 0;
+    let mut used = 0;
+    while first < rows {
+        let mut count = rows - first;
+        if count > width { count = width; }
+        launch_tile(first, count);
+        if first == 0 { submit_routed(); }
+        merge_tile(first);
+        used = used + 1;
+        if used == slots {
+            complete_group();
+            used = 0;
+        }
+        first = first + count;
+    }
+}

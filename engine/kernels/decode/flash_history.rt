@@ -1,0 +1,9 @@
+unsafe extern "Rattle" {
+    safe fn cached(i: u32) -> f32;
+    safe fn projected(i: u32) -> f32;
+    safe fn append(i: u32, v: f32);
+}
+pub fn flash_history(i: u32, retained: u32) {
+    if i < retained * 2560 { append(i, cached(i)); }
+    else { append(i, projected(i - retained * 2560)); }
+}

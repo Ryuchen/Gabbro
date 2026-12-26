@@ -1,0 +1,14 @@
+#include <metal_stdlib>
+using namespace metal;
+template<typename X,typename W>
+inline constexpr uint column_width(){
+@body(column_width)
+}
+template<typename X,typename W>
+inline float column_dot(device const X* x,device const W* w,uint k,uint m,
+                        uint lane,uint warp,threadgroup float* partial){
+    constexpr uint count=column_width<X,W>();
+    float result;
+@body(column_dot)
+    return result;
+}

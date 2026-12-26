@@ -1,0 +1,50 @@
+unsafe extern "Rattle" {
+    safe fn whole_token() -> u32;
+    safe fn emit_token();
+    safe fn ranked(first: u32, end: u32) -> u32;
+    safe fn allocate_links();
+    safe fn link(first: u32, last: u32);
+    safe fn following(index: u32) -> u32;
+    safe fn previous(index: u32) -> u32;
+    safe fn enqueue(first: u32, mid: u32, last: u32);
+    safe fn pop_candidate() -> u32;
+    safe fn middle() -> u32;
+    safe fn endpoint() -> u32;
+    safe fn invalidate(index: u32);
+    safe fn emit_piece(start: u32, count: u32);
+}
+
+pub fn bpe_merge(n: u32) {
+    if whole_token() == 1 { emit_token(); return; }
+    allocate_links();
+    let mut i = 0;
+    while i < n {
+        link(i, i + 1);
+        if i + 1 < n && ranked(i, i + 2) == 1 { enqueue(i, i + 1, i + 2); }
+        i = i + 1;
+    }
+    let mut first = pop_candidate();
+    while first < n {
+        let mid = middle();
+        let last = endpoint();
+        if following(first) == mid && following(mid) == last {
+            link(first, last);
+            invalidate(mid);
+            if first > 0 {
+                let start = previous(first);
+                if ranked(start, last) == 1 { enqueue(start, first, last); }
+            }
+            if last < n {
+                let end = following(last);
+                if ranked(first, end) == 1 { enqueue(first, last, end); }
+            }
+        }
+        first = pop_candidate();
+    }
+    i = 0;
+    while i < n {
+        let end = following(i);
+        emit_piece(i, end - i);
+        i = end;
+    }
+}

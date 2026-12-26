@@ -1,0 +1,32 @@
+unsafe extern "Rattle" {
+    safe fn next_bias();
+    safe fn next_penalty();
+    safe fn weight() -> f64;
+    safe fn score() -> f64;
+    safe fn store_score(value: f64);
+    safe fn repetition_scale() -> f64;
+    safe fn presence_cost() -> f64;
+    safe fn frequency_cost() -> f64;
+}
+
+pub fn sample_adjust(biases: u32, penalties: u32) {
+    let mut i = 0;
+    while i < biases {
+        next_bias();
+        store_score(score() + weight());
+        i = i + 1;
+    }
+    i = 0;
+    while i < penalties {
+        next_penalty();
+        let value = score();
+        if value < 0.0f64 {
+            store_score(value * repetition_scale());
+        } else {
+            store_score(value / repetition_scale());
+        }
+        let penalty = presence_cost() + weight() * frequency_cost();
+        store_score(score() - penalty);
+        i = i + 1;
+    }
+}

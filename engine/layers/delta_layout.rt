@@ -1,0 +1,13 @@
+unsafe extern "Rattle" {
+    safe fn run_delta(states: u32, heads: u32, width: u32);
+    safe fn split_states(count: u32, last: u32, slot: u32, axis: u32);
+}
+
+pub fn delta_layout(n: u32, save: u32) {
+    if save == 0 {
+        run_delta(1, 32, 128);
+        return;
+    }
+    run_delta(n, 32, 128);
+    split_states(n, n - 1, 1, 0);
+}

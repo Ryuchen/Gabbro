@@ -1,0 +1,32 @@
+unsafe extern "Rattle" {
+    safe fn valid_projection() -> u32;
+    safe fn invalid_layout();
+    safe fn activated(result: u32) -> u32;
+    safe fn striped() -> u32;
+    safe fn affine() -> u32;
+    safe fn tiled(parts: u32) -> u32;
+}
+
+pub fn quant_projection(m: u32, n: u32, k: u32, group: u32, verifying: u32, activate: u32) -> u32 {
+    if valid_projection() == 0 { invalid_layout(); return 0; }
+    if verifying == 1 { return affine(); }
+    if m >= 3 && m <= 16 && k >= 512 && n >= 512 {
+        if k % 128 == 0 && n % 16 == 0 && n >= (2097152 + k - 1) / k {
+            let result = striped();
+            if activate == 1 { return activated(result); }
+            return result;
+        }
+    }
+    let mut width = k;
+    if n > width { width = n; }
+    let mut limit = 7;
+    if width <= 4096 { limit = 10; }
+    if width <= 2048 { limit = 14; }
+    if m < limit { return affine(); }
+    let tiles = ((m + 31) / 32) * ((n + 31) / 32);
+    let mut parts = 512 / tiles;
+    if parts > k / group { parts = k / group; }
+    if parts == 0 { parts = 1; }
+    while k % (parts * group) != 0 { parts = parts - 1; }
+    tiled(parts)
+}

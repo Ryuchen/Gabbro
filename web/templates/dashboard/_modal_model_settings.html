@@ -19,17 +19,11 @@
                         <h4 id="model-settings-modal-title" tabindex="-1" autofocus class="text-xl font-bold tracking-tight text-neutral-900 break-words focus:outline-none" x-text="selectedModel?.display_name || selectedModel?.name || selectedModel?.id"></h4>
                     </div>
                     <div class="flex items-start gap-2 flex-shrink-0 max-sm:flex-shrink max-sm:min-w-0 max-sm:max-w-full max-sm:justify-end max-sm:ml-auto max-sm:pr-9">
-                        <!-- Snapshot actions: reset / optimal (omlx.ai) / custom recipe -->
+                        <!-- Snapshot action: reset -->
                         <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
-                            <button type="button" @click="openSettingsApply('reset')"
+                            <button type="button" @click="openSettingsApply()"
                                     :disabled="savingModelSettings || settingsApply.phase === 'loading'"
                                     class="px-3 py-1.5 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-full border border-neutral-200 transition-all disabled:opacity-50 disabled:cursor-not-allowed">{{ t('modal.model_settings.actions.reset') }}</button>
-                            <button type="button" @click="openSettingsApply('optimal')"
-                                    :disabled="savingModelSettings || settingsApply.phase === 'loading'"
-                                    class="px-3 py-1.5 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-full border border-neutral-200 transition-all disabled:opacity-50 disabled:cursor-not-allowed">{{ t('modal.model_settings.actions.optimal') }}</button>
-                            <button type="button" @click="openSettingsApply('recipe')"
-                                    :disabled="savingModelSettings || settingsApply.phase === 'loading'"
-                                    class="px-3 py-1.5 text-xs font-medium text-neutral-700 bg-neutral-100 hover:bg-neutral-200 rounded-full border border-neutral-200 transition-all disabled:opacity-50 disabled:cursor-not-allowed">{{ t('modal.model_settings.actions.recipe') }}</button>
                         </div>
                         <button @click="closeModelSettings()"
                                 class="p-2 max-sm:absolute max-sm:right-2 max-sm:top-1.5 max-sm:z-10 text-neutral-400 hover:text-neutral-600 hover:bg-neutral-100 rounded-lg transition-all">
@@ -88,21 +82,6 @@
                                     {{ t('modal.model_settings.profiles.scope_model') }}
                                 </button>
                             </div>
-                            <!-- Refresh button (only in Preset scope) -->
-                            <button type="button" x-show="profileScope === 'preset'"
-                                    @click="refreshPresets()"
-                                    :disabled="refreshingPresets"
-                                    @mouseenter="showTip($event.currentTarget, 'Fetch latest presets from omlx.ai')"
-                                    @mouseleave="hideTip()"
-                                    class="p-1 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-all disabled:opacity-50">
-                                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
-                                     :class="refreshingPresets ? 'animate-spin' : ''" class="w-3.5 h-3.5">
-                                    <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>
-                                    <path d="M21 3v5h-5"/>
-                                    <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>
-                                    <path d="M3 21v-5h5"/>
-                                </svg>
-                            </button>
                         </div>
                     </div>
 
@@ -493,53 +472,35 @@
                 <section id="ms-acceleration" class="model-settings-section mt-8" x-show="{{ ms_llm }}" x-cloak>
                     <h3 class="text-xs font-bold uppercase tracking-widest text-neutral-400 mb-3">{{ t('modal.model_settings.acceleration_label') }}</h3>
                     <div class="{{ ms_rows }}">
-                        <!-- Lightning MTP (built-in MTP head speculative decoding) -->
-                        <div class="px-4 py-3.5 space-y-3">
-                            <div class="flex items-start justify-between gap-3">
-                                <div class="min-w-0">
-                                    <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.lightning_mtp') }}</span>
-                                    <p class="text-xs text-neutral-500 mt-0.5">{{ t('modal.model_settings.lightning_mtp_hint') }}</p>
-                                    <p x-show="!modelSettings.mtp_compatible && modelSettings.mtp_compatibility_reason"
-                                       class="text-xs text-amber-700 mt-1"
-                                       x-text="modelSettings.mtp_compatibility_reason"></p>
-                                    <p x-show="modelSettings.mtp_compatible && modelSettings.dflash_enabled"
-                                       class="text-xs text-amber-700 mt-1">{{ t('modal.model_settings.mtp_conflict_dflash') }}</p>
-                                </div>
-                                <button type="button"
-                                        @click="if ((!modelSettings.moe_expert_offload_enabled || modelSettings.moe_offload_allows_mtp) && ((modelSettings.mtp_compatible || modelSettings.mtp_enabled) && !modelSettings.dflash_enabled && !modelSettings.vlm_mtp_enabled)) modelSettings.mtp_enabled = !modelSettings.mtp_enabled"
-                                        :disabled="(modelSettings.moe_expert_offload_enabled && !modelSettings.moe_offload_allows_mtp) || (!modelSettings.mtp_compatible && !modelSettings.mtp_enabled) || modelSettings.dflash_enabled || modelSettings.vlm_mtp_enabled"
-                                        :title="(!modelSettings.mtp_compatible && !modelSettings.mtp_enabled)
-                                                    ? (modelSettings.mtp_compatibility_reason || 'Unsupported model')
-                                                    : (modelSettings.dflash_enabled
-                                                        ? '{{ t('modal.model_settings.mtp_conflict_dflash')|replace('\\', '\\\\')|replace("'", "\\'") }}'
-                                                        : (modelSettings.vlm_mtp_enabled
-                                                            ? '{{ t('modal.model_settings.vlm_mtp_conflict')|replace('\\', '\\\\')|replace("'", "\\'") }}'
-                                                            : ''))"
-                                        :class="[
-                                            modelSettings.mtp_enabled ? 'bg-black' : 'bg-neutral-200',
-                                            ((modelSettings.moe_expert_offload_enabled && !modelSettings.moe_offload_allows_mtp) || (!modelSettings.mtp_compatible && !modelSettings.mtp_enabled) || modelSettings.dflash_enabled || modelSettings.vlm_mtp_enabled) ? 'opacity-40 cursor-not-allowed' : ''
-                                        ]"
-                                        role="switch"
-                                        :aria-checked="modelSettings.mtp_enabled ? 'true' : 'false'"
-                                        class="relative flex-shrink-0 w-11 h-6 mt-0.5 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">
-                                    <span :class="modelSettings.mtp_enabled ? 'translate-x-5' : 'translate-x-0'"
-                                          class="block w-5 h-5 bg-white rounded-full shadow-sm transform transition-transform duration-300 absolute top-0.5 left-0.5"></span>
-                                </button>
-                            </div>
-                            <div x-show="modelSettings.mtp_enabled" x-transition
-                                 class="flex items-center justify-between gap-3 pt-1">
-                                <div class="min-w-0">
-                                    <span class="text-sm font-medium text-neutral-700">{{ t('modal.model_settings.mtp_depth') }}</span>
-                                    <p class="text-xs text-neutral-500 mt-0.5">{{ t('modal.model_settings.mtp_depth_hint') }}</p>
-                                </div>
-                                <select x-model="modelSettings.mtp_adaptive_max_depth"
-                                        class="w-48 flex-shrink-0 px-3 py-2 border border-neutral-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-black">
-                                    <option value="">{{ t('modal.model_settings.mtp_depth_adaptive') }}</option>
-                                    {% for depth in range(3, 9) %}
+                        <div class="px-4 py-3.5 space-y-3 text-sm text-neutral-700">
+                            <label class="flex items-center justify-between gap-3">
+                                {{ t('modal.model_settings.lightning_mtp') }}
+                                <select x-model="modelSettings.mtp_mode" class="border rounded-lg px-3 py-2">
+                                    <option value="">{{ t('modal.model_settings.mtp_inherit') }}</option>
+                                    <option value="off">{{ t('modal.model_settings.mtp_off') }}</option>
+                                    <option value="adaptive">{{ t('modal.model_settings.mtp_adaptive') }}</option>
+                                    <option value="fixed">{{ t('modal.model_settings.mtp_fixed') }}</option>
+                                </select>
+                            </label>
+                            <p class="text-xs text-neutral-500">{{ t('modal.model_settings.lightning_mtp_hint') }}</p>
+                            <label x-show="modelSettings.mtp_mode === 'adaptive' || modelSettings.mtp_mode === 'fixed'"
+                                   class="flex items-center justify-between gap-3">
+                                <span x-show="modelSettings.mtp_mode === 'adaptive'">{{ t('modal.model_settings.mtp_depth') }}</span>
+                                <span x-show="modelSettings.mtp_mode === 'fixed'">{{ t('modal.model_settings.mtp_fixed') }}</span>
+                                <select x-model.number="modelSettings.mtp_depth" class="border rounded-lg px-3 py-2">
+                                    {% for depth in range(1, 8) %}
                                     <option value="{{ depth }}">{{ t('modal.model_settings.mtp_depth_option').replace('{n}', depth|string) }}</option>
                                     {% endfor %}
                                 </select>
-                            </div>
+                            </label>
+                            <label x-show="modelSettings.mtp_mode !== 'off'" class="flex items-center justify-between gap-3">
+                                {{ t('modal.model_settings.mtp_sampling') }}
+                                <select x-model="modelSettings.mtp_sampling" class="border rounded-lg px-3 py-2">
+                                    <option value="">{{ t('modal.model_settings.mtp_inherit') }}</option>
+                                    <option value="target">{{ t('modal.model_settings.mtp_target') }}</option>
+                                    <option value="rejection">{{ t('modal.model_settings.mtp_rejection') }}</option>
+                                </select>
+                            </label>
                         </div>
 
                     </div>
@@ -589,8 +550,8 @@
                                     </div>
                                     <button type="button"
                                             @click="modelSettings.moe_expert_offload_enabled = !modelSettings.moe_expert_offload_enabled"
-                                            :disabled="(modelSettings.mtp_enabled && !selectedModel?.moe_offload_allows_mtp) || modelSettings.vlm_mtp_enabled || modelSettings.dflash_enabled"
-                                            :class="[modelSettings.moe_expert_offload_enabled ? 'bg-black' : 'bg-neutral-200', ((modelSettings.mtp_enabled && !selectedModel?.moe_offload_allows_mtp) || modelSettings.vlm_mtp_enabled || modelSettings.dflash_enabled) ? 'opacity-50 cursor-not-allowed' : '']"
+                                            :disabled="(modelSettings.mtp_mode && modelSettings.mtp_mode !== 'off' && !selectedModel?.moe_offload_allows_mtp) || modelSettings.vlm_mtp_enabled || modelSettings.dflash_enabled"
+                                            :class="[modelSettings.moe_expert_offload_enabled ? 'bg-black' : 'bg-neutral-200', ((modelSettings.mtp_mode && modelSettings.mtp_mode !== 'off' && !selectedModel?.moe_offload_allows_mtp) || modelSettings.vlm_mtp_enabled || modelSettings.dflash_enabled) ? 'opacity-50 cursor-not-allowed' : '']"
                                             role="switch"
                                             :aria-checked="modelSettings.moe_expert_offload_enabled ? 'true' : 'false'"
                                             class="relative flex-shrink-0 w-11 h-6 mt-0.5 rounded-full transition-colors duration-300 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-black">

@@ -1,0 +1,11 @@
+unsafe extern "Rattle" {
+    safe fn dense() -> u32;
+    safe fn affine() -> u32;
+    safe fn wrong_vocabulary();
+}
+
+pub fn embedding_format(vocabulary: u32, quantized: u32) -> u32 {
+    if vocabulary != 248320 { wrong_vocabulary(); }
+    if quantized == 1 { return affine(); }
+    dense()
+}

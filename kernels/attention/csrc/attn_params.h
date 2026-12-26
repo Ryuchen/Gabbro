@@ -4,7 +4,7 @@
 
 #include "mlx/backend/metal/kernels/steel/attn/params.h"
 
-// oMLX attention parameter structs, kept in mlx::steel next to AttnParams.
+// Steel attention parameter structs, kept in mlx::steel next to AttnParams.
 
 namespace mlx {
 namespace steel {

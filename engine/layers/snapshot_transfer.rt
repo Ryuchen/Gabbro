@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn transfer_layer(index: u32);
+    safe fn transfer_history();
+    safe fn transfer_draft();
+    safe fn transfer_position();
+}
+
+pub fn snapshot_transfer(depth: u32) {
+    let mut i = 0;
+    while i < depth {
+        transfer_layer(i);
+        i = i + 1;
+    }
+    transfer_history();
+    transfer_draft();
+    transfer_position();
+}

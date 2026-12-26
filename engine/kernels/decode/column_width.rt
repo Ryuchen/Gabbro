@@ -1,0 +1,7 @@
+pub fn column_width(size: u32, half_weights: u32) -> u32 {
+    let mut count = 4;
+    if size == 2 {
+        if half_weights == 1 { count = 8; }
+    }
+    count
+}

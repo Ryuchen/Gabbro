@@ -1,0 +1,40 @@
+unsafe extern "Rattle" {
+    safe fn activation_at(i: u32) -> f32;
+    safe fn sum_float(x: f32) -> f32;
+    safe fn partial(i: u32, value: f32);
+    safe fn read_partial(i: u32) -> f32;
+    safe fn sync_group();
+    safe fn root(x: f32) -> f32;
+    safe fn larger(x: f32, y: f32) -> f32;
+    safe fn ceiling() -> f32;
+    safe fn log_two(x: f32) -> f32;
+    safe fn floor_value(x: f32) -> f32;
+    safe fn clamp_value(x: f32, low: f32, high: f32) -> f32;
+    safe fn exp_two(x: f32) -> f32;
+    safe fn publish(row: u32, value: f32);
+}
+pub fn ane_scale(row: u32, lane: u32, width: u32) {
+    let mut sum = 0.0f32;
+    let mut block_start = 0;
+    while block_start < width {
+        let mut i = 0;
+        while i < 4 {
+            let v = activation_at(row * width + block_start + 4 * lane + i);
+            sum = sum + v * v;
+            i = i + 1;
+        }
+        block_start = block_start + 2048;
+    }
+    let block = sum_float(sum);
+    if lane % 32 == 0 { partial(lane / 32, block); }
+    sync_group();
+    if lane < 32 {
+        let mut v = 0.0f32;
+        if lane < 16 { v = read_partial(lane); }
+        let total = sum_float(v);
+        if lane == 0 {
+            let ratio = ceiling() / larger(root(total), 0.00000001f32);
+            publish(row, exp_two(clamp_value(floor_value(log_two(ratio)), 0.0f32 - 24.0f32, 15.0f32)));
+        }
+    }
+}

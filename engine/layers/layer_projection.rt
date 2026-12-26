@@ -1,0 +1,4 @@
+pub fn layer_projection(decode: u32, adapted: u32) -> u32 {
+    if adapted == 1 { return 0; }
+    decode
+}

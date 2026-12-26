@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from oMLX 0.8.6rc2 hc_fused.py and hc_projection.py.
+#define BITS_D @uint(down)
+#define BITS_U @uint(up)
+#define BITS_I @uint(injection)
+#define INJ @uint(inject)
+#include <metal_stdlib>
+@source(projection)
+constant constexpr int NO=@uint(outputs),TGS=@uint(threads);
+
+using T=half;
+constant constexpr int K=@model(stream_width),H=@model(hidden),R=@model(mix_rank),HC=@model(streams);
+constant constexpr int GS_D=@model(mix_group),GS_I=GS_D,GS_U=GS_D;
+template<int BITS,int GS,int OUT,int VPT>
+inline void project_channels(threadgroup const T* xs,device float* pp,uint s,uint lane,
+                             uint first,uint destination,device const uint* weights,
+                             device const T* sp,device const T* bp){
+    const device uchar* wq=(const device uchar*)weights;
+@body(hc_down)
+}
+@kernel hc_down_single(in half* x,in half* w,
+                       in uint* down_w,in half* down_s,in half* down_b,
+                       out half* xn,out float* parts,
+#if INJ
+                       in uint* inject_w,in half* inject_s,in half* inject_b,
+#endif
+                       uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                       uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
+                       uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
+                       uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+    constexpr int RPS=@uint(single_rows);
+@source(reduction)
+}
+@kernel hc_down(in half* x,in half* w,
+                       in uint* down_w,in half* down_s,in half* down_b,
+                       out half* xn,out float* parts,
+#if INJ
+                       in uint* inject_w,in half* inject_s,in half* inject_b,
+#endif
+                       uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                       uint thread_index_in_threadgroup [[thread_index_in_threadgroup]],
+                       uint simdgroup_index_in_threadgroup [[simdgroup_index_in_threadgroup]],
+                       uint thread_index_in_simdgroup [[thread_index_in_simdgroup]]){
+    constexpr int RPS=@uint(rows);
+@source(reduction)
+}
+
+@kernel hc_up(in half* xn,in float* parts,
+                     in uint* up_w,in half* up_s,in half* up_b,
+                     out half* mixed,
+#if INJ
+                     out half* inj,
+#endif
+                     uint3 threadgroup_position_in_grid [[threadgroup_position_in_grid]],
+                     uint thread_index_in_threadgroup [[thread_index_in_threadgroup]]){
+#if !INJ
+    device half* inj=mixed;
+#endif
+
+@source(epilogue)
+}

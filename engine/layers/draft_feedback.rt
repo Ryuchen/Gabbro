@@ -1,0 +1,9 @@
+unsafe extern "Rattle" {
+    safe fn cost_sample(accepted: u32);
+    safe fn depth_sample(accepted: u32);
+}
+pub fn draft_feedback(keep: u32, proposed: u32, cost: u32) {
+    if proposed > 0 { return; }
+    if cost == 1 { cost_sample(keep - 1); }
+    else { depth_sample(keep - 1); }
+}

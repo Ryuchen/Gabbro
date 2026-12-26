@@ -1,0 +1,21 @@
+#include <metal_stdlib>
+using namespace metal;
+
+@kernel qwen35_ane_pack_input_tiled_float16_t(
+    in half* x [[buffer(0)]],out half* planar [[buffer(1)]],
+    uniform int& M [[buffer(2)]],uniform int& K [[buffer(3)]],
+    uint2 group [[threadgroup_position_in_grid]],uint2 tid [[thread_position_in_threadgroup]]){
+@body(ane_transpose)
+}
+
+@kernel mtp_pack_scaled(in half* input,out half* output,in float* scale,uniform uint4& shape,
+    uint2 tid [[thread_position_in_threadgroup]],uint2 group [[threadgroup_position_in_grid]]){
+    constexpr uint pack=1;
+@body(ane_scaled)
+}
+
+@kernel mtp_unpack_scaled(in half* input,out half* output,in float* scale,uniform uint4& shape,
+    uint2 tid [[thread_position_in_threadgroup]],uint2 group [[threadgroup_position_in_grid]]){
+    constexpr uint pack=0;
+@body(ane_scaled)
+}

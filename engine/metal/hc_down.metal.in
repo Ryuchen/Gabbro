@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from oMLX 0.8.6rc2 hc_fused.py.
+#if !INJ
+    const device uint* inject_w=down_w;
+    const device half* inject_s=down_s;
+    const device half* inject_b=down_b;
+#endif
+
+    const uint gy = threadgroup_position_in_grid.y;
+    const uint row = threadgroup_position_in_grid.z;
+    const uint t = thread_index_in_threadgroup;
+    const uint sg = simdgroup_index_in_threadgroup;
+    const uint lane = thread_index_in_simdgroup;
+    constexpr int ROWS_TG = 8 * RPS;
+    constexpr int NDG = R / ROWS_TG;
+    static_assert(HC == @model(streams) && H == @model(hidden) && K == HC * H && R == @model(mix_rank) && R % ROWS_TG == 0, "Qwen4 HC layout");
+    static_assert(8 <= NDG + INJ, "one stored strip per threadgroup");
+@body(hc_norm)
+    {
+@body(hc_project)
+    }

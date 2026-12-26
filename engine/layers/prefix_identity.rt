@@ -1,0 +1,30 @@
+unsafe extern "Rattle" {
+    safe fn begin_identity();
+    safe fn select_path(slot: u32) -> u32;
+    safe fn append_path();
+    safe fn collect_files() -> u32;
+    safe fn append_name(i: u32);
+    safe fn append_size(i: u32);
+    safe fn append_time(i: u32);
+    safe fn seal_identity();
+}
+pub fn prefix_identity(enabled: u32) {
+    if enabled == 0 { return; }
+    begin_identity();
+    let mut slot = 0;
+    while slot < 2 {
+        if select_path(slot) == 1 {
+            append_path();
+            let count = collect_files();
+            let mut i = 0;
+            while i < count {
+                append_name(i);
+                append_size(i);
+                append_time(i);
+                i = i + 1;
+            }
+        }
+        slot = slot + 1;
+    }
+    seal_identity();
+}

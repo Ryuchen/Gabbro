@@ -1,11 +1,10 @@
-// Adapt the upstream dashboard only where the native server has different capabilities.
 (() => {
-    const upstream = window.dashboard
+    const dashboard = window.dashboard
     const zh = document.documentElement.lang.startsWith('zh')
     const label = (cn, en) => zh ? cn : en
     window.dashboard = function () {
-        const panel = upstream()
-        // The upstream form submits every field, including unsupported defaults.
+        const panel = dashboard()
+        // The settings form submits every field, including unsupported defaults.
         // Block edits we cannot persist instead of reporting a successful save.
         const supported = new Set(['model.model_dirs','scheduler.prefill_priority','auth.api_key','usage.usage_history','sampling.max_tokens',
             'sampling.max_context_window','sampling.temperature','sampling.repetition_penalty',
@@ -67,19 +66,6 @@
             }
             return evaluate.call(this)
         }
-        const start = panel.startBenchmark
-        panel.startBenchmark = function () {
-            if (Object.values(this.benchBatchSizes).some(Boolean)) {
-                if (!confirm(label('原生引擎只支持单请求测试。取消批处理选项并继续？',
-                                   'The native engine supports single requests only. Deselect batches and continue?'))) return
-                for (const size in this.benchBatchSizes) this.benchBatchSizes[size] = false
-            }
-            return start.call(this)
-        }
-        const skipped = panel.benchUploadSkippedLabel
-        panel.benchUploadSkippedLabel = function (reason) {
-            return reason === 'native' ? label('本次测试结果仅保存在本机。', 'Results stay on this Mac.') : skipped.call(this, reason)
-        }
         return panel
     }
 
@@ -93,18 +79,27 @@
     dialog.id = 'native-options'
     dialog.className = 'rounded-2xl bg-white text-neutral-900 border border-neutral-200 shadow-xl'
     dialog.style.cssText = 'margin:auto;width:min(92vw,26rem)'
+    dialog.style.maxHeight = '90dvh'
+    dialog.style.overflowY = 'auto'
     dialog.setAttribute('aria-labelledby', 'native-title')
     dialog.innerHTML = `
-      <form class="p-6 space-y-4 text-sm">
+      <form class="p-4 space-y-3 text-sm">
         <h2 class="font-semibold text-lg" id="native-title">Gabbro · M1 Max</h2>
         <label class="flex items-center justify-between">${label('预填充分块','Prefill chunk')}
           <input required class="border rounded-lg px-3 py-2" type="number" min="32" max="8192" name="chunk"></label>
-        <label class="flex items-center justify-between">${label('MTP 验证深度','MTP depth')}
-          <input required class="border rounded-lg px-3 py-2" type="number" min="0" max="3" name="mtp_depth"></label>
-        <label class="flex items-center justify-between">${label('自适应 MTP','Adaptive MTP')}
-          <input type="checkbox" name="adaptive_mtp"></label>
+        <label class="flex items-center justify-between font-semibold">Lightning MTP
+          <input type="checkbox" name="lightning"></label>
+        <label class="flex items-center justify-between">${label('验证方式','Verification')}
+          <select name="adaptive_mtp"><option value="true">${label('自适应','Adaptive')}</option>
+            <option value="false">${label('固定深度','Fixed depth')}</option></select></label>
+        <label class="flex items-center justify-between"><span id="native-depth"></span>
+          <input required class="border rounded-lg px-3 py-2" type="number" min="1" max="7" name="mtp_depth"></label>
+        <label class="flex items-center justify-between">${label('非零温度采样','Sampling above 0')}
+          <select name="mtp_sampling"><option value="target">${label('目标模型','Target')}</option>
+            <option value="rejection">${label('拒绝采样','Rejection')}</option></select></label>
         <label class="flex items-center justify-between">${label('自适应策略','Adaptive policy')}
           <select name="mtp_strategy"><option value="cost">Cost</option><option value="default">Default</option></select></label>
+        <div id="native-stats" class="text-xs text-neutral-600 whitespace-pre-line"></div>
         <label class="flex items-center justify-between">${label('连续解码','Burst Decode')}
           <select name="burst_decode_mode"><option>off</option><option>light</option><option>balanced</option><option>aggressive</option></select></label>
         <label class="flex items-center justify-between">${label('GPU 保温间隔（秒，0 关闭）','GPU tick (s, 0 off)')}
@@ -132,6 +127,37 @@
     document.body.append(dialog)
     const form = dialog.querySelector('form'), fields = form.elements
     const message = dialog.querySelector('p')
+    const stats = form.querySelector('#native-stats')
+    let timer
+    async function refresh() {
+        try {
+            const {active_models, decode} = await request('/admin/api/activity')
+            const rounds = decode.depth_counts.reduce((a, b) => a + b, 0)
+            const live = active_models.total_active_requests > 0
+            const rate = decode.drafted ? (100 * decode.accepted / decode.drafted).toFixed(1) + '%' : '—'
+            const source = decode.dmtp_active ? 'DMTP' : decode.dflash_active ? 'DFlash2' :
+                decode.drafted ? 'Lightning MTP' : label('单步', 'Serial')
+            stats.textContent = rounds ? [
+                (live ? label('生成中','Live') : label('上次生成','Last request')) + ' · ' + source,
+                label('接受率 ','Accepted ') + rate + ' · ' + (decode.decode_tokens / rounds).toFixed(2) + label(' 词元/轮',' tokens/round'),
+                label('草稿 ','Draft ') + decode.draft_wall_ms.toFixed(1) + ' ms · ' +
+                    label('验证 ','Verify ') + decode.verify_wall_ms.toFixed(1) + ' ms'
+            ].join('\n') : live ? label('预填充中…','Prefilling…') : label('暂无解码数据','No decode data yet')
+        } catch (e) { stats.textContent = e.message }
+        if (dialog.open) timer = setTimeout(refresh, 1000)
+    }
+    dialog.onclose = () => clearTimeout(timer)
+    function sync(event) {
+        const {lightning, dflash_enabled: flash, adaptive_mtp: adaptive} = fields
+        if (event?.target === flash && flash.checked) lightning.checked = false
+        if (event?.target === lightning && lightning.checked) flash.checked = false
+        adaptive.disabled = fields.mtp_depth.disabled = !lightning.checked && !flash.checked
+        fields.mtp_sampling.disabled = !lightning.checked
+        fields.mtp_strategy.disabled = adaptive.disabled || adaptive.value === 'false'
+        form.querySelector('#native-depth').textContent = adaptive.value === 'true' ?
+            label('最大候选数','Max proposals') : label('固定候选数','Proposals')
+    }
+    form.onchange = sync
     const [clear, cancel, save] = form.querySelectorAll('button')
     const tune = document.createElement('button')
     tune.type = 'button'
@@ -205,7 +231,9 @@
                 thinking_budget_tokens:fields.thinking_budget_tokens.valueAsNumber,
                 dflash_enabled:fields.dflash_enabled.checked,
                 mtp_strategy:fields.mtp_strategy.value,
-                mtp_depth:fields.mtp_depth.valueAsNumber, adaptive_mtp:fields.adaptive_mtp.checked})
+                mtp_sampling:fields.mtp_sampling.value,
+                mtp_depth:fields.mtp_depth.disabled ? 0 : fields.mtp_depth.valueAsNumber,
+                adaptive_mtp:fields.adaptive_mtp.value === 'true' })
             if (mode !== form.dataset.mode) {
                 await request('/api/ane', {enabled:mode !== 'off', prompt_only:mode === 'prompt'})
             }
@@ -216,6 +244,8 @@
     window.openNativeOptions = async () => {
         tune.hidden = true
         dialog.showModal()
+        stats.textContent = label('加载中…','Loading…')
+        refresh()
         message.textContent = ''
         save.disabled = true
         try {
@@ -228,8 +258,11 @@
             fields.thinking_budget_tokens.valueAsNumber = settings.thinking_budget_tokens
             fields.dflash_enabled.checked = settings.dflash_enabled
             fields.mtp_strategy.value = settings.mtp_strategy
-            fields.mtp_depth.value = settings.mtp_depth
-            fields.adaptive_mtp.checked = settings.adaptive_mtp
+            fields.lightning.checked = !settings.dflash_enabled && settings.mtp_depth > 0
+            fields.mtp_sampling.value = settings.mtp_sampling
+            fields.mtp_depth.value = settings.mtp_depth || 3
+            fields.adaptive_mtp.value = String(settings.adaptive_mtp)
+            sync()
             fields.ane.value = form.dataset.mode = status.ane_mode
             form.querySelector("#native-tiles").textContent = status.ane_fw_tiles ?
                 label("MTP 预填充支持四槽 ANE 流水线","Four-slot ANE pipeline available for MTP prefill") : ""

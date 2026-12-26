@@ -1,0 +1,57 @@
+{
+  "setup": {
+    "flash_local": "constexpr uint take=16,tile=4096; uint capacity=248320*4,start=uint(count)*4-group.y-1;\n#define SCORE_BITS(x) (as_type<uint>(float(x)) ^ (float(x)<0.0f ? 0xffffffffu : 0x80000000u))\nuint row=group.y,tx=group.x,tiles=grid.x;\nconstexpr uint local_pass=1,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) {candidates[dst+(slot)]=base[id];ids[dst+(slot)]=first+(id);}",
+    "flash_merge": "constexpr uint take=16,tile=4096; uint capacity=uint(count)*4,start=uint(count)*4-group.y-1;\n#define SCORE_BITS(x) (as_type<uint>(float(x)) ^ (float(x)<0.0f ? 0xffffffffu : 0x80000000u))\nuint row=group.y; constexpr uint tx=0,tiles=1,local_pass=0,merge_pass=1;\nauto base=candidates;\n#define EMIT(slot,id) selected[dst+(slot)]=ids[first+(id)]",
+    "prompt": "constexpr uint prompt=1;",
+    "decode": "constexpr uint prompt=0;",
+    "choose": "constexpr uint take=512;\n#define SCORE_BITS(x) as_type<uint>(abs(x))\nuint row=threadgroup_position_in_grid.y,lane=thread_index_in_threadgroup;\nconstexpr uint tx=0,tiles=1,tile=1,local_pass=0,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) selected[dst+(slot)]=(id)",
+    "local": "constexpr uint take=512;\n#define SCORE_BITS(x) as_type<uint>(abs(x))\nuint row=group.y,tx=group.x,tiles=grid.x;\nconstexpr uint local_pass=1,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) {candidates[dst+(slot)]=base[id];ids[dst+(slot)]=first+(id);}",
+    "merge": "constexpr uint take=512;\n#define SCORE_BITS(x) as_type<uint>(abs(x))\nconstexpr uint tx=0,tiles=1,local_pass=0,merge_pass=1;\nauto base=candidates;\n#define EMIT(slot,id) selected[dst+(slot)]=ids[first+(id)]",
+    "coarse_local": "constexpr uint take=64,capacity=248320*4,start=capacity-1,tile=248320/64;\n#define SCORE_BITS(x) (as_type<uint>(float(x)) ^ (float(x)<0.0f ? 0xffffffffu : 0x80000000u))\nuint row=group.y,tx=group.x,tiles=grid.x;\nconstexpr uint local_pass=1,merge_pass=0;\nauto base=scores;\n#define EMIT(slot,id) {candidates[dst+(slot)]=base[id];ids[dst+(slot)]=first+(id);}",
+    "coarse_merge": "constexpr uint take=64,capacity=248320*4,start=capacity-1,tile=248320/64;\n#define SCORE_BITS(x) (as_type<uint>(float(x)) ^ (float(x)<0.0f ? 0xffffffffu : 0x80000000u))\nconstexpr uint tx=0,tiles=1,local_pass=0,merge_pass=1;\nauto base=candidates;\nif(lane==0){selected[0]=0;selected[1]=take;}\n#define EMIT(slot,id) selected[2+dst+(slot)]=ids[first+(id)]",
+    "ordered": "constexpr uint GROUPED=0; int block_meta[1],block_count[1];",
+    "blocks": "constexpr uint GROUPED=1; uint experts[1];",
+    "grouped": "constexpr uint width=0,grouped=1,first=0;",
+    "offset": "constexpr uint grouped=0; uint width=layout.x,first=layout.y;",
+    "whole": "constexpr uint first=0;",
+    "chunk": "uint first=start;",
+    "window": "uint length=size.y;"
+  },
+  "cleanup": {
+    "radix_select": "#undef EMIT\n#undef SCORE_BITS"
+  },
+  "shared": {
+    "gdn_activation": "uint3 pos = thread_position_in_grid;"
+  },
+  "helpers": {
+    "hc_gate": "inline half hc_gate(half x)",
+    "gdn_silu": "inline half gdn_silu(half x)",
+    "half_sigmoid": "template<typename U> inline U gabbro_mlx_sigmoid(U x)",
+    "ple_activation": "inline half ple_activation(half dot,half divisor)",
+    "ple_silu": "inline half ple_silu(half x)"
+  },
+  "activation": ["hc_gate", "gdn_silu"],
+  "inline": {
+    "hc_activate": {
+      "signature": "inline half hc_epilogue(half value)",
+      "arguments": ["0u"],
+      "operations": {
+        "get_down": ["f32 u32", "float(value)"],
+        "put_active": ["unit u32 f32", "return half({1})"]
+      }
+    }
+  },
+  "operations": {
+    "read_component": ["f32 u32", "float(x[{0}])"],
+    "write_component": ["unit u32 f32", "y[{0}] = half({1})"],
+    "frequency": ["f32 u32", "freq[{0}]"],
+    "initial_state": ["f32 u32", "initial[{0}]"],
+    "read_key": ["f32 u32", "float(k[{0}])"],
+    "read_decay": ["f32 u32", "decay[{0}]"],
+    "write_state": ["unit u32 f32", "states[{0}] = {1}"],
+    "larger": ["f32 f32 f32", "max({0},{1})"],
+    "sync_group": ["unit", "threadgroup_barrier(mem_flags::mem_threadgroup)"],
+    "sigmoid": ["f32 f32", "float(gabbro_mlx_sigmoid(half({0})))"],
+    "route": ["u32 u32", "rhs[{0}]"]
+  }
+}

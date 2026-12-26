@@ -1,0 +1,61 @@
+unsafe extern "Rattle" {
+    safe fn subtotal(index: u32, width: u32) -> f32;
+    safe fn total_value() -> f32;
+    safe fn store_total(value: f32);
+    safe fn input(index: u32) -> f32;
+    safe fn as_float(value: u32) -> f32;
+    safe fn scaled(index: u32) -> f32;
+    safe fn save_scaled(index: u32, value: f32);
+    safe fn coefficient(index: u32, value: f32);
+}
+
+pub fn expert_inputs(bits: u32) {
+    let mut i = 0;
+    if bits == 3 {
+        while i < 16 {
+            store_total(total_value() + subtotal(i, 8));
+            let mut j = 0;
+            while j < 8 {
+                save_scaled(i + j, input(i + j) / as_float(1u32 << ((3 * j) % 8)));
+                j = j + 1;
+            }
+            i = i + 8;
+        }
+        coefficient(0, scaled(0));
+        coefficient(1, scaled(1));
+        coefficient(2, scaled(2));
+        coefficient(3, scaled(2));
+        coefficient(4, scaled(3) / 256.0f32);
+        coefficient(5, scaled(4) / 256.0f32);
+        coefficient(6, scaled(5) / 256.0f32);
+        coefficient(7, scaled(5) * 256.0f32);
+        coefficient(8, scaled(6));
+        coefficient(9, scaled(7));
+        coefficient(10, scaled(8) / 256.0f32);
+        coefficient(11, scaled(9) / 256.0f32);
+        coefficient(12, scaled(10) / 256.0f32);
+        coefficient(13, scaled(10) * 256.0f32);
+        coefficient(14, scaled(11));
+        coefficient(15, scaled(12));
+        coefficient(16, scaled(13));
+        coefficient(17, scaled(13));
+        coefficient(18, scaled(14) / 256.0f32);
+        coefficient(19, scaled(15) / 256.0f32);
+    } else if bits == 4 {
+        while i < 16 {
+            store_total(total_value() + subtotal(i, 4));
+            let mut j = 0;
+            while j < 4 {
+                save_scaled(i + j, input(i + j) / as_float(1u32 << (4 * j)));
+                j = j + 1;
+            }
+            i = i + 4;
+        }
+    } else {
+        while i < 8 {
+            store_total(total_value() + subtotal(i, 1));
+            save_scaled(i, input(i));
+            i = i + 1;
+        }
+    }
+}

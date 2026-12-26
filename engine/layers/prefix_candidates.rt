@@ -1,0 +1,16 @@
+unsafe extern "Rattle" {
+    safe fn try_checkpoint(length: u32) -> u32;
+}
+
+pub fn prefix_candidates(length: u32, after: u32) -> u32 {
+    let mut n = length;
+    while n > after {
+        if try_checkpoint(n) == 1 { return n; }
+        if n <= 1024 { break; }
+        n = n - 1;
+        while (n & (n - 1)) != 0 {
+            n = n & (n - 1);
+        }
+    }
+    0
+}

@@ -1,0 +1,34 @@
+unsafe extern "Rattle" {
+    safe fn elements() -> u64;
+    safe fn dimension(axis: u32) -> u32;
+    safe fn invalid_shape();
+    safe fn incompatible();
+    safe fn same_shape() -> u32;
+    safe fn infer_axis(axis: u32, length: u64);
+}
+
+pub fn tensor_reshape(rank: u32) -> u32 {
+    let mut infer = rank;
+    let mut size = 1u64;
+    let mut i = 0;
+    while i < rank {
+        let extent = dimension(i);
+        if extent == 0xffffffff {
+            if infer != rank { invalid_shape(); return 0; }
+            infer = i;
+        } else {
+            if extent == 0 || extent > 2147483647 || size > 0xffffffffffffffffu64 / (extent as u64) { invalid_shape(); return 0; }
+            size = size * (extent as u64);
+        }
+        i = i + 1;
+    }
+    let count = elements();
+    if infer < rank {
+        let length = count / size;
+        if length > 2147483647u64 { invalid_shape(); return 0; }
+        infer_axis(infer, length);
+        size = size * length;
+    }
+    if size != count { incompatible(); return 0; }
+    same_shape()
+}

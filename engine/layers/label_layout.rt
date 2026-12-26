@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn score_count() -> u64;
+    safe fn label(i: u32) -> u64;
+    safe fn invalid_labels();
+}
+
+pub fn label_layout(n: u32) {
+    if n < 2 || n > 26 { invalid_labels(); return; }
+    let mut i = 0;
+    let size = score_count();
+    while i < n {
+        if label(i) >= size { invalid_labels(); return; }
+        i = i + 1;
+    }
+}

@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn format_matches(group: u32, bits: u32) -> u32;
+    safe fn weight_matches(experts: u32, rows: u32, columns: u32) -> u32;
+    safe fn scales_match(experts: u32, rows: u32, columns: u32) -> u32;
+    safe fn biases_match(experts: u32, rows: u32, columns: u32) -> u32;
+}
+
+pub fn projection_layout(k: u32, n: u32, group: u32, bits: u32, routed: u32, hc: u32) -> u32 {
+    if hc == 4 && bits != 8 { return 0; }
+    if hc == 3 && (bits < 4 || bits > 6) { return 0; }
+    if format_matches(group, bits) == 0 { return 0; }
+    let mut experts = 0;
+    if routed == 1 { experts = 256; }
+    if weight_matches(experts, n, k * bits / 32) == 0 { return 0; }
+    if scales_match(experts, n, k / group) == 0 { return 0; }
+    biases_match(experts, n, k / group)
+}

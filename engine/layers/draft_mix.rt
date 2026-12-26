@@ -1,0 +1,19 @@
+unsafe extern "Rattle" {
+    safe fn packed_pair(width: u32, columns: u32, rank: u32, streams: u32) -> u32;
+    safe fn component(parts: u32, slot: u32) -> u32;
+    safe fn combine_pair(up: u32, injection: u32) -> u32;
+    safe fn down_active() -> u32;
+    safe fn up_projection(low: u32) -> u32;
+    safe fn finish_mix(up: u32) -> u32;
+    safe fn inject_mix(up: u32) -> u32;
+}
+pub fn draft_mix(inject: u32, packed: u32) -> u32 {
+    if inject == 1 && packed == 1 {
+        let parts = packed_pair(8192, 260, 256, 4);
+        let high = up_projection(component(parts, 0));
+        return combine_pair(high, component(parts, 1));
+    }
+    let up = up_projection(down_active());
+    if inject == 0 { return finish_mix(up); }
+    inject_mix(up)
+}

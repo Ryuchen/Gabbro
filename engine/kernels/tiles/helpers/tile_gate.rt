@@ -1,0 +1,11 @@
+unsafe extern "Rattle" {
+    safe fn read_panel(index: u32) -> f32;
+    safe fn sigmoid(x: f32) -> f32;
+    safe fn store_gate(value: f32);
+}
+
+pub fn tile_gate() {
+    let g = read_panel(0);
+    let up = read_panel(1);
+    store_gate((g * sigmoid(g)) * up);
+}

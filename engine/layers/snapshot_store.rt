@@ -1,0 +1,4 @@
+pub fn snapshot_store(enabled: u32, bytes: u64, limit: u64, layers: u32, expected: u32) -> u32 {
+    if enabled == 0 || bytes > limit || layers != expected { return 0; }
+    1
+}

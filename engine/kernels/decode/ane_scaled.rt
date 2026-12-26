@@ -1,0 +1,26 @@
+unsafe extern "Rattle" {
+    safe fn input_at(index: u32) -> f32;
+    safe fn row_scale(row: u32) -> f32;
+    safe fn stage(row: u32, col: u32, value: f32);
+    safe fn sync_group();
+    safe fn staged(row: u32, col: u32) -> f32;
+    safe fn store_value(index: u32, value: f32);
+}
+pub fn ane_scaled(gx: u32, gy: u32, tx: u32, ty: u32, rows: u32, columns: u32, pitch: u32, pack: u32) {
+    let x = gx * 16 + tx;
+    let y = gy * 16 + ty;
+    let mut value = 0.0f32;
+    if pack == 1 {
+        if y < rows { value = input_at(y * columns + x) * row_scale(y); }
+    } else {
+        value = input_at(y * pitch + x);
+    }
+    stage(ty, tx, value);
+    sync_group();
+    let row = gx * 16 + ty;
+    let col = gy * 16 + tx;
+    if pack == 1 { store_value(row * pitch + col, staged(tx, ty)); }
+    else {
+        if row < rows { store_value(row * columns + col, staged(tx, ty) / row_scale(row)); }
+    }
+}

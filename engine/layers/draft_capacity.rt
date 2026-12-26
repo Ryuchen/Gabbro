@@ -1,0 +1,10 @@
+// Incremental attention workspace, target scores and optional draft distributions.
+pub fn draft_capacity(room: u64, parts: u64, heads: u64, vocabulary: u64, rejection: u64, depth: u64) -> u64 {
+    let row = parts * heads * (512u64 + 8u64) + vocabulary * (2u64 + rejection * 8u64);
+    let mut limit = depth;
+    while limit > 0u64 {
+        if row * limit < room { break; }
+        limit = limit - 1u64;
+    }
+    limit
+}

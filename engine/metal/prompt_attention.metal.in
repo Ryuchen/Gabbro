@@ -1,0 +1,33 @@
+#include <metal_stdlib>
+#include <metal_simdgroup_matrix>
+using namespace metal;
+struct Dims {uint rows,length,value_head,value_row;};
+template<bool scores>
+inline void product(device const half* x,device const half* weights,device half* y,
+                    constant Dims& d,uint3 tile,uint lane,device const bool* mask=nullptr){
+@body(prompt_product)
+}
+@kernel prompt_qk(in half* q,in half* k,uniform Dims& d,out half* y,
+                      uint3 tile [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
+    product<true>(q,k,y,d,tile,lane);
+}
+@kernel masked_qk(in half* q,in half* k,uniform Dims& d,
+                      in bool* mask,out half* y,uint3 tile [[threadgroup_position_in_grid]],
+                      uint lane [[thread_index_in_simdgroup]]){
+    product<true>(q,k,y,d,tile,lane,mask);
+}
+@kernel prompt_pv(in half* prob,in half* v,uniform Dims& d,out half* y,
+                      uint3 tile [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
+    product<false>(prob,v,y,d,tile,lane);
+}
+@kernel prompt_prob(in half* scores,uniform Dims& d,out half* prob,
+    uint row [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]],uint warp [[simdgroup_index_in_threadgroup]],
+    uint count [[simdgroups_per_threadgroup]]){
+@body(prompt_prob)
+}
+@kernel long_prob(in half* scores,uniform Dims& d,out half* prob,
+    uint row [[threadgroup_position_in_grid]],uint tid [[thread_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]],uint warp [[simdgroup_index_in_threadgroup]]){
+@body(long_prob)
+}

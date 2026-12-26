@@ -1,0 +1,31 @@
+unsafe extern "Rattle" {
+    safe fn allocate_output();
+    safe fn reuse_output();
+    safe fn pack_tile(index: u32, offset: u64);
+    safe fn transpose_grid(rows: u32, cols: u32, x: u32, y: u32, tx: u32, ty: u32);
+    safe fn submit_tile(index: u32);
+    safe fn read_tile(index: u32, offset: u64);
+    safe fn finish_tile(index: u32);
+}
+
+pub fn ane_transfers(first: u32, rows: u32, width: u32, capacity: u32, inputs: u32, outputs: u32) {
+    if first == 0 { allocate_output(); } else { reuse_output(); }
+    let mut count = (rows - first) / width;
+    if count > capacity { count = capacity; }
+    let mut i = 0;
+    while i < count {
+        let row = (first + i * width) as u64;
+        pack_tile(i, row * (inputs as u64) * 2u64);
+        transpose_grid(width, inputs, (inputs + 31) / 32, (width + 31) / 32, 32, 8);
+        submit_tile(i);
+        i = i + 1;
+    }
+    i = 0;
+    while i < count {
+        let row = (first + i * width) as u64;
+        read_tile(i, row * (outputs as u64) * 2u64);
+        transpose_grid(outputs, width, (width + 31) / 32, (outputs + 31) / 32, 32, 8);
+        finish_tile(i);
+        i = i + 1;
+    }
+}

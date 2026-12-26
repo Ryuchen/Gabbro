@@ -1,0 +1,36 @@
+unsafe extern "Rattle" {
+    safe fn adjust_scores();
+    safe fn constrained_token() -> u32;
+    safe fn maximum() -> u32;
+    safe fn rank_candidates(count: u32);
+    safe fn sample_mass(count: u32, trim: u32) -> u32;
+    safe fn next_word() -> f64;
+    safe fn cumulative(index: u32) -> f64;
+    safe fn candidate(index: u32) -> u32;
+    safe fn report_token(id: u32) -> u32;
+}
+
+pub fn sample_token(width: u32, top_k: u32, close: u32, constrained: u32,
+                    deterministic: u32, trim: u32) -> u32 {
+    adjust_scores();
+    if close == 1 { return report_token(248069); }
+    if constrained == 1 { return report_token(constrained_token()); }
+    if deterministic == 1 { return report_token(maximum()); }
+    let mut k = top_k;
+    if k == 0 { k = width; }
+    rank_candidates(k);
+    let n = sample_mass(k, trim);
+    let low_word = next_word();
+    let draw = (low_word + next_word() * 4294967296.0f64) / 18446744073709551616.0f64;
+    let mut low = 0;
+    let mut high = n - 1;
+    while low < high {
+        let mid = (low + high) / 2;
+        if draw < cumulative(mid) {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    report_token(candidate(low))
+}

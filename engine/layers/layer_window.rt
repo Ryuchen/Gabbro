@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn layer_projection(decode: u32, adapted: u32) -> u32;
+    safe fn select_window(index: u32, trace: u32, split: u32, fused: u32);
+}
+
+pub fn layer_window(rows: u32, offset: u32, decode: u32, linear: u32, adapted: u32) {
+    let fused = layer_projection(decode, adapted);
+    if offset == 0 || decode == 0 {
+        select_window(0, 0, 0, fused);
+        return;
+    }
+    let mut split = 0;
+    if linear == 0 && adapted == 0 { split = 1; }
+    select_window(rows - 1, 1, split, fused);
+}

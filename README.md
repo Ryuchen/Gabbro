@@ -3,34 +3,40 @@
   <img src="docs/images/icon-rounded-light.svg" width="72" height="72" alt="Gabbro">
 </picture>
 
-# Gabbro · 辉长岩
+# Gabbro
 
-**给一台 Mac Studio 写的本地大模型推理服务。** Gabbro 关注单个请求的两个指标。提交长提示词后多久看到第一个 token？之后每秒能读到多少个 token？它把模型加载、分词、推理、缓存和 HTTP 服务放在同一个原生进程里，提供浏览器管理页和兼容 OpenAI 常用调用方式的接口。
+Gabbro runs Qwen4-35B-A3B locally on a Mac Studio. It serves one generation at a time, with a browser dashboard and an OpenAI-compatible HTTP API. The two performance questions that guide development are how soon the first token arrives and how quickly the rest follow.
 
-[快速开始](#快速开始) · [一次请求如何执行](#一次请求如何执行) · [实测与解读](#实测与解读) · [验证改动](#验证改动) · [源码导航](#源码导航)
+[Quick start](#quick-start) · [Inference engine](#inference-engine) · [Speculative decoding](#speculative-decoding) · [M1 Max results](#m1-max-results) · [Validation](#validation) · [Source map](#source-map)
 
-## 运行边界
+## Gabbro 1.0.0
 
-| 项目 | 当前实现 |
+[Download the macOS ARM64 release](https://github.com/Ryuchen/Gabbro/releases/tag/v1.0.0). The archive includes the native service, dashboard and local benchmark inputs. Supply your own supported weights.
+
+Gabbro now manages its own settings and benchmark data. The dashboard no longer fetches remote presets, imports settings recipes or publishes benchmark results. Existing model files and locally saved settings stay in place. The code benchmarks use CPython 3.13.11. For comparisons made with the previous corpus, see the [archived oMLX 0.8.7 results](https://github.com/Ryuchen/Gabbro/blob/abedcd82/README.md#gabbro-vs-omlx-087).
+
+### Execution
+
+Rattle controls all 40 model layers, prompt processing, speculative verification, sampling, cache recovery and graph replay. [Rattle-Metal](https://github.com/Ryuchen/Rattle-Metal/tree/develop) compiles the execution plans to Darwin ARM64 and generates Metal kernels. The C++20 service owns the API, tensor storage and device resources. The repository includes the generated files, so a normal build needs no Rattle compiler. Inference runs without Python or MLX.
+
+**Start with adaptive Lightning MTP at depth three.** The embedded head supports one to seven proposals. The [example request](#quick-start) uses the cost policy and target sampling. For experiments with external BF16 drafts, DFlash2 verifies up to two four-row segments and DMTP verifies up to eight rows together. See the [earlier external draft comparison](#m1-max-results).
+
+## Supported configuration
+
+| Component | Requirement |
 | --- | --- |
-| 机器 | Mac Studio `Mac13,1`，Apple M1 Max，8 个性能核和 2 个能效核，24 核 GPU，64 GiB 统一内存 |
-| 执行方式 | 单机，单进程保留一个活跃模型，串行生成。并发参数控制等待队列 |
-| 技术栈 | C++20、Objective-C++、Metal。Node.js 用于构建 WebUI 和运行测试，推理无需 Python 或 MLX |
-| 支持的模型 | `Qwen4-35B-A3B-oQ3e-mtp` 和 `Qwen4-35B-A3B-oQ4e-mtp`，用于验证 MoE、稀疏注意力、MTP 和 ANE |
+| Host | Mac Studio `Mac13,1`, Apple M1 Max, 8 performance cores, 2 efficiency cores, 24 GPU cores, 64 GiB unified memory |
+| Model | `Qwen4-35B-A3B-oQ3e-mtp` or `Qwen4-35B-A3B-oQ4e-mtp` in the original MLX checkpoint layout |
+| Model directory | Seven original safetensors shards, `config.json`, `tiktoken.model` and `tokenizer_config.json` |
+| Execution | One process with one active model. Concurrency settings control the waiting queue. |
 
-构建和启动都会[检查硬件](src/gabbro/cpp/host.h)。相同配置的机器可以通过，程序不读取序列号。检测不到 GPU 核数或任一规格不符时，程序会退出。仓库只维护这套配置。
+The [host check](src/gabbro/cpp/host.h) runs at build time and startup. It reads the hardware configuration without reading the serial number. A mismatch or an unavailable GPU core count stops execution. The [loader](src/gabbro/cpp/weights.h) checks the actual model layout, including 256 experts with eight active per token, 128 PLE partitions and a 6-bit output projection.
 
-只支持 **Qwen4-35B-A3B**。当前 C++ 内核要求 MLX oQ3e-MTP 布局、7 个原始 safetensors 分片、40 层、256 个专家（每次激活 8 个）、128 个 PLE 分区和 6-bit 输出投影。目录还须包含 `config.json`、`tiktoken.model` 和 `tokenizer_config.json`。自动发现按配置和文件检查，重命名其他模型不会使其兼容。
+## Quick start
 
-## 快速开始
+### Build
 
-从 v0.9.1 升级时，请将启动脚本中的环境变量前缀改为 `GABBRO_`，客户端缓存控制头改为 `X-Gabbro-Cache` 和 `X-Gabbro-Cache-Store`。第三方客户端的服务商标识改为 `gabbro`。WebUI 使用独立的会话和浏览器存储，升级前请先导出需要保留的聊天记录，升级后重新登录。
-
-### 1. 编译
-
-准备 Xcode 的 C++ 和 Metal 编译器、Node.js 与 npm、Apple metal-cpp 头文件、CMake、PCRE2、OpenSSL 3 和 yaml-cpp 0.8。头文件目录应包含 `Metal/Metal.hpp` 和 `Foundation/Foundation.hpp`。首次构建时 npm 会准备 WebUI 依赖，[build-json-c](src/gabbro/build-json-c) 会下载并校验固定版本的 json-c，使用 CMake 在项目内编译。后续构建可复用缓存。
-
-在仓库根目录执行以下命令，把第一行的路径换成metal-cpp 头文件目录。
+Install Xcode with the C++ and Metal compilers, Python 3, Node.js with npm, CMake, PCRE2, OpenSSL 3 and yaml-cpp 0.8. Point `METAL_CPP` at the Apple metal-cpp directory containing `Metal/Metal.hpp` and `Foundation/Foundation.hpp`.
 
 ```sh
 make build METAL_CPP=/path/to/metal-cpp
@@ -38,24 +44,23 @@ make build METAL_CPP=/path/to/metal-cpp
 ./gabbro serve --help
 ```
 
-[构建脚本](src/gabbro/build)将依赖副本、编译缓存、WebUI 和二进制放在 `.dev/cpp/`。已有头文件缓存时直接运行 `make build`。模型权重需另行准备。
+The [build script](src/gabbro/build) keeps dependencies, headers, caches, the dashboard and the executable in `.dev/cpp/`. The first build uses npm for the dashboard and [downloads and verifies json-c](src/gabbro/build-json-c) before compiling it locally. Once the headers are cached, run `make build`. Supply model weights separately.
 
-### 2. 启动本机服务
+### Start the service
+
+Pass the parent directory of your model folders. For a checkpoint at `~/Downloads/Qwen4-35B-A3B-oQ4e-mtp/`, run
 
 ```sh
-./gabbro serve --host 127.0.0.1 --port 8000 \
-  --model-dir /Volumes/T1000/models/mlx-community
+./gabbro serve --host 127.0.0.1 --port 8000 --model-dir "$HOME/Downloads"
 ```
 
-`--model-dir` 指向**包含 Qwen4 检查点的父目录**。例如，上面的路径下可以有一个名为 `Qwen4-35B-A3B-oQ3e-mtp` 的文件夹，里面存放配置、分词器和权重分片。
+Open the [dashboard](http://127.0.0.1:8000/admin), finish setup and confirm the model ID. You can chat, manage models, inspect resource use and run throughput or accuracy tests there. Press Ctrl-C to stop the foreground process.
 
-打开 [管理页](http://127.0.0.1:8000/admin)，完成首次设置并确认模型列表。可在这里管理模型、查看资源和用量、聊天、运行吞吐与准确率测试。按 Ctrl-C 停止前台服务。
+The launcher stores settings under `.dev/cpp/home/.gabbro/`. Use `--base-path` for an isolated configuration. Command-line options take precedence over environment variables and saved settings. Some options persist across runs.
 
-默认配置位于 `.dev/cpp/home/.gabbro/`。做实验时可以用 `--base-path` 指定独立目录，避免覆盖常用设置。命令行参数优先于环境变量和配置文件，部分显式参数会写入配置。
+### Send a request
 
-### 3. 发出第一条请求
-
-在另一终端将管理页配置的密钥放入 `GABBRO_KEY`，用模型列表返回的 ID 替换示例模型名。若本机未启用鉴权，去掉两处 Authorization 请求头。
+Set `GABBRO_KEY` to the key configured in the dashboard. Omit both authorization headers if authentication is disabled. Replace the model ID with one returned by the first command.
 
 ```sh
 curl -fsS http://127.0.0.1:8000/v1/models \
@@ -65,56 +70,137 @@ curl -fsS -N http://127.0.0.1:8000/v1/chat/completions \
   -H "Authorization: Bearer $GABBRO_KEY" \
   -H 'Content-Type: application/json' \
   -d '{
-    "model": "Qwen4-35B-A3B-oQ3e-mtp",
-    "messages": [{"role": "user", "content": "用两句话解释辉长岩是怎样形成的。"}],
+    "model": "Qwen4-35B-A3B-oQ4e-mtp",
+    "messages": [{"role": "user", "content": "How does gabbro form? Answer in two sentences."}],
     "temperature": 0,
     "max_tokens": 128,
+    "mtp_depth": 3,
+    "adaptive_mtp": true,
+    "mtp_strategy": "cost",
+    "mtp_sampling": "target",
     "stream": true
   }'
 ```
 
-接入客户端时填写 `http://127.0.0.1:8000/v1`。需要排查接口兼容性时，先查[路由覆盖表](src/gabbro/routes.csv)。开发入口 `src/gabbro/serve` 默认使用端口 `18092`，参数与上面的日常入口不同，详见[原生服务手册](src/gabbro/README.md)。
+Use `http://127.0.0.1:8000/v1` as the client base URL. The [developer launcher](src/gabbro/serve) uses port `18092` by default and accepts different options. See the [native service manual](src/gabbro/README.md).
 
-## 一次请求如何执行
+<details>
+<summary>Upgrading from v0.9.1</summary>
 
-服务、CLI 和性能剖析工具共用 Gabbro 的 [C++ 张量](kernels/include/gabbro/tensor.h)、[共享内存池](kernels/include/gabbro/storage.h)和 Metal 命令队列。Prefill、Decode、MTP、视觉编码和 LoRA 均走这套运行时。权重继续沿用 MLX 文件布局，遇到不支持的输入会报错。健康检查返回 `C++/Metal`。为兼容旧客户端，`mlx_peak_bytes` 等字段保留名称，当前记录原生张量池的计数。
+Use the `GABBRO_` environment prefix, the `X-Gabbro-Cache` and `X-Gabbro-Cache-Store` request headers, and the provider ID `gabbro`. The dashboard uses separate sessions and browser storage. Export any chats you want to keep before upgrading and sign in again afterwards.
 
-### Prefill · 从提示词到第一个 token
+</details>
 
-1. **检查前缀。** 对话开头与已有快照匹配时，恢复可复用的状态，只计算余下输入。内存缓存按容量回收，支持的场景还可把前缀检查点写入 SSD。
-2. **准备输入。** PLE 表按行从映射文件读取。CPU 提前取出将用到的行，让 SSD 读取与首层计算重叠。热点行留在统一内存中，减少重复访问。
-3. **分块计算。** 提示词按块送入 GPU。QSA 为长上下文筛选注意力位置，完整键块超过 512 个时，用 Metal 基数选择保留得分最高的 512 个块，并单独保留当前未完成的块。MoE 按专家聚合输入行，再把结果映射回原来的 token 顺序。
-4. **交接递推状态。** 预填充使用原生 Metal GDN，每八行求解一次下三角系统，最后不足八行的部分单独处理。生成和 MTP 验证从相同布局的 FP32 状态继续执行自研 Metal 内核。生成阶段单独记录计算图，避免误用预填充路径。
+## Inference engine
 
-预填充的 GDN 分块由 Metal 内核固定，不受首次请求长度或 `MLX_GATED_DELTA_CHUNK` 影响。回归测试使用 MLX 参考实现逐元素比较 FP16 输出和 FP32 状态。前缀缓存沿用原有布局。
+### Packed prefill
 
-### Decode · 从草稿到已确认的输出
+Start the service with `--max-concurrent-requests 4` to let up to four queued text completions share prompt processing. The server takes adjacent requests for the same model without waiting for a batch. It packs token rows for embedding, residual updates and compatible expert computation. Projections retain the original reduction order. Each sequence has its own PLE history, recurrent state, attention positions, KV cache and draft state. The last prompt token and generation run per request in queue order.
 
-| 步骤 | Gabbro 做了什么 | 要观察的代价 |
+This applies to `/v1/completions` and `/v1/chat/completions` with at least three input tokens and a chunk size up to 2048. Cache hits, vision, adapters and external drafts retain their normal execution paths. In response metrics, `packed_prefill_requests` gives the initial group size and `packed_prefill_tokens` counts shared rows for this request. Both are zero for serial execution.
+
+### Prefill
+
+1. The prefix planner searches RAM and eligible SSD snapshots for reusable state. The current QSA index format uses cache version 8. Earlier snapshots are ignored, so the first matching request rebuilds its prefix.
+2. The CPU prefetches rows from memory-mapped PLE tables while the GPU processes the current prompt chunk. Frequently used rows stay in unified memory.
+3. The GPU groups tokens by expert for quantized matrix products, then restores token order. For long prompts, QSA ranks complete four-token blocks, retains the top 512 and handles the unfinished block separately.
+4. Gated DeltaNet (GDN) solves eight-row triangular systems and processes the remaining rows separately. Decode continues from the resulting FP32 recurrent state. Prefill and decode use separate execution plans.
+
+### Decode and recovery
+
+The GPU can chain draft predictions and use a vocabulary shortlist for proposals. The target verifies against the full vocabulary. Greedy decoding can combine token selection with quantized output projection. Only the target consumes sampling randomness and updates penalties and thinking budgets.
+
+Rattle schedules graph capture, buffer reuse, dispatch bindings and barriers. Replay requires compatible shapes, KV capacity and attention partitions. The runtime retains buffers until the GPU finishes reading them. During decode it caps the reusable buffer cache at the smaller of 1,280 MiB and the remaining memory budget. Completion or cancellation restores the previous limit. The MoE router selects eight experts and breaks equal FP16 probabilities by expert ID. Rows routed to the same expert can share unpacked weights.
+
+When a candidate fails verification, the engine keeps the matching prefix and emits the target correction. It restores GDN and PLE history and overwrites rejected KV and QSA entries before reuse. The QSA ring now retains 16 raw rows so an eight-row speculative write leaves enough history to recover a partial block.
+
+### Device placement
+
+The CPU handles requests, tokenization and prefetch. Metal runs the target and verifies candidates. The native launcher's `--ane prompt` mode also uses the Apple Neural Engine for the MTP embedding projection or DFlash2 context and KV projections during prefill. DFlash2 can project confirmed decode rows with `--ane on`. DMTP runs on Metal.
+
+ANE support uses private system interfaces and IOSurface buffers. Gabbro checks the MTP projection against a GPU reference at load time. After an OS update, use `--ane off` to isolate an ANE compilation or accuracy failure. Inspect `ane_calls`, `ane_prompt_rows` and `ane_flash_calls` to check which requests actually used the accelerator.
+
+## Speculative decoding
+
+`mtp_depth` counts proposed tokens. A full verification window also includes the known input token. The remaining output budget and attention partition boundaries can shorten a round.
+
+| Mode | Request fields | Verification |
 | --- | --- | --- |
-| 提议 | MTP 生成候选，也可从提示词中寻找重复片段。调度器根据耗时调整提议深度 | 草稿耗时、每轮候选数 |
-| 验证 | 目标模型对候选做完整词表验证。C++ 按窗口宽度回放计算图，减少重复构图 | 验证耗时、图回放次数 |
-| 超连接 | 无适配器时，目标模型在 1 至 4 行窗口内分两次调度完成归一化、量化投影和流混合 | 每层调度次数、临时缓冲区 |
-| 路由 | 在同一 SIMD 组内完成 256 个专家的 softmax、前 8 名选择和权重归一化。相同 FP16 概率按专家编号决定顺序 | 专家 ID、归一化权重 |
-| 计算专家 | 同一窗口内命中相同专家的输入可共用一次 3-bit Gate/Up 权重解包，各自累加。共享专家也能复用投影权重 | 重复读取和解包量 |
-| 接受与回滚 | GDN 在一次 Metal 调度中递推 2 至 4 步，保留每一步的 FP32 状态。只提交已接受的前缀，拒绝的部分可以回退 | 实际接受数、状态一致性 |
-| 追加长上下文 | 已处理 16,384 个 token 后，按 128 行扩展 K、V 和 QSA 索引存储。注意力只读取有效区间 | 扩容次数和内存峰值 |
+| Serial | `mtp_depth: 0` with external drafts disabled | One target token per step |
+| Lightning MTP (native) | `mtp_depth: 1` through `7` | Up to eight rows in one pass. Use `adaptive_mtp: true` and `mtp_strategy: "cost"` to price each depth against serial decoding. |
+| DFlash2 | `dflash_enabled: true`, `mtp_depth: 1` through `7` | Up to four rows per segment. A second segment runs only if the first passes and the boundary token matches. |
+| DMTP | `dmtp_enabled: true`, `mtp_depth: 2` through `7` (default 7) | MTP proposes the first candidate. A five-layer parallel draft proposes up to six more. The target verifies the entire window together. |
 
-[生成循环](src/gabbro/cpp/decode.h)在预填充结束后将 Metal 缓冲区缓存上限设为 1,280 MiB 与当前剩余预算中的较小值。缓存按需占用内存，请求结束或取消时恢复原上限。[原生执行器](kernels/include/gabbro/commands.h)按依赖顺序编码，在算子边界检查已提交的计算数量。命令完成前，内存池不会复用仍被引用的张量缓冲区。
+The default depth is three. Set `adaptive_mtp` to `false` for a fixed depth. Adaptive mode budgets attention workspace, logits and draft probabilities against available memory. It restarts timing estimates when the attention partition count or sparse mode changes. The cost policy tracks acceptance conditional on reaching each position and can pause drafting and probe again.
 
-[HC 融合内核](src/gabbro/cpp/hc_decode.h)的浮点运算顺序与旧路径不同，同一提示可能产生不同的续写。前缀缓存按版本隔离。验证 MTP 时，使用同一构建的逐 token 生成作为参考，逐值检查各验证窗口的完整 logits。
+At positive temperatures, `mtp_sampling: "target"` (default) draws from the target alone to retain its seeded sequence. With `"rejection"`, native MTP samples the draft distribution Q and accepts a proposal x with probability min(1, P(x)/Q(x)). On rejection it draws from the normalized positive part of P − Q. This preserves the target distribution, but consumes additional random numbers. A fixed seed can produce different text across modes or schedules. Full draft projections and sampling can cost more than the extra accepted tokens save. Greedy, constrained, lookup and external drafts keep their existing verification rules.
 
-### CPU、GPU 和 ANE 如何分工
+Open the native engine settings in the dashboard to change the global policy and see live acceptance, tokens per round and cumulative draft and verification times. Model settings can override depth, mode and sampling. Response metrics include `mtp_rejection_active`, `depth_counts`, `mtp_hits` and `mtp_trials`.
 
-CPU 负责请求调度、分词、预取和计算图组织。GPU 承担目标模型推理与验证。Qwen4 的 MTP 草稿路径可将 `mtp.fc_embedding` 投影交给 ANE，通过 IOSurface 传递数据。下方实测使用 `--ane prompt`，只把提示词侧的这项投影交给 ANE。
+For an external draft, place the matching BF16 file next to the executable in the indicated subdirectory.
 
-ANE 使用系统私有接口。加载时会对照 GPU 检查投影误差，系统升级后若编译或检查失败，可用原生入口的 `--ane off` 排查。判断请求是否真的使用了 ANE，要看 `ane_calls` 和 `ane_prompt_rows`。最后一段提示词的草稿计算可能发生在首 token 之后。
+| Checkpoint | Local path after a source build |
+| --- | --- |
+| [incoai DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) | `.dev/cpp/dflash2/model.safetensors` |
+| [Piggy12 DMTP](https://huggingface.co/Piggy12/Qwen4-35B-A3B-dmtp) | `.dev/cpp/dmtp/model.safetensors` |
 
-## 实测与解读
+Enable only one external draft per request. Both disable prefix reuse and reject structured output. DMTP requires text input without adapters and allows at most 262,144 input and output tokens combined. Its first four layers use sliding attention. The last layer retains the full confirmed context, so copying that history adds work as the context grows.
 
-以下为硬件收敛提交 [728284a0](https://github.com/Ryuchen/Gabbro/commit/728284a0) 的本机回归记录。Qwen4-35B-A3B-oQ3e-mtp 已加载，单请求串行执行，温度为 0，MTP 深度为 3，关闭自适应深度和前缀复用。每行是一条请求，保留运行顺序。权重、内核和热点行可跨请求驻留。
+For fixed three-candidate DMTP, add `"dmtp_enabled": true` to the example request, keep `mtp_depth` at 3 and change `adaptive_mtp` to `false`. For adaptive DMTP, set the depth to 7 and enable `adaptive_mtp`. When at least four candidate slots are available, the router samples both paths, compares moving averages of time per emitted token and periodically probes the other path. With three or fewer slots it chooses native MTP. Inspect `dmtp_rounds` and `mtp_rounds` in a non-streaming response to see how often each path proposed candidates.
 
-| 输入 / 输出 token | Prefill tok/s | 首 token 秒 | Decode tok/s | 草稿接受 / 提议 | MLX 峰值 GiB | 进程归因能耗 J |
+## Lightning MTP on M1 Max
+
+**Adaptive depth three was fastest in the policy comparison.** The table shows median decode tokens per second for 1,024-token prompts with 65 output tokens. Each follow-up configuration ran three times per prompt after warmup. Fixed depth seven used separate service runs. The other Gabbro policies alternated in one process.
+
+| Greedy decoding | English | Python |
+| --- | ---: | ---: |
+| Gabbro, fixed 3 | 76.40 | 74.43 |
+| **Gabbro, adaptive up to 3** | **79.46** | **78.19** |
+| Gabbro, adaptive up to 7 | 69.60 | 69.64 |
+| Gabbro, fixed 7 | 47.33 | 41.25 |
+
+On English, seven proposals raised output from 3.05 to 4.27 tokens per round. Verification time per round rose from about 32 to 78 ms.
+
+### Positive-temperature sampling
+
+These runs used three fixed proposals, temperature 0.7, top-k 16, top-p 0.9 and seed 656. Acceptance divides accepted tokens by all proposed tokens, including unused suffixes. Both modes generated 65 tokens per request. They can generate different text from the same seed.
+
+| Input | Sampling | Accepted | Draft time per round | Decode (tok/s) |
+| --- | --- | ---: | ---: | ---: |
+| English | Target | 72.9% | 6.40 ms | 60.71 |
+| English | Rejection | 65.6% | 23.76 ms | 41.70 |
+| Python | Target | 45.0% | 5.67 ms | 47.28 |
+| Python | Rejection | 53.4% | 24.18 ms | 36.05 |
+
+On Python, rejection sampling improved acceptance by 8.4 percentage points. The extra draft time outweighed that gain. Target sampling remains the default.
+
+## M1 Max results
+
+This earlier oQ4e comparison used a baseline build at `60c15aa0` and the DMTP build at `5efeb4c1`. Each ran on the same Mac Studio with `--ane prompt`, greedy decoding, a 1,024-token chunk size and prefix reuse disabled. The three prompts were an English table of contents, Python source code and a short Chinese question. All 96 measured requests produced identical token IDs for the same prompt.
+
+| Build and policy | Prefill | English | Python | Chinese | Combined decode |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline MTP 3 | 639.5 | 75.6 | 73.4 | 50.4 | 64.2 |
+| **Baseline adaptive MTP** | 632.9 | **78.8** | **75.2** | **59.4** | **70.0** |
+| Baseline DFlash2 3 | 652.7 | 48.0 | 45.9 | 33.5 | 41.4 |
+| Baseline DFlash2 7 | 657.8 | 46.2 | 45.9 | 31.0 | 39.6 |
+| `5efeb4c1` MTP 3 | 637.9 | 75.6 | 73.0 | 50.3 | 64.1 |
+| `5efeb4c1` DMTP 3 | 618.1 | 64.0 | 62.2 | 43.8 | 55.0 |
+| `5efeb4c1` DMTP 7 | 635.4 | 48.6 | 39.0 | 24.8 | 34.7 |
+| `5efeb4c1` adaptive DMTP | 617.4 | 72.3 | 63.5 | 45.0 | 57.9 |
+
+All rates are in tokens per second. Each configuration ran four times per prompt after warmup, reversing the order between batches. Prefill includes the first token and combines the two 1,024-token prompts. Each request generated 65 tokens. Combined decode divides 192 tokens by the sum of the three median times for the remaining 64 tokens per prompt. The Chinese input contained 18 tokens.
+
+**Draft cost matters even when acceptance matches.** On the English prompt, MTP 3 and DMTP 3 each accepted 43 of 61 proposals. DMTP spent 13.90 ms per round drafting versus 6.91 ms for MTP. DMTP 7 raised output from 3.05 to 4.27 tokens per round, but verification rose from 33.60 to 71.09 ms. Across all prompts DMTP 3 decoded 32.9% faster than DFlash2 3 and 14.4% slower than MTP 3.
+
+Wider verification also moved more data. The sum of median system-wide memory reads and writes across the three prompts was 873 GiB for DMTP 3 and 1,236 GiB for DMTP 7. These counters include other activity on the Mac.
+
+<details>
+<summary>Earlier oQ3e measurements at commit 728284a0</summary>
+
+These seven sequential requests used a loaded oQ3e model, greedy decoding, fixed MTP depth 3 and no prefix reuse. All 632 output token IDs matched saved references. The prompts differ, including those with equal lengths. Weights and hot rows could remain resident.
+
+| Input / output tokens | Prefill tok/s | First token (s) | Decode tok/s | Accepted / proposed | Pool peak (GiB) | Process energy (J) |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 4096 / 24 | 570.09 | 7.18 | 11.85 | 11 / 35 | 17.84 | 5.16 |
 | 512 / 32 | 572.84 | 0.89 | 42.52 | 22 / 24 | 17.50 | 0.39 |
@@ -124,38 +210,37 @@ ANE 使用系统私有接口。加载时会对照 GPU 检查投影误差，系�
 | 512 / 128 | 660.83 | 0.77 | 24.81 | 46 / 240 | 17.50 | 2.15 |
 | 4096 / 128 | 659.56 | 6.21 | 34.92 | 76 / 151 | 17.84 | 4.31 |
 
-**为什么同样是 512 输入、128 输出，生成速度相差一倍多？** 两条提示词内容不同。较快的一条接受了 83% 的候选，验证累计耗时 1.89 秒。另一条只接受了 19%，验证累计耗时 4.45 秒。比较 Decode 优化时，需要固定输入 token，并同时检查提议数、接受数和验证耗时。单次数据无法独立证明某项优化的收益。
+The legacy field `mlx_peak_bytes` reports native tensor pool usage. Process footprint can overlap that figure. Energy uses the process attribution reported by macOS.
 
-这 7 条请求共生成 632 个 token，所有 ID 均与留存的参考序列一致。检查覆盖这些样本，不能推断所有输入的中间张量都逐位相同。
+</details>
 
-- **计时** 从语言模型推理开始，客户端看到的延迟还包括连接、分词和可能的媒体处理。
-- **内存** 取自 `mlx_peak_bytes`。进程占用另看 `footprint_end_bytes`，两者可能重叠，不能相加。
-- **能耗** 由 `process_energy_nj` 换算为焦耳，反映 macOS 对进程的归因，整机用电需要单独测量。
+## Validation
 
-## 验证改动
-
-只检查脚本和多语言页面时运行 `make check-fast`，无需 SDK 和模型。准备好[Qwen4 测试权重](docs/TESTING.md)和独立对照用的 MLX 0.32.5 SDK 后，可一次运行完整回归。
+Run `make check-fast` for script and dashboard checks. For full regression tests, provide the independent MLX 0.32.5 reference SDK and a supported model.
 
 ```sh
-make check-all MLX_SDK=/path/to/mlx-sdk MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp
+make check-all MLX_SDK=/path/to/mlx-sdk MODEL="$HOME/Downloads/Qwen4-35B-A3B-oQ4e-mtp"
 ```
 
-- **服务回归** `make check MODEL=/path/to/model` 覆盖 CLI、鉴权、HTTP 与 HTTPS、管理页、内置基准语料和缓存。使用同一个 `MODEL` 目录，另测不兼容架构的拒绝和过滤行为。
-- **内核回归** `make check-kernels MODEL=/path/to/model` 检查硬件匹配、GDN 输出和回滚状态。此次使用真实权重检查了 40 层的路由和量化矩阵计算，2、3、4 行窗口的目标 logits 均与参考路径一致。
-- **性能对照** 固定模型、输入 ID、分块、采样和 MTP 策略，分开报告冷启动、预热后和前缀命中结果。先对齐输出 ID，再比较速度、内存、磁盘读写与能耗。更多细节见[本机验证](docs/TESTING.md)。
+- `make check MODEL=/path/to/model` covers the CLI, HTTP and HTTPS, authentication, dashboard, cache recovery and real generation. Install the external draft files to include their model-dependent checks.
+- `make check-kernels MODEL=/path/to/model` compares native operations and runtime fingerprints with MLX. The oQ4e run matched all 1,526 fingerprint lines. Additional device checks covered all eight rollback lengths, seeded sampling and a 4,096-token input.
+- `make verify-engine` regenerates the checked-in code for comparison. It requires the matching Rattle-Metal checkout and exported MIR. See the [integration instructions](https://github.com/Ryuchen/Rattle-Metal/blob/develop/README.md#generate-the-qwen4-layer-plans) and [testing guide](docs/TESTING.md).
 
-## 源码导航
+The DMTP measurements cover one Mac and one quantization. The maximum context length and end-to-end parity with the upstream CUDA implementation remain untested.
 
-| 我要查什么 | 从这里开始 |
+## Source map
+
+| Area | Entry points |
 | --- | --- |
-| 服务入口、CLI、接口 | [main.cpp](src/gabbro/cpp/main.cpp) · [cli](src/gabbro/cpp/cli) · [api.h](src/gabbro/cpp/api.h) |
-| 模型加载、前缀和注意力 | [weights.h](src/gabbro/cpp/weights.h) · [prefix.h](src/gabbro/cpp/prefix.h) · [qsa.h](src/gabbro/cpp/qsa.h) |
-| 草稿、验证与回滚 | [decode.h](src/gabbro/cpp/decode.h) · [proposals.h](src/gabbro/cpp/proposals.h) · [verify.h](src/gabbro/cpp/verify.h) · [gdn.h](src/gabbro/cpp/gdn.h) |
-| Metal 内核与 ANE 桥接 | [编译清单](src/gabbro/build-quant) · [Metal](src/gabbro/metal) · [ANE](kernels/quant_matmul/csrc/ane) |
-| 管理页和评测 | [WebUI](web) · [语料与数据集](data) · [指标采集](src/gabbro/cpp/activity.h) |
+| CLI, service and API | [main.cpp](src/gabbro/cpp/main.cpp) · [CLI](src/gabbro/cpp/cli) · [api.h](src/gabbro/cpp/api.h) |
+| Inference plans and kernels | [Rattle plans](engine/layers) · [operators](engine/kernels) · [dispatch](engine/dispatch.rt) · [generation](engine/build.py) |
+| Model and cache | [weights](src/gabbro/cpp/weights.h) · [session](src/gabbro/cpp/model.h) · [prefix](src/gabbro/cpp/prefix.h) · [QSA](src/gabbro/cpp/qsa.h) |
+| Proposals and verification | [decode](src/gabbro/cpp/decode.h) · [MTP](src/gabbro/cpp/proposals.h) · [external drafts](src/gabbro/cpp/dflash.h) · [DMTP routing](engine/layers/dmtp_route.rt) · [verification](src/gabbro/cpp/verify.h) |
+| Runtime and accelerators | [tensors](kernels/include/gabbro/tensor.h) · [storage](kernels/include/gabbro/storage.h) · [commands](kernels/include/gabbro/commands.h) · [ANE](kernels/quant_matmul/csrc/ane) |
+| Dashboard and evaluation | [Web UI](web) · [datasets](data) · [metrics](src/gabbro/cpp/activity.h) |
 
-## 项目沿革与许可
+## History and license
 
-Gabbro 从 [oMLX](https://github.com/jundot/omlx) 的原生分支演进而来，现独立维护。Qwen4 的部分设计参考了 [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX)。历史版本的实验开关、功能范围和测速条件见[累计研究记录](README.zh.md)与[项目历史](HISTORY.md)，当前构建以 `develop` 为准。
+Gabbro is maintained independently. Parts of the Qwen4 design draw on [Rapid-MLX](https://github.com/raullenchai/Rapid-MLX). See the [research notes in Chinese](README.zh.md) and [project history](HISTORY.md) for earlier experiments and configurations.
 
-[维护指南](docs/CONTRIBUTING.md) · [Apache License 2.0](LICENSE) · [版权与归属](NOTICE) · [第三方组件](third_party)
+[Contributing](docs/CONTRIBUTING.md) · [Apache License 2.0](LICENSE) · [Notices](NOTICE) · [Third-party components](third_party)

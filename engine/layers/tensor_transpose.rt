@@ -1,0 +1,12 @@
+unsafe extern "Rattle" {
+    safe fn axis_at(index: u32) -> u32;
+    safe fn append_axis(axis: u32);
+}
+
+pub fn tensor_transpose(rank: u32) {
+    let mut i = 0;
+    while i < rank {
+        append_axis(axis_at(i));
+        i = i + 1;
+    }
+}

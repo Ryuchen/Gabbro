@@ -1,0 +1,60 @@
+unsafe extern "Rattle" {
+    safe fn mix_attention(h: u32) -> u32;
+    safe fn run_gdn(mixed: u32) -> u32;
+    safe fn run_attention(h: u32, mixed: u32) -> u32;
+    safe fn capture_heads(h: u32) -> u32;
+    safe fn replay_heads(h: u32) -> u32;
+    safe fn bind_attention(front: u32, scale: u32, q: u32, k: u32, v: u32, index: u32);
+    safe fn bind_hidden(h: u32);
+    safe fn bind_state();
+    safe fn replay_body() -> u32;
+    safe fn restore_state(output: u32);
+    safe fn hidden_output(output: u32, slot: u32) -> u32;
+    safe fn project_output(slot: u32) -> u32;
+    safe fn mixed_scale(mixed: u32) -> u32;
+    safe fn bound_scale(slot: u32) -> u32;
+    safe fn residual(h: u32, branch: u32, scale: u32) -> u32;
+    safe fn mix_mlp(h: u32) -> u32;
+    safe fn fused_output(hidden: u32, mixed: u32) -> u32;
+    safe fn expert_branch(mixed: u32) -> u32;
+    safe fn write_output(h: u32, branch: u32, scale: u32) -> u32;
+    safe fn capture_body(h: u32, linear: u32);
+    safe fn finish();
+}
+
+pub fn layer(h: u32, linear: u32, trace: u32, split: u32, recorded: u32,
+             projected: u32, fuse: u32) -> u32 {
+    let mut hidden = h;
+    if linear == 0 {
+        if split == 1 {
+            if projected == 1 { bind_attention(replay_heads(h), 0, 1, 2, 3, 4); }
+            else { bind_attention(capture_heads(h), 0, 1, 2, 3, 4); }
+        } else {
+            hidden = run_attention(h, mix_attention(h));
+        }
+    }
+    if trace == 1 {
+        bind_hidden(hidden);
+        if linear == 1 { bind_state(); }
+        if recorded == 1 {
+            let output = replay_body();
+            if linear == 1 { restore_state(output); }
+            return hidden_output(output, 0);
+        }
+    }
+    if linear == 1 {
+        let attn = mix_attention(h);
+        let branch = run_gdn(attn);
+        let scale = mixed_scale(attn);
+        if fuse == 1 { hidden = residual(h, branch, scale); }
+        else { hidden = write_output(h, branch, scale); }
+    }
+    if split == 1 { hidden = residual(h, project_output(1), bound_scale(0)); }
+    let mlp = mix_mlp(hidden);
+    let mut y = 0;
+    if fuse == 1 { y = fused_output(hidden, mlp); }
+    else { y = write_output(hidden, expert_branch(mlp), mixed_scale(mlp)); }
+    if trace == 1 { capture_body(y, linear); }
+    if linear == 1 { finish(); }
+    y
+}

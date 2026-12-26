@@ -1,0 +1,38 @@
+unsafe extern "Rattle" {
+    safe fn prepare_layer(layer: u32, draft: u32);
+    safe fn check_mixer(draft: u32);
+    safe fn check_head(columns: u32, rows: u32, bits: u32);
+    safe fn check_hidden(columns: u32, rows: u32);
+    safe fn check_embedding(columns: u32, rows: u32);
+    safe fn check_attention(index: u32, columns: u32, rows: u32);
+    safe fn check_norms(embedding: u32, hidden: u32);
+    safe fn prepare_hc(layer: u32, draft: u32, mlp: u32, down: u32, inject: u32);
+}
+
+pub fn weight_schedule(depth: u32) {
+    let mut layer = 0;
+    while layer < depth {
+        prepare_layer(layer, 0);
+        layer = layer + 1;
+    }
+    prepare_layer(depth, 1);
+    check_mixer(0);
+    check_mixer(1);
+    check_head(2048, 248320, 6);
+    check_hidden(2048, 2048);
+    check_embedding(2048, 2048);
+    check_attention(0, 2048, 8192);
+    check_attention(4, 4096, 2048);
+    check_attention(1, 2048, 512);
+    check_attention(2, 2048, 512);
+    check_attention(3, 2048, 640);
+    check_norms(2048, 8192);
+    layer = 0;
+    while layer <= depth {
+        let mut draft = 0;
+        if layer == depth { draft = 1; }
+        prepare_hc(layer, draft, 0, 0, 2);
+        prepare_hc(layer, draft, 1, 0, 2);
+        layer = layer + 1;
+    }
+}

@@ -1,0 +1,19 @@
+unsafe extern "Rattle" {
+    safe fn append_slot(index: u32);
+    safe fn append_windows();
+    safe fn append_history(index: u32);
+}
+
+pub fn graph_pack(count: u32, histories: u32) {
+    let mut i = 0;
+    while i < count {
+        append_slot(i);
+        i = i + 1;
+    }
+    append_windows();
+    i = 0;
+    while i < histories {
+        append_history(i);
+        i = i + 1;
+    }
+}

@@ -1,0 +1,18 @@
+unsafe extern "Rattle" {
+    safe fn invalid_cast();
+    safe fn original() -> u32;
+    safe fn materialize() -> u32;
+}
+
+pub fn tensor_conversion(copy: u32, contiguous: u32, same: u32, source: u32, target: u32,
+                         half: u32, single: u32) -> u32 {
+    if copy == 1 {
+        if contiguous == 1 { return original(); }
+    } else {
+        if same == 1 { return original(); }
+        if (source != half && source != single) || (target != half && target != single) {
+            invalid_cast();
+        }
+    }
+    materialize()
+}

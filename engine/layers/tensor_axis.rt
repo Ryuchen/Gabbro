@@ -1,0 +1,6 @@
+pub fn tensor_axis(axis: u32, rank: u32) -> u32 {
+    if axis <= 2147483647 { return axis; }
+    let distance = 0xffffffff - axis + 1;
+    if distance > rank { return rank; }
+    rank - distance
+}

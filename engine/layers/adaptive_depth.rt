@@ -1,0 +1,27 @@
+unsafe extern "Rattle" {
+    safe fn cost_at(depth: u32) -> f64;
+    safe fn hits(index: u32) -> f64;
+    safe fn trials(index: u32) -> f64;
+}
+
+pub fn adaptive_depth(maximum: u32, rounds: u32) -> u32 {
+    if maximum == 0 || rounds == 0 { return maximum; }
+    if rounds % 16 == 0 { return 1; }
+    let mut best = 1.0f64 / cost_at(0);
+    let mut tokens = 1.0f64;
+    let mut prob = 1.0f64;
+    let mut choice = 0;
+    let mut d = 1;
+    while d <= maximum {
+        if cost_at(d) == 0.0f64 { return d; }
+        prob = prob * (hits(d - 1) / trials(d - 1));
+        tokens = tokens + prob;
+        let rate = tokens / cost_at(d);
+        if rate > best {
+            best = rate;
+            choice = d;
+        }
+        d = d + 1;
+    }
+    choice
+}

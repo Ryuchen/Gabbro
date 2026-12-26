@@ -1,0 +1,9 @@
+unsafe extern "Rattle" {
+    safe fn attention(i: u32) -> f32;
+    safe fn gate(i: u32) -> f32;
+    safe fn fast_exp(x: f32) -> f32;
+    safe fn store(i: u32, x: f32);
+}
+pub fn dmtp_gate(i: u32) {
+    store(i, attention(i) / (1.0f32 + fast_exp(0.0f32 - gate(i))));
+}

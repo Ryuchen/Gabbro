@@ -1,0 +1,27 @@
+unsafe extern "Rattle" {
+    safe fn bind_scan(bytes: u32, stats: u32);
+    safe fn scan_grid(x: u32, y: u32, z: u32, tx: u32, ty: u32, groups: u32);
+    safe fn synchronize();
+    safe fn bind_finish();
+    safe fn bind_direct();
+    safe fn finish_grid(heads: u32, rows: u32, threads: u32);
+}
+
+pub fn attention_dispatch(rows: u32, blocks: u32, indexed: u32) {
+    if blocks > 0 {
+        let count = 16 * rows * blocks;
+        let stats = count * 512;
+        bind_scan(stats + count * 8, stats);
+        if indexed == 1 { scan_grid(8, rows, blocks / 4, 32, 8, 1); }
+        else {
+            if rows > 4 { scan_grid(2, rows, blocks, 32, 8, 1); }
+            else { scan_grid(2, 1, blocks, 32, 8, rows); }
+        }
+        synchronize();
+        bind_finish();
+    } else {
+        bind_direct();
+    }
+    finish_grid(16, rows, 1024);
+    if blocks > 0 { synchronize(); }
+}

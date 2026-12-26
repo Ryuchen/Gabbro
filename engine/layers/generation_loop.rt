@@ -1,0 +1,25 @@
+unsafe extern "Rattle" {
+    safe fn generated() -> u32;
+    safe fn check_decode();
+    safe fn burst_elapsed() -> f64;
+    safe fn burst_limit() -> f64;
+    safe fn poll_request();
+    safe fn next_round(left: u32) -> u32;
+}
+
+pub fn generation_loop(limit: u32, polling: u32) {
+    let mut steps = 0;
+    let mut done = generated();
+    while done < limit {
+        check_decode();
+        if polling == 1 {
+            if steps == 0 || steps >= 64 || burst_elapsed() >= burst_limit() {
+                poll_request();
+                steps = 0;
+            }
+            steps = steps + 1;
+        }
+        if next_round(limit - done) == 0 { return; }
+        done = generated();
+    }
+}

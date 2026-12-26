@@ -1,0 +1,7 @@
+unsafe extern "Rattle" {
+    safe fn prepare(qk: u32, values: u32, width: u32, history: u32, channels: u32) -> u32;
+}
+
+pub fn gdn_input_layout() -> u32 {
+    prepare(16, 32, 128, 3, 8192)
+}

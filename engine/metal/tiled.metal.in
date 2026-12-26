@@ -1,0 +1,17 @@
+#if @uint(activate)
+#define HC_ACTIVATE
+@source(activation)
+#endif
+#if @uint(experts)
+#define EXPERTS
+#if @uint(gate)
+#include <metal_stdlib>
+#define EXPERT_GATE
+@source(sigmoid)
+#endif
+#endif
+#define GROUP @uint(group)
+#define BITS @uint(bits)
+#define GEMM_TILE @uint(tile)
+#define SPLIT @uint(split)
+@source(matrix)

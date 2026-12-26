@@ -1,0 +1,20 @@
+unsafe extern "Rattle" {
+    safe fn project_logits();
+    safe fn select_top();
+    safe fn publish();
+    safe fn bind_hidden();
+    safe fn bind_head();
+    safe fn bind_selection();
+    safe fn evaluate(rows: u32) -> u32;
+}
+pub fn draft_readout(cached: u32) -> u32 {
+    if cached == 0 {
+        project_logits();
+        select_top();
+        publish();
+    }
+    bind_hidden();
+    bind_head();
+    bind_selection();
+    evaluate(1)
+}

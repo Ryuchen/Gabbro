@@ -1,0 +1,8 @@
+unsafe extern "Rattle" {
+    safe fn memory_room(limit: u64, active: u64) -> u64;
+}
+
+pub fn memory_check(room: u64, pending: u64, guarded: u32, cached: u64) -> u32 {
+    if guarded == 1 && pending >= room { return 2; }
+    (cached > memory_room(room, pending)) as u32
+}

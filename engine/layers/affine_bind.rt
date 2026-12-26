@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn bind_weight(index: u32);
+    safe fn bind_scales(index: u32);
+    safe fn bind_biases(index: u32);
+}
+
+pub fn affine_bind(count: u32) {
+    let mut i = 0;
+    while i < count {
+        bind_weight(i);
+        bind_scales(i);
+        bind_biases(i);
+        i = i + 1;
+    }
+}

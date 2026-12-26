@@ -1,0 +1,22 @@
+unsafe extern "Rattle" {
+    safe fn elements() -> u64;
+    safe fn read_float() -> u32;
+    safe fn half_from_f32_bits(value: u32) -> u32;
+    safe fn store_half(i: u64, bits: u32);
+    safe fn invalid_width();
+    safe fn copy_bytes(bytes: u64);
+}
+
+pub fn tensor_import(single: u32, half: u32, source_size: u32, target_size: u32) {
+    let n = elements();
+    if single == 1 && half == 1 {
+        let mut i = 0u64;
+        while i < n {
+            store_half(i, half_from_f32_bits(read_float()));
+            i = i + 1u64;
+        }
+        return;
+    }
+    if source_size != target_size { invalid_width(); return; }
+    if n > 0u64 { copy_bytes(n * (target_size as u64)); }
+}

@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn read_four(slot: u32, offset: u32);
+    safe fn zero_four(slot: u32);
+}
+
+pub fn tile_read(valid: u32) {
+    if valid == 1 {
+        read_four(0, 0);
+        read_four(1, 4);
+    } else {
+        zero_four(0);
+        zero_four(1);
+    }
+}

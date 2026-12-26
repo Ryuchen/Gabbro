@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn dimension(axis: u32) -> u32;
+    safe fn canonical_stride(axis: u32) -> u64;
+    safe fn view_stride(axis: u32) -> u64;
+}
+
+pub fn tensor_view(rank: u32) -> u32 {
+    let mut axis = 0;
+    while axis < rank {
+        if dimension(axis) > 1 && canonical_stride(axis) != view_stride(axis) { return 0; }
+        axis = axis + 1;
+    }
+    1
+}

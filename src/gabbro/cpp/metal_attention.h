@@ -1,4 +1,6 @@
 #pragma once
+#include "rattle/decode.h"
+#include "cache_rows.h"
 #include "kv_int8.h"
 
 namespace native {
@@ -7,216 +9,105 @@ struct CacheWrite final:gbr::Primitive {
     const char* name() const override{return "DecodeCacheWrite";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Cache write requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
-        static auto write=Library(R"msl(
-        #include <metal_stdlib>
-        using namespace metal;
-        kernel void cache_rows(device const half* old,device const half* rows,device half* dst,
-            constant uint& start,constant uint& count,constant uint& capacity,
-            constant uint& head_stride,constant uint& row_stride,constant uint& first,
-            constant uint& new_head_stride,constant uint& new_row_stride,
-            uint3 gid [[thread_position_in_grid]],uint3 grid [[threads_per_grid]]){
-            uint row=first+gid.y;
-            uint index=(gid.z*capacity+row)*grid.x+gid.x;
-            if(row>=start && row<start+count)
-                dst[index]=rows[gid.z*new_head_stride+(row-start)*new_row_stride+gid.x];
-            else if(row<start)
-                dst[index]=old[gid.z*head_stride+row*row_stride+gid.x];
-            else dst[index]=0;
-        })msl").pipeline("cache_rows");
+        static auto write=Library(cache_rows_source).pipeline("cache_rows");
         auto& e=gbr::metal::get_command_encoder(stream());
         auto& old=x[0];
         auto& dst=y[0];
-        int axis=old.ndim()-2,width=old.shape(axis+1),count=x[1].shape(axis),capacity=dst.shape(axis);
-        bool reuse=old.shape()==dst.shape() && old.flags().row_contiguous && old.is_donatable();
-        if(reuse) dst.copy_shared_buffer(old);
-        else dst.set_data(gbr::allocator::malloc(dst.nbytes()));
-        e.set_compute_pipeline_state(write.get());
-        e.set_input_array(old,0);
-        e.set_input_array(x[1],1);
-        e.set_output_array(dst,2);
-        e.set_input_array(x[2],3);
-        e.set_bytes(count,4);
-        e.set_bytes(capacity,5);
-        e.set_bytes(axis?int(old.strides(1)):0,6);
-        e.set_bytes(int(old.strides(axis)),7);
-        if(reuse) e.set_input_array(x[2],8);
-        else e.set_bytes(0,8);
-        e.set_bytes(axis?int(x[1].strides(1)):0,9);
-        e.set_bytes(int(x[1].strides(axis)),10);
-        e.dispatch_threadgroups({1,size_t(reuse?count:capacity),axis?2ul:1ul},{size_t(width),1,1});
+        int rank=old.ndim(),width=0,count=0,capacity=0;
+        auto set_axes=[&](int axis,int feature){
+            width=old.shape(feature);
+            count=x[1].shape(axis);
+            capacity=dst.shape(axis);
+        };
+        bool reuse=rattle::rattle_kv_reuse(old.shape()==dst.shape(),false,old.flags().row_contiguous,old.is_donatable());
+        auto old_stride=[&](unsigned i){return old.strides(i);};
+        auto new_stride=[&](unsigned i){return x[1].strides(i);};
+        auto reuse_storage=[&]{dst.copy_shared_buffer(old);};
+        auto allocate_storage=[&]{dst.set_data(gbr::allocator::malloc(dst.nbytes()));};
+        auto encode_write=[&](int heads,int base,int pitch,int input_base,int input_pitch){
+            program::write_cache(e,write.get(),old,x[1],dst,x[2],count,capacity,base,pitch,
+                                 reuse?&x[2]:nullptr,input_base,input_pitch);
+            cache_dispatch(e,false,reuse,count,capacity,heads,width);
+        };
+#include "rattle/cache_write.inc"
     }
 };
-
-inline const string gqa_source=R"msl(
-#include <metal_stdlib>
-using namespace metal;
-struct Layout {
-    uint length,rows,parts,masked,kh,ks,vh,vs;
-};
-struct Accumulator {
-    float peak=-FLT_MAX;
-    float mass=0;
-    float values[8]={};
-    void visit(thread const float* q,device const half* k,device const half* v,
-               constant Layout& d,uint t,uint lane){
-        float dot=0;
-        for(uint i=0;i<8;i++) dot+=q[i]*float(kv_read(k+t*d.ks,lane*8+i));
-        float score=simd_sum(dot),next=max(peak,score);
-        float a=fast::exp(peak-next),b=fast::exp(score-next);
-        peak=next;
-        mass=mass*a+b;
-        for(uint i=0;i<8;i++) values[i]=values[i]*a+b*float(kv_read(v+t*d.vs,lane*8+i));
-    }
-    void scan(device const half* query,device const half* k,device const half* v,
-              device const bool* mask,constant Layout& d,uint row,uint lane,uint part,uint stride,uint start,uint task){
-        uint head=row/d.rows,token=row%d.rows;
-        float q[8];
-        for(uint i=0;i<8;i++) q[i]=float(query[row*256+lane*8+i])*0.0625f;
-        k+=(head/8)*d.kh;
-        v+=(head/8)*d.vh;
-        uint end=start+token+1;
-        if(d.masked==2){
-            uint buckets=stride/4;
-            auto schedule=reinterpret_cast<device const uint*>(mask)+token*(buckets+257);
-            auto ids=reinterpret_cast<device const ushort*>(schedule+buckets)+((task>>8)&1023);
-            for(uint i=0;i<(task>>18);i++){
-                uint t=uint(ids[i])*4+part%4;
-                if(t<end) visit(q,k,v,d,t,lane);
-            }
-        }else{
-            for(uint t=part;t<end;t+=stride)
-                if(!d.masked || mask[token*d.length+t]) visit(q,k,v,d,t,lane);
-        }
-    }
-};
-kernel void gqa_blocks(device const half* q,device const half* k,device const half* v,
-    device const bool* mask,constant Layout& d,device half* partial,device float2* stats,device const uint& start [[buffer(8)]],
-    uint3 group [[threadgroup_position_in_grid]],uint3 tid [[thread_position_in_threadgroup]]){
-    uint token=group.y+tid.z,row=(group.x*8+tid.y)*d.rows+token;
-    uint part=group.z,task=0;
-    if(d.masked==2){
-        uint buckets=d.parts/4;
-        auto schedule=reinterpret_cast<device const uint*>(mask)+token*(buckets+257);
-        task=schedule[group.z];
-        // Adjacent SIMD groups walk the four contiguous rows of the same KV block.
-        row=(group.x*2+tid.y/4)*d.rows+token;
-        part=(task&255)*4+tid.y%4;
-        if(!(task>>18)){
-            if(!tid.x) stats[row*d.parts+part]=float2(-FLT_MAX,0.f);
-            return;
-        }
-    }
-    Accumulator acc;
-    acc.scan(q,k,v,mask,d,row,tid.x,part,d.parts,start,task);
-    uint index=row*d.parts+part;
-    if(!tid.x) stats[index]=float2(acc.peak,acc.mass);
-    for(uint i=0;i<8;i++) partial[index*256+tid.x*8+i]=half(acc.values[i]);
-}
-kernel void gqa_finish(device const half* q,device const half* k,device const half* v,
-    device const bool* mask,constant Layout& d,device const half* partial,device const float2* stats,
-    device half* out,device const uint& start [[buffer(8)]],uint3 group [[threadgroup_position_in_grid]],
-    uint lane [[thread_index_in_simdgroup]],uint simd [[simdgroup_index_in_threadgroup]]){
-    uint row=group.x*d.rows+group.y;
-    threadgroup float2 local[32];
-    threadgroup float cross[1024];
-    Accumulator acc;
-    float multiplier=1.f,denom=0;
-    if(d.parts==0){
-        acc.scan(q,k,v,mask,d,row,lane,simd,32,start,0);
-        if(!lane) local[simd]=float2(acc.peak,acc.mass);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        float2 s=local[lane];
-        multiplier=fast::exp(s.x-simd_max(s.x));
-        denom=simd_sum(s.y*multiplier);
-    }else{
-        uint base=row*d.parts;
-        float peak=-FLT_MAX;
-        for(uint i=lane;i<d.parts;i+=32) peak=max(peak,stats[base+i].x);
-        peak=simd_max(peak);
-        for(uint i=0;i<d.parts;i+=32){
-            float2 s=stats[base+i+lane];
-            denom+=s.y*fast::exp(s.x-peak);
-            uint block=base+i+simd;
-            if(d.masked==2 && stats[block].y==0.f) continue;
-            float scale=fast::exp(stats[block].x-peak);
-            for(uint j=0;j<8;j++)
-                acc.values[j]+=scale*float(partial[block*256+lane*8+j]);
-        }
-        denom=simd_sum(denom);
-    }
-    for(uint i=0;i<8;i++){
-        cross[32*lane+simd]=acc.values[i];
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        float value=simd_sum(cross[32*simd+lane]*multiplier);
-        if(!lane) out[row*256+simd*8+i]=half(denom==0?value:value/denom);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-}
-)msl";
 
 struct Attention final:gbr::Primitive {
-    int blocks;
+    unsigned blocks;
     explicit Attention(int parts):Primitive(gbr::default_stream(gbr::Device::gpu)),blocks(parts){}
     const char* name() const override{return "DecodeAttention";}
     void eval_cpu(const vector<A>&,vector<A>&) override{throw runtime_error("Attention requires Metal");}
     void eval_gpu(const vector<A>& x,vector<A>& y) override{
-        if(x[1].shape(3)==packed_width) run<true>(x,y);
-        else run<false>(x,y);
+        int pitch=x[1].shape(3);
+        auto packed_rows=[&]{run<true>(x,y);};
+        auto plain_rows=[&]{run<false>(x,y);};
+#include "rattle/kv_variant.inc"
     }
     template<bool packed> void run(const vector<A>& x,vector<A>& y){
-        static Library lib(kv_source(packed)+gqa_source);
-        static auto scan=lib.pipeline("gqa_blocks"),finish=lib.pipeline("gqa_finish");
+        static Library lib(rattle::msl::kv(packed)+rattle::msl::gqa);
+        static auto scan=lib.pipeline(rattle::msl::entry::gqa_blocks),finish=lib.pipeline(rattle::msl::entry::gqa_finish);
         auto& e=gbr::metal::get_command_encoder(stream());
-        int n=x[0].shape(2);
-        array<uint32_t,8> layout{uint32_t(x[1].shape(2)),uint32_t(n),uint32_t(blocks),uint32_t(x.size()==5?(x[4].dtype()==gbr::uint32?2:1):0),
-            uint32_t(x[1].strides(1)),uint32_t(x[1].strides(2)),uint32_t(x[2].strides(1)),uint32_t(x[2].strides(2))};
-        y[0].set_data(gbr::allocator::malloc(y[0].nbytes()));
-        auto bind=[&](auto kernel){
-            e.set_compute_pipeline_state(kernel);
-            for(int i=0;i<3;i++) e.set_input_array(x[i],i);
-            e.set_input_array(x.size()==5?x[4]:x[0],3);
-            e.set_input_array(x[3],8);
-            e.set_bytes(layout,4);
+        unsigned rows=x[0].shape(2),capacity=x[1].shape(2);
+        auto inputs=x.size();
+        unsigned mask_slot=0;
+        array<uint32_t,8> layout;
+        auto configure=[&]{
+            auto bind_mask=[&](unsigned i){mask_slot=i;return x[i].dtype()==gbr::uint32;};
+            auto key_stride=[&](int axis){return x[1].strides(axis);};
+            auto value_stride=[&](int axis){return x[2].strides(axis);};
+            auto set_layout=[&](unsigned i,unsigned value){layout[i]=value;};
+#include "rattle/kv_layout.inc"
         };
-        if(blocks){
-            bind(scan.get());
-            size_t count=16*n*blocks;
-            size_t stats=count*256*sizeof(uint16_t);
-            auto scratch=Workspace::acquire(stream(),scan->device(),stats+count*2*sizeof(float));
-            e.set_buffer(scratch.get(),5,0);
-            e.set_buffer(scratch.get(),6,stats);
-            if(layout[3]==2) e.dispatch_threadgroups({8,size_t(n),size_t(blocks/4)},{32,8,1});
-            else e.dispatch_threadgroups({2,1,size_t(blocks)},{32,8,size_t(n)});
-            e.barrier();
-            bind(finish.get());
-            e.set_buffer(scratch.get(),5,0);
-            e.set_buffer(scratch.get(),6,stats);
-        }else{
-            bind(finish.get());
-            e.set_input_array(x[0],5);
-            e.set_input_array(x[0],6);
-        }
-        e.set_output_array(y[0],7);
-        e.dispatch_threadgroups({16,size_t(n),1},{1024,1,1});
-        if(blocks) e.barrier();
+        bool indexed=configure();
+        const auto& mask=x[mask_slot];
+        y[0].set_data(gbr::allocator::malloc(y[0].nbytes()));
+        NS::SharedPtr<MTL::Buffer> scratch;
+        size_t stats;
+        auto bind_scan=[&](size_t bytes,size_t offset){
+            scratch=Workspace::acquire(stream(),scan->device(),bytes);
+            stats=offset;
+            program::scan_attention(e,scan.get(),x[0],x[1],x[2],mask,layout,scratch.get(),stats,x[3]);
+        };
+        auto scan_grid=[&](size_t x,size_t y,size_t z,size_t tx,size_t ty,size_t groups){
+            e.dispatch_threadgroups({x,y,z},{tx,ty,groups});
+        };
+        auto synchronize=[&]{e.barrier();};
+        auto bind_finish=[&]{
+            program::merge_attention(e,finish.get(),x[0],x[1],x[2],mask,layout,scratch.get(),stats,y[0],x[3]);
+        };
+        auto bind_direct=[&]{
+            program::direct_attention(e,finish.get(),x[0],x[1],x[2],mask,layout,y[0],x[3]);
+        };
+        auto finish_grid=[&](size_t heads,size_t rows,size_t threads){
+            e.dispatch_threadgroups({heads,rows,1},{threads,1,1});
+        };
+#include "rattle/attention_dispatch.inc"
     }
 };
-inline int partitions(int len){
-    return len<1024?0:len==1024?64:len<=8192?128:len<=32768?256:len<=65536?512:1024;
+inline int partitions(unsigned len){
+    return rattle::rattle_partitions(unsigned(len));
 }
 // A window shares one softmax partition count. Crossing a threshold
 // changes the reduction order of rows before the threshold.
-inline int verification_depth(int offset,int depth){
-    while(depth>0 && partitions(offset+1)!=partitions(offset+1+depth)) --depth;
-    return depth;
+inline int verification_depth(unsigned offset,unsigned depth){
+    return rattle::rattle_verification_depth(unsigned(offset), unsigned(depth));
 }
 inline A attention(const A& q,const A& k,const A& v,const optional<A>& mask,int len,const A& start){
-    int parts=partitions(len);
     static thread_local map<int,shared_ptr<Attention>> plans;
-    auto& plan=plans[parts];
-    if(!plan) plan=make_shared<Attention>(parts);
-    vector<A> x{gbr::contiguous(q),k,v,start};
-    if(mask) x.push_back(*mask);
-    return A(q.shape(),q.dtype(),plan,std::move(x));
+    bool masked=mask.has_value();
+    vector<A> x;
+    auto bind_query=[&]{x.push_back(gbr::contiguous(q));};
+    auto bind_keys=[&]{x.push_back(k);};
+    auto bind_values=[&]{x.push_back(v);};
+    auto bind_start=[&]{x.push_back(start);};
+    auto bind_mask=[&]{x.push_back(*mask);};
+    auto cached=[&](int parts){return plans.contains(parts);};
+    auto prepare=[&](int parts){plans.emplace(parts,make_shared<Attention>(parts));};
+    auto select=[&]{
+#include "rattle/attention_inputs.inc"
+    };
+    int parts=select();
+    return A(q.shape(),q.dtype(),plans.at(parts),std::move(x));
 }
 }

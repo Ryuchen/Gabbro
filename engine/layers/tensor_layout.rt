@@ -1,0 +1,23 @@
+unsafe extern "Rattle" {
+    safe fn extent(axis: u32) -> u32;
+    safe fn invalid_extent();
+    safe fn set_stride(axis: u32, value: u64);
+    safe fn set_count(elements: u64);
+}
+
+pub fn tensor_layout(rank: u32, item_bytes: u32) {
+    let mut i = rank;
+    let mut elements = 1u64;
+    let max_count = 0xffffffffffffffffu64 / (item_bytes as u64);
+    while i > 0 {
+        i = i - 1;
+        let width = extent(i) as u64;
+        if width > 2147483647u64 || (width > 0u64 && elements > max_count / width) {
+            invalid_extent();
+            return;
+        }
+        set_stride(i, elements);
+        elements = elements * width;
+    }
+    set_count(elements);
+}

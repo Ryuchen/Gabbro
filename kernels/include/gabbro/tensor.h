@@ -1,5 +1,6 @@
 #pragma once
 #include "storage.h"
+#include "rattle/constants.h"
 #include <cstring>
 #include <numeric>
 #include <type_traits>
@@ -16,7 +17,8 @@ struct Dtype {
     enum Code {Bool,U8,I8,U16,I16,F16,BF16,U32,I32,F32,U64,I64,F64};
     Code code;
     constexpr operator Code()const{return code;}
-    constexpr size_t size()const{return code<=I8?1:code<=BF16?2:code<=F32?4:8;}
+    static_assert(std::size(rattle::model::dtype_bytes)==F64+1);
+    constexpr size_t size()const{return rattle::model::dtype_bytes[code];}
 };
 inline constexpr Dtype bool_{Dtype::Bool},uint8{Dtype::U8},int8{Dtype::I8},
     uint16{Dtype::U16},int16{Dtype::I16},float16{Dtype::F16},bfloat16{Dtype::BF16},
@@ -52,12 +54,12 @@ struct Layout {
     allocator::Buffer storage;
     std::shared_ptr<const Layout> activation;
     Layout(Shape dims,Dtype dtype):shape(std::move(dims)),strides(shape.size()),type(dtype){
-        for(size_t i=shape.size();i--;){
-            if(shape[i]<0 || (shape[i] && count>SIZE_MAX/size_t(shape[i])/type.size()))
-                throw std::length_error("Invalid tensor extent");
-            strides[i]=count;
-            count*=shape[i];
-        }
+        auto rank=shape.size(),item_bytes=type.size();
+        auto invalid_extent=[]{throw std::length_error("Invalid tensor extent");};
+        auto extent=[&](unsigned i){return shape[i];};
+        auto set_stride=[&](unsigned i,size_t value){strides[i]=value;};
+        auto set_count=[&](size_t n){count=n;};
+#include "rattle/tensor_layout.inc"
     }
 };
 class Tensor {
@@ -82,22 +84,27 @@ public:
     static Tensors make_arrays(const std::vector<Shape>& shapes,const std::vector<Dtype>& types,
                                std::shared_ptr<Primitive> op,Tensors inputs){
         auto owner=std::make_shared<Node>(std::move(op),std::move(inputs));
-        for(size_t i=0;i<shapes.size();i++) owner->slots.emplace_back(shapes[i],types.at(i));
+        auto count=shapes.size();
+        auto append_slot=[&](size_t i){owner->slots.emplace_back(shapes[i],types.at(i));};
+#include "rattle/tensor_slots.inc"
         return Tensor(owner,0).outputs();
     }
     template<class Iterator>
     Tensor(Iterator first,Shape shape,Dtype type):Tensor(std::move(shape),type,nullptr,{}){
         set_data(allocator::malloc(nbytes()));
         using T=typename std::iterator_traits<Iterator>::value_type;
-        if constexpr(std::is_same_v<T,float>){
-            if(type==float16){
-                auto dst=data<_Float16>();
-                for(size_t i=0;i<size();i++) dst[i]=_Float16(*first++);
-                return;
-            }
-        }
-        if(sizeof(T)!=itemsize()) throw std::invalid_argument("Tensor data width mismatch");
-        if(size()) std::memcpy(data<char>(),std::to_address(first),nbytes());
+        constexpr bool single=std::is_same_v<T,float>;
+        bool half=type==float16;
+        auto source_size=sizeof(T),target_size=itemsize();
+        auto elements=[&]{return size();};
+        auto read_float=[&]() -> uint32_t {
+            if constexpr(single) return std::bit_cast<uint32_t>(float(*first++));
+            else throw std::logic_error("Expected float source");
+        };
+        auto store_half=[&](size_t i,uint16_t bits){data<float16_t>()[i]=std::bit_cast<float16_t>(bits);};
+        auto invalid_width=[]{throw std::invalid_argument("Tensor data width mismatch");};
+        auto copy_bytes=[&](size_t bytes){std::memcpy(data<char>(),std::to_address(first),bytes);};
+#include "rattle/tensor_import.inc"
     }
     Tensor(std::initializer_list<float> data,Shape dims,Dtype type):Tensor(data.begin(),std::move(dims),type){}
     explicit Tensor(int v,Dtype type=int32):Tensor(&v,{},type){}
@@ -106,9 +113,9 @@ public:
     Tensor(std::initializer_list<float> data,Dtype type=float32):Tensor(data.begin(),{int(data.size())},type){}
     int ndim()const{return int(shape().size());}
     const Shape& shape()const{return slot().shape;}
-    int shape(int axis)const{return shape().at(axis<0?axis+ndim():axis);}
+    int shape(int axis)const{return shape().at(rattle::rattle_tensor_axis(unsigned(axis),ndim()));}
     const Strides& strides()const{return slot().strides;}
-    int64_t strides(int axis)const{return strides().at(axis<0?axis+ndim():axis);}
+    int64_t strides(int axis)const{return strides().at(rattle::rattle_tensor_axis(unsigned(axis),ndim()));}
     const Layout::Flags& flags()const{return slot().flags;}
     size_t size()const{return slot().count;}
     Dtype dtype()const{return slot().type;}
@@ -135,12 +142,14 @@ public:
     friend bool borrow_activation(Tensor& dst,const Tensor& source){
         // Views keep the slot alive. Command buffers pin only the allocation,
         // so later dispatches on the same serial queue may reuse a dead slot.
-        if(source.node.use_count()!=1) return false;
+        if(!rattle::rattle_tensor_reuse(source.node.use_count(),0,true)) return false;
         dst.copy_shared_buffer(source);
         dst.slot().activation={source.node,&source.slot()};
         return true;
     }
-    bool is_donatable()const{return node.use_count()==1 && buffer().allocation.use_count()==1;}
+    bool is_donatable()const{
+        return rattle::rattle_tensor_reuse(node.use_count(),buffer().allocation.use_count(),false);
+    }
     uintptr_t id()const{return reinterpret_cast<uintptr_t>(&slot());}
     bool has_primitive()const{return bool(node->op);}
     Status status()const{return has_primitive()?Status::unscheduled:Status::available;}
@@ -148,7 +157,9 @@ public:
     const Tensors& inputs()const{return node->inputs;}
     Tensors outputs()const{
         Tensors result;
-        for(size_t i=0;i<node->slots.size();i++) result.push_back(Tensor(node,i));
+        auto count=node->slots.size();
+        auto append_slot=[&](size_t i){result.push_back(Tensor(node,i));};
+#include "rattle/tensor_slots.inc"
         return result;
     }
     void set_layout(Strides strides,Layout::Flags flags){

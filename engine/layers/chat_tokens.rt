@@ -1,0 +1,76 @@
+unsafe extern "Rattle" {
+    safe fn special(id: u32);
+    safe fn newline();
+    safe fn system_role();
+    safe fn assistant_role();
+    safe fn effort(high: u32);
+    safe fn tools_intro();
+    safe fn tool_schema(index: u32);
+    safe fn tools_end();
+    safe fn call_example();
+    safe fn message_role(index: u32);
+    safe fn is_assistant() -> u32;
+    safe fn is_tool() -> u32;
+    safe fn content();
+    safe fn call_count() -> u32;
+    safe fn tool_call(index: u32);
+}
+
+pub fn chat_tokens(messages_count: u32, tools_count: u32, thinking: u32, generation: u32,
+                   end_id: u32, tool_begin: u32) {
+    let start = 248045;
+    let think = 248068;
+    let close = 248069;
+    special(start);
+    system_role();
+    effort(thinking);
+    special(end_id);
+    newline();
+    if tools_count > 0 {
+        special(start);
+        system_role();
+        tools_intro();
+        let mut i = 0;
+        while i < tools_count {
+            tool_schema(i);
+            newline();
+            i = i + 1;
+        }
+        tools_end();
+        special(tool_begin);
+        newline();
+        call_example();
+        special(tool_begin + 1);
+        special(end_id);
+        newline();
+    }
+    let mut i = 0;
+    while i < messages_count {
+        special(start);
+        message_role(i);
+        let assistant = is_assistant();
+        if assistant == 1 { special(think); special(close); }
+        content();
+        if assistant == 1 {
+            let count = call_count();
+            let mut j = 0;
+            while j < count {
+                special(tool_begin);
+                newline();
+                tool_call(j);
+                special(tool_begin + 1);
+                j = j + 1;
+            }
+        }
+        if is_tool() == 1 { newline(); }
+        special(end_id);
+        newline();
+        i = i + 1;
+    }
+    if generation == 1 {
+        special(start);
+        assistant_role();
+        special(think);
+        if thinking == 0 { special(close); }
+    }
+}

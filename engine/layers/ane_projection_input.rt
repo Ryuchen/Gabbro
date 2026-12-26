@@ -1,0 +1,19 @@
+unsafe extern "Rattle" {
+    safe fn normalized_token() -> u32;
+    safe fn normalized_hidden() -> u32;
+    safe fn state_rows(state: u32) -> u32;
+    safe fn invalid_alignment();
+    safe fn embedding_ane(token: u32) -> u32;
+    safe fn embedding_gpu(token: u32) -> u32;
+    safe fn hidden_projection(state: u32, width: u32) -> u32;
+    safe fn add_projection(state: u32, hidden: u32, token: u32) -> u32;
+}
+pub fn ane_projection_input(accelerated: u32, rows: u32) -> u32 {
+    let token = normalized_token();
+    let state = normalized_hidden();
+    if state_rows(state) != rows { invalid_alignment(); }
+    let mut emb = 0;
+    if accelerated == 1 { emb = embedding_ane(token); }
+    else { emb = embedding_gpu(token); }
+    add_projection(state, hidden_projection(state, 2048), emb)
+}

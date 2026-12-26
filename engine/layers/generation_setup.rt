@@ -1,0 +1,24 @@
+unsafe extern "Rattle" {
+    safe fn shared_events() -> u32;
+    safe fn set_policy(cost: u32, shared: u32, mtp: u32);
+    safe fn use_prefix(speculative: u32);
+}
+
+pub fn generation_setup(requested: u32, constrained: u32, adaptive: u32, cost_aware: u32,
+                        packed: u32, multimodal: u32, external: u32, accelerated: u32) -> u32 {
+    let mut depth = requested;
+    if constrained == 1 { depth = 0; }
+    let mut cost = 0;
+    let mut shared = 0;
+    let mut mtp = 0;
+    if depth > 0 {
+        if external == 0 { mtp = 1; }
+        if adaptive == 1 && cost_aware == 1 {
+            cost = 1;
+            if accelerated == 1 && external == 0 { shared = shared_events(); }
+        }
+    }
+    set_policy(cost, shared, mtp);
+    if packed == 0 && external == 0 && multimodal == 0 { use_prefix(mtp); }
+    depth
+}

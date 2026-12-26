@@ -1,0 +1,11 @@
+unsafe extern "Rattle" {
+    safe fn load_longer(after: u32) -> u32;
+    safe fn touch_hot();
+}
+
+pub fn prefix_lookup(length: u32, matched: u32, disk: u32) {
+    if disk == 1 && matched < length {
+        if load_longer(matched) == 1 { return; }
+    }
+    if matched > 0 { touch_hot(); }
+}

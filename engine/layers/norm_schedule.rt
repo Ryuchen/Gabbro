@@ -1,0 +1,25 @@
+unsafe extern "Rattle" {
+    safe fn norm_candidate(weight: u32, norm: u32, vision: u32, size: u64, half: u32, single: u32) -> u32;
+    safe fn is_weight() -> u32;
+    safe fn is_norm() -> u32;
+    safe fn is_vision() -> u32;
+    safe fn elements() -> u64;
+    safe fn half_input() -> u32;
+    safe fn float_input() -> u32;
+    safe fn shift_half();
+    safe fn shift_float();
+    safe fn advance();
+}
+
+pub fn norm_schedule(total: u32) {
+    let mut i = 0;
+    while i < total {
+        let half = half_input();
+        if norm_candidate(is_weight(), is_norm(), is_vision(), elements(), half, float_input()) == 1 {
+            if half == 1 { shift_half(); }
+            else { shift_float(); }
+        }
+        advance();
+        i = i + 1;
+    }
+}

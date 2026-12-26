@@ -1,0 +1,12 @@
+#define KV8 @uint(packed)
+
+    #include <metal_stdlib>
+    using namespace metal;
+    template<typename Value,typename Code,uint width>
+    inline Value load_kv(device const half* row,uint i){
+        Value value;
+    @body(kv_read)
+        return value;
+    }
+    inline half kv_read(device const half* row,uint i){return load_kv<half,char,1>(row,i);}
+    inline half2 kv_pair(device const half* row,uint i){return load_kv<half2,char2,2>(row,i);}

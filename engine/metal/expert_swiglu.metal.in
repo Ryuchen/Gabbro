@@ -1,0 +1,15 @@
+#include <metal_stdlib>
+@source(sigmoid)
+inline half4 activate(half4 g,half4 u){
+        half4 result;
+@body(expert_swiglu)
+        return result;
+    }
+    @kernel packed_swiglu(in half4* pair,out half4* result,
+                              uint i [[thread_position_in_grid]]){
+@body(packed_swiglu)
+    }
+    @kernel shared_swiglu(in half4* g,in half4* u,out half4* result,
+                              uint i [[thread_position_in_grid]]){
+        result[i]=activate(g[i],u[i]);
+    }

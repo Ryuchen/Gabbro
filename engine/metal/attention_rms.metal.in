@@ -1,0 +1,18 @@
+#define ROTATE @uint(rotate)
+#define ROW @uint(row)
+#define PITCH @uint(pitch)
+
+    #include <metal_stdlib>
+    using namespace metal;
+    @kernel attention_rms(in half* x,in float* scale,out half* y,
+        #if ROTATE
+        in float* freq,in uint& offset,
+        #endif
+        uint lane [[thread_index_in_threadgroup]],uint3 group [[threadgroup_position_in_grid]],
+        uint3 groups [[threadgroups_per_grid]],uint3 size [[threads_per_threadgroup]]){
+        #if !ROTATE
+        constexpr uint offset=0;
+        constexpr float freq[32]={};
+        #endif
+    @body(attention_rms)
+    }

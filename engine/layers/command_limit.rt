@@ -1,0 +1,4 @@
+pub fn command_limit(decode: u32, pending: u32) -> u32 {
+    if decode == 1 { return 64u32 << pending; }
+    64
+}

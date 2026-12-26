@@ -156,6 +156,13 @@ struct NativeState {
             throw invalid_argument("Invalid profile name");
     }
 
+    static string mtp_sampling(J obj,const string& fallback){
+        auto option=get(obj,"mtp_sampling");
+        if(!option) return fallback;
+        auto mode=str(option);
+        if(mode!="target" && mode!="rejection") throw invalid_argument("Invalid mtp_sampling");
+        return mode;
+    }
     static void validate(J settings){
         if(!json_object_is_type(settings,json_type_object)) throw invalid_argument("Expected settings object");
         for(auto name:{"enable_thinking","is_default","is_pinned","adaptive_mtp"}) flag(settings,name);
@@ -164,7 +171,8 @@ struct NativeState {
         integer(settings,"max_context_window",Weights::max_context,1,Weights::max_context);
         integer(settings,"thinking_budget_tokens",-1,-1,8192);
         flag(settings,"thinking_budget_enabled");
-        integer(settings,"mtp_depth",3,0,3);
+        integer(settings,"mtp_depth",3,0,7);
+        mtp_sampling(settings,"target");
         integer(settings,"top_k",0,0,248320);
         real_option(settings,"temperature",0,0,2);
         real_option(settings,"top_p",1,1e-10,1);
@@ -179,7 +187,7 @@ struct NativeState {
     static bool supported(const string& key){
         static const set<string> allowed={"max_tokens","temperature","top_p","top_k","min_p","repetition_penalty",
             "presence_penalty","frequency_penalty","enable_thinking","chat_template_kwargs","max_context_window",
-            "thinking_budget_tokens","thinking_budget_enabled","mtp_depth","adaptive_mtp","lora_adapter","is_default","model_alias","is_pinned","ttl_seconds"};
+            "thinking_budget_tokens","thinking_budget_enabled","mtp_depth","adaptive_mtp","mtp_sampling","lora_adapter","is_default","model_alias","is_pinned","ttl_seconds"};
         return allowed.contains(key);
     }
     static void merge(J dest,J src,bool profile){
@@ -389,7 +397,7 @@ struct NativeState {
             c.respond("{\"host\":\"127.0.0.1\",\"port\":"+to_string(port)+",\"aliases\":[\"localhost\"]}");return true;
         }
         if(path=="profile-fields" && c.method=="GET"){
-            c.respond(R"({"universal":["temperature","top_p","top_k","min_p","max_tokens","frequency_penalty","presence_penalty","repetition_penalty"],"model_specific":["enable_thinking","max_context_window","mtp_depth","adaptive_mtp","chat_template_kwargs"]})");
+            c.respond(R"({"universal":["temperature","top_p","top_k","min_p","max_tokens","frequency_penalty","presence_penalty","repetition_penalty"],"model_specific":["enable_thinking","max_context_window","mtp_depth","adaptive_mtp","mtp_sampling","chat_template_kwargs"]})");
             return true;
         }
         if(path=="profile-templates" || path.starts_with("profile-templates/"))

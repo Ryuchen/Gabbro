@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn project_tile(index: u32, rows: u32, columns: u32, threads: u32) -> u32;
+}
+
+pub fn lora_layout(m: u32, k: u32, n: u32, stage: u32) -> u32 {
+    let mut threads = 32;
+    if n == 1 {
+        if m == 1 { threads = 512; }
+        else { if k > 64 && k >= 16 * m { threads = 256; } }
+        return project_tile(4 + stage, 1, m, threads);
+    }
+    if m == 1 {
+        if k >= 256 && n >= 4 && n < 1024 { threads = 128; }
+        return project_tile(stage, 1, (n + 3) / 4, threads);
+    }
+    project_tile(2 + stage, (m + 7) / 8, (n + 7) / 8, threads)
+}

@@ -1,0 +1,5 @@
+pub fn tensor_reuse(owners: u64, allocations: u64, activation: u32) -> u32 {
+    if owners != 1u64 { return 0; }
+    if activation == 1 { return 1; }
+    (allocations == 1u64) as u32
+}

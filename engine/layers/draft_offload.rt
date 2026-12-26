@@ -1,0 +1,5 @@
+pub fn draft_offload(enabled: u32, prompt_only: u32, start: u32, prompt_length: u32) -> u32 {
+    if enabled == 0 { return 0; }
+    if prompt_only == 1 && start >= prompt_length { return 0; }
+    1
+}

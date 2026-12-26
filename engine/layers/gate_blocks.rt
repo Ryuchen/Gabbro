@@ -1,0 +1,5 @@
+pub fn gate_blocks(m: u32, share: u32) -> u32 {
+    let mut shared = m * 512 / 4;
+    if share == 1 { shared = 512 / 2; }
+    m + shared + m * 8 * 512 / 4
+}

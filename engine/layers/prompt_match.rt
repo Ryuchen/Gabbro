@@ -1,0 +1,49 @@
+unsafe extern "Rattle" {
+    safe fn index_source(end: u32, minimum: u32);
+    safe fn mark_indexed(end: u32);
+    safe fn find_matches(minimum: u32) -> u32;
+    safe fn candidate(index: u32) -> u32;
+    safe fn same(a: u32, b: u32) -> u32;
+    safe fn source_token(index: u32) -> u32;
+    safe fn append_token(token: u32);
+}
+
+pub fn prompt_match(n: u32, size: u32, limit: u32, indexed: u32) -> u32 {
+    let minimum = 16;
+    if limit == 0 || n < minimum || size <= minimum { return 0; }
+    if indexed < size {
+        let mut pos = indexed;
+        if pos < minimum { pos = minimum; }
+        while pos < size {
+            index_source(pos, minimum);
+            pos = pos + 1;
+        }
+        mark_indexed(size);
+    }
+    let count = find_matches(minimum);
+    let mut bound = n;
+    if bound > 64 { bound = 64; }
+    let mut best = minimum - 1;
+    let mut end = 0;
+    let mut index = count;
+    while index > 0 {
+        index = index - 1;
+        let pos = candidate(index);
+        let mut length = 0;
+        while length < bound && length < pos {
+            if same(n - 1 - length, pos - 1 - length) == 0 { break; }
+            length = length + 1;
+        }
+        if length > best { best = length; end = pos; }
+        if best == bound { break; }
+    }
+    if end == 0 { return 0; }
+    let mut i = 0;
+    while i < limit && end + i < size {
+        let token = source_token(end + i);
+        if token == 248046 || token == 248044 { break; }
+        append_token(token);
+        i = i + 1;
+    }
+    i
+}

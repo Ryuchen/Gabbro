@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: Apache-2.0
+unsafe extern "Rattle" {
+    safe fn reset();
+    safe fn read_query(index: u32) -> f32;
+    safe fn read_key(index: u32) -> f32;
+    safe fn set_query(i: u32, x: f32);
+    safe fn set_key(i: u32, x: f32);
+    safe fn square_root(x: f32) -> f32;
+    safe fn mma();
+    safe fn product(i: u32) -> f32;
+    safe fn set_score(i: u32, x: f32);
+    safe fn store_matrix(x0: u32);
+    safe fn write_score(x0: u32, x1: f32);
+    safe fn get_score(x0: u32) -> f32;
+    safe fn sync_simd();
+    safe fn positive(x0: f32) -> f32;
+    safe fn dot_at(x0: u32) -> f32;
+}
+
+pub fn block_scores(lane: u32, tx: u32, ty: u32, rows: u32, blocks: u32, prompt: u32) {
+    let divisor = square_root(128.0f32);
+    let r = (lane & 16) / 4 + (lane / 2 & 3);
+    let c = (lane / 2 & 4) + 2 * (lane & 1);
+    let row = ty * 8 + r;
+    let col = tx * 8 + c;
+    let mut base = 0u32;
+    let mut step = 8u32;
+    if prompt != 0 { step = rows; }
+    while base < 4 * rows {
+        let mut src = base + row;
+        if prompt != 0 { if row >= rows { src = 4 * rows; } }
+        reset();
+        let mut k = 0u32;
+        while k < 128 {
+            let mut j = 0u32;
+            while j < 2 {
+                let mut q = 0.0f32;
+                let mut key = 0.0f32;
+                if src < rows * 4 { q = read_query(src * 128 + k + c + j); }
+                if col + j < blocks { key = read_key((col + j) * 128 + k + r); }
+                set_query(j, q);
+                set_key(j, key);
+                j = j + 1;
+            }
+            mma();
+            k = k + 8;
+        }
+        if prompt != 0 {
+            set_score(0, get_score(0) + positive(product(0)));
+            set_score(1, get_score(1) + positive(product(1)));
+        } else { store_matrix(base * 8); }
+        base = base + step;
+    }
+    if prompt != 0 {
+        if row < rows {
+            let mut j = 0u32;
+            while j < 2 {
+                if col + j < blocks { write_score(row * blocks + col + j, get_score(j) / divisor); }
+                j = j + 1;
+            }
+        }
+    } else {
+        sync_simd();
+        let y = lane / 8;
+        let x = tx * 8 + lane % 8;
+        if y < rows {
+            if x < blocks {
+                let mut total = 0.0f32;
+                let mut h = 0u32;
+                while h < 4 {
+                    total = total + positive(dot_at((h * rows + y) * 8 + lane % 8));
+                    h = h + 1;
+                }
+                write_score(y * blocks + x, total / divisor);
+            }
+        }
+    }
+}

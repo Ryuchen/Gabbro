@@ -1,0 +1,31 @@
+unsafe extern "Rattle" {
+    safe fn append_step(step: u32) -> u32;
+    safe fn binding_source(index: u32) -> u32;
+    safe fn binding_index(index: u32) -> u32;
+    safe fn resolve_input(index: u32) -> u64;
+    safe fn bind_slot(index: u32, id: u32);
+    safe fn bind_constant(index: u32, input: u32);
+    safe fn bind_scratch(index: u32, slot: u32);
+}
+
+pub fn graph_rebind(steps: u32, base: u32, scratch: u32, count: u32, args: u32) {
+    let mut step = 0;
+    while step < steps {
+        let width = append_step(step);
+        let mut i = 0;
+        while i < width {
+            let source = binding_source(i);
+            let index = binding_index(i);
+            if source == 0 {
+                let id = resolve_input(index);
+                if id < count as u64 { bind_slot(i, id as u32); }
+                else { bind_constant(i, args + ((0xffffffffffffffffu64 - id) as u32)); }
+            } else {
+                if source == 1 { bind_slot(i, base + index); }
+                else { bind_scratch(i, scratch + index); }
+            }
+            i = i + 1;
+        }
+        step = step + 1;
+    }
+}

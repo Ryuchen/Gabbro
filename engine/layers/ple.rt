@@ -1,0 +1,33 @@
+unsafe extern "Rattle" {
+    safe fn cached_prefix() -> u32;
+    safe fn empty_prefix(rows: u32, width: u32) -> u32;
+    safe fn key_step(emb: u32) -> u32;
+    safe fn value_step(emb: u32) -> u32;
+    safe fn key_projection(emb: u32) -> u32;
+    safe fn value_projection(emb: u32) -> u32;
+    safe fn gate(h: u32, key: u32, value: u32) -> u32;
+    safe fn temporal(h: u32, gated: u32, prefix: u32) -> u32;
+    safe fn checkpoint(result: u32, slot: u32);
+    safe fn save_prefix(result: u32, slot: u32);
+    safe fn save_window(result: u32, slot: u32, first: u32, count: u32);
+    safe fn output(result: u32, slot: u32) -> u32;
+}
+
+pub fn ple(h: u32, emb: u32, present: u32, n: u32, verify: u32, planned: u32) -> u32 {
+    let mut prefix = 0;
+    if present == 1 { prefix = cached_prefix(); } else { prefix = empty_prefix(9, 8192); }
+    let mut key = 0;
+    let mut value = 0;
+    if planned == 1 {
+        key = key_step(emb);
+        value = value_step(emb);
+    } else {
+        key = key_projection(emb);
+        value = value_projection(emb);
+    }
+    let gated = gate(h, key, value);
+    let result = temporal(h, gated, prefix);
+    if verify == 1 { checkpoint(result, 1); }
+    if n <= 4 || verify == 1 { save_window(result, 1, n, n + 9); } else { save_prefix(result, 1); }
+    output(result, 0)
+}

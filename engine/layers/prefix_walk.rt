@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn child_length(offset: u32) -> u32;
+    safe fn matches_edge(offset: u32) -> u32;
+    safe fn has_snapshot() -> u32;
+    safe fn remember_snapshot();
+}
+
+pub fn prefix_walk(length: u32) {
+    let mut offset = 0;
+    while offset < length {
+        let width = child_length(offset);
+        if width == 0 || width > length - offset { return; }
+        if matches_edge(offset) == 0 { return; }
+        offset = offset + width;
+        if has_snapshot() == 1 { remember_snapshot(); }
+    }
+}

@@ -1,0 +1,18 @@
+unsafe extern "Rattle" {
+    safe fn cache_usage() -> u64;
+    safe fn disk_limit() -> u64;
+    safe fn order_files();
+    safe fn remove_file(index: u32) -> u64;
+}
+
+pub fn prefix_prune(count: u32) {
+    let mut used = cache_usage();
+    let limit = disk_limit();
+    if used <= limit { return; }
+    order_files();
+    let mut index = 0;
+    while index < count && used > limit {
+        used = used - remove_file(index);
+        index = index + 1;
+    }
+}

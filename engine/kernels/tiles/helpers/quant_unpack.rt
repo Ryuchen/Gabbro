@@ -1,0 +1,56 @@
+unsafe extern "Rattle" {
+    safe fn locate(offset: u32, params: u32);
+    safe fn read_byte(index: u32) -> u32;
+    safe fn read_word() -> u32;
+    safe fn read_three() -> u32;
+    safe fn unpack(slot: u32, word: u32, step: u32, mask: u32);
+    safe fn load_four(slot: u32, offset: u32);
+    safe fn half_codes(slot: u32) -> f32;
+    safe fn half_scale() -> f32;
+    safe fn half_bias() -> f32;
+    safe fn float_codes(slot: u32) -> f32;
+    safe fn float_scale() -> f32;
+    safe fn float_bias() -> f32;
+    safe fn fused_multiply_add(x: f32, y: f32, z: f32) -> f32;
+    safe fn store(slot: u32, x: f32);
+}
+
+pub fn quant_unpack(bits: u32, index: u32, group: u32) {
+    locate(index / 8 * bits, index / group);
+    if bits == 3 {
+        let word = read_three();
+        unpack(0, word, 3, 7);
+        unpack(1, word >> 12u32, 3, 7);
+        store(0, fused_multiply_add(half_codes(0), half_scale(), half_bias()));
+        store(1, fused_multiply_add(half_codes(1), half_scale(), half_bias()));
+    } else {
+        if bits == 2 {
+            unpack(0, read_byte(0), 2, 3);
+            unpack(1, read_byte(1), 2, 3);
+        } else if bits == 4 {
+            let word = read_word();
+            unpack(0, word, 4, 15);
+            unpack(1, word >> 16u32, 4, 15);
+        } else if bits == 8 {
+            load_four(0, 0);
+            load_four(1, 4);
+        } else {
+            let mask = (1u32 << bits) - 1;
+            let mut word = 0;
+            let mut i = 0;
+            while i < 4 {
+                word = word | (read_byte(i) << (8 * i));
+                i = i + 1;
+            }
+            unpack(0, word, bits, mask);
+            word = word >> ((4 * bits) % 32);
+            while i < bits {
+                word = word | (read_byte(i) << (8 * i - 4 * bits));
+                i = i + 1;
+            }
+            unpack(1, word, bits, mask);
+        }
+        store(0, fused_multiply_add(float_codes(0), float_scale(), float_bias()));
+        store(1, fused_multiply_add(float_codes(1), float_scale(), float_bias()));
+    }
+}

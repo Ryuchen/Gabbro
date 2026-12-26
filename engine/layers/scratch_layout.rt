@@ -1,0 +1,31 @@
+unsafe extern "Rattle" {
+    safe fn start_bytes() -> u64;
+    safe fn byte_limit() -> u64;
+    safe fn region_size(index: u32) -> u64;
+    safe fn bind_region(offset: u64);
+    safe fn layout_overflow();
+    safe fn total_bytes(used: u64);
+}
+
+pub fn scratch_layout(count: u32) {
+    let mut used = start_bytes();
+    let limit = byte_limit();
+    let mut i = 0;
+    while i < count {
+        let padding = (256u64 - used % 256u64) % 256u64;
+        if used > limit || padding > limit - used {
+            layout_overflow();
+            return;
+        }
+        used = used + padding;
+        let size = region_size(i);
+        if size > limit - used {
+            layout_overflow();
+            return;
+        }
+        bind_region(used);
+        used = used + size;
+        i = i + 1;
+    }
+    total_bytes(used);
+}

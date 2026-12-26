@@ -10,7 +10,10 @@ struct Inbox {
     mutex lock;
     condition_variable changed;
     deque<shared_ptr<Http>> work,control;
-    size_t queued_bytes=0;
+    size_t queued_bytes=0,dashboard_reads=0;
+    static bool dashboard(const Http& c){
+        return c.method=="GET" && (c.path.starts_with("/admin/") || c.path=="/api/status");
+    }
     static bool priority(const Http& c){
         return (c.path=="/admin/api/stats" && c.method=="GET") ||
             c.path.starts_with("/admin/api/bench/accuracy/") ||
@@ -32,9 +35,12 @@ struct Inbox {
         const bool urgent=priority(*c);
         lock_guard guard(lock);
         auto& queue=urgent?control:work;
-        if(queue.size()>=(urgent?32:server_options.requests) ||
+        bool read=!urgent && dashboard(*c);
+        size_t pending=urgent?control.size():read?dashboard_reads:work.size()-dashboard_reads;
+        if(pending>=((urgent || read)?32:server_options.requests) ||
            queued_bytes+c->body.size()>max<size_t>(server_options.body,64*1024*1024)) return false;
         queue.push_back(c);
+        if(read) ++dashboard_reads;
         queued_bytes+=c->body.size();
         changed.notify_one();
         return true;
@@ -48,12 +54,22 @@ struct Inbox {
         if(failure) rethrow_exception(failure);
         auto& queue=control.empty()?work:control;
         auto c=queue.front();
+        if(&queue==&work && dashboard(*c)) --dashboard_reads;
         queue.pop_front();
+        queued_bytes-=c->body.size();
+        return c;
+    }
+    shared_ptr<Http> take_completion(){
+        lock_guard guard(lock);
+        if(!control.empty() || work.empty()) return {};
+        auto c=work.front();
+        if(c->method!="POST" || (c->path!="/v1/completions" && c->path!="/v1/chat/completions")) return {};
+        work.pop_front();
         queued_bytes-=c->body.size();
         return c;
     }
     size_t waiting(){
         lock_guard guard(lock);
-        return work.size();
+        return work.size()-dashboard_reads;
     }
 };

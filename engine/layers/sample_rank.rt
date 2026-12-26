@@ -1,0 +1,47 @@
+unsafe extern "Rattle" {
+    safe fn invalid_count();
+    safe fn resize_candidates(count: u32);
+    safe fn read_id(index: u32) -> u32;
+    safe fn save_id(index: u32, id: u32);
+    safe fn precedes(a: u32, b: u32) -> u32;
+    safe fn adjust_heap(start: u32, count: u32, climb: u32, pop: u32);
+    safe fn viable(id: u32) -> u32;
+}
+
+// Match the arithmetic heap's tie order for seeded sampling on Apple libc++.
+pub fn sample_rank(width: u32, k: u32, constrained: u32) -> u32 {
+    if k == 0 || k > width { invalid_count(); return width; }
+    resize_candidates(k);
+    let mut i = 0;
+    while i < k {
+        save_id(i, i);
+        i = i + 1;
+    }
+    if k > 1 {
+        let odd = k - 1 + k % 2;
+        i = odd / 2;
+        while i > 0 {
+            i = i - 1;
+            adjust_heap(i, odd, 0, 0);
+        }
+        adjust_heap(k - 1, k, 1, 0);
+    }
+    i = k;
+    while i < width {
+        if precedes(i, read_id(0)) == 1 {
+            save_id(0, i);
+            adjust_heap(0, k, 0, 0);
+        }
+        i = i + 1;
+    }
+    let mut n = k;
+    while n > 0 {
+        if constrained == 1 {
+            let id = read_id(0);
+            if viable(id) == 1 { return id; }
+        }
+        if n > 1 { adjust_heap(0, n, 0, 1); }
+        n = n - 1;
+    }
+    width
+}

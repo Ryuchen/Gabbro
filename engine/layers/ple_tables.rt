@@ -1,0 +1,44 @@
+unsafe extern "Rattle" {
+    safe fn load_multipliers(count: u32);
+    safe fn load_sizes(count: u32);
+    safe fn load_offsets(count: u32);
+    safe fn weight_bytes(part: u32) -> u64;
+    safe fn scale_bytes(part: u32) -> u64;
+    safe fn bias_bytes(part: u32) -> u64;
+    safe fn bind_part(part: u32, end: u64);
+    safe fn head_size(head: u32) -> u64;
+    safe fn head_offset(head: u32) -> u64;
+    safe fn invalid_part();
+    safe fn invalid_head();
+}
+
+pub fn ple_tables() {
+    let part_count = 128;
+    let head_count = 16;
+    load_multipliers(3);
+    load_sizes(head_count);
+    load_offsets(head_count);
+    let mut end = 0u64;
+    let mut i = 0;
+    while i < part_count {
+        let bytes = weight_bytes(i);
+        let n = bytes / 64u64;
+        if n == 0u64 || bytes != n * 64u64 || n > 2147483647u64 - end ||
+           scale_bytes(i) != n * 8u64 || bias_bytes(i) != n * 8u64 {
+            invalid_part();
+            return;
+        }
+        end = end + n;
+        bind_part(i, end);
+        i = i + 1;
+    }
+    i = 0;
+    while i < head_count {
+        let count = head_size(i);
+        if count == 0u64 || count > end || head_offset(i) > end - count {
+            invalid_head();
+            return;
+        }
+        i = i + 1;
+    }
+}

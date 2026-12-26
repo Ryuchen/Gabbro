@@ -1,0 +1,20 @@
+unsafe extern "Rattle" {
+    safe fn matches(index: u32) -> u32;
+    safe fn set_duration(seconds: f64);
+    safe fn invalid_mode();
+}
+
+pub fn burst_duration(modes: u32) {
+    let mut i = 0;
+    while i < modes {
+        if matches(i) == 1 {
+            if i == 0 { set_duration(0.0f64); }
+            else if i == 1 { set_duration(0.05f64); }
+            else if i == 2 { set_duration(0.1f64); }
+            else { set_duration(0.2f64); }
+            return;
+        }
+        i = i + 1;
+    }
+    invalid_mode();
+}

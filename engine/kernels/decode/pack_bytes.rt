@@ -1,0 +1,6 @@
+pub fn pack_bytes(bits: u32) -> u32 {
+    let mut bytes = 3;
+    if (bits & (bits - 1)) == 0 { bytes = 4; }
+    if bits == 5 { bytes = 5; }
+    bytes
+}

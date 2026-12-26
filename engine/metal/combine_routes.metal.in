@@ -1,0 +1,12 @@
+#include <metal_stdlib>
+@source(sigmoid)
+#define SORTED @uint(sorted)
+
+    @kernel combine_routes(in half* values,in half* scores,
+    #if SORTED
+        in uint* inverse,
+    #endif
+        in half* shared,in half* gate,out half* result,
+        uint3 thread_position_in_grid [[thread_position_in_grid]]){
+    @body(combine_routes)
+}

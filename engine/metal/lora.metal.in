@@ -1,0 +1,70 @@
+#define Weight @type(weight)
+#define Mid @type(mid)
+@source(column)
+
+#include <metal_stdlib>
+#include <metal_simdgroup_matrix>
+using namespace metal;
+struct Dims {uint m,n,k,parts;};
+@kernel lora_column(in half* x,in Weight* a,out float* y,
+                        uniform Dims& d,uint row [[threadgroup_position_in_grid]],
+                        uint lane [[thread_index_in_simdgroup]],uint warp [[simdgroup_index_in_threadgroup]]){
+    threadgroup float partial[16];
+    float sum=column_dot(x+row*d.k,a,d.k,d.m,lane,warp,partial);
+    uint output_group=row,columns=d.m,width=1;
+    constexpr uint expand=0;
+    const device half* base=nullptr;
+    using Store=Mid;
+@body(lora_store)
+}
+@kernel lora_scalar(in float* x,in float* b,in half* base,
+                        out half* y,uniform Dims& d,uint row [[threadgroup_position_in_grid]],
+                        uint lane [[thread_index_in_simdgroup]],uint warp [[simdgroup_index_in_threadgroup]]){
+    threadgroup float partial[16];
+    float sum=column_dot(x+row*d.k,b,d.k,d.m,lane,warp,partial);
+    uint output_group=row,columns=d.m,width=1;
+    constexpr uint expand=1;
+    using Store=half;
+@body(lora_store)
+}
+template<typename T,typename W>
+inline float vector_dot(device const T* x,device const W* w,constant Dims& d,
+                        uint group,uint lane,uint warp,uint groups,threadgroup float* partial){
+@body(lora_vector)
+}
+@kernel lora_vector(in half* x,in Weight* a,out float* y,
+                       uniform Dims& d,uint group [[threadgroup_position_in_grid]],
+                       uint lane [[thread_index_in_simdgroup]],uint warp [[simdgroup_index_in_threadgroup]],
+                       uint groups [[simdgroups_per_threadgroup]]){
+    threadgroup float partial[16];
+    float sum=vector_dot(x,a,d,group,lane,warp,groups,partial);
+    uint output_group=group,columns=d.n,width=4;
+    constexpr uint expand=0;
+    const device half* base=nullptr;
+    using Store=Mid;
+@body(lora_store)
+}
+@kernel lora_expand(in float* x,in float* b,in half* base,
+                        out half* y,uniform Dims& d,uint group [[threadgroup_position_in_grid]],
+                        uint lane [[thread_index_in_simdgroup]],uint warp [[simdgroup_index_in_threadgroup]],
+                       uint groups [[simdgroups_per_threadgroup]]){
+    threadgroup float partial[16];
+    float sum=vector_dot(x,b,d,group,lane,warp,groups,partial);
+    uint output_group=group,columns=d.n,width=4;
+    constexpr uint expand=1;
+    using Store=half;
+@body(lora_store)
+}
+template<typename X,typename W,bool expand>
+inline void product(device const X* x,device const W* w,device float* mid,device const half* base,
+                    device half* y,constant Dims& d,uint2 tile,uint lane){
+@body(lora_product)
+}
+@kernel lora_down(in half* x,in Weight* a,out float* mid,
+                      uniform Dims& d,uint2 tile [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
+    product<half,Weight,false>(x,a,mid,nullptr,nullptr,d,tile,lane);
+}
+@kernel lora_up(in float* x,in float* b,in half* base,out half* y,
+                    uniform Dims& d,uint2 tile [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]]){
+    product<float,float,true>(x,b,nullptr,base,y,d,tile,lane);
+}

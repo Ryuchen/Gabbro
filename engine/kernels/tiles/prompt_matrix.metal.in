@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from Gabbro's prompt and indexed attention Metal kernels.
+kernel void prompt_matrix(device const half* x,device const uchar* weights,
+    device const half* scales,device const half* biases,device const uint& K,
+    device const uint& rows,device half* y,uint3 tile [[threadgroup_position_in_grid]],
+    uint3 grid [[threadgroups_per_grid]],uint lane [[thread_index_in_simdgroup]],
+    uint stripe [[simdgroup_index_in_threadgroup]]){
+    Tile a,b;
+    threadgroup float2 sums[@const(sum_slots)];

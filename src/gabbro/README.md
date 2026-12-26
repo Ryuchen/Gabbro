@@ -1,6 +1,6 @@
-# Gabbro 0.9.2 · M1 Max 本地 C++ 推理服务
+# Gabbro 1.0.0 · M1 Max 本地 C++ 推理服务
 
-[项目首页](../../README.md) · [累计改动与实测](../../README.zh.md) · [接口覆盖表](routes.csv)
+[项目首页](../../README.md) · [累计改动与实测](../../README.zh.md)
 
 当前服务面向本机 Mac Studio 的 Apple M1 Max、10 核 CPU、24 核 GPU 和 64 GiB 统一内存。支持 Qwen4-35B-A3B-oQ3e-mtp 和 Qwen4-35B-A3B-oQ4e-mtp。每次处理一个请求，单进程只保留一个活跃模型。启动、分词、视觉编码、预填充、解码和接口处理都不调用 Python。
 
@@ -15,7 +15,7 @@
 - `serve` 默认监听本机 8000 端口。项目入口默认使用 `.dev/cpp/home/.gabbro`，可用 `--base-path` 或 `GABBRO_BASE_PATH` 覆盖。未配置模型目录时，项目入口会读取 `.dev/cpp/default-model` 和 `.dev/cpp/models`。用 `--model-dir` 指定包含模型子目录的父目录，多个目录用逗号分隔。启动按需加载模型。
 - 参数优先于环境变量，环境变量优先于 settings.json。显式的非敏感 CLI 设置会写入该文件。API 密钥和 headless 开关仅在当前进程生效。非回环地址需要启用密钥验证。启用 TLS 后，HTTP 仅绑定 127.0.0.1，HTTPS 使用配置的地址。建议将测试和常用配置分到不同的 `--base-path`。
 - `launch list` 只检查工具。执行 `launch TOOL` 会启动对应客户端，某些客户端会在其配置目录中写入服务地址、模型和访问密钥。不要把未信任的文件传给 `--mcp-config`，配置中的 stdio 命令会按需运行。
-- 原生引擎仍然串行执行生成任务，`--max-concurrent-requests` 控制等待队列。内存保护使用各档预留量和自定义上限。SSD 保存整个前缀检查点，缓存目录下的 native-v1 与上游分页缓存分开。
+- `--max-concurrent-requests` 控制等待队列。设为 4 后，同一模型已排队的文本请求最多四条合并预填充，逐条解码。已有前缀、外部草稿、多模态、适配器和超出 2048 的分块走原流程。内存保护使用各档预留量和自定义上限。SSD 保存整个前缀检查点，缓存目录下的 native-v1 与上游分页缓存分开。
 - 外部工具的首次安装、登录、权限和交互仍由客户端负责。原生 OpenClaw 集成设置工具配置档，保留用户已有的执行审批策略。MCP 支持 stdio 和 HTTP 请求响应，未覆盖旧版独立 SSE 传输。原生 CLI 并不扩展模型架构支持范围。
 
 重新构建可运行 `src/gabbro/build`。除 metal-cpp 头文件外，构建需要 OpenSSL 3 和 yaml-cpp 0.8，可以通过 `OPENSSL_ROOT`、`YAML_CPP_ROOT` 指向本地前缀。构建脚本只在项目内放置所需文件。运行 `make check MODEL=/path/to/Qwen4-35B-A3B-oQ3e-mtp` 验证命令、临时服务、推理和跨进程缓存。
@@ -56,7 +56,7 @@ gabbro serve 默认入口为 http://127.0.0.1:8000/admin 。控制台和聊天�
 | --register ID=DIR | 可重复指定。按请求中的 model 切换，先卸载再加载，显式路径由启动者提供 |
 | --port N | 默认 18092 |
 | --chunk N | 预填充分块 32 到 8192，默认 1024。速度优先时至少 2048。分块可能影响浮点舍入和生成序列。 |
-| --depth N | MTP 深度上限 0 到 3，默认 3。设为 0 使用单步解码 |
+| --depth N | MTP 深度上限 0 到 7，默认 3。设为 0 使用单步解码 |
 | --ane prompt | 默认。MTP 提示词投影使用 ANE。on 还包括逐步草稿解码，off 完全关闭 |
 | --lazy | 首次使用时才加载主模型 |
 | --mcp NAME=PORT | 注册本机回环地址下的 /mcp HTTP 服务 |
@@ -95,15 +95,16 @@ Qwen4 路径要求 7 个原始 safetensors 分片、40 层、128 个 PLE 分区�
 
 | 配置 | 行为 |
 | --- | --- |
-| `mtp_depth`、`adaptive_mtp`、`mtp_strategy` | 深度 0 关闭草稿，1–3 指定最多提议几行。关闭自适应后按固定深度验证，末尾受剩余输出长度限制。自适应时 `cost` 在当前请求内测量各深度耗时，按接受率估算完成时间。选 `default` 可使用原有吞吐策略。 |
+| `mtp_depth`、`adaptive_mtp`、`mtp_strategy` | 深度 0 关闭草稿，1–7 指定最多提议几行。关闭自适应后按固定深度验证，末尾受剩余输出长度限制。自适应时 `cost` 在当前请求内测量各深度耗时，按接受率估算完成时间。选 `default` 可使用原有吞吐策略。 |
 | `burst_decode_mode` | `off` 每轮处理控制请求。其他档位 light、balanced、aggressive 每 50、100、200 ms 或每 64 轮处理一次，先到为准。时间在轮次边界检查，长算子可能延后取消。流式输出仍逐段发送。 |
 | `thinking_budget_tokens` | 默认 -1 不限。开启思考的聊天请求中，0 立即关闭思考，正数限制思考内容长度。总输出预算优先，尽量留出结束标记和一个回答 token。请求可用 `thinking_budget_enabled=false` 取消上限。 |
-| `dflash_enabled` | 默认关闭。开启后外部草稿替代内嵌 MTP，仍由目标模型验证。要求正深度，关闭前缀复用和 ANE 草稿投影，不支持结构化输出。 |
+| `mtp_sampling` | 非零温度下，默认 `target` 只用目标分布抽样。内嵌 Lightning MTP 可选 `rejection`，按目标与草稿概率之比接受，否则从正残差抽样。会多消耗随机数，同一种子跨模式不保证同文。 |
+| `dflash_enabled` | 默认关闭。开启后外部草稿替代内嵌 MTP，仍由目标模型验证。关闭前缀复用，不支持结构化输出。请求中允许 mtp_depth 为 1–7，7 表示一个已知词元加七个候选位置。目标模型每次验证最多四行，前段接受且额外采样与后一段的首词元一致才继续。 |
 | `gpu_keep_warm_interval`、`gpu_keep_warm_idle_window` | 间隔 0 表示关闭。开启时每 0.05–60 秒提交一次小型 Metal 计算。最后一次使用后仅在指定窗口内运行，默认窗口 30 秒，模型卸载后停止。 |
 
-内嵌 MTP 的成本策略在 ANE 可用且启用时可将至少 32 行的共享专家 Gate/Up 送往 ANE。预热和首次编译都会影响短请求的调度。响应中的 `metrics.depth_counts` 按 0、1、2、3 的顺序记录各深度执行轮数。
+内嵌 MTP 的成本策略在 ANE 可用且启用时可将至少 32 行的共享专家 Gate/Up 送往 ANE。预热和首次编译都会影响短请求的调度。响应中的 `metrics.depth_counts` 按深度从零开始记录执行轮数，内嵌 MTP 深度不超过 3 时返回四项，深度 4–7 和外部草稿返回八项。
 
-外部草稿只适配 [incoai/Qwen4-35B-A3B-DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) 的 BF16 单文件权重。将 `model.safetensors` 放在二进制旁的 `dflash2/` 子目录，项目构建对应 `.dev/cpp/dflash2/model.safetensors`。本机验证的 SHA-256 为 `9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1`。权重加载时转换到 FP16。Metal 执行矩阵投影，C++ 在 CPU 上执行草稿注意力、卷积和候选重排。草稿只缓存已确认的目标行。成本策略判断继续生成草稿不划算时，本次请求停止采集隐藏状态，余下输出走单步目标模型。用 `metrics.dflash_active` 查看是否启用过该路径，结合 `drafted` 和 `accepted` 判断收益。
+外部草稿只适配 [incoai/Qwen4-35B-A3B-DFlash2](https://huggingface.co/incoai/Qwen4-35B-A3B-DFlash2) 的 BF16 单文件权重。将 `model.safetensors` 放在二进制旁的 `dflash2/` 子目录，项目构建对应 `.dev/cpp/dflash2/model.safetensors`。本机验证的 SHA-256 为 `9b707b7f542bedc150929ccaa303f1d9a86214d9ea8dabdb24f09189373881a1`。权重加载时转换到 FP16。Rattle 生成 Metal 算子执行草稿注意力、动态卷积、Top-16 和候选重排。草稿根据接受情况在 65,536、81,920 和全词表间切换并补充最近词元。目标模型验证仍使用完整词表。草稿只缓存已确认的目标行。成本策略判断继续生成草稿不划算时，本次请求停止采集隐藏状态，余下输出走单步目标模型。用 `metrics.dflash_active` 查看是否启用过该路径，结合 `drafted` 和 `accepted` 判断收益。
 
 Qwen4 文本请求的输入与输出合计最多 262,144 token（256K，单路生成，输出 8,192 时输入最多 253,952）。实际限制取决于检查点和保存的上下文设置。单次输出最多 8192。cache_prompt=false 绕过前缀缓存。前缀按 token 压缩树找到同一生成模式下最长的已保存快照，包含 GDN、PLE、KV 和草稿状态。直接用 --model 启动时最多保留八个快照，逻辑总量取 2 GiB 和内存预算的 1/16 中较小者。serve 使用配置的上限。写入时还受当前预算余量约束。图片不参与前缀复用。Responses 默认存于进程内，最多 32 条且合计不超过 32 MiB，store=false 关闭当次保存。退出进程后清除。
 
@@ -139,7 +140,7 @@ Qwen4 文本请求的输入与输出合计最多 262,144 token（256K，单路�
 
 默认在 M1 Max 上把 MTP 的 mtp.fc_embedding 从 4 位权重解量化为 FP16，使用仓库原有 AppleNeuralEngine 私有接口及 32、128 行的 IOSurface 执行。模型加载时以 129 行输入对照 GPU，比较两种分块的整体相对 L2 误差。误差超过 1% 或编译失败会报错。系统更新可能影响私有接口，--ane off 可以显式使用纯 CPU 与 GPU 路径。
 
-ANE 仅处理草稿模型的一处投影。目标模型仍由 GPU 验证。最后一段提示词的草稿计算在首 token 后发生，因此 ane_prompt_rows 按输入来源划分，不能等同于首 token 前的计算量。外部草稿、约束解码、深度为零和只生成一个 token 的短请求可以没有 ANE 调用。ane_calls 仅记录实际完成的执行，ane_wall_ms 包含准备数据和同步。固定验证深度可在请求中指定 adaptive_mtp=false 和 mtp_depth=3。动态调度依据实测时延改变验证窗口，窗口大小会影响浮点计算路径。
+内嵌 MTP 使用 ANE 草稿嵌入投影。DFlash2 在 prompt 模式下异步执行预填充的上下文投影和五层合并 KV 投影，在 on 模式下也处理已确认的解码行。off 模式使用 Metal。dflash_segments 记录目标模型实际执行的验证段数，dflash_width 为最后一次草稿词表的有效行数。ane_flash_calls 记录 DFlash2 投影的分块提交数，ane_flash_payload 和 ane_flash_bytes 分别按有效行和填充分块统计 FP16 输入输出字节数，均非硬件 DRAM 计数。目标模型仍由 GPU 验证。最后一段提示词的草稿计算在首 token 后发生，因此 ane_prompt_rows 按输入来源划分，不能等同于首 token 前的计算量。约束解码、深度为零和只生成一个 token 的短请求可以没有 ANE 调用。ane_calls 包含外部草稿分块，ane_wall_ms 仅计内嵌投影的同步调用，不代表硬件忙碌时间。固定验证深度可在请求中指定 adaptive_mtp=false 和 mtp_depth=3。动态调度依据实测时延改变验证窗口，窗口大小会影响浮点计算路径。
 
 ~~~sh
 curl -sS http://127.0.0.1:18092/api/status
@@ -151,6 +152,7 @@ curl -sS http://127.0.0.1:18092/api/ane -H 'Content-Type: application/json' -d '
 
 ## 原生执行路径
 
+- 内置 MTP 在 GPU 上生成候选，只有目标端抽样、更新请求状态并报告结果。成本调度在取得窗口耗时后，用草稿的最大概率估计继续扩展的收益，同时比较整窗和串行的预期耗时。概率计算排除词表对齐的填充项。固定深度不根据概率提前缩短窗口。
 - 贪心 MTP 请求在输出末尾找到 16 到 64 个与输入相同的 token 后，可从原文提议后续 token。候选数仍受 MTP 深度限制。目标模型逐位验收，响应 metrics 中的 lookup_drafted 和 lookup_accepted 分别记录提议数和接受数。
 - M1 Max 上，MTP 验证窗口包含 2 至 4 个 token 时，GDN 在一次 Metal 调度中依次递推，保留每一步的 FP32 状态供部分接受时回滚。预填充使用原生 Metal 的八行分块 GDN。单步生成和验证采用相同的 FP32 归约顺序，每个 SIMD 通道负责连续四个键分量。共享专家的 8-bit Gate 和 Up 投影在窗口内复用权重，逐个 token 保留原归约顺序。计算图按验证宽度复用。MoE 预填充与 Decode 共用 Metal Top-8 选择，按 FP16 概率和专家编号排序。预填充从 16 行开始按 256 个专家计数分组，逆序映射与 Top-8 归约融合。主模型和草稿模型的路由专家投影均使用原生 Metal。少于 128 行时使用向量点积，从 128 行开始按专家生成至多 32 行的计算块。Gate 和 Up 按路由直接读取原始输入。目标模型未加载 LoRA 时，HC 在 1 至 4 行窗口内融合归一化和投影。更大的输入保留独立投影。
 - 同一窗口内多次命中相同路由专家时，Gate 和 Up 投影将两次命中配对，解包一次 3-bit 权重并分别累加。未配对的命中沿用单行计算，Down 和 top-8 合并顺序不变。
@@ -190,6 +192,20 @@ src/gabbro/build
 
 首次构建用 `make build METAL_CPP=/path/to/metal-cpp`。需要 Xcode 的 C++ 和 Metal 编译器、Node.js、npm、Apple metal-cpp 头文件、CMake、PCRE2、OpenSSL 3 与 yaml-cpp 0.8。构建脚本复用已有依赖，使用项目内的 .dev/cpp 存放头文件、库和编译缓存。QSA、MoE 与 ANE 内核从仓库源码构建。
 
+### Qwen4 MoE 文本推理
+
+[模型配置](../../engine/layers/model_config.rt)和[分片读取](../../engine/layers/weight_read.rt)决定权重格式与布局。[分词器](../../engine/layers/bpe_merge.rt)按词表优先级合并字节，[对话模板](../../engine/layers/chat_tokens.rt)安排特殊词元。[流式解码](../../engine/layers/text_flush.rt)保留不完整的 UTF-8 字符和可能匹配停止字符串的后缀。宿主负责 JSON、文件映射、PCRE2 匹配和输出回调。
+
+模型执行顺序由 [Rattle 计划](../../engine/layers)定义。[weight_schedule.rt](../../engine/layers/weight_schedule.rt) 安排主干和 MTP 权重准备，[model_pass.rt](../../engine/layers/model_pass.rt) 与 [layer.rt](../../engine/layers/layer.rt) 安排整图和逐层执行。[decode_round.rt](../../engine/layers/decode_round.rt) 控制提案、目标模型验证和词元交付。
+
+[图执行计划](../../engine/layers/graph_lower.rt)选择整图执行或逐节点回放，按最后一次读取和 Metal 屏障安排工作区复用。[采样计划](../../engine/layers/sample_token.rt)负责候选排序、截断和随机抽样。[生成状态](../../engine/layers/generation_commit.rt)按已接受的词元恢复缓存并释放检查点。
+
+[weight_pack.rt](../../engine/layers/weight_pack.rt) 决定 GDN、MoE 和 HC 的打包顺序与视图偏移。[expert_arguments.rt](../../engine/layers/expert_arguments.rt) 绑定专家输入，[lora_program.rt](../../engine/layers/lora_program.rt) 安排 LoRA 的两次投影。[row_program.rt](../../engine/layers/row_program.rt) 按行数复用投影、嵌入和门控算子的执行计划。
+
+[graph_visit.rt](../../engine/layers/graph_visit.rt) 在捕获时检查输入别名和连通性，[graph_replay.rt](../../engine/layers/graph_replay.rt) 校验输入形状和类型，并解析张量与常量槽位。[snapshot_slots.rt](../../engine/layers/snapshot_slots.rt) 统一快照计数和读写字段。[bpe_heap.rt](../../engine/layers/bpe_heap.rt) 维护分词候选队列，[grammar_schema.rt](../../engine/layers/grammar_schema.rt) 和 [grammar_token.rt](../../engine/layers/grammar_token.rt) 控制结构化输出。
+
+[GPU 函数体](../../engine/kernels)和[调度函数](../../engine/dispatch.rt)经 Rattle-Metal 生成 Metal 源码和宿主调用。[接口声明](../../engine/dispatch.json)描述参数和入口，[模型常量](../../engine/constants.rt)提供模型规格、权重文件名和分词规则。[encode_plan.rt](../../engine/layers/encode_plan.rt) 决定每步绑定顺序和屏障。C++ 保管张量、模型映射和命令队列，Objective-C++ 对接 ANE 和 IOSurface。修改生成输入后按[构建文档](../../docs/TESTING.md#rattle-生成代码)更新产物。
+
 ### Decode 静态执行计划
 
 目标模型使用单行 Decode 和 2–4 行 MTP 验证。每种窗口首次使用时编译 Metal 管线，后续复用网格、线程组和缓冲区绑定顺序。每个 Metal 子计划通过一个 `gbr::Primitive` 提交到主干所在的 Metal 编码器，输出阶段无需跨队列等待。权重和输入在执行时绑定，切换模型时不会在计划中保留旧权重。
@@ -211,11 +227,15 @@ src/gabbro/build
 
 ### MTP 草稿模型
 
+DMTP 适用于未加载适配器的 Qwen4-35B-A3B 文本模型，主权重需包含 MTP。将 [Piggy12 的 BF16 草稿](https://huggingface.co/Piggy12/Qwen4-35B-A3B-dmtp) 中的 `model.safetensors` 放到服务可执行文件旁的 `dmtp/` 目录。该文件与 DFlash2 草稿不兼容。单个请求设置 `dmtp_enabled=true`，与 `dflash_enabled=true` 互斥，输入和输出合计不超过 262144 词元。
+
+DMTP 的 `mtp_depth` 范围为 2–7，默认 7。指定 `adaptive_mtp=false` 使用固定深度。开启自适应后，先分别采样原生 MTP 和 DMTP，依据每轮耗时除以实际输出词元数的移动平均值选路，定期重测另一条路线。剩余候选空间不足四个时自适应优先使用 MTP。指标 `dmtp_rounds` 和 `mtp_rounds` 记录 DMTP 请求内两条路线各自提出候选的轮数。两条路线共用已确认的历史，验证只提交连续匹配前缀和目标模型的下一个词元。DMTP 为纯 Metal 路径，按目标模型最后一层的完整上下文保存末层 KV。
+
 普通文本生成的草稿窗口为 1–4 行。每次将主模型已接受的 token 和隐藏状态写入持久草稿缓存，后续猜测只写临时分支。草稿位置由 `draft_offset` 和当前分支长度决定，不能复用主模型上一步的 RoPE 位置。多行输入直接按原始行跨度更新 KV 和索引。
 
 - `cpp/draft_projection.h` 先分别归一化词嵌入和隐藏状态。草稿宽投影从第 3 行开始使用 4 位 SIMD 矩阵乘法，每个 SIMD 组处理相隔 512 列的 128 列分段，按组号累加 FP32 部分和。窗口内的每个 token 有四路隐藏状态，所以单 token 的隐藏投影也使用矩阵路径。
 - `cpp/draft_hc.h` 保留草稿模型每次投影、激活和四路归约的 FP16 舍入位置。直接套用主模型保留 FP32 中间值的混合层会改变草稿 logits。
-- `cpp/verify.h` 对单行路由使用 GEMV，多行路由沿输入维度分 16 段。Top-8 选择、共享专家和最终归约共用主模型的内核结构。路由专家按草稿的 4 位格式解包，主模型仍使用 3 位。
+- `cpp/verify.h` 对单行路由使用 GEMV，多行路由沿输入维度分 16 段。Top-8 选择、共享专家和最终归约共用主模型的内核结构。路由专家按草稿的 4 位格式解包，主模型按权重格式使用 3 位或 4 位。
 - `cpp/metal_head.h` 按原词表顺序处理前 65,536 或 81,920 行，并直接读取近期出现的额外词表行。低接受率时覆盖全部 248,320 行。主模型验证始终使用完整词表。
 - 主模型和草稿模型的文本预填充都使用原生词嵌入。PLE 在 GPU 解包、归一化、门控和卷积。超过四行时只保留最后九行历史，临时张量随请求释放。主模型和草稿模型的常规量化投影共用 `cpp/affine_rows.h` 和 `cpp/prompt_gemm.h`，支持 2、3、4、5、6、8 位权重。验证窗口保持单行向量乘法的归约顺序。预填充短窗口按输入宽度和行数选择向量或矩阵乘法，长窗口使用 32 × 32 输出块，按固定顺序归约 FP32 分段和。未加载 LoRA 的文本路径中，主模型和草稿模型的路由投影、SwiGLU、Top-8 加权归约与共享专家门控均使用 Metal。1 至 4 行的短预填充复用 Decode 的向量注意力内核。更长的文本预填充按形状和掩码选择原生分段、分块或索引注意力内核。视觉、LoRA 和 ANE 分支也共用原生张量和调度器。
 

@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn packed_shape(columns: u32) -> u32;
+    safe fn parameter_shape(columns: u32) -> u32;
+}
+
+pub fn affine_dimensions(k: u32, n: u32, group: u32, bits: u32, decode: u32) -> u32 {
+    if group != 32 && group != 64 && group != 128 { return 0; }
+    if bits < 2 || bits > 8 || bits == 7 || k % group != 0 { return 0; }
+    if decode == 1 {
+        if group != 64 || bits < 4 || n % 4 != 0 { return 0; }
+        if k % 512 != 0 {
+            if k != 256 || (bits != 4 && bits != 8) { return 0; }
+        }
+    }
+    if packed_shape(k / 32 * bits) == 0 { return 0; }
+    parameter_shape(k / group)
+}

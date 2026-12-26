@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+unsafe extern "Rattle" {
+    safe fn clear_output(row: u32);
+    safe fn load_input(slot: u32, index: u32);
+    safe fn prepare_inputs();
+    safe fn current(slot: u32) -> f32;
+    safe fn save(slot: u32, value: f32);
+    safe fn product_a(row: u32, column: u32) -> f32;
+    safe fn product_b(row: u32, column: u32) -> f32;
+    safe fn reduce_output(row: u32);
+}
+
+pub fn expert_project(k: u32, width: u32, lane: u32, left: u32, right: u32, first: u32, second: u32) {
+    let rows = left + right;
+    let mut r = 0;
+    while r < rows {
+        clear_output(r);
+        r = r + 1;
+    }
+    let mut start = 0;
+    while start < k {
+        let column = start + lane * width;
+        let mut i = 0;
+        while i < width {
+            load_input(i, column + i);
+            i = i + 1;
+        }
+        prepare_inputs();
+        r = 0;
+        while r < rows {
+            if r < left { save(r, current(r) + product_a(first + r, column)); }
+            else { save(r, current(r) + product_b(second + (r - left), column)); }
+            r = r + 1;
+        }
+        start = start + 32 * width;
+    }
+    r = 0;
+    while r < rows {
+        reduce_output(r);
+        r = r + 1;
+    }
+}

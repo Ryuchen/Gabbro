@@ -1,0 +1,45 @@
+unsafe extern "Rattle" {
+    safe fn is_left() -> u32;
+    safe fn read_pair() -> u32;
+    safe fn missing_pair();
+    safe fn base_prefix() -> u32;
+    safe fn strip_base();
+    safe fn model_prefix() -> u32;
+    safe fn qualify();
+    safe fn known_weight() -> u32;
+    safe fn embedding() -> u32;
+    safe fn draft() -> u32;
+    safe fn routed() -> u32;
+    safe fn invalid_target();
+    safe fn dimensions(index: u32) -> u32;
+    safe fn invalid_rank();
+    safe fn quantized() -> u32;
+    safe fn bind_pair(affine: u32);
+    safe fn advance();
+    safe fn pair_count() -> u32;
+    safe fn incomplete();
+}
+
+pub fn adapter_pairs(count: u32) {
+    let mut i = 0;
+    while i < count {
+        if is_left() == 1 {
+            if read_pair() == 0 { missing_pair(); return; }
+            if base_prefix() == 1 { strip_base(); }
+            if model_prefix() == 1 { qualify(); }
+            if known_weight() == 0 || embedding() == 1 || draft() == 1 || routed() == 1 {
+                invalid_target();
+            }
+            let mut j = 0;
+            while j < 3 {
+                if dimensions(j) != 2 { invalid_rank(); }
+                j = j + 1;
+            }
+            bind_pair(quantized());
+        }
+        advance();
+        i = i + 1;
+    }
+    let pairs = pair_count();
+    if pairs == 0 || pairs * 2 != count { incomplete(); }
+}

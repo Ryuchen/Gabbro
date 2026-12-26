@@ -1,0 +1,16 @@
+unsafe extern "Rattle" {
+    safe fn dot_value() -> f32;
+    safe fn divisor_value() -> f32;
+    safe fn narrow(value: f32) -> f32;
+    safe fn absolute(x: f32) -> f32;
+    safe fn sign_value(x: f32) -> f32;
+    safe fn larger(x: f32, y: f32) -> f32;
+    safe fn root(x: f32) -> f32;
+    safe fn sigmoid(x: f32) -> f32;
+}
+
+pub fn ple_activation() -> f32 {
+    let x = dot_value() / divisor_value();
+    let magnitude = root(larger(absolute(x), narrow(0.000001f32)));
+    sigmoid(narrow(sign_value(x) * magnitude))
+}

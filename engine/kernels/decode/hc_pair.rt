@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+unsafe extern "Rattle" {
+    safe fn activate(index: u32);
+    safe fn inject(index: u32);
+}
+
+pub fn hc_pair(index: u32) {
+    let row = index / 260;
+    let col = index % 260;
+    if col < 256 { activate(row * 256 + col); }
+    else { inject(row * 4 + col - 256); }
+}

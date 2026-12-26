@@ -1,0 +1,10 @@
+unsafe extern "Rattle" {
+    safe fn score(id: u32) -> f64;
+}
+
+pub fn candidate_order(a: u32, b: u32, constrained: u32) -> u32 {
+    let left = score(a);
+    let right = score(b);
+    if constrained == 1 { return (left < right) as u32; }
+    (left > right) as u32
+}

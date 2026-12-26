@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn tokenizer_exists(i: u32) -> u32;
+    safe fn shards_exist() -> u32;
+}
+
+pub fn model_files(precision: u32, files: u32) -> u32 {
+    if precision == 0 { return 0; }
+    let mut i = 0;
+    while i < files {
+        if tokenizer_exists(i) == 0 { return 0; }
+        i = i + 1;
+    }
+    shards_exist()
+}

@@ -1,0 +1,11 @@
+inline half finish_sum(half x){
+#ifdef HC_ACTIVATE
+    return hc_epilogue(x);
+#else
+    return x;
+#endif
+}
+@kernel prompt_sum(in float* partials,uniform Dims& d,
+    out half* y,uint i [[thread_position_in_grid]]){
+@body(prompt_sum)
+}

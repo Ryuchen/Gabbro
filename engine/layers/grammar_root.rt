@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn generic_object();
+    safe fn object_type() -> u32;
+    safe fn schema_size() -> u64;
+    safe fn invalid_schema();
+    safe fn compile_schema();
+    safe fn unsupported_format();
+}
+
+pub fn grammar_root(generic: u32, constrained: u32) {
+    if generic == 1 { generic_object(); return; }
+    if constrained == 0 { unsupported_format(); return; }
+    if object_type() == 0 || schema_size() > 8192u64 { invalid_schema(); return; }
+    compile_schema();
+}

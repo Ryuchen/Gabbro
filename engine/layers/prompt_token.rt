@@ -1,0 +1,9 @@
+unsafe extern "Rattle" {
+    safe fn sample_last(begin: u32, end: u32) -> u32;
+    safe fn confirm_first(id: u32) -> u32;
+}
+
+pub fn prompt_token(height: u32, exhausted: u32, reporting: u32) -> u32 {
+    if exhausted == 1 && reporting == 0 { return confirm_first(248069); }
+    confirm_first(sample_last(height - 1, height))
+}

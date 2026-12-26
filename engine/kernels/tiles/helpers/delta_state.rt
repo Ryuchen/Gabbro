@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn weight_value() -> f32;
+    safe fn state_at(i: u32) -> f32;
+    safe fn change_at(i: u32) -> f32;
+    safe fn fused_multiply_add(x: f32, y: f32, z: f32) -> f32;
+    safe fn set_state(i: u32, value: f32);
+}
+
+pub fn delta_state() {
+    let mut i = 0;
+    while i < 2 {
+        set_state(i, fused_multiply_add(weight_value(), state_at(i), change_at(i)));
+        i = i + 1;
+    }
+}

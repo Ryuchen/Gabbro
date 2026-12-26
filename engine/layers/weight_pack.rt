@@ -1,0 +1,54 @@
+unsafe extern "Rattle" {
+    safe fn select_component(component: u32);
+    safe fn part_rank() -> u32;
+    safe fn part_rows(index: u32, axis: u32) -> u32;
+    safe fn part_bytes(index: u32) -> u64;
+    safe fn part_size(index: u32) -> u64;
+    safe fn experts() -> u32;
+    safe fn allocate(axis: u32, rows: u32, bytes: u64);
+    safe fn copy_part(index: u32, offset: u64, bytes: u64);
+    safe fn publish();
+    safe fn alias(index: u32, offset: u64);
+    safe fn retire(index: u32);
+}
+
+pub fn weight_pack(count: u32, routed: u32) {
+    let mut component = 0;
+    while component < 3 {
+        select_component(component);
+        let axis = part_rank() - 2;
+        let mut rows = 0;
+        let mut bytes = 0u64;
+        let mut i = 0;
+        while i < count {
+            rows = rows + part_rows(i, axis);
+            bytes = bytes + part_bytes(i);
+            i = i + 1;
+        }
+        allocate(axis, rows, bytes);
+        let mut groups = 1;
+        if routed == 1 { groups = experts(); }
+        let mut group = 0;
+        while group < groups {
+            i = 0;
+            while i < count {
+                let size = part_bytes(i) / (groups as u64);
+                copy_part(i, (group as u64) * size, size);
+                i = i + 1;
+            }
+            group = group + 1;
+        }
+        publish();
+        let mut offset = 0u64;
+        i = 0;
+        while i < count {
+            if routed == 1 { retire(i); }
+            else {
+                alias(i, offset);
+                offset = offset + part_size(i);
+            }
+            i = i + 1;
+        }
+        component = component + 1;
+    }
+}

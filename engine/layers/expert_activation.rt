@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn element_count() -> u64;
+    safe fn bind_up();
+    safe fn packed_kernel(rows: u32);
+    safe fn separate_kernel(rows: u32);
+}
+
+pub fn expert_activation(separate_input: u32, columns: u32) -> u32 {
+    let rows = (element_count() / (columns as u64)) as u32;
+    if separate_input == 1 {
+        bind_up();
+        separate_kernel(rows);
+    } else { packed_kernel(rows); }
+    512
+}

@@ -223,7 +223,7 @@ async function check(){
   const headers={Authorization:"Bearer fake-token","Content-Type":"application/json"}
   const device=await fetch(url+"/admin/api/device-info",{headers})
   assert.equal(device.status,200)
-  assert.deepEqual(await device.json(),{chip_name:"M1",chip_variant:"Max",memory_gb:64,gpu_cores:24,cpu_cores:10,owner_hash:null})
+  assert.deepEqual(await device.json(),{chip_name:"M1",chip_variant:"Max",memory_gb:64,gpu_cores:24,cpu_cores:10})
   const list=await (await fetch(url+"/v1/models",{headers})).json()
   for(const host of ["127.0.0.1","[::1]"]){
     const r=await run("/usr/bin/curl",["-qksSf","--noproxy","*","https://"+host+":"+tls+"/health"],{env,timeout:5000})
@@ -290,8 +290,26 @@ async function check(){
     assert.equal(confidence,probabilities.find(p=>p.value===choice).probability)
     assert.deepEqual(list.data.map(x=>x.id),[id])
     const payload={model:id,mtp_depth:0,prompt:"Paris is the capital of",temperature:0,max_tokens:5}
-    const infer=async(body=payload)=>{const r=await fetch(url+"/v1/completions",{method:"POST",headers,body:JSON.stringify(body)})
+    const infer=async(body=payload,extra={})=>{const r=await fetch(url+"/v1/completions",{method:"POST",headers:{...headers,...extra},body:JSON.stringify(body)})
       const data=await r.json();assert(r.ok,JSON.stringify(data));return data}
+    const prompts=[1093,1042,67].map((length,index)=>({
+      ...payload,mtp_depth:index===1?0:3,return_token_ids:true,cache_prompt:false,
+      prompt:Array.from({length},(_,i)=>2000+index*3000+i)
+    }))
+    const serial=[]
+    for(const body of prompts)serial.push(await infer(body))
+    const blocker=await fetch(url+"/v1/completions",{method:"POST",headers,
+      body:JSON.stringify({...prompts[0],return_token_ids:false,stream:true})})
+    assert.equal(blocker.status,200)
+    const packed=await Promise.all(prompts.map(body=>infer(body)))
+    assert.match(await blocker.text(),/data: \[DONE\]/)
+    for(const [i,response] of packed.entries()){
+      assert.equal(response.metrics.packed_prefill_requests,prompts.length)
+      assert.equal(response.metrics.packed_prefill_tokens,prompts[i].prompt.length-1)
+      assert.equal(response.metrics.cached_tokens,0)
+      assert.deepEqual(response.token_ids,serial[i].token_ids)
+    }
+    console.log("PASS packed prefill across unequal chunks, isolated MTP and serial token parity")
     const first=await infer(),second=await infer()
     assert.equal(first.metrics.cached_tokens,0)
     assert(second.metrics.cached_tokens>0)
@@ -301,7 +319,7 @@ async function check(){
     assert.equal(drafted.metrics.cached_tokens,0)
     payload.mtp_depth=0
     await stop()
-    await serve(["--api-key","fake-token"],port)
+    await serve(["--api-key","fake-token","--hot-cache-max-size","512MB"],port)
     const disk=await infer()
     assert.equal(disk.metrics.cached_tokens,first.usage.prompt_tokens)
     assert.deepEqual(disk.choices,first.choices)
@@ -309,6 +327,32 @@ async function check(){
     const restored=await infer()
     assert.equal(restored.metrics.cached_tokens,drafted.usage.prompt_tokens)
     assert.deepEqual(restored.choices,drafted.choices)
+    const shared=Array.from({length:1024},(_,i)=>1000+i)
+    const branch=tail=>({...payload,prompt:[...shared,...tail],adaptive_mtp:false,return_token_ids:true})
+    const left=branch([813,493,1527,328]),right=branch([350,311,402,813])
+    const coldLeft=await infer({...left,cache_prompt:false})
+    const coldRight=await infer({...right,cache_prompt:false})
+    assert.equal(coldLeft.metrics.cached_tokens,0)
+    assert.equal(coldRight.metrics.cached_tokens,0)
+    assert.notDeepEqual(coldLeft.token_ids,coldRight.token_ids)
+    assert.equal((await infer(branch([310,311]))).metrics.cached_tokens,0)
+    const checkBranch=async(body,cold)=>{
+      const result=await infer(body,{"X-Gabbro-Cache-Store":"off"})
+      assert.equal(result.metrics.cached_tokens,shared.length)
+      assert(result.metrics.gpu_windows>0)
+      assert(result.metrics.drafted>0)
+      assert.equal(result.metrics.mtp_trials[0],result.metrics.gpu_windows)
+      assert.equal(result.metrics.mtp_hits.reduce((a,b)=>a+b),result.metrics.accepted)
+      assert.deepEqual(result.token_ids,cold.token_ids)
+    }
+    await checkBranch(left,coldLeft)
+    assert.equal((await (await fetch(url+"/api/status",{headers})).json()).cached_tokens,shared.length)
+    await checkBranch(right,coldRight)
+    await checkBranch(left,coldLeft)
+    await stop()
+    await serve(["--api-key","fake-token"],port)
+    await checkBranch(right,coldRight)
+    console.log("PASS partial MTP prefix reuse across branches and SSD restart")
     payload.mtp_depth=0
     await stop()
     await serve(["--api-key","fake-token","--no-cache"],port)
@@ -318,17 +362,88 @@ async function check(){
       repetition_penalty:1.1,presence_penalty:0.2,frequency_penalty:0.1,max_tokens:18,return_token_ids:true}
     const sampled=await infer(sampling)
     assert.equal(sampled.metrics.drafted,0)
-    for(const depth of [1,2,3]){
+    for(const depth of [1,2,3,4,5,6,7]){
       const verified=await infer({...sampling,mtp_depth:depth,adaptive_mtp:false})
       assert(verified.metrics.drafted>0)
+      assert(verified.metrics.depth_counts[depth]>0)
+      assert.equal(verified.metrics.mtp_trials.length,depth>3?7:3)
       assert.deepEqual(verified.token_ids,sampled.token_ids)
       assert.deepEqual(verified.choices,sampled.choices)
     }
+    const lightning={...sampling,mtp_depth:7,adaptive_mtp:false,mtp_sampling:"rejection"}
+    const stochastic=await infer(lightning)
+    assert(stochastic.metrics.mtp_rejection_active && stochastic.metrics.depth_counts[7]>0)
+    assert.deepEqual((await infer(lightning)).token_ids,stochastic.token_ids)
+    const live=await fetch(url+"/admin/api/activity",{headers})
+    const {decode}=await live.json()
+    assert.equal(decode.decode_tokens,stochastic.usage.completion_tokens-1)
+    assert.deepEqual(decode.mtp_hits,stochastic.metrics.mtp_hits)
+    const greedyWide=await infer({...lightning,temperature:0})
+    assert.equal(greedyWide.metrics.mtp_rejection_active,false)
+    assert.deepEqual(greedyWide.token_ids,(await infer({...sampling,temperature:0})).token_ids)
+    const autoWide=await infer({...sampling,mtp_depth:7,adaptive_mtp:true,mtp_strategy:"cost"})
+    assert.deepEqual(autoWide.token_ids,sampled.token_ids)
+    for(const strategy of ["default","cost"]){
+      const verified=await infer({...sampling,mtp_depth:3,adaptive_mtp:true,mtp_strategy:strategy})
+      assert.equal(verified.metrics.lookup_drafted,0)
+      for(const depth of strategy==="cost"?[0,1,2,3]:[3])
+        assert(verified.metrics.depth_counts[depth]>0, strategy+" missing depth "+depth)
+      assert.deepEqual(verified.token_ids,sampled.token_ids,strategy)
+    }
+    for(const candidate of [42,43]){
+      const copy={...sampling,prompt:[...Array(16).fill(42),candidate],logit_bias:{42:100},max_tokens:24}
+      const serial=await infer(copy)
+      assert.deepEqual(serial.token_ids,Array(copy.max_tokens).fill(42))
+      const lookup=await infer({...copy,mtp_depth:3,adaptive_mtp:false})
+      assert(lookup.metrics.lookup_drafted>0)
+      assert.equal(lookup.metrics.lookup_accepted,candidate===42?lookup.metrics.lookup_drafted:0)
+      assert.deepEqual(lookup.token_ids,serial.token_ids)
+    }
+    const repeated={...sampling,prompt:[1,2,3],logit_bias:{42:100},max_tokens:32}
+    const copied=await infer({...repeated,mtp_depth:3,adaptive_mtp:false})
+    assert.deepEqual(copied.token_ids,Array(repeated.max_tokens).fill(42))
+    assert(copied.metrics.history_drafted>0)
+    assert.equal(copied.metrics.history_drafted,copied.metrics.lookup_accepted)
+    assert.equal(copied.metrics.mtp_hits.reduce((a,b)=>a+b),copied.metrics.accepted-copied.metrics.lookup_accepted)
+    console.log("PASS adaptive, cost and accepted or rejected prompt continuations match serial sampling")
     if(fs.existsSync(path.join(root,"dflash2/model.safetensors"))){
       const result=await infer({...sampling,dflash_enabled:true,mtp_depth:3,adaptive_mtp:false})
       assert.equal(result.metrics.dflash_active,true)
       assert(result.metrics.drafted>0)
       assert.deepEqual(result.token_ids,sampled.token_ids)
+      const greedy=await infer({...payload,dflash_enabled:true,mtp_depth:3,adaptive_mtp:false,return_token_ids:true})
+      assert(greedy.metrics.accepted>0)
+      assert.deepEqual(greedy.choices,first.choices)
+      const block=await infer({...sampling,dflash_enabled:true,mtp_depth:7,adaptive_mtp:false})
+      assert.deepEqual(block.token_ids,sampled.token_ids)
+      assert(block.metrics.depth_counts[7]>0)
+      assert(block.metrics.dflash_width>=65536 && block.metrics.dflash_width<=248320)
+      const adaptive=await infer({...sampling,dflash_enabled:true,mtp_depth:7,adaptive_mtp:true,mtp_strategy:"cost"})
+      assert.deepEqual(adaptive.token_ids,sampled.token_ids)
+      assert(adaptive.metrics.drafted>0)
+    }
+    const conflict=await fetch(url+"/v1/completions",{method:"POST",headers,
+      body:JSON.stringify({...payload,dmtp_enabled:true,dflash_enabled:true,mtp_depth:7})})
+    assert.equal(conflict.status,400)
+    assert.match(await conflict.text(),/Choose either DMTP or DFlash2/)
+    if(fs.existsSync(path.join(root,"dmtp/model.safetensors"))){
+      const draft={...sampling,dmtp_enabled:true,mtp_depth:7,adaptive_mtp:false}
+      const block=await infer(draft)
+      assert.equal(block.metrics.dmtp_active,true)
+      assert.equal(block.metrics.dflash_active,false)
+      assert.deepEqual(block.token_ids,sampled.token_ids)
+      assert(block.metrics.depth_counts[7]>0)
+      assert.equal(block.metrics.dflash_segments,block.metrics.depth_counts.reduce((a,b)=>a+b))
+      const auto=await infer({...draft,adaptive_mtp:true})
+      assert.deepEqual(auto.token_ids,sampled.token_ids)
+      assert(auto.metrics.mtp_rounds>0 && auto.metrics.dmtp_rounds>0)
+      const prompt=Array.from({length:24},(_,i)=>`x${i} = ${i}\n`).join("")
+      const greedy={...payload,prompt,max_tokens:33,return_token_ids:true}
+      const serial=await infer(greedy)
+      const continued=await infer({...greedy,dmtp_enabled:true,mtp_depth:7,adaptive_mtp:false})
+      assert.deepEqual(continued.token_ids,serial.token_ids)
+      assert(continued.metrics.accepted>0)
+      console.log("PASS DMTP joint verification, seeded sampling and adaptive MTP routing")
     }
     for(const budget of [0,2]){
       const r=await fetch(url+"/v1/chat/completions",{method:"POST",headers,body:JSON.stringify({

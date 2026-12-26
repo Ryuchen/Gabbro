@@ -1,0 +1,19 @@
+unsafe extern "Rattle" {
+    safe fn bind_expert(index: u32);
+    safe fn bind_shared();
+    safe fn bind_gate();
+    safe fn combine(sorted: u32, scores: u32, width: u32) -> u32;
+}
+
+pub fn route_output(count: u32) -> u32 {
+    bind_expert(0);
+    bind_expert(1);
+    let mut sorted = 0;
+    if count == 3 {
+        bind_expert(2);
+        sorted = 1;
+    }
+    bind_shared();
+    bind_gate();
+    combine(sorted, 1, 2048)
+}

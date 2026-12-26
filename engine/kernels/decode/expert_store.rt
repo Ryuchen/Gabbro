@@ -1,0 +1,18 @@
+unsafe extern "Rattle" {
+    safe fn projected(index: u32) -> f32;
+    safe fn sigmoid(value: f32) -> f32;
+    safe fn round_half(value: f32) -> f32;
+    safe fn store(index: u32, value: f32);
+}
+
+pub fn expert_store(lane: u32, width: u32) {
+    if lane == 0 {
+        let mut row = 0;
+        while row < width {
+            let g = round_half(projected(row));
+            let u = round_half(projected(row + width));
+            store(row, round_half(g * sigmoid(g)) * u);
+            row = row + 1;
+        }
+    }
+}

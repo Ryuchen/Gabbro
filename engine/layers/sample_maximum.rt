@@ -1,0 +1,15 @@
+unsafe extern "Rattle" {
+    safe fn logit(index: u32) -> f64;
+}
+
+pub fn sample_maximum(width: u32) -> u32 {
+    let mut best = 0;
+    let mut score = logit(0);
+    let mut i = 1;
+    while i < width {
+        let value = logit(i);
+        if value > score { best = i; score = value; }
+        i = i + 1;
+    }
+    best
+}

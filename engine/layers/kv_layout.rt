@@ -1,0 +1,24 @@
+unsafe extern "Rattle" {
+    safe fn bind_mask(index: u32) -> u32;
+    safe fn key_stride(axis: u32) -> u32;
+    safe fn value_stride(axis: u32) -> u32;
+    safe fn set_layout(index: u32, value: u32);
+}
+
+pub fn kv_layout(capacity: u32, rows: u32, blocks: u32, inputs: u32) -> u32 {
+    let mut mode = 0;
+    if inputs == 5 {
+        mode = 1;
+        if bind_mask(4) == 1 { mode = 2; }
+    } else { bind_mask(0); }
+    set_layout(0, capacity);
+    set_layout(1, rows);
+    set_layout(2, blocks);
+    set_layout(3, mode);
+    set_layout(4, key_stride(1));
+    set_layout(5, key_stride(2));
+    set_layout(6, value_stride(1));
+    set_layout(7, value_stride(2));
+    if mode == 2 { return 1; }
+    0
+}

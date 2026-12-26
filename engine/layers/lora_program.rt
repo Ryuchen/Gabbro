@@ -1,0 +1,25 @@
+unsafe extern "Rattle" {
+    safe fn dense_parts(m: u32, n: u32, k: u32) -> u32;
+    safe fn valid_io() -> u32;
+    safe fn half_weight() -> u32;
+    safe fn bfloat_weight() -> u32;
+    safe fn float_weight() -> u32;
+    safe fn invalid_type();
+    safe fn prepare(weight: u32, intermediate: u32);
+    safe fn project(k: u32, n: u32, stage: u32, parts: u32);
+    safe fn result(bytes: u64) -> u32;
+}
+
+pub fn lora_program(m: u32, k: u32, rank: u32, n: u32) -> u32 {
+    if valid_io() == 0 { invalid_type(); }
+    if half_weight() == 1 { prepare(0, 0); }
+    else if bfloat_weight() == 1 { prepare(1, 2); }
+    else if float_weight() == 1 { prepare(2, 2); }
+    else { invalid_type(); }
+    project(k, rank, 0, dense_parts(m, rank, k));
+    project(rank, n, 1, dense_parts(m, n, rank));
+    let mut capacity = 2048u64 * 128u64;
+    let needed = (m as u64) * (rank as u64);
+    while capacity < needed { capacity = capacity * 2u64; }
+    result(capacity * 4u64)
+}

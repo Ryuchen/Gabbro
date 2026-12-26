@@ -1,0 +1,28 @@
+unsafe extern "Rattle" {
+    safe fn observe_rates(update: u32) -> u32;
+    safe fn record_serial();
+    safe fn defer_probe(delay: u32, pause: u32);
+    safe fn reset_estimates();
+    safe fn resume_proposals();
+}
+
+pub fn completion_observe(depth: u32, accepted: u32, round: u32, probing: u32, backoff: u32) {
+    let mut update = 0;
+    if round > 0 && probing == 0 { update = 1; }
+    if depth == 0 {
+        if observe_rates(update) == 1 { return; }
+        record_serial();
+        return;
+    }
+    if probing == 1 {
+        if accepted < depth {
+            let mut delay = backoff * 2;
+            if delay > 96 { delay = 96; }
+            defer_probe(delay, delay - 1);
+        } else {
+            reset_estimates();
+        }
+    }
+    resume_proposals();
+    observe_rates(update);
+}

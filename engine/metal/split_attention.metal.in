@@ -1,0 +1,17 @@
+#define BLOCK @uint(block)
+
+        #include <metal_stdlib>
+        #include <metal_simdgroup_matrix>
+        using namespace metal;
+        struct Dims {uint n,len,span,parts,kh,ks,vh,vs;};
+        @kernel split_qkv(in half* q,in half* k,in half* v,
+            uniform Dims& d,out float* partials,out float2* stats,
+            uint3 tile [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
+            uint warp [[simdgroup_index_in_threadgroup]]){
+        @body(split_qkv)
+        }
+        @kernel merge_qkv(in float* partials,in float2* stats,
+            uniform Dims& d,out half* out,uint row [[threadgroup_position_in_grid]],
+            uint lane [[thread_index_in_simdgroup]]){
+        @body(merge_qkv)
+        }

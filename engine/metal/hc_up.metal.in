@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from oMLX 0.8.6rc2 hc_projection.py.
+    constexpr int PF = hc_pack_factor<BITS_U>();
+    constexpr int BP = hc_bytes_per_pack<BITS_U>();
+    constexpr int CH = 2 * PF;
+    constexpr int NC = R / CH;
+    static_assert(HC == 4 && NO % 32 == 0 && TGS >= R && TGS % NC == 0,
+                  "up tiles: four streams, whole simdgroups, whole chunk rows");
+@body(hc_mix)

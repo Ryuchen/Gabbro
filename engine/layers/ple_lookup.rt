@@ -1,0 +1,90 @@
+unsafe extern "Rattle" {
+    safe fn allocate_rows(count: u32, weight_width: u32, parameter_width: u32, hidden: u32);
+    safe fn multiplier(i: u32) -> u64;
+    safe fn next_id(i: u32) -> u32;
+    safe fn head_offset(i: u32) -> u64;
+    safe fn vocabulary(i: u32) -> u64;
+    safe fn cached_key(slot: u32) -> u64;
+    safe fn part_end(part: u32) -> u64;
+    safe fn fill_slot(slot: u32, index: u64, part: u32, weights: u64, params: u64);
+    safe fn copy_slot(slot: u32, weights: u64, params: u64);
+    safe fn queue_row(slot: u32, index: u64, part: u32, row: u64, dst: u32);
+    safe fn order_rows() -> u32;
+    safe fn row_page(i: u32) -> u64;
+    safe fn row_key(i: u32) -> u64;
+    safe fn start_run(i: u32);
+    safe fn assign_row(i: u32, source: u32);
+    safe fn fetch_runs();
+    safe fn scatter_rows();
+    safe fn publish_history(prev: u32, older: u32, hits: u32);
+}
+
+pub fn ple_lookup(count: u32, prev: u32, older: u32, parts_count: u32) {
+    let heads = 16;
+    let words = 16;
+    let groups = 4;
+    allocate_rows(count, heads * words, heads * groups, 2048);
+    let first = multiplier(0);
+    let second = multiplier(1);
+    let third = multiplier(2);
+    let mut last = prev;
+    let mut before = older;
+    let mut hits = 0;
+    let mut i = 0;
+    while i < count {
+        let id = next_id(i);
+        let mut hash = (id as u64).wrapping_mul(first) ^ (last as u64).wrapping_mul(second);
+        let mut j = 0;
+        while j < heads {
+            if j == 8 { hash = hash ^ (before as u64).wrapping_mul(third); }
+            let index = head_offset(j) + hash % vocabulary(j);
+            let slot = (index.wrapping_mul(0x9e3779b97f4a7c15u64) >> 47) as u32;
+            let dst = heads * i + j;
+            if cached_key(slot) == index {
+                copy_slot(slot, (dst as u64) * 16u64, (dst as u64) * 4u64);
+                hits = hits + 1;
+            } else {
+                let mut low = 0;
+                let mut high = parts_count;
+                while low < high {
+                    let mid = low + (high - low) / 2;
+                    if index < part_end(mid) { high = mid; }
+                    else { low = mid + 1; }
+                }
+                let mut row = index;
+                if low > 0 { row = row - part_end(low - 1); }
+                if count <= 4 {
+                    fill_slot(slot, index, low, row * 64u64, row * 8u64);
+                    copy_slot(slot, (dst as u64) * 16u64, (dst as u64) * 4u64);
+                } else {
+                    queue_row(slot, index, low, row, dst);
+                }
+            }
+            j = j + 1;
+        }
+        before = last;
+        if id == 248044 { before = id; }
+        last = id;
+        i = i + 1;
+    }
+    if count > 4 {
+        let length = order_rows();
+        let mut source = 0;
+        let mut pos = 0;
+        while pos < length {
+            if pos == 0 || row_key(pos) != row_key(source) {
+                if pos == 0 || row_page(pos) != row_page(source) { start_run(pos); }
+                source = pos;
+            } else {
+                hits = hits + 1;
+            }
+            assign_row(pos, source);
+            pos = pos + 1;
+        }
+        if length > 0 {
+            fetch_runs();
+            scatter_rows();
+        }
+    }
+    publish_history(last, before, hits);
+}

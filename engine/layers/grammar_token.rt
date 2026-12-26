@@ -1,0 +1,18 @@
+unsafe extern "Rattle" {
+    safe fn append_piece();
+    safe fn match_status() -> u32;
+    safe fn mark_complete();
+    safe fn undo_piece();
+    safe fn grammar_error();
+}
+
+pub fn grammar_token(id: u32, first_special: u32, empty: u32) -> u32 {
+    if empty == 1 || id >= first_special { return 0; }
+    append_piece();
+    let status = match_status();
+    if status == 1 { mark_complete(); return 1; }
+    if status == 2 { return 1; }
+    if status != 0 { grammar_error(); }
+    undo_piece();
+    0
+}

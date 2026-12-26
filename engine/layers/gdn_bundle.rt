@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn valid_input(width: u32) -> u32;
+    safe fn invalid_input();
+    safe fn select_plan(slot: u32) -> u32;
+    safe fn prepare(input: u32, output: u32, bits: u32, group: u32);
+    safe fn project(qkv: u32, z: u32, a: u32, b: u32) -> u32;
+}
+
+pub fn gdn_bundle(n: u32) -> u32 {
+    let input = 2048;
+    if n == 0 || n > 8 || valid_input(input) == 0 { invalid_input(); }
+    let qkv = 8192;
+    let z = 4096;
+    let gates = 32;
+    if select_plan(n - 1) == 0 { prepare(input, qkv + z + gates * 2, 8, 64); }
+    project(qkv, z, gates, gates)
+}

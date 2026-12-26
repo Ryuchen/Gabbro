@@ -1,0 +1,17 @@
+unsafe extern "Rattle" {
+    safe fn transfer_piece(linear: u32, planar: u32, block: u32);
+}
+
+pub fn ane_surface(rows: u32, channels: u32, width: u32, neon: u32) {
+    let mut row = 0;
+    while row < rows {
+        let mut step = 1;
+        if neon == 1 && channels % 8 == 0 && row + 8 <= rows { step = 8; }
+        let mut col = 0;
+        while col < channels {
+            transfer_piece(row * channels + col, col * width + row, (step == 8) as u32);
+            col = col + step;
+        }
+        row = row + step;
+    }
+}

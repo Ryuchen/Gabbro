@@ -1,0 +1,5 @@
+pub fn expert_rows_per_step(rows: u32) -> u32 {
+    let mut width = 4;
+    if rows == 1 { width = 2; }
+    width
+}

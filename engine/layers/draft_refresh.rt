@@ -1,0 +1,20 @@
+unsafe extern "Rattle" {
+    safe fn draft_credit(credit: u32, accepted: u32, tried: u32) -> u32;
+    safe fn draft_vocab(credit: u32, adapted: u32, rejected: u32, target: u32) -> u32;
+    safe fn in_shortlist(token: u32) -> u32;
+    safe fn invalidate();
+    safe fn set_credit(credit: u32);
+}
+
+pub fn draft_refresh(credit: u32, emitted: u32, tried: u32, adapted: u32, target: u32) -> u32 {
+    let accepted = emitted - 1;
+    let mut rejected = 0;
+    if accepted < tried { rejected = 1; }
+    let next = draft_credit(credit, accepted, tried);
+    set_credit(next);
+    let width = draft_vocab(next, adapted, rejected, target);
+    if rejected == 1 && target >= width {
+        if in_shortlist(target) == 0 { invalidate(); }
+    }
+    width
+}

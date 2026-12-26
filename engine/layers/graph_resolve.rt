@@ -1,0 +1,23 @@
+unsafe extern "Rattle" {
+    safe fn known_slot() -> u64;
+    safe fn mark_input();
+    safe fn scheduled() -> u32;
+    safe fn has_primitive() -> u32;
+    safe fn attach_known();
+    safe fn attach_constant();
+    safe fn push_frame();
+}
+
+pub fn graph_resolve(known: u32, inputs: u32) -> u32 {
+    if known == 1 {
+        if known_slot() < inputs as u64 { mark_input(); }
+        attach_known();
+        return 0;
+    }
+    if has_primitive() == 0 || scheduled() == 1 {
+        attach_constant();
+        return 0;
+    }
+    push_frame();
+    1
+}

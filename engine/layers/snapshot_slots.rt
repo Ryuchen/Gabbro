@@ -1,0 +1,29 @@
+unsafe extern "Rattle" {
+    safe fn select_layer(layer: u32);
+    safe fn select_draft(name: u32);
+    safe fn keys(name: u32) -> u64;
+    safe fn values(name: u32) -> u64;
+    safe fn convolution(name: u32) -> u64;
+    safe fn state(name: u32) -> u64;
+    safe fn index(name: u32) -> u64;
+    safe fn ple_slot(name: u32) -> u64;
+    safe fn hidden_slot(name: u32) -> u64;
+    safe fn set_bytes(bytes: u64);
+}
+
+pub fn snapshot_slots(depth: u32, tokens: u32, stride: u32) {
+    let mut total = (tokens as u64) * (stride as u64);
+    let mut i = 0;
+    while i <= depth {
+        if i == depth { select_draft(0); } else { select_layer(i); }
+        total = total + keys(1);
+        total = total + values(2);
+        total = total + convolution(3);
+        total = total + state(4);
+        total = total + index(5);
+        i = i + 1;
+    }
+    total = total + ple_slot(6);
+    total = total + hidden_slot(7);
+    set_bytes(total);
+}

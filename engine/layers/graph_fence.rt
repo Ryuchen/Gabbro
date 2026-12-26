@@ -1,0 +1,16 @@
+unsafe extern "Rattle" {
+    safe fn input_slot(index: u32) -> u64;
+    safe fn drop_fence();
+}
+
+pub fn graph_fence(independent: u32, base: u32, outputs: u32, inputs: u32, workspace: u32) -> u32 {
+    if workspace == 1 { return base + outputs; }
+    let mut i = 0;
+    while i < inputs {
+        let slot = input_slot(i);
+        if slot >= independent as u64 && slot < base as u64 { return base; }
+        i = i + 1;
+    }
+    if independent < base { drop_fence(); }
+    independent
+}

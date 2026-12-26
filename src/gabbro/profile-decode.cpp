@@ -202,7 +202,7 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
         ids[0]=Sampling{}.sample(s.predict(s.forward({prompt.back()}),w.root));
     });
     audit_cache(s);
-    gbr::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
+    gbr::set_cache_limit(rattle::rattle_decode_budget(MemoryBudget::current().remaining()));
     measure("decode",steps-1,[&]{
         if(depth && ids[0]!=reference[0]) throw runtime_error("Oracle prefill mismatch");
         for(int i=1;i<steps;){
@@ -213,14 +213,14 @@ static int profile_cache(const Weights& w,int length,int steps,bool packed,int d
             int width=1+native::verification_depth(s.offset,min(depth,steps-i-1));
             vector<int> input{replay?reference[i-1]:ids[i-1]};
             if(width>1) input.insert(input.end(),reference.begin()+i,reference.begin()+i+width-1);
-            int prev=s.prev,older=s.older;
+            int prev=s.prev;
             auto tokens=native::Head::get(w).run(w,s.forward(input,width>1));
             for(int j=0;j<width;j++){
                 ids[i+j]=tokens[j];
                 if(depth && ids[i+j]!=reference[i+j])
                     throw runtime_error("Oracle divergence at token "+to_string(i+j+1));
             }
-            if(width>1) s.settle(input,width,prev,older);
+            if(width>1) s.settle(input,width,prev);
 #ifdef PROFILE_METAL
             gbr::metal::resolveTimes();
 #endif
@@ -282,7 +282,7 @@ int main(int argc,char** argv){
     for(int i=0;i<length-1;i+=2048)
         gbr::eval(s.forward({prompt.begin()+i,prompt.begin()+min(length-1,i+2048)}));
     int token=sampler.sample(s.predict(s.forward({prompt.back()}),w.root));
-    gbr::set_cache_limit(min(MemoryBudget::current().remaining(),size_t(1280)<<20));
+    gbr::set_cache_limit(rattle::rattle_decode_budget(MemoryBudget::current().remaining()));
     for(auto& table:{&w.arrays,&w.prepared}) for(auto& [key,v]:*table){
         if(v.has_primitive() || key.find(".packed_hc.")!=string::npos || key.find(".in_proj_packed.")!=string::npos) continue;
         size_t bytes=v.nbytes();

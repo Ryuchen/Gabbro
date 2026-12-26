@@ -1,0 +1,6 @@
+pub fn memory_limit(recommended: u64, device: u64, guard: u64) -> u64 {
+    let mut limit = recommended;
+    if device < limit { limit = device; }
+    if guard > 0u64 && guard < limit { limit = guard; }
+    limit
+}

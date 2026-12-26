@@ -1,0 +1,38 @@
+unsafe extern "Rattle" {
+    safe fn is_table(index: u32) -> u32;
+    safe fn map_table(index: u32);
+    safe fn resolve_name(index: u32);
+    safe fn vision_name() -> u32;
+    safe fn language_name() -> u32;
+    safe fn draft_name() -> u32;
+    safe fn shard_name() -> u32;
+    safe fn nested_draft() -> u32;
+    safe fn load_tensor(index: u32);
+    safe fn convolution() -> u32;
+    safe fn normalization() -> u32;
+    safe fn scales(suffix: u32) -> u32;
+    safe fn check_conv(channels: u32, kernel: u32, groups: u32);
+    safe fn check_norm(width: u32);
+    safe fn read_format(index: u32, suffix: u32);
+    safe fn publish_tensor();
+}
+
+pub fn weight_read(count: u32) {
+    let mut i = 0;
+    while i < count {
+        if is_table(i) == 1 { map_table(i); }
+        else {
+            resolve_name(i);
+            if (vision_name() == 1 || language_name() == 1 || draft_name() == 1) &&
+               shard_name() == 0 && nested_draft() == 0 {
+                load_tensor(i);
+                if convolution() == 1 { check_conv(8192, 4, 1); }
+                if normalization() == 1 { check_norm(128); }
+                let suffix = 1;
+                if scales(suffix) == 1 { read_format(i, suffix); }
+                publish_tensor();
+            }
+        }
+        i = i + 1;
+    }
+}

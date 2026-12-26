@@ -1,0 +1,62 @@
+unsafe extern "Rattle" {
+    safe fn reset_count();
+    safe fn reserve_block() -> u32;
+    safe fn meta(index: u32, value: u32);
+    safe fn publish_count();
+    safe fn set_cursor(x0: u32, x1: u32);
+    safe fn sync_group();
+    safe fn increment(x0: u32) -> u32;
+    safe fn id(x0: u32) -> u32;
+    safe fn cursor_count(x0: u32) -> u32;
+    safe fn prefix(x0: u32) -> u32;
+    safe fn put_total(x0: u32, x1: u32);
+    safe fn total(x0: u32) -> u32;
+    safe fn put_expert(x0: u32, x1: u32);
+    safe fn put_token(x0: u32, x1: u32);
+    safe fn put_inverse(x0: u32, x1: u32);
+}
+
+pub fn route_permutation(e: u32, count: u32, grouped: u32) {
+    if grouped == 1 { if e == 0 { reset_count(); } }
+    set_cursor(e, 0);
+    sync_group();
+    let mut i = e;
+    while i < count {
+        increment(id(i));
+        i = i + 256;
+    }
+    sync_group();
+    let n = cursor_count(e);
+    let mut start = prefix(n);
+    if e % 32 == 31 { put_total(e / 32, start + n); }
+    sync_group();
+    i = 0;
+    while i < e / 32 {
+        start = start + total(i);
+        i = i + 1;
+    }
+    if grouped == 1 {
+        let mut row = start;
+        while row < start + n {
+            let slot = reserve_block() * 3;
+            let mut rows = start + n - row;
+            if rows > 32 { rows = 32; }
+            meta(slot, row);
+            meta(slot + 1, e);
+            meta(slot + 2, rows);
+            row = row + 32;
+        }
+    }
+    set_cursor(e, start);
+    sync_group();
+    if grouped == 1 { if e == 0 { publish_count(); } }
+    i = e;
+    while i < count {
+        let expert = id(i);
+        let pos = increment(expert);
+        if grouped == 0 { put_expert(pos, expert); }
+        put_token(pos, i / 8);
+        put_inverse(i, pos);
+        i = i + 256;
+    }
+}

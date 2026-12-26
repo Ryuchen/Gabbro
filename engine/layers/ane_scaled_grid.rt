@@ -1,0 +1,24 @@
+unsafe extern "Rattle" {
+    safe fn allocate_output();
+    safe fn reuse_output();
+    safe fn pack_scaled(offset: u64);
+    safe fn unpack_scaled(offset: u64);
+    safe fn scaled_grid(scale_offset: u64, x: u32, y: u32, tx: u32, ty: u32);
+    safe fn submit_scaled();
+    safe fn finish_scaled();
+}
+
+pub fn ane_scaled_grid(first: u32, launch: u32, channels: u32, width: u32) {
+    if launch == 0 && first > 0 { reuse_output(); } else { allocate_output(); }
+    let offset = (first as u64) * (channels as u64) * 2u64;
+    let scale = (first as u64) * 4u64;
+    if launch == 1 {
+        pack_scaled(offset);
+        scaled_grid(scale, channels, width, 16, 16);
+        submit_scaled();
+    } else {
+        unpack_scaled(offset);
+        scaled_grid(scale, width, channels, 16, 16);
+        finish_scaled();
+    }
+}

@@ -1,0 +1,7 @@
+unsafe extern "Rattle" {
+    safe fn root_f32(value: f64) -> f64;
+    safe fn half_via_f32(value: f64) -> u32;
+}
+pub fn ple_divisor(width: u32) -> u32 {
+    half_via_f32(root_f32(width as f64))
+}

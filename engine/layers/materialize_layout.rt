@@ -1,0 +1,21 @@
+unsafe extern "Rattle" {
+    safe fn conversion(mode: u32);
+    safe fn append_axis(axis: u32);
+    safe fn copy_grid(threads: u32, src: u32, dst: u32, layout: u32);
+}
+
+pub fn materialize_layout(rank: u32, same: u32, half_input: u32, empty: u32) {
+    if empty == 1 { return; }
+    let mut mode = 0;
+    if same == 0 {
+        mode = 2;
+        if half_input == 1 { mode = 1; }
+    }
+    conversion(mode);
+    let mut i = rank;
+    while i > 0 {
+        i = i - 1;
+        append_axis(i);
+    }
+    copy_grid(256, 0, 1, 2);
+}

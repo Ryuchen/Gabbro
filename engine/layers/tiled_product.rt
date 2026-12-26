@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn product(width: u32, quantized: u32);
+    safe fn reduce_parts(groups: u32, bytes: u64);
+    safe fn direct_result();
+}
+
+pub fn tiled_product(m: u32, n: u32, k: u32, bits: u32, parts: u32) {
+    let mut width = k / parts;
+    if bits == 16 { width = width / 16 * 16; }
+    product(width, (bits != 16) as u32);
+    if parts == 1 { direct_result(); return; }
+    let count = (m as u64) * (n as u64);
+    reduce_parts(((count + 255u64) / 256u64) as u32, count * (parts as u64) * 4u64);
+}

@@ -1,0 +1,44 @@
+unsafe extern "Rattle" {
+    safe fn external_index(slot: u32) -> u32;
+    safe fn bind_output(index: u32);
+    safe fn last_read(slot: u32) -> u32;
+    safe fn fenced() -> u32;
+    safe fn set_completed(node: u32);
+    safe fn element_bytes(index: u32) -> u64;
+    safe fn rank(index: u32) -> u32;
+    safe fn dimension(index: u32, axis: u32) -> u32;
+    safe fn find_block(size: u64, completed: u32) -> u32;
+    safe fn block_count() -> u32;
+    safe fn reserve_block(size: u64);
+    safe fn bind_block(index: u32, last: u32);
+}
+
+pub fn graph_allocate(node: u32, base: u32, width: u32, completed: u32, outputs: u32) {
+    let mut limit = completed;
+    if fenced() == 1 {
+        limit = node;
+        set_completed(node);
+    }
+    let mut i = 0;
+    while i < width {
+        let slot = base + i;
+        let index = external_index(slot);
+        if index < outputs {
+            bind_output(index);
+        } else {
+            let mut size = element_bytes(i);
+            let axes = rank(i);
+            let mut axis = 0;
+            while axis < axes {
+                size = size * (dimension(i, axis) as u64);
+                axis = axis + 1;
+            }
+            let block = find_block(size, limit);
+            if block == block_count() { reserve_block(size); }
+            let mut end = last_read(slot);
+            if end < node { end = node; }
+            bind_block(block, end);
+        }
+        i = i + 1;
+    }
+}

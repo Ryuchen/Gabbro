@@ -1,0 +1,21 @@
+unsafe extern "Rattle" {
+    safe fn read_entry() -> u32;
+    safe fn publish_entry();
+    safe fn vocabulary_size() -> u32;
+    safe fn invalid_vocabulary();
+    safe fn open_specials() -> u32;
+    safe fn missing_specials();
+    safe fn next_special() -> u32;
+    safe fn publish_special();
+    safe fn start_matches(id: u32) -> u32;
+    safe fn close_matches(id: u32) -> u32;
+    safe fn wrong_template();
+}
+
+pub fn vocabulary(expected: u32) {
+    while read_entry() == 1 { publish_entry(); }
+    if vocabulary_size() != expected { invalid_vocabulary(); return; }
+    if open_specials() == 0 { missing_specials(); return; }
+    while next_special() == 1 { publish_special(); }
+    if start_matches(248045) == 0 || close_matches(248069) == 0 { wrong_template(); }
+}

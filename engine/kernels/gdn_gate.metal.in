@@ -1,0 +1,3 @@
+kernel void gdn_gate(device const half* y, device const half* z,
+    device const half* weight, device half* out, uint3 pos [[thread_position_in_grid]],
+    uint lane [[thread_index_in_simdgroup]]) {

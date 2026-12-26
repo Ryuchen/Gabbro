@@ -1,0 +1,31 @@
+unsafe extern "Rattle" {
+    safe fn dense_columns() -> u32;
+    safe fn scale_columns() -> u32;
+    safe fn group_size() -> u32;
+    safe fn left_axis(index: u32) -> u32;
+    safe fn right_axis(index: u32) -> u32;
+    safe fn alpha() -> f64;
+    safe fn adapter_scale() -> f64;
+    safe fn finite(scale: f64) -> u32;
+    safe fn invalid_dimensions();
+    safe fn invalid_scale();
+    safe fn install(transpose: u32, scale: f64);
+}
+
+pub fn adapter_config(peft: u32, quantized: u32, rows: u32) {
+    let mut columns = 0;
+    let mut group = 1;
+    if quantized == 1 { columns = scale_columns(); group = group_size(); }
+    else { columns = dense_columns(); }
+    let rank = left_axis(1 - peft);
+    if rank == 0 || left_axis(peft) != columns * group ||
+       right_axis(peft) != rank || right_axis(1 - peft) != rows {
+        invalid_dimensions();
+        return;
+    }
+    let mut scale = 0.0f64;
+    if peft == 1 { scale = alpha() / (rank as f64); }
+    else { scale = adapter_scale(); }
+    if finite(scale) == 0 || scale == 0.0f64 { invalid_scale(); return; }
+    install(peft, scale)
+}

@@ -1,0 +1,13 @@
+unsafe extern "Rattle" {
+    safe fn bind_logits();
+    safe fn bind_residual();
+    safe fn bind_scale();
+}
+
+pub fn expert_output(inject: u32) -> u32 {
+    bind_logits();
+    if inject == 0 { return 2048; }
+    bind_residual();
+    bind_scale();
+    8192
+}

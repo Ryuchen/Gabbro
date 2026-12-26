@@ -1,0 +1,25 @@
+unsafe extern "Rattle" {
+    safe fn prepare_block() -> u32;
+    safe fn pack_gdn(qkv: u32, z: u32, a: u32, b: u32);
+    safe fn check_router(experts: u32, width: u32);
+    safe fn check_projection(index: u32, input: u32, output: u32, group: u32, bits: u32, routed: u32);
+    safe fn pack_experts(left: u32, right: u32);
+}
+
+pub fn weight_layout(draft: u32, gdn8: u32, routed: u32) {
+    if draft == 0 {
+        let linear = prepare_block();
+        if linear == 1 && gdn8 == 1 { pack_gdn(0, 1, 2, 3); }
+    }
+    let mut bits = routed;
+    if draft == 1 { bits = 4; }
+    check_router(256, 2048);
+    check_projection(0, 2048, 512, 64, bits, 1);
+    check_projection(1, 2048, 512, 64, bits, 1);
+    check_projection(2, 512, 2048, 64, bits, 1);
+    check_projection(3, 2048, 512, 128, 8, 0);
+    check_projection(4, 2048, 512, 128, 8, 0);
+    check_projection(5, 512, 2048, 128, 8, 0);
+    check_projection(6, 2048, 1, 64, 8, 0);
+    pack_experts(0, 1);
+}

@@ -1,0 +1,25 @@
+unsafe extern "Rattle" {
+    safe fn last_use(slot: u32) -> u32;
+    safe fn required_bytes() -> u64;
+    safe fn block_bytes(slot: u32) -> u64;
+}
+
+pub fn graph_slot(count: u32, completed: u32) -> u32 {
+    let required = required_bytes();
+    let mut best = count;
+    let mut best_size = 0u64;
+    let mut slot = 0;
+    while slot < count {
+        if last_use(slot) < completed {
+            let bytes = block_bytes(slot);
+            if bytes >= required {
+                if best == count || bytes < best_size {
+                    best = slot;
+                    best_size = bytes;
+                }
+            }
+        }
+        slot = slot + 1;
+    }
+    best
+}

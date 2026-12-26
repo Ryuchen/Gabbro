@@ -1,0 +1,24 @@
+unsafe extern "Rattle" {
+    safe fn select_local(rows: u32, tiles: u32);
+    safe fn merge_local(rows: u32);
+    safe fn select_all(rows: u32);
+    safe fn build_index(rows: u32);
+    safe fn add_offset(offset: u32);
+}
+
+pub fn qsa_partition(rows: u32, tiles: u32) -> u32 {
+    let bytes = rows * 512 * 4;
+    let mut size = bytes;
+    add_offset(0);
+    if tiles > 1 {
+        add_offset(bytes);
+        add_offset(bytes * (1 + tiles));
+        size = bytes * (1 + 2 * tiles);
+        select_local(rows, tiles);
+        merge_local(rows);
+    } else {
+        select_all(rows);
+    }
+    build_index(rows);
+    size
+}

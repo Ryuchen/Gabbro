@@ -1,0 +1,41 @@
+unsafe extern "Rattle" {
+    safe fn snapshot_bytes() -> u64;
+    safe fn prefix_budget() -> u64;
+    safe fn hot_bytes() -> u64;
+    safe fn block_count() -> u64;
+    safe fn block_limit() -> u64;
+    safe fn persist_new();
+    safe fn retain_new(total: u64);
+    safe fn persist_oldest();
+    safe fn oldest_bytes() -> u64;
+    safe fn drop_oldest(total: u64);
+    safe fn index_new();
+    safe fn clear_index();
+    safe fn reindex_next();
+}
+
+pub fn prefix_store(enabled: u32, write_through: u32) {
+    if enabled == 0 { return; }
+    let size = snapshot_bytes();
+    let budget = prefix_budget();
+    let limit = block_limit();
+    if write_through == 1 || size > budget { persist_new(); }
+    if size <= budget { retain_new(hot_bytes() + size); }
+    let mut rebuild = 0;
+    while hot_bytes() > budget || block_count() > limit {
+        if write_through == 0 { persist_oldest(); }
+        drop_oldest(hot_bytes() - oldest_bytes());
+        rebuild = 1;
+    }
+    if rebuild == 1 {
+        clear_index();
+        let mut i = 0u64;
+        let count = block_count();
+        while i < count {
+            reindex_next();
+            i = i + 1u64;
+        }
+    } else {
+        if size <= budget { index_new(); }
+    }
+}

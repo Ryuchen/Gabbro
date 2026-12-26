@@ -1,0 +1,14 @@
+unsafe extern "Rattle" {
+    safe fn key_stride(axis: u32) -> u32;
+    safe fn value_stride(axis: u32) -> u32;
+    safe fn set_layout(index: u32, value: u32);
+}
+
+pub fn indexed_layout(rows: u32, offset: u32) {
+    set_layout(0, rows);
+    set_layout(1, offset);
+    set_layout(2, key_stride(1));
+    set_layout(3, key_stride(2));
+    set_layout(4, value_stride(1));
+    set_layout(5, value_stride(2));
+}

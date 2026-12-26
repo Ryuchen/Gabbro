@@ -1,0 +1,7 @@
+#include <metal_stdlib>
+using namespace metal;
+constant constexpr uint keep=@uint(count);
+        @kernel recover_state(in float* initial,in half* k,in float* decay,
+            in float* factors,out float* states,uint index [[thread_position_in_grid]]){
+        @body(recover_state)
+}

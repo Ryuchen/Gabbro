@@ -1,0 +1,10 @@
+unsafe extern "Rattle" {
+    safe fn append_identity();
+    safe fn append_mode(slot: u32);
+    safe fn append_tokens(bytes: u64);
+}
+pub fn prefix_key(n: u32, mtp: u32, stride: u32) {
+    append_identity();
+    append_mode(mtp);
+    append_tokens((n as u64) * (stride as u64));
+}

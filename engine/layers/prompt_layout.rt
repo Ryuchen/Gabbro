@@ -1,0 +1,26 @@
+unsafe extern "Rattle" {
+    safe fn product_layout(head: u32, stride: u32) -> u32;
+    safe fn query_product(dims: u32, masked: u32, rows: u32, columns: u32, heads: u32) -> u32;
+    safe fn probabilities(scores: u32, dims: u32, large: u32, threads: u32) -> u32;
+    safe fn value_product(probability: u32, dims: u32, rows: u32, columns: u32, width: u32, heads: u32) -> u32;
+}
+
+pub fn prompt_layout(n: u32, len: u32, projected: u32, pitch: u32, masked_input: u32) -> u32 {
+    let mut head = len * pitch;
+    let mut stride = pitch;
+    if projected == 1 {
+        head = 256;
+        stride = 512;
+    }
+    let mut width = len;
+    let mut large = 0;
+    if width > 4096 {
+        width = 4096;
+        large = 1;
+    }
+    let dims = product_layout(head, stride);
+    let rows = (n + 15) / 16;
+    let scores = query_product(dims, masked_input, rows, (len + 15) / 16, 16);
+    let probability = probabilities(scores, dims, large, ((width + 127) / 128) * 32);
+    value_product(probability, dims, rows, 256 / 16, 256, 16)
+}

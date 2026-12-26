@@ -1,0 +1,27 @@
+unsafe extern "Rattle" {
+    safe fn evaluate_scores();
+    safe fn exhausted() -> u32;
+    safe fn score_count() -> u32;
+    safe fn sample_row(first: u32, width: u32);
+    safe fn replace_token(row: u32, id: u32);
+    safe fn confirm_row(row: u32) -> u32;
+    safe fn matches_draft(consumed: u32, drawn: u32) -> u32;
+}
+
+pub fn generation_window(rows: u32, scores: u32) -> u32 {
+    let mut width = 0;
+    if scores == 1 {
+        evaluate_scores();
+        if rows > 0 { width = score_count() / rows; }
+    }
+    let mut row = 0;
+    while row < rows {
+        let close = exhausted();
+        if scores == 1 { sample_row(row * width, width); }
+        if close == 1 { replace_token(row, 248069); }
+        let drawn = confirm_row(row);
+        row = row + 1;
+        if matches_draft(row, drawn) == 0 { return row; }
+    }
+    row
+}

@@ -1,0 +1,13 @@
+unsafe extern "Rattle" {
+    safe fn available(slot: u32) -> u32;
+    safe fn create() -> u32;
+    safe fn save(slot: u32, plan: u32);
+    safe fn cached(slot: u32) -> u32;
+}
+
+pub fn row_program(rows: u32, capacity: u32) -> u32 {
+    if rows > capacity { return create(); }
+    let slot = rows - 1;
+    if available(slot) == 0 { save(slot, create()); }
+    cached(slot)
+}

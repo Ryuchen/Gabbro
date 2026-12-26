@@ -1,0 +1,27 @@
+unsafe extern "Rattle" {
+    safe fn bind_input();
+    safe fn bind_ids();
+    safe fn bind_packed();
+    safe fn bind_scales();
+    safe fn bind_biases();
+    safe fn bind_layout(rows: u32, columns: u32, width: u32, span: u32, parts: u32);
+    safe fn bind_block(index: u32);
+    safe fn bind_tokens();
+}
+
+pub fn expert_arguments(matrix: u32, gate: u32, rows: u32, width: u32, columns: u32) -> u32 {
+    bind_input();
+    if matrix == 0 { bind_ids(); }
+    bind_packed();
+    bind_scales();
+    bind_biases();
+    let mut n = columns;
+    if matrix == 1 {
+        if gate == 1 { n = n / 2; }
+        bind_layout(rows, n, width, width, 1);
+        bind_block(0);
+        bind_block(1);
+    }
+    bind_tokens();
+    n
+}

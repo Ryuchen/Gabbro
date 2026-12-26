@@ -1,0 +1,19 @@
+unsafe extern "Rattle" {
+    safe fn factor() -> f64;
+    safe fn input_value(index: u64) -> f64;
+    safe fn store_scaled(index: u64, value: f64);
+    safe fn copy_value(src: u64, dst: u64);
+}
+
+pub fn adapter_layout(rows: u32, columns: u32, transpose: u32, scaled: u32) {
+    let height = rows as u64;
+    let width = columns as u64;
+    let mut i = 0u64;
+    while i < height * width {
+        let mut j = i;
+        if transpose == 1 { j = i % width * height + i / width; }
+        if scaled == 1 { store_scaled(j, input_value(i) * factor()); }
+        else { copy_value(i, j); }
+        i = i + 1u64;
+    }
+}

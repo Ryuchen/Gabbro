@@ -1,0 +1,7 @@
+#include <metal_stdlib>
+using namespace metal;
+constant constexpr int n=@uint(rows);
+        #define GDN_WINDOW n
+        #if @uint(rows) > 1
+#define GDN_FACTORS
+#endif

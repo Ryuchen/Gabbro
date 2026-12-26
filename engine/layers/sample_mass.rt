@@ -1,0 +1,52 @@
+unsafe extern "Rattle" {
+    safe fn ranked_score(index: u32) -> f64;
+    safe fn round_score(value: f64) -> f64;
+    safe fn temperature_scale() -> f64;
+    safe fn exponential(value: f64) -> f64;
+    safe fn probability(index: u32) -> f64;
+    safe fn store_probability(index: u32, value: f64);
+    safe fn minimum_mass() -> f64;
+    safe fn nucleus() -> f64;
+}
+
+pub fn sample_mass(count: u32, trim: u32) -> u32 {
+    let mut k = count;
+    let mut i = 0;
+    let best = ranked_score(0);
+    while i < count {
+        let delta = round_score(ranked_score(i) - best);
+        let p = exponential(delta / temperature_scale());
+        store_probability(i, p);
+        i = i + 1;
+    }
+    if trim == 1 {
+        while k > 1 {
+            if probability(k - 1) >= minimum_mass() { break; }
+            k = k - 1;
+        }
+    }
+    let mut total = 0.0f64;
+    i = 0;
+    while i < k {
+        total = total + probability(i);
+        i = i + 1;
+    }
+    let mut cutoff = total * nucleus();
+    let mut mass = 0.0f64;
+    let mut n = 0;
+    while n < k {
+        let p = probability(n);
+        mass = mass + p;
+        cutoff = cutoff - p;
+        n = n + 1;
+        if cutoff <= 0.0f64 { break; }
+    }
+    let mut sum = 0.0f64;
+    i = 0;
+    while i + 1 < n {
+        sum = sum + probability(i) / mass;
+        store_probability(i, sum);
+        i = i + 1;
+    }
+    n
+}

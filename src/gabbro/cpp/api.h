@@ -2,51 +2,10 @@
 #include "http.h"
 #include "decode.h"
 #include "tokenizer.h"
+#include <coroutine>
 #include <libproc.h>
 #include <sys/resource.h>
 
-
-
-// Buffer partial UTF-8 characters and any suffix that could begin a stop string.
-struct Text {
-    vector<string> stops;
-    string pending,output;
-    function<void(const string&)> emit;
-    bool flush(bool final=false){
-        size_t end=pending.size();
-        bool hit=false;
-        for(auto& stop:stops){
-            auto pos=pending.find(stop);
-            if(pos!=string::npos){end=min(end,pos);hit=true;}
-        }
-        if(!hit && !final){
-            for(auto& stop:stops){
-                for(size_t n=1;n<stop.size() && n<=pending.size();n++)
-                    if(pending.compare(pending.size()-n,n,stop,0,n)==0) end=min(end,pending.size()-n);
-            }
-        }
-        string piece;
-        size_t i=0;
-        while(i<end){
-            unsigned char c=pending[i];
-            size_t count=c<128?1:c>=194 && c<=223?2:c>=224 && c<=239?3:c>=240 && c<=244?4:0;
-            if(i+count>end && !final && !hit) break;
-            bool valid=count && i+count<=end;
-            for(size_t j=1;valid && j<count;j++)
-                valid=((unsigned char)pending[i+j]&192)==128;
-            if(valid && count>2){
-                unsigned char d=pending[i+1];
-                valid=!(c==224 && d<160) && !(c==237 && d>=160) &&
-                      !(c==240 && d<144) && !(c==244 && d>=144);
-            }
-            if(valid){piece.append(pending,i,count);i+=count;}
-            else{piece+="\xef\xbf\xbd";i++;}
-        }
-        if(hit) pending.clear(); else pending.erase(0,i);
-        if(!piece.empty()){output+=piece;emit(piece);}
-        return !hit;
-    }
-};
 struct Resources {
     rusage_info_v6 r{};
     int64_t cpu_ns=0;
@@ -77,14 +36,36 @@ struct Resources {
 #include "maintenance.h"
 #include "global_settings.h"
 #include "catalogue.h"
-#include "recipes.h"
 #include "search.h"
 #include "upload.h"
 #include "context_bench.h"
 #include "ane_tuning.h"
 #include "accuracy.h"
 
+struct Inference {
+    struct promise_type;
+    using Handle=coroutine_handle<promise_type>;
+    struct promise_type {
+        PackedPrompt* prompt=nullptr;
+        exception_ptr error;
+        Inference get_return_object(){return Inference(Handle::from_promise(*this));}
+        suspend_never initial_suspend() noexcept {return {};}
+        suspend_always final_suspend() noexcept {return {};}
+        suspend_always yield_value(PackedPrompt* row){prompt=row;return {};}
+        void return_void(){}
+        void unhandled_exception(){error=current_exception();}
+    };
+    Handle task;
+    explicit Inference(Handle h):task(h){}
+    Inference(Inference&& other) noexcept:task(exchange(other.task,{})){}
+    ~Inference(){if(task) task.destroy();}
+    void check() const {
+        if(auto e=task.promise().error) rethrow_exception(e);
+    }
+};
+
 struct Service {
+    vector<pair<shared_ptr<Http>,Inference>> pending;
     Depot depot;
     Maintenance maintenance;
     Uploads uploads;
@@ -110,7 +91,7 @@ struct Service {
     int64_t serial=0,log_count=0;
     Service(const string& path,Sampling opts,const map<string,string>& extra,AneMode mode,bool lazy,Integrations& services,const fs::path& directory,int port)
         :state((server_options.official?server_options.state_root:directory)/"state"/to_string(port),port,services.key),console{directory/"web"},history(state.directory),activity(state,directory.parent_path().parent_path()/"data/bench_corpora"),links(services),models(path,extra,mode,lazy),defaults(opts){
-        defaults.flash_path=(directory/"dflash2/model.safetensors").string();
+        defaults.draft_directory=directory;
         accuracy.data=directory/"eval-data";
         activity.job_control=[this](Http& c){
             if(c.path=="/admin/api/stats" && c.method=="GET"){
@@ -127,7 +108,7 @@ struct Service {
         auto config=get(state.data.get(),"global");
         history.enabled=flag(config,"usage_history",true);
         GlobalSettings::read_runtime(defaults,config);
-        defaults.depth=integer(config,"mtp_depth",defaults.depth,0,3);
+        defaults.depth=integer(config,"mtp_depth",defaults.depth,0,7);
         defaults.chunk=integer(config,"chunk",defaults.chunk,32,8192);
         defaults.adaptive=flag(config,"adaptive_mtp",defaults.adaptive);
         if(!lazy) models.load(state.primary(models));
@@ -158,15 +139,9 @@ struct Service {
             if(uploads.busy()){client.error("Upload still running","409 Conflict");return;}
             maintenance.restart(client,depot);return;
         }
-        if(client.path=="/admin/api/presets/refresh" && client.method=="POST"){
-            maintenance.submit(activity.incoming,[]{
-                return dump(Transfer::meta("https://omlx.ai/assets/omlx_preset.json").get());
-            });return;
-        }
         if(client.path=="/v1/models" || client.path=="/admin/api/models" || client.path=="/admin/api/hf/models"){
             state.discover(models,depot);
         }
-        if(Recipes::route(client,state,models,maintenance,activity.incoming)) return;
         if(Catalogue::remove(client,models,depot,state)) return;
         if(client.method=="GET" && (client.path.starts_with("/admin/api/hf/") || client.path.starts_with("/admin/api/ms/")) &&
            (client.path.ends_with("/search") || client.path.ends_with("/recommended"))){
@@ -209,7 +184,7 @@ struct Service {
             auto tokens=engine.tokenizer.chat(get(doc.get(),"messages"),flag(doc.get(),"enable_thinking"),
                                               nullptr,get(doc.get(),"tools"));
             auto& cache=engine.prefix;
-            bool mtp=integer(doc.get(),"mtp_depth",defaults.depth,0,3)>0;
+            bool mtp=integer(doc.get(),"mtp_depth",defaults.depth,0,7)>0;
             size_t hot=cache.probe(tokens,mtp),disk=cache.disk_probe(tokens,mtp);
             client.respond(head+",\"model_loaded\":true,\"total_tokens\":"+to_string(tokens.size())+
                 ",\"block_size\":1,\"total_blocks\":"+to_string(tokens.size())+
@@ -279,9 +254,11 @@ struct Service {
             return;
         }
         if(models.route(client) || store.route(client)) return;
-        infer(client);
+        auto job=infer(client);
+        job.check();
+        if(!job.task.done()) pending.emplace_back(activity.incoming,std::move(job));
     }
-    void infer(Http& client){
+    Inference infer(Http& client){
         ResponseProtocol wire(client,store);
         bool decision=client.path=="/v1/decisions" || client.path=="/v1/systemone";
         bool chat=wire.alternate() || client.path=="/v1/chat/completions";
@@ -289,7 +266,7 @@ struct Service {
         bool detokenize=client.path=="/v1/detokenize" || client.path=="/detokenize";
         if(client.method!="POST" || (client.path!="/v1/audio/speech" && !decision && !chat && !tokenize && !detokenize && client.path!="/v1/completions" &&
            client.path!="/v1/embeddings" && client.path!="/v1/rerank")){
-            client.error("Unsupported endpoint","404 Not Found");return;
+            client.error("Unsupported endpoint","404 Not Found");co_return;
         }
         auto root=client.parse();
         J req=root.get();
@@ -300,7 +277,7 @@ struct Service {
                                  get(req,"language")?str(get(req,"language")):"zh-CN",
                                  real_option(req,"speed",1,.25,4),format=="wav");
             client.binary(data,"audio/"+format);
-            return;
+            co_return;
         }
         string model_id=get(req,"model")?str(get(req,"model")):state.primary(models);
         if(client.path=="/v1/messages" && model_id.starts_with("claude-")){
@@ -312,14 +289,16 @@ struct Service {
             }
         }
         auto base_id=state.resolve(models,model_id,req);
-        if(!models.paths.contains(base_id)){client.error("Unknown model","404 Not Found");return;}
+        if(!models.paths.contains(base_id)){client.error("Unknown model","404 Not Found");co_return;}
         if(wire.alternate()) wire.prepare(req,model_id);
+        bool switch_model=!pending.empty() && base_id!=models.active;
+        if(switch_model) co_yield nullptr;
         auto& engine=models.load(base_id);
         auto& tokenizer=engine.tokenizer;
         auto& weights=engine.weights;
-        if(decision){Readout{engine}.decisions(client,req,model_id,client.path=="/v1/systemone");return;}
-        if(client.path=="/v1/embeddings"){Readout{engine}.embeddings(client,req,model_id);return;}
-        if(client.path=="/v1/rerank"){Readout{engine}.rerank(client,req,model_id);return;}
+        if(decision){Readout{engine}.decisions(client,req,model_id,client.path=="/v1/systemone");co_return;}
+        if(client.path=="/v1/embeddings"){Readout{engine}.embeddings(client,req,model_id);co_return;}
+        if(client.path=="/v1/rerank"){Readout{engine}.rerank(client,req,model_id);co_return;}
         J tools=get(req,"tools");
         if(tools && length(tools)==0) tools=nullptr;
         string forced,tool_prefix;
@@ -344,7 +323,7 @@ struct Service {
             for(auto id:ids) decoded.pending+=tokenizer.tokens.at(id);
             decoded.flush(true);
             client.respond("{\"prompt\":"+json_quote(decoded.output)+"}");
-            return;
+            co_return;
         }
         for(auto field:{"functions","suffix","best_of"})
             if(get(req,field)) throw invalid_argument(string("Unsupported option ")+field);
@@ -359,10 +338,13 @@ struct Service {
         auto strategy=get(req,"mtp_strategy")?str(get(req,"mtp_strategy")):defaults.strategy;
         if(strategy!="default" && strategy!="cost") throw invalid_argument("Invalid mtp_strategy");
         opts.strategy=strategy;
-        opts.depth=integer(req,"mtp_depth",defaults.depth,0,3);
+        opts.dmtp=flag(req,"dmtp_enabled");
+        opts.dflash=flag(req,"dflash_enabled",!opts.dmtp && defaults.dflash);
+        if(opts.dmtp && opts.dflash) throw invalid_argument("Choose either DMTP or DFlash2");
+        opts.depth=integer(req,"mtp_depth",opts.dmtp?7:defaults.depth,opts.dmtp?2:0,7);
+        opts.mtp_sampling=NativeState::mtp_sampling(req,defaults.mtp_sampling);
         opts.adaptive=flag(req,"adaptive_mtp",defaults.adaptive);
         opts.limit=integer(req,"max_completion_tokens",integer(req,"max_tokens",128,1,8192),1,8192);
-        opts.dflash=flag(req,"dflash_enabled",defaults.dflash);
         opts.temperature=real_option(req,"temperature",0,0,2);
         opts.top_p=real_option(req,"top_p",1,1e-10,1);
         opts.min_p=real_option(req,"min_p",0,0,1);
@@ -391,7 +373,7 @@ struct Service {
             if(tools || opts.temperature || get(req,"stop") || flag(req,"enable_thinking") ||
                flag(get(req,"chat_template_kwargs"),"enable_thinking"))
                 throw invalid_argument("Structured output requires greedy generation without tools, thinking or stop");
-            if(opts.dflash) throw invalid_argument("DFlash2 cannot verify structured output");
+            if(opts.dflash || opts.dmtp) throw invalid_argument("External drafts cannot verify structured output");
             grammar.emplace(tokenizer,format);
             opts.constrain=[&](const float* p,int n){return grammar->choose(p,n);};
         }
@@ -426,7 +408,7 @@ struct Service {
         }else{
             ids=input_tokens(tokenizer,get(req,"prompt"));
         }
-        if(wire.count){client.respond("{\"input_tokens\":"+to_string(ids.size())+"}");return;}
+        if(wire.count){client.respond("{\"input_tokens\":"+to_string(ids.size())+"}");co_return;}
         if(tokenize){
             string tokens,strings;
             bool names=flag(req,"return_token_strs");
@@ -444,7 +426,7 @@ struct Service {
             }
             client.respond("{\"count\":"+to_string(ids.size())+",\"max_model_len\":"+to_string(weights.context)+",\"tokens\":["+tokens+
                 "]"+(names?",\"token_strs\":["+strings+"]":"")+"}");
-            return;
+            co_return;
         }
         auto global=integer(get(get(state.data.get(),"global"),"sampling"),"max_context_window",
                             Weights::max_context,1,Weights::max_context);
@@ -452,7 +434,7 @@ struct Service {
         if(ids.empty() || ids.size()+opts.limit>size_t(context))
             throw invalid_argument("Expected 1 to "+to_string(context)+" total tokens");
         bool return_ids=flag(req,"return_token_ids");
-        engine.prepare_draft(opts);
+        if(opts.dmtp && ids.size()+opts.limit>262144) throw invalid_argument("DMTP supports up to 262144 tokens");
         if(return_ids && stream) throw invalid_argument("return_token_ids requires non-streaming output");
         string token_list;
         Text text;
@@ -465,13 +447,23 @@ struct Service {
         }else if(stop) text.stops.push_back(str(stop));
         for(auto& s:text.stops) if(s.empty() || s.size()>256) throw invalid_argument("Invalid stop string");
         string id=(chat?"chatcmpl-":"cmpl-")+to_string(getpid())+"-"+to_string(++serial);
+        auto prefix=client.cache_read && server_options.cache && flag(req,"cache_prompt",true)?&engine.prefix:nullptr;
+        PackedPrompt row{ids,opts,opts.packed_kv?nullptr:prefix,{},{}};
+        bool candidate=!switch_model && !wire.alternate() && media.spans.empty() && !opts.dmtp && !opts.dflash &&
+            ids.size()>2 && weights.adapters.empty() && opts.chunk<=2048 &&
+            (!pending.empty() || activity.inbox.waiting()) && row.cold();
+        if(candidate) co_yield &row;
+        else if(!switch_model && !pending.empty()) co_yield nullptr;
+        engine.prepare_draft(opts);
         activity.current=Activity::Active{model_id,id,ids.size()};
+        activity.decode={};
+        opts.live=&activity.decode;
 
         string kind=chat?(stream?"chat.completion.chunk":"chat.completion"):"text_completion";
         string head="{\"id\":"+json_quote(id)+",\"object\":"+json_quote(kind)+",\"created\":"+
             to_string(time(nullptr))+",\"model\":"+json_quote(model_id)+",\"choices\":[";
         auto choice=[&](string content,string finish){
-            string item=chat?(stream?"\"delta\":" : "\"message\":")+content:"\"text\":"+content;
+            string item=chat?(stream?"\"delta\":":"\"message\":")+content:"\"text\":"+content;
             if(opts.report) item+=",\"logprobs\":{\"content\":["+probs.entries+"]}";
             return head+"{\"index\":0,"+item+",\"finish_reason\":"+finish+"}]";
         };
@@ -504,7 +496,7 @@ struct Service {
             text.pending+=tokenizer.tokens.at(token);
 
             return text.flush();
-        },media.spans.empty()?nullptr:&media,client.cache_read&&server_options.cache&&flag(req,"cache_prompt",true)?&engine.prefix:nullptr,engine.projection.get());
+        },media.spans.empty()?nullptr:&media,prefix,engine.projection.get(),row.state?&row:nullptr);
         models.requests++;
         models.generated+=stats.generated;
         history.count(base_id,ids.size(),stats);
@@ -529,6 +521,7 @@ struct Service {
             ",\"generation_tokens_per_second\":"+(decode_seconds>0?to_string(stats.generated/decode_seconds):"null")+"}";
         string metrics="\"metrics\":{\"ttft_s\":"+to_string(stats.ttft)+",\"elapsed_s\":"+to_string(stats.total)+
             ","+engine.usage().fields(before_ane)+
+            ",\"packed_prefill_requests\":"+to_string(row.requests)+",\"packed_prefill_tokens\":"+to_string(row.tokens)+
             ",\"cached_tokens\":"+to_string(stats.cached)+
             ",\"ple_hot_rows\":"+to_string(stats.hot_hits)+",\"ple_prefetches\":"+to_string(stats.overlaps)+
             ",\"graph_captures\":"+to_string(stats.captures)+",\"graph_replays\":"+to_string(stats.replays)+
@@ -551,7 +544,7 @@ struct Service {
         if(wire.alternate()){
             if(tools) wire.piece(text.output);
             wire.finish(req,text.output,calls,int(ids.size()),stats.generated,stats.stopped);
-            return;
+            co_return;
         }
         if(stream){
             if(tools && !text.output.empty()) client.event(choice("{\"content\":"+json_quote(text.output)+"}","null")+"}");

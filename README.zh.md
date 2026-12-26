@@ -1,8 +1,8 @@
-# Gabbro · 从 oMLX Native 到 M1 Max 单机推理
+# Gabbro · M1 Max 单机推理
 
 > 本文保留更名前的实验数据与当时的构建方式。当前命令和依赖见[项目首页](README.md)。
 
-[项目首页](README.md) · [操作手册](src/gabbro/README.md) · [接口覆盖表](src/gabbro/routes.csv) · [历史 Python 中文文档](https://github.com/Ryuchen/Gabbro/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md)
+[项目首页](README.md) · [操作手册](src/gabbro/README.md) · [历史 Python 中文文档](https://github.com/Ryuchen/Gabbro/blob/5872dbca35ec1f74e64229e7c0caa9c8f33b6c2f/README.zh.md)
 
 以下记录描述历史版本。当前构建和支持范围见 [Gabbro 主页](README.md)。研究对象是单台 Mac 上的单个生成请求。首 token 延迟、后续生成速度和生成结果是否改变，需要分开验证。
 
@@ -12,7 +12,7 @@
 |---|---|---|
 | 初期研究 | 对比分块、GPU 调度、量化解包、草稿验证成本和 CPU、GPU、ANE 分工。试验过 CPU NEON INT8、双缓冲、异步队列、动态微批及词表预测 | 下文列出实际进入原生服务的路径。实验参数和局部内核结果不能当作服务器默认行为 |
 | [0.8.7](https://github.com/Ryuchen/Gabbro/commit/55f529a9) | 将推理循环迁到 C++，用 MLX 加载权重和构图，Metal 执行专用算子。引入原生分词、流式生成、模型接口及本地打包 | [模型执行](src/gabbro/cpp/model.h)、[分词](src/gabbro/cpp/tokenizer.h)、[生成循环](src/gabbro/cpp/decode.h) |
-| [WebUI 与管理接口](https://github.com/Ryuchen/Gabbro/commit/80416f10) | 复用上游页面与静态资源，接入原生控制台、聊天、设置、模型管理、缓存、日志、用量和性能测试 | [Web 构建](src/gabbro/build-web)、[原生页面扩展](src/gabbro/web/)、[HTTP 接口](src/gabbro/cpp/api.h) |
+| [WebUI 与管理接口](https://github.com/Ryuchen/Gabbro/commit/80416f10) | 复用既有页面与静态资源，接入原生控制台、聊天、设置、模型管理、缓存、日志、用量和性能测试 | [Web 构建](src/gabbro/build-web)、[原生页面扩展](src/gabbro/web/)、[HTTP 接口](src/gabbro/cpp/api.h) |
 | [v0.8.7r2](https://github.com/Ryuchen/Gabbro/pull/1) | 接入下表六项推理改动，修复 HC 与 GDN 舍入差异。迁移命令行、启动器、诊断和集群检查，区分前台运行与托管安装 | [CLI](src/gabbro/cpp/cli/)、[CLI 回归](src/gabbro/check-cli.cjs) |
 | [v0.8.7r3](https://github.com/Ryuchen/Gabbro/pull/2) | 从可执行文件定位内置语料，修复独立配置目录或 Homebrew 环境下性能页返回 HTTP 400 的问题 | [发布包](https://github.com/Ryuchen/Gabbro/releases/tag/v0.8.7r3)、[基准实现](src/gabbro/cpp/activity.h) |
 | [v0.8.7r4](https://github.com/Ryuchen/Gabbro/releases/tag/v0.8.7r4) | 小窗口归一化与常量复用、验证融合、跨 token 权重复用、长上下文缓存和更细的资源计数 | [内核对照测试](src/gabbro/check-kernels.cpp) 和下方实测 |
@@ -48,9 +48,9 @@
 
 ### 服务与硬件边界
 
-原生实现通过 C++20 调用 MLX 和 Metal，媒体桥接使用 Objective-C++。控制台与聊天界面复用上游模板和 12 种语言资源。服务还包括 TLS、密钥和会话、工具调用、MCP、部分图片与音频接口、Qwen4-35B-A3B-oQ3e-mtp 注册与加载。
+原生实现通过 C++20 调用 MLX 和 Metal，媒体桥接使用 Objective-C++。控制台与聊天界面复用既有模板和 12 种语言资源。服务还包括 TLS、密钥和会话、工具调用、MCP、部分图片与音频接口、Qwen4-35B-A3B-oQ3e-mtp 注册与加载。
 
-[接口清单](src/gabbro/routes.csv) 对照固定上游版本，记录接口实现范围。接入页面不等于实现每个后端选项。集群命令中的规划和检查也不代表可以跨机执行完整推理。
+接入页面不等于实现每个后端选项。集群命令中的规划和检查也不代表可以跨机执行完整推理。
 
 ## 从源码构建
 
@@ -67,7 +67,7 @@
 ./local/m1max/serve --model /path/to/Qwen4-35B-A3B-oQ3e-mtp --port 18092
 ```
 
-[serve](src/gabbro/serve) 是直接指定单个检查点的原生入口。[omlx serve](src/gabbro/omlx) 使用上游风格的模型父目录配置。开发构建产物在 `.dev/cpp` 内。
+[serve](src/gabbro/serve) 是直接指定单个检查点的原生入口。开发构建产物在 `.dev/cpp` 内。
 
 ## 测量结果与取舍
 
@@ -105,7 +105,7 @@
 
 后两行在此长度走相同路径。实测收益只适用于这组负载，16K 是依据已有样本选取的边界。没有直接测量 DRAM 带宽、单独 GPU 功耗或整机电量。测试使用 macOS 进程归因能耗，系统调度和热状态会影响结果。
 
-更早的自适应 MTP 对照中，上游 Python、历史优化 Python、r3 原生版分别为 58.16、69.18、42.67 tok/s。三者使用的分块、调度与计时边界不同，部分输出也不同。这组数据不能用于证明编程语言本身的速度差异，或宣称原生版全面超过上游。
+更早的自适应 MTP 对照中，早期 Python 实现、历史优化版本、r3 原生版分别为 58.16、69.18、42.67 tok/s。三者使用的分块、调度与计时边界不同，部分输出也不同。这组数据不能用于证明编程语言本身的速度差异，或宣称原生版全面超过早期实现。
 
 ### 如何核验
 

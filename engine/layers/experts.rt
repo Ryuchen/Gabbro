@@ -1,0 +1,41 @@
+unsafe extern "Rattle" {
+    safe fn route_adapter(x: u32) -> u32;
+    safe fn route_step(x: u32) -> u32;
+    safe fn route_logits(x: u32) -> u32;
+    safe fn dense_input(x: u32) -> u32;
+    safe fn fused_experts(x: u32, logits: u32) -> u32;
+    safe fn top_experts(logits: u32) -> u32;
+    safe fn routed_experts(x: u32, routes: u32) -> u32;
+    safe fn shared_ane(x: u32, routed: u32, slot: u32) -> u32;
+    safe fn gate_projection(x: u32) -> u32;
+    safe fn up_projection(x: u32) -> u32;
+    safe fn shared_activation(gate: u32, up: u32) -> u32;
+    safe fn shared_down(gated: u32) -> u32;
+    safe fn shared_gate(x: u32) -> u32;
+    safe fn combine_experts(routed: u32, shared: u32, scale: u32) -> u32;
+}
+
+pub fn experts(x: u32, n: u32, target: u32, decode: u32, adapted: u32, offload: u32) -> u32 {
+    let mut planned = 0;
+    let mut logits = 0;
+    if adapted == 1 {
+        logits = route_adapter(x);
+    } else {
+        if target == 1 { planned = decode; }
+        if planned == 1 { logits = route_step(x); }
+        else { logits = route_logits(x); }
+    }
+    if target == 1 && (n <= 4 || planned == 1) {
+        if planned == 1 { return fused_experts(x, logits); }
+        return fused_experts(dense_input(x), logits);
+    }
+    let routed = routed_experts(x, top_experts(logits));
+    if offload == 1 {
+        if n >= 32 {
+            let shared = shared_down(shared_ane(x, routed, 0));
+            return combine_experts(routed, shared, shared_gate(x));
+        }
+    }
+    let shared = shared_down(shared_activation(gate_projection(x), up_projection(x)));
+    combine_experts(routed, shared, shared_gate(x))
+}

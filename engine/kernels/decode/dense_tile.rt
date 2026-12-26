@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+unsafe extern "Rattle" {
+    safe fn reset();
+    safe fn input_at(index: u32) -> f32;
+    safe fn weight_at(index: u32) -> f32;
+    safe fn set_left(i: u32, value: f32);
+    safe fn set_right(i: u32, value: f32);
+    safe fn mma();
+    safe fn tile_value(index: u32) -> f32;
+    safe fn total_value(index: u32) -> f32;
+    safe fn save_total(index: u32, value: f32);
+    safe fn output(index: u32, value: f32);
+}
+
+pub fn dense_tile(lane: u32, tx: u32, ty: u32, rows: u32, cols: u32, depth: u32, parts: u32) {
+    let r = (lane & 16) / 4 + (lane / 2 & 3);
+    let c = (lane / 2 & 4) + 2 * (lane & 1);
+    let row = ty * 8 + r;
+    let col = tx * 8 + c;
+    let span = depth / parts / 16 * 16;
+    let mut p = 0u32;
+    while p < parts {
+        reset();
+        let mut length = span;
+        if p + 1 == parts { length = depth - p * span; }
+        let mut tail = 0u32;
+        if parts == 1 { tail = length % 16; }
+        let mut block = 0u32;
+        while block < length {
+            let mut i = p * span + block;
+            if block < tail { i = i + length - tail; }
+            else { i = i - (tail + 7) / 8 * 8; }
+            let mut j = 0u32;
+            while j < 2 {
+                let mut a = 0.0f32;
+                let mut b = 0.0f32;
+                if row < rows { if i + c + j < depth { a = input_at(row * depth + i + c + j); } }
+                if col + j < cols { if i + r < depth { b = weight_at((col + j) * depth + i + r); } }
+                set_left(j, a);
+                set_right(j, b);
+                j = j + 1;
+            }
+            mma();
+            block = block + 8;
+        }
+        save_total(0, total_value(0) + tile_value(0));
+        save_total(1, total_value(1) + tile_value(1));
+        p = p + 1;
+    }
+    if row < rows {
+        let mut j = 0u32;
+        while j < 2 {
+            if col + j < cols { output(row * cols + col + j, total_value(j)); }
+            j = j + 1;
+        }
+    }
+}

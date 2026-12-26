@@ -3,15 +3,15 @@
   "corpora": [
     {
       "file": "code_python.txt",
-      "bytes": 1500595,
-      "characters": 1499992,
-      "sha256": "59f6ec70e0b687ec49463dda575322348d7efe0d0770e69ff37b0e3ec6907aa1"
+      "bytes": 1500593,
+      "characters": 1500490,
+      "sha256": "d8cc4b76aeb690a395dac0c14947b2f1f505e8683ac67c61a5c2d8256a152837"
     },
     {
       "file": "code_mixed.txt",
-      "bytes": 1602480,
-      "characters": 1601487,
-      "sha256": "ac3fbc6b16bf18cbc76fd022c1d9ff1b1c4484587815ea6a882b9c7731b2277a"
+      "bytes": 1602478,
+      "characters": 1602478,
+      "sha256": "c3d54c4a69349d21dae825eca69a1705911a68e273b94e1a3157e6189b2e86c8"
     },
     {
       "file": "novel_ko.txt",
@@ -34,23 +34,19 @@
   ],
   "representative_token_counts": {
     "Qwen3.6": {
-      "code_python.txt": 340883,
-      "code_mixed.txt": 410409,
       "novel_ko.txt": 441225,
       "novel_en.txt": 311730,
       "novel_ja.txt": 297031
     },
     "DeepSeek-V4": {
-      "code_python.txt": 338047,
-      "code_mixed.txt": 402092,
       "novel_ko.txt": 504071,
       "novel_en.txt": 309112,
       "novel_ja.txt": 351506
     }
   },
   "sources": {
-    "code_python": "oMLX production Python source snapshot",
-    "code_mixed": "oMLX Python, Swift, JavaScript/Jinja, C++/Metal source snapshot",
+    "code_python": "cpython-3.13.11 Lib source snapshot (Python Software Foundation License), sorted walk excluding test directories",
+    "code_mixed": "cpython-3.13.11 Python (Lib) and C (Objects, Python, Parser) source snapshot (Python Software Foundation License), round-robin interleave of sorted lists",
     "novel_ko": {
       "repository": "https://github.com/AKS-DHLAB/KNoTE",
       "commit": "add4f9dd99db7e322018d9993c86aadd8e8f4335",
@@ -90,7 +86,7 @@
         "dataset/33_Kang So-cheon_The Photo Studio that Takes Pictures of Dreams.xml"
       ]
     },
-    "novel_en": "https://raw.githubusercontent.com/jundot/omlx/34e9e985b753509e0172d31b99331419436e575f/omlx/admin/bench_corpus.txt",
+    "novel_en": "Moby-Dick by Herman Melville, public domain; reference https://www.gutenberg.org/files/2701/2701-0.txt",
     "novel_ja": [
       "https://www.aozora.gr.jp/cards/000148/files/773_ruby_5968.zip",
       "https://www.aozora.gr.jp/cards/000148/files/789_ruby_5639.zip"

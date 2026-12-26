@@ -1,0 +1,56 @@
+{
+  "kernels": {
+    "gdn_gate": {
+      "params": {
+        "token": "pos.z",
+        "head": "pos.y",
+        "lane": "lane"
+      },
+      "operations": {
+        "read_delta": ["f32 u32", "float(y[{0}])"],
+        "read_gate": ["f32 u32", "float(z[{0}])"],
+        "read_norm": ["f32 u32", "float(weight[{0}])"],
+        "put_gated": ["unit u32 f32", "out[{0}] = half({1})"]
+      }
+    },
+    "gdn_update": {
+      "params": {
+        "head": "pos.z",
+        "channel": "pos.y",
+        "lane": "lane",
+        "count": "count",
+        "window": "window",
+        "checkpoint": "checkpoint"
+      },
+      "operations": {
+        "initial_state": ["f32 u32", "initial[{0}]"],
+        "set_state": ["unit u32 f32", "local_state[{0}] = {1}"],
+        "state": ["f32 u32", "local_state[{0}]"],
+        "read_decay": ["f32 u32", "decay[{0}]"],
+        "read_beta": ["f32 u32", "float(beta[{0}])"],
+        "read_value": ["f32 u32", "float(v[{0}])"],
+        "read_key": ["f32 u32", "float(k[{0}])"],
+        "read_query": ["f32 u32", "float(q[{0}])"],
+        "write_state": ["unit u32 f32", "states[{0}] = {1}"],
+        "save_factor": ["unit u32 f32", "factors[{0}] = {1}"],
+        "write_delta": ["unit u32 f32", "y[{0}] = half({1})"]
+      }
+    },
+    "rotate_heads": {
+      "params": {
+        "col": "lane",
+        "row": "group.x",
+        "head": "group.y",
+        "width": "size.x",
+        "tokens": "groups.x",
+        "offset": "offset",
+        "stride": "stride"
+      },
+      "operations": {
+        "read_component": ["f32 u32", "float(x[{0}])"],
+        "frequency": ["f32 u32", "freq[{0}]"],
+        "write_component": ["unit u32 f32", "y[{0}] = half({1})"]
+      }
+    }
+  }
+}

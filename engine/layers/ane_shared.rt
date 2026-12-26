@@ -1,0 +1,18 @@
+unsafe extern "Rattle" {
+    safe fn valid_format(index: u32, group: u32, bits: u32) -> u32;
+    safe fn invalid_format();
+    safe fn prepare_weights(left: u32, right: u32);
+    safe fn compute_limit();
+    safe fn compile_shared(rows: u32);
+}
+pub fn ane_shared(ready: u32) {
+    if ready == 1 { return; }
+    let mut i = 0;
+    while i < 2 {
+        if valid_format(i, 128, 8) == 0 { invalid_format(); }
+        i = i + 1;
+    }
+    prepare_weights(0, 1);
+    compute_limit();
+    compile_shared(512);
+}

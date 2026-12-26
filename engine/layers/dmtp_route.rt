@@ -1,0 +1,10 @@
+pub fn dmtp_route(round: u32, adaptive: u32, available: u32, mtp_us: u32, dmtp_us: u32) -> u32 {
+    if available < 2 { return 0; }
+    if adaptive == 0 { return 1; }
+    if available <= 3 { return 0; }
+    if mtp_us == 0 { return 0; }
+    if dmtp_us == 0 { return 1; }
+    let mut best = (dmtp_us < mtp_us) as u32;
+    if round % 16 == 0 { best = 1 - best; }
+    best
+}

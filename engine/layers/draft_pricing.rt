@@ -1,0 +1,4 @@
+pub fn draft_pricing(cost: u32, probing: u32, count: u32, measured: u32) -> u32 {
+    if cost == 0 || probing == 1 || count <= 1 { return 0; }
+    measured
+}

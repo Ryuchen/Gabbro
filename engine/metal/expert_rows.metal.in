@@ -1,0 +1,10 @@
+#include <metal_stdlib>
+using namespace metal;
+@source(dot)
+constant constexpr int K=@uint(k),N=@uint(n),BITS=@uint(bits),RANK=@uint(rank);
+        @kernel expert_rows(in half* x,in uint* ids,in uchar* w,
+            in half* scales,in half* biases,in uint* tokens,out half* y,
+            uint3 tile [[threadgroup_position_in_grid]],uint warp [[simdgroup_index_in_threadgroup]],
+            uint lane [[thread_index_in_simdgroup]]){
+@body(expert_rows)
+        }

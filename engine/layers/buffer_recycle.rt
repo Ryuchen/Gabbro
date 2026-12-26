@@ -1,0 +1,4 @@
+pub fn buffer_recycle(bytes: u64, cached: u64, limit: u64) -> u32 {
+    if bytes > limit { return 0; }
+    (cached <= limit - bytes) as u32
+}

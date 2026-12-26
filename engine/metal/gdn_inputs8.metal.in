@@ -1,0 +1,18 @@
+#include <metal_stdlib>
+@source(projection)
+constant constexpr int TILE=@uint(tile),columns=@uint(columns);
+constant constexpr int INPUTS=@model(hidden),OUTPUTS=@model(gdn_outputs),GS=@model(gdn_group),BITS=@model(gdn_bits),width=@model(gdn_vector);
+inline void store_gdn(device half* qkv,device half* z,device half* a,device half* b,uint index,float value){
+@body(gdn_projection)
+}
+@kernel gdn_inputs8(in half* x,
+    in uchar* weights,in half* scales,in half* biases,
+    out half* qkv,out half* z,out half* a,out half* b,
+    uint3 group [[threadgroup_position_in_grid]],uint lane [[thread_index_in_simdgroup]],
+    uint simd [[simdgroup_index_in_threadgroup]]){
+    constexpr uint candidates=0;
+#define store_projection(i,v) store_gdn(qkv,z,a,b,i,v)
+@body(affine_projection)
+#undef selection_at
+#undef store_projection
+}
