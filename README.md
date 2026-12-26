@@ -105,14 +105,16 @@ This applies to `/v1/completions` and `/v1/chat/completions` with at least three
 
 1. The prefix planner searches RAM and eligible SSD snapshots for reusable state. The current QSA index format uses cache version 8. Earlier snapshots are ignored, so the first matching request rebuilds its prefix.
 2. The CPU prefetches rows from memory-mapped PLE tables while the GPU processes the current prompt chunk. Frequently used rows stay in unified memory.
-3. The GPU groups tokens by expert for quantized matrix products, then restores token order. For long prompts, QSA ranks complete four-token blocks, retains the top 512 and handles the unfinished block separately.
+3. The GPU groups tokens by expert for quantized matrix products, then restores token order. Causal attention skips products for tiles entirely beyond the visible prefix. Explicit masks retain their full range. For long prompts, QSA ranks complete four-token blocks, retains the top 512 and handles the unfinished block separately.
 4. Gated DeltaNet (GDN) solves eight-row triangular systems and processes the remaining rows separately. Decode continues from the resulting FP32 recurrent state. Prefill and decode use separate execution plans.
 
 ### Decode and recovery
 
 The GPU can chain draft predictions and use a vocabulary shortlist for proposals. The target verifies against the full vocabulary. Greedy decoding can combine token selection with quantized output projection. Only the target consumes sampling randomness and updates penalties and thinking budgets.
 
-Rattle schedules graph capture, buffer reuse, dispatch bindings and barriers. Replay requires compatible shapes, KV capacity and attention partitions. The runtime retains buffers until the GPU finishes reading them. During decode it caps the reusable buffer cache at the smaller of 1,280 MiB and the remaining memory budget. Completion or cancellation restores the previous limit. The MoE router selects eight experts and breaks equal FP16 probabilities by expert ID. Rows routed to the same expert can share unpacked weights.
+Rattle schedules graph capture, buffer reuse, dispatch bindings and barriers. Replay requires compatible shapes, KV capacity and attention partitions. The runtime registers model weights with the Metal queue for the lifetime of the loaded model. After the last use of an activation and its views, later commands on the same serial queue can reuse its storage. Command buffers retain the underlying allocation until completion.
+
+During decode the runtime caps the reusable buffer cache at the smaller of 1,280 MiB and the remaining memory budget. Completion or cancellation restores the previous limit. The MoE router selects eight experts and breaks equal FP16 probabilities by expert ID. Rows routed to the same expert can share unpacked weights.
 
 When a candidate fails verification, the engine keeps the matching prefix and emits the target correction. It restores GDN and PLE history and overwrites rejected KV and QSA entries before reuse. The QSA ring now retains 16 raw rows so an eight-row speculative write leaves enough history to recover a partial block.
 

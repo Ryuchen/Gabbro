@@ -66,26 +66,25 @@ class Tensor {
     struct Node {
         Tensors inputs;
         std::shared_ptr<Primitive> op;
-        std::vector<Layout> slots;
+        std::vector<std::shared_ptr<Layout>> slots;
         Node(std::shared_ptr<Primitive> p,Tensors args):inputs(std::move(args)),op(std::move(p)){}
     };
     std::shared_ptr<Node> node;
-    size_t index=0;
-    Tensor(std::shared_ptr<Node> owner,size_t i):node(std::move(owner)),index(i){}
-    Layout& slot()const{return node->slots[index];}
+    std::shared_ptr<Layout> layout;
+    Tensor(std::shared_ptr<Node> owner,size_t i):node(std::move(owner)),layout(node->slots[i]){}
+    Layout& slot()const{return *layout;}
 public:
     enum class Status {unscheduled,available};
     Tensor(Shape shape,Dtype type,std::shared_ptr<Primitive> p,Tensors args):
-        node(std::make_shared<Node>(std::move(p),std::move(args))){
-        node->slots.emplace_back(std::move(shape),type);
-    }
+        node(std::make_shared<Node>(std::move(p),std::move(args))),
+        layout(std::make_shared<Layout>(std::move(shape),type)){}
     Tensor(allocator::Buffer storage,Shape shape,Dtype dtype):
         Tensor(std::move(shape),dtype,nullptr,{}){set_data(std::move(storage));}
     static Tensors make_arrays(const std::vector<Shape>& shapes,const std::vector<Dtype>& types,
                                std::shared_ptr<Primitive> op,Tensors inputs){
         auto owner=std::make_shared<Node>(std::move(op),std::move(inputs));
         auto count=shapes.size();
-        auto append_slot=[&](size_t i){owner->slots.emplace_back(shapes[i],types.at(i));};
+        auto append_slot=[&](size_t i){owner->slots.push_back(std::make_shared<Layout>(shapes[i],types.at(i)));};
 #include "rattle/tensor_slots.inc"
         return Tensor(owner,0).outputs();
     }
@@ -142,13 +141,13 @@ public:
     friend bool borrow_activation(Tensor& dst,const Tensor& source){
         // Views keep the slot alive. Command buffers pin only the allocation,
         // so later dispatches on the same serial queue may reuse a dead slot.
-        if(!rattle::rattle_tensor_reuse(source.node.use_count(),0,true)) return false;
+        if(!rattle::rattle_tensor_reuse(source.layout.use_count(),0,true)) return false;
         dst.copy_shared_buffer(source);
-        dst.slot().activation={source.node,&source.slot()};
+        dst.slot().activation=source.layout;
         return true;
     }
     bool is_donatable()const{
-        return rattle::rattle_tensor_reuse(node.use_count(),buffer().allocation.use_count(),false);
+        return rattle::rattle_tensor_reuse(layout.use_count(),buffer().allocation.use_count(),false);
     }
     uintptr_t id()const{return reinterpret_cast<uintptr_t>(&slot());}
     bool has_primitive()const{return bool(node->op);}
@@ -156,6 +155,7 @@ public:
     const auto& primitive_ptr()const{return node->op;}
     const Tensors& inputs()const{return node->inputs;}
     Tensors outputs()const{
+        if(node->slots.empty()) return {*this};
         Tensors result;
         auto count=node->slots.size();
         auto append_slot=[&](size_t i){result.push_back(Tensor(node,i));};
@@ -171,6 +171,7 @@ public:
         node->op->eval_gpu(node->inputs,values);
         node->inputs.clear();
         node->op.reset();
+        node->slots.clear();
     }
 };
 }

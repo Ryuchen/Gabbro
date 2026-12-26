@@ -80,7 +80,7 @@ struct Workspace {
             slot.set_data(gbr::allocator::malloc(dst.nbytes()));
         };
         auto try_slot=[&](unsigned i){return borrow_activation(dst,*slot_at(i));};
-        auto allocate_output=[&]{dst.set_data(gbr::allocator::malloc(dst.nbytes()));};
+        auto allocate_output=[&]{allocate_activation(gbr::metal::get_command_encoder(stream),dst);};
 #include "rattle/activation_pool.inc"
     }
     static auto acquire(gbr::Stream stream,MTL::Device* device,size_t size=capacity,bool grow=false){

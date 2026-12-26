@@ -2957,48 +2957,57 @@ kernel void materialize(device const uchar* x,device uchar* y,constant uint* d,
                     uint pos [[thread_position_in_grid]]){
 
 
-    auto v1 = 0u;
-    auto v2 = pos;
-    auto v3 = 0u;
-    while (true) {
-        auto v6 = v3;
+    auto v1 = d[2u];
+    auto v5 = (v1 == 0u);
+    if (v5) {
         auto v7 = d[0u];
-        auto v5 = (v6 < v7);
-        if (v5) {
-            auto v10 = (2u * v3);
-            auto v9 = (3u + v10);
-            auto v8 = d[v9];
-            auto v11 = v1;
-            auto v13 = (v2 % v8);
-            auto v16 = (2u * v3);
-            auto v15 = (4u + v16);
-            auto v14 = d[v15];
-            auto v12 = (v13 * v14);
-            v1 = (v11 + v12);
-            v2 = (v2 / v8);
-            v3 = (v3 + 1u);
+        auto v6 = (v7 == 0u);
+        if (v6) {
+            y[pos]=x[pos];
+            return;
+        }
+    }
+    auto v2 = 0u;
+    auto v3 = pos;
+    auto v4 = 0u;
+    while (true) {
+        auto v10 = v4;
+        auto v11 = d[0u];
+        auto v9 = (v10 < v11);
+        if (v9) {
+            auto v14 = (2u * v4);
+            auto v13 = (3u + v14);
+            auto v12 = d[v13];
+            auto v15 = v2;
+            auto v17 = (v3 % v12);
+            auto v20 = (2u * v4);
+            auto v19 = (4u + v20);
+            auto v18 = d[v19];
+            auto v16 = (v17 * v18);
+            v2 = (v15 + v16);
+            v3 = (v3 / v12);
+            v4 = (v4 + 1u);
         } else {
             break;
         }
     }
-    auto v4 = d[2u];
-    auto v17 = (v4 == 0u);
-    if (v17) {
-        auto v18 = d[1u];
-        auto v19 = 0u;
-        for (; v19 < v18; v19 += 1u) {
-            auto v22 = (pos * v18);
-            auto v21 = (v22 + v19);
-            auto v24 = (v1 * v18);
-            auto v23 = (v24 + v19);
-            y[v21]=x[v23];
+    auto v21 = (v1 == 0u);
+    if (v21) {
+        auto v22 = d[1u];
+        auto v23 = 0u;
+        for (; v23 < v22; v23 += 1u) {
+            auto v26 = (pos * v22);
+            auto v25 = (v26 + v23);
+            auto v28 = (v2 * v22);
+            auto v27 = (v28 + v23);
+            y[v25]=x[v27];
         }
     } else {
-        auto v26 = (v4 == 1u);
-        if (v26) {
-            ((device float*)y)[pos]=float(((device const half*)x)[v1]);
+        auto v30 = (v1 == 1u);
+        if (v30) {
+            ((device float*)y)[pos]=float(((device const half*)x)[v2]);
         } else {
-            ((device half*)y)[pos]=half(((device const float*)x)[v1]);
+            ((device half*)y)[pos]=half(((device const float*)x)[v2]);
         }
     }
 
@@ -3428,7 +3437,7 @@ inline float hc_load_vector_tg(const threadgroup T* x, thread float* xt) {
 inline constexpr char prompt_attention[] = R"msl(#include <metal_stdlib>
 #include <metal_simdgroup_matrix>
 using namespace metal;
-struct Dims {uint rows,length,value_head,value_row;};
+struct Dims {uint rows,length,value_head,value_row,masked;};
 template<bool scores>
 inline void product(device const half* x,device const half* weights,device half* y,
                     constant Dims& d,uint3 tile,uint lane,device const bool* mask=nullptr){
@@ -3436,170 +3445,184 @@ inline void product(device const half* x,device const half* weights,device half*
 auto zero=make_filled_simdgroup_matrix<float,8,8>(0.f);
     simdgroup_float8x8 acc[4]={zero,zero,zero,zero};
     simdgroup_half8x8 lhs[2],rhs[2];
-    auto v22 = (tile.y * 16u);
-    auto v24 = (lane & 16u);
-    auto v23 = (v24 / 4u);
-    auto v21 = (v22 + v23);
-    auto v26 = (lane / 2u);
-    auto v25 = (v26 & 3u);
-    auto v11 = (v21 + v25);
-    auto v28 = (tile.x * 16u);
-    auto v30 = (lane / 2u);
-    auto v29 = (v30 & 4u);
-    auto v27 = (v28 + v29);
-    auto v32 = (lane & 1u);
-    auto v31 = (2u * v32);
-    auto v12 = (v27 + v31);
+    auto v23 = (tile.y * 16u);
+    auto v25 = (lane & 16u);
+    auto v24 = (v25 / 4u);
+    auto v22 = (v23 + v24);
+    auto v27 = (lane / 2u);
+    auto v26 = (v27 & 3u);
+    auto v11 = (v22 + v26);
+    auto v29 = (tile.x * 16u);
+    auto v31 = (lane / 2u);
+    auto v30 = (v31 & 4u);
+    auto v28 = (v29 + v30);
+    auto v33 = (lane & 1u);
+    auto v32 = (2u * v33);
+    auto v12 = (v28 + v32);
     auto v13 = d.length;
     auto v14 = 256u;
     auto v15 = d.value_head;
     auto v16 = d.value_row;
-    auto v33 = (uint(scores) != 0u);
-    if (v33) {
+    auto v34 = (uint(scores) != 0u);
+    if (v34) {
         v13 = 256u;
         v14 = d.length;
         v16 = 256u;
-        auto v34 = (uint(KV8) != 0u);
-        if (v34) {
+        auto v35 = (uint(KV8) != 0u);
+        if (v35) {
             v16 = 136u;
         }
         v15 = (d.length * v16);
     }
-    auto v35 = (tile.z / 8u);
-    auto v17 = (v35 * v15);
-    auto v36 = (v13 / 16u);
-    auto v18 = (v36 * 16u);
+    auto v36 = (tile.z / 8u);
+    auto v17 = (v36 * v15);
+    auto v37 = (v13 / 16u);
+    auto v18 = (v37 * 16u);
     auto v19 = 0u;
-    auto v37 = (v18 != v13);
-    if (v37) {
+    auto v38 = (v18 != v13);
+    if (v38) {
         v19 = 16u;
     }
-    auto v20 = 0u;
-    while (true) {
-        auto v39 = v20;
-        auto v40 = (v18 + v19);
-        auto v38 = (v39 < v40);
-        if (v38) {
-            auto v41 = (v20 - v19);
-            auto v43 = (v20 < v19);
-            if (v43) {
-                v41 = (v18 + v20);
+    auto v20 = (v18 + v19);
+    auto v39 = ((scores ? uint(mask!=nullptr) : d.masked) == 0u);
+    if (v39) {
+        auto v41 = (d.length - d.rows);
+        auto v43 = (tile.y + 1u);
+        auto v42 = (v43 * 16u);
+        auto v40 = (v41 + v42);
+        auto v44 = (uint(scores) != 0u);
+        if (v44) {
+            auto v46 = (tile.x * 16u);
+            auto v45 = (v46 >= v40);
+            if (v45) {
+                v20 = 0u;
             }
-            auto v42 = 0u;
+        } else {
+            auto v47 = (v40 <= v18);
+            if (v47) {
+                v19 = 0u;
+                v20 = v40;
+            }
+        }
+    }
+    auto v21 = 0u;
+    for (; v21 < v20; v21 += 8u) {
+        auto v49 = (v21 - v19);
+        auto v51 = (v21 < v19);
+        if (v51) {
+            v49 = (v18 + v21);
+        }
+        auto v50 = 0u;
+        #pragma clang loop unroll(full)
+        for (; v50 < 2u; v50 += 1u) {
+            auto v57 = v49;
+            auto v58 = (v12 % 8u);
+            auto v56 = (v57 + v58);
+            auto v53 = (v56 + v50);
+            auto v59 = v49;
+            auto v60 = (v11 % 8u);
+            auto v54 = (v59 + v60);
+            auto v55 = 0u;
             #pragma clang loop unroll(full)
-            for (; v42 < 2u; v42 += 1u) {
-                auto v49 = v41;
-                auto v50 = (v12 % 8u);
-                auto v48 = (v49 + v50);
-                auto v45 = (v48 + v42);
-                auto v51 = v41;
-                auto v52 = (v11 % 8u);
-                auto v46 = (v51 + v52);
-                auto v47 = 0u;
-                #pragma clang loop unroll(full)
-                for (; v47 < 2u; v47 += 1u) {
-                    auto v56 = (8u * v47);
-                    auto v54 = (v11 + v56);
-                    auto v58 = (8u * v47);
-                    auto v57 = (v12 + v58);
-                    auto v55 = (v57 + v42);
-                    lhs[v47].thread_elements()[v42]=0.h;
-                    auto v60 = (v45 < v13);
-                    if (v60) {
-                        auto v61 = (v54 < d.rows);
-                        if (v61) {
-                            auto v65 = (tile.z * d.rows);
-                            auto v64 = (v65 + v54);
-                            auto v63 = (v64 * v13);
-                            auto v62 = (v63 + v45);
-                            auto v66 = (uint(scores) != 0u);
-                            if (v66) {
-                                lhs[v47].thread_elements()[v42]=x[v62]*half(as_type<float>(1031798784u));
-                            } else {
-                                lhs[v47].thread_elements()[v42]=x[v62];
-                            }
-                        }
-                    }
-                    rhs[v47].thread_elements()[v42]=0.h;
-                    auto v70 = (uint(scores) != 0u);
-                    if (v70) {
-                        auto v71 = (v55 < v14);
-                        if (v71) {
-                            auto v72 = v47;
-                            auto v73 = v42;
-                            auto v75 = (v55 * v16);
-                            auto v74 = (v17 + v75);
-                            rhs[v72].thread_elements()[v73]=kv_read(weights+v74,v46);
-                        }
-                    } else {
-                        auto v77 = (v46 < v13);
-                        if (v77) {
-                            auto v78 = v47;
-                            auto v79 = v42;
-                            auto v81 = (v46 * v16);
-                            auto v80 = (v17 + v81);
-                            rhs[v78].thread_elements()[v79]=kv_read(weights+v80,v55);
+            for (; v55 < 2u; v55 += 1u) {
+                auto v64 = (8u * v55);
+                auto v62 = (v11 + v64);
+                auto v66 = (8u * v55);
+                auto v65 = (v12 + v66);
+                auto v63 = (v65 + v50);
+                lhs[v55].thread_elements()[v50]=0.h;
+                auto v68 = (v53 < v13);
+                if (v68) {
+                    auto v69 = (v62 < d.rows);
+                    if (v69) {
+                        auto v73 = (tile.z * d.rows);
+                        auto v72 = (v73 + v62);
+                        auto v71 = (v72 * v13);
+                        auto v70 = (v71 + v53);
+                        auto v74 = (uint(scores) != 0u);
+                        if (v74) {
+                            lhs[v55].thread_elements()[v50]=x[v70]*half(as_type<float>(1031798784u));
+                        } else {
+                            lhs[v55].thread_elements()[v50]=x[v70];
                         }
                     }
                 }
+                rhs[v55].thread_elements()[v50]=0.h;
+                auto v78 = (uint(scores) != 0u);
+                if (v78) {
+                    auto v79 = (v63 < v14);
+                    if (v79) {
+                        auto v80 = v55;
+                        auto v81 = v50;
+                        auto v83 = (v63 * v16);
+                        auto v82 = (v17 + v83);
+                        rhs[v80].thread_elements()[v81]=kv_read(weights+v82,v54);
+                    }
+                } else {
+                    auto v85 = (v54 < v13);
+                    if (v85) {
+                        auto v86 = v55;
+                        auto v87 = v50;
+                        auto v89 = (v54 * v16);
+                        auto v88 = (v17 + v89);
+                        rhs[v86].thread_elements()[v87]=kv_read(weights+v88,v63);
+                    }
+                }
             }
-            simdgroup_multiply_accumulate(acc[0u],lhs[0u],rhs[0u],acc[0u]);
-            simdgroup_multiply_accumulate(acc[1u],lhs[0u],rhs[1u],acc[1u]);
-            simdgroup_multiply_accumulate(acc[2u],lhs[1u],rhs[0u],acc[2u]);
-            simdgroup_multiply_accumulate(acc[3u],lhs[1u],rhs[1u],acc[3u]);
-            v20 = (v20 + 8u);
-        } else {
-            break;
         }
+        simdgroup_multiply_accumulate(acc[0u],lhs[0u],rhs[0u],acc[0u]);
+        simdgroup_multiply_accumulate(acc[1u],lhs[0u],rhs[1u],acc[1u]);
+        simdgroup_multiply_accumulate(acc[2u],lhs[1u],rhs[0u],acc[2u]);
+        simdgroup_multiply_accumulate(acc[3u],lhs[1u],rhs[1u],acc[3u]);
     }
-    v20 = 0u;
+    v21 = 0u;
     #pragma clang loop unroll(full)
-    for (; v20 < 2u; v20 += 1u) {
-        auto v89 = (v20 * 8u);
-        auto v88 = (v11 + v89);
-        auto v90 = (v88 < d.rows);
-        if (v90) {
-            auto v91 = 0u;
+    for (; v21 < 2u; v21 += 1u) {
+        auto v97 = (v21 * 8u);
+        auto v96 = (v11 + v97);
+        auto v98 = (v96 < d.rows);
+        if (v98) {
+            auto v99 = 0u;
             #pragma clang loop unroll(full)
-            for (; v91 < 2u; v91 += 1u) {
-                auto v93 = 0u;
+            for (; v99 < 2u; v99 += 1u) {
+                auto v101 = 0u;
                 #pragma clang loop unroll(full)
-                for (; v93 < 2u; v93 += 1u) {
-                    auto v96 = (v12 + v91);
-                    auto v97 = (v93 * 8u);
-                    auto v95 = (v96 + v97);
-                    auto v98 = (v95 < v14);
-                    if (v98) {
-                        auto v101 = (v88 * v14);
-                        auto v99 = (v101 + v95);
-                        auto v103 = (v20 * 2u);
-                        auto v102 = (v103 + v93);
-                        auto v100 = acc[v102].thread_elements()[v91];
-                        auto v104 = (uint(scores) != 0u);
-                        if (v104) {
-                            auto v105 = 0u;
-                            auto v106 = (uint(mask!=nullptr) == 1u);
-                            if (v106) {
-                                auto v107 = uint(mask[v99]);
-                                v105 = v107;
+                for (; v101 < 2u; v101 += 1u) {
+                    auto v104 = (v12 + v99);
+                    auto v105 = (v101 * 8u);
+                    auto v103 = (v104 + v105);
+                    auto v106 = (v103 < v14);
+                    if (v106) {
+                        auto v109 = (v96 * v14);
+                        auto v107 = (v109 + v103);
+                        auto v111 = (v21 * 2u);
+                        auto v110 = (v111 + v101);
+                        auto v108 = acc[v110].thread_elements()[v99];
+                        auto v112 = (uint(scores) != 0u);
+                        if (v112) {
+                            auto v113 = 0u;
+                            auto v114 = ((scores ? uint(mask!=nullptr) : d.masked) == 1u);
+                            if (v114) {
+                                auto v115 = uint(mask[v107]);
+                                v113 = v115;
                             } else {
-                                auto v110 = (d.length - d.rows);
-                                auto v109 = (v110 + v88);
-                                auto v108 = (v95 <= v109);
-                                if (v108) {
-                                    v105 = 1u;
+                                auto v118 = (d.length - d.rows);
+                                auto v117 = (v118 + v96);
+                                auto v116 = (v103 <= v117);
+                                if (v116) {
+                                    v113 = 1u;
                                 }
                             }
-                            auto v111 = (v105 == 0u);
-                            if (v111) {
-                                auto v112 = -INFINITY;
-                                v100 = v112;
+                            auto v119 = (v113 == 0u);
+                            if (v119) {
+                                auto v120 = -INFINITY;
+                                v108 = v120;
                             }
                         }
-                        auto v115 = (tile.z * d.rows);
-                        auto v114 = (v115 * v14);
-                        auto v113 = (v114 + v99);
-                        y[v113]=half(v100);
+                        auto v123 = (tile.z * d.rows);
+                        auto v122 = (v123 * v14);
+                        auto v121 = (v122 + v107);
+                        y[v121]=half(v108);
                     }
                 }
             }

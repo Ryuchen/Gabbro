@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 #include <metal_simdgroup_matrix>
 using namespace metal;
-struct Dims {uint rows,length,value_head,value_row;};
+struct Dims {uint rows,length,value_head,value_row,masked;};
 template<bool scores>
 inline void product(device const half* x,device const half* weights,device half* y,
                     constant Dims& d,uint3 tile,uint lane,device const bool* mask=nullptr){

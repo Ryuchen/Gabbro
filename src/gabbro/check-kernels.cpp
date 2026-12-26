@@ -202,10 +202,29 @@ static void check_activation_views(){
     third.data<_Float16>()[17]=9;
     if(saved.item<_Float16>()!=7 || second.data<_Float16>()[17]!=8)
         throw runtime_error("Reused a live activation or slice");
+    int values[]={1,2,3,4,5,6,7,8,9};
+    A matrix(values,{3,3},gbr::int32);
+    auto retained=rows(gbr::concatenate({matrix,rows(matrix,0,1)},0),1,2);
+    gbr::async_eval({retained});
+    auto columns=gbr::transpose(matrix,{1,0});
+    auto packed=gbr::concatenate({rows(columns,0,2),rows(matrix,1,2),rows(columns,2,3)},0);
+    gbr::eval(packed);
+    int expected[]={1,4,7,2,5,8,4,5,6,3,6,9};
+    if(packed.shape()!=gbr::Shape{4,3} || memcmp(packed.data<int>(),expected,sizeof expected))
+        throw runtime_error("Incorrect packed activation rows");
+    if(memcmp(retained.data<int>(),values+3,3*sizeof(int)))
+        throw runtime_error("Overwrote an asynchronous view of packed rows");
 }
 
 static void check_graph_lifetimes(){
     using namespace native;
+    array<_Float16,rattle::model::experts> zeros{};
+    A logits(zeros.begin(),{1,rattle::model::experts},gbr::float16);
+    auto active=gbr::get_active_memory();
+    auto scores=verify::route(logits).second;
+    gbr::eval(scores);
+    if(scores.data<_Float16>()[0]!=0.125f || gbr::get_active_memory()!=active+scores.buffer().metal()->length())
+        throw runtime_error("Keeping route scores retained the unused expert IDs or changed their weights");
     auto pipe=Library(R"msl(
         #include <metal_stdlib>
         using namespace metal;
@@ -1436,6 +1455,11 @@ int main(int argc,char** argv){
               mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
         check("prompt sdpa "+to_string(n)+"x"+to_string(len),native::prompt_attention(q,k,v),
               mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"causal",nullopt));
+        if(n==64){
+            auto mask=mx::ones({1,1,n,len},mx::bool_);
+            check("noncausal prompt sdpa",native::prompt_attention(q,k,v,mask),
+                  mx::fast::scaled_dot_product_attention(q,k,v,1.f/16,-1,"",mask));
+        }
     }
     {
         auto q=rnd({1,16,2048,256}),k=rnd({1,2,2048,256});

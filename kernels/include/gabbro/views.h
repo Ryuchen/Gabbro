@@ -80,7 +80,7 @@ struct Materialize final:Primitive {
     const char* name()const override{return "Materialize";}
     void eval_gpu(const Tensors& inputs,Tensors& outputs)override{
         auto& y=outputs[0];
-        y.set_data(allocator::malloc(y.nbytes()));
+        allocate_activation(metal::get_command_encoder(stream()),y);
         size_t offset=0;
         for(const auto& x:inputs){
             copy(x,y,offset);
@@ -99,8 +99,9 @@ struct Materialize final:Primitive {
             return pipe;
         }();
         bool empty=x.size()==0;
-        int rank=x.ndim();
         bool same=x.dtype()==y.dtype(),half_input=x.dtype()==float16;
+        bool linear=same && x.flags().row_contiguous;
+        int rank=linear?0:x.ndim();
         std::vector<uint32_t> dims{uint32_t(rank),uint32_t(x.itemsize())};
         auto conversion=[&](unsigned mode){dims.push_back(mode);};
         auto append_axis=[&](unsigned i){
@@ -113,7 +114,7 @@ struct Materialize final:Primitive {
             e.set_input_array(x,src);
             e.set_output_array(y,dst,offset);
             e.set_bytes(dims.data(),dims.size(),layout);
-            e.dispatch_threads({x.size(),1,1},{threads,1,1});
+            e.dispatch_threads({linear?x.nbytes():x.size(),1,1},{threads,1,1});
         };
 #include "rattle/materialize_layout.inc"
     }

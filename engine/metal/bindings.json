@@ -1039,7 +1039,7 @@
       "value_row": "d.value_row",
       "packed": "uint(KV8)",
       "query": "uint(scores)",
-      "masked": "uint(mask!=nullptr)"
+      "masked": "(scores ? uint(mask!=nullptr) : d.masked)"
     },
     "storage": "auto zero=make_filled_simdgroup_matrix<float,8,8>(0.f);\n    simdgroup_float8x8 acc[4]={zero,zero,zero,zero};\n    simdgroup_half8x8 lhs[2],rhs[2];",
     "operations": {

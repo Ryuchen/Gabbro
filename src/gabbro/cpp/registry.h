@@ -11,12 +11,25 @@ struct Engine {
     unique_ptr<FlashWeights> flash;
     Prefix prefix;
     unique_ptr<DraftProjection> projection;
+    NS::SharedPtr<MTL::ResidencySet> residency;
     Engine(Tokenizer&& prepared,const string& path,AneMode mode,const string& adapter):
         tokenizer(std::move(prepared)),weights(path){
         weights.apply_adapter(adapter);
         prefix.configure(path,adapter,40,int(mode));
         if(mode!=AneMode::off) projection=make_unique<DraftProjection>(weights,mode);
         MemoryBudget::current().check("Model load");
+        auto pool=NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+        auto descriptor=NS::TransferPtr(MTL::ResidencySetDescriptor::alloc()->init());
+        NS::Error* error=nullptr;
+        residency=NS::TransferPtr(gbr::gpu()->newResidencySet(descriptor.get(),&error));
+        if(!residency) throw runtime_error(error->localizedDescription()->utf8String());
+        for(auto& [name,t]:weights.arrays) residency->addAllocation(t.buffer().metal());
+        for(auto& [name,t]:weights.prepared) residency->addAllocation(t.buffer().metal());
+        residency->commit();
+        gbr::metal::get_command_encoder({}).command_queue()->addResidencySet(residency.get());
+    }
+    ~Engine(){
+        gbr::metal::get_command_encoder({}).command_queue()->removeResidencySet(residency.get());
     }
     void prepare_draft(Sampling& options){
         options.cost_aware=options.strategy=="cost";

@@ -30,8 +30,18 @@ pub fn prompt_product(lane: u32, tx: u32, ty: u32, head: u32, rows: u32, length:
     let full = width / 16 * 16;
     let mut tail = 0u32;
     if full != width { tail = 16; }
+    let mut stop = full + tail;
+    if masked == 0 {
+        let visible = length - rows + (ty + 1) * 16;
+        if query != 0 {
+            if tx * 16 >= visible { stop = 0; }
+        } else if visible <= full {
+            tail = 0;
+            stop = visible;
+        }
+    }
     let mut i = 0u32;
-    while i < full + tail {
+    while i < stop {
         let mut base = i - tail;
         if i < tail { base = full + i; }
         let mut j = 0u32;

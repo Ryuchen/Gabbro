@@ -1,6 +1,7 @@
 #pragma once
 #include "tensor.h"
 #include <deque>
+#include <map>
 #include <string>
 
 namespace gbr::metal {
@@ -53,6 +54,7 @@ class Encoder {
     NS::SharedPtr<MTL::ComputeCommandEncoder> encoder;
     Batch current;
     std::deque<Batch> pending;
+    std::map<std::pair<Shape,Dtype::Code>,Tensors> activations;
     size_t dispatches=0;
     void retire(bool wait){
         auto outstanding=[&]{return pending.size();};
@@ -76,6 +78,15 @@ class Encoder {
 #include "rattle/command_retire.inc"
     }
 public:
+    MTL::CommandQueue* command_queue()const{return queue.get();}
+    friend void allocate_activation(Encoder& commands,Tensor& dst){
+        static_assert(dispatchType==MTL::DispatchTypeSerial);
+        auto& slots=commands.activations[{dst.shape(),dst.dtype().code}];
+        for(auto& slot:slots)
+            if(borrow_activation(dst,slot)) return;
+        auto& slot=slots.emplace_back(allocator::malloc(dst.nbytes()),dst.shape(),dst.dtype());
+        borrow_activation(dst,slot);
+    }
     MTL::CommandBuffer* get_command_buffer(){
         if(!current.commands){
             current.commands=NS::RetainPtr(queue->commandBuffer());
@@ -95,6 +106,7 @@ public:
             dispatches=0;
         }
         retire(wait);
+        if(wait) activations.clear();
     }
     void drain() noexcept{
         end_encoding();
@@ -102,6 +114,7 @@ public:
         for(auto& batch:pending) batch.commands->waitUntilCompleted();
         if(current.commands) current.commands->waitUntilCompleted();
         pending.clear();
+        activations.clear();
         current={};
         dispatches=0;
     }

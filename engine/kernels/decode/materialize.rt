@@ -5,6 +5,13 @@ unsafe extern "Rattle" {
     safe fn narrow_float(dst: u32, src: u32);
 }
 pub fn materialize(pos: u32) {
+    let mode = metadata(2);
+    if mode == 0 {
+        if metadata(0) == 0 {
+            copy_byte(pos, pos);
+            return;
+        }
+    }
     let mut index = 0;
     let mut rem = pos;
     let mut axis = 0;
@@ -14,7 +21,6 @@ pub fn materialize(pos: u32) {
         rem = rem / size;
         axis = axis + 1;
     }
-    let mode = metadata(2);
     if mode == 0 {
         let width = metadata(1);
         let mut j = 0;

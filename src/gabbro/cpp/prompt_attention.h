@@ -22,8 +22,8 @@ template<bool packed> inline A prompt_product(const A& q,const A& k,const A& v,c
     unsigned pitch=projected?0:v.shape(3);
     bool masked_input=bool(mask);
     auto product_layout=[&](int head,int stride){
-        int layout[]={n,len,head,stride};
-        return A(layout,{4},gbr::int32);
+        int layout[]={n,len,head,stride,masked_input};
+        return A(layout,{5},gbr::int32);
     };
     auto product=[&](auto kernel,const A& a,const A& b,const A& dims,int width,
                      size_t rows,size_t columns,int heads,const optional<A>& selection){
